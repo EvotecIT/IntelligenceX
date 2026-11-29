@@ -345,27 +345,33 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         try {
             var watch = new TurnWatch(threadId);
             server.Notification += watch.Observe;
-            var read = await server.CallAsync("thread/read", new JsonObject { ["threadId"] = threadId, ["includeTurns"] = true }, CallTimeout, token).ConfigureAwait(false);
-            var running = read.GetProperty("thread").TryGetProperty("turns", out var turns) && turns.ValueKind == JsonValueKind.Array
-                ? turns.EnumerateArray().LastOrDefault() : default;
-            var turnStatus = running.ValueKind == JsonValueKind.Object ? Status(running) : null;
+            async Task<JsonElement> ReadThreadAsync() => (await server.CallAsync("thread/read",
+                new JsonObject { ["threadId"] = threadId, ["includeTurns"] = true }, CallTimeout, token).ConfigureAwait(false)).GetProperty("thread");
+            static JsonElement LastTurn(JsonElement thread) =>
+                thread.TryGetProperty("turns", out var history) && history.ValueKind == JsonValueKind.Array
+                    ? history.EnumerateArray().LastOrDefault() : default;
+            var thread = await ReadThreadAsync().ConfigureAwait(false);
+            var running = LastTurn(thread);
             if (mode != CodexDeliveryMode.Existing)
-                await CheckMessageTargetAsync(server, threadId, turnStatus, token).ConfigureAwait(false);
+                await CheckMessageTargetAsync(server, threadId, running, token).ConfigureAwait(false);
             // How often the thread already holds this exact text as user input, before anything is queued.
-            var known = InputCount(turns, text);
+            var known = thread.TryGetProperty("turns", out var turns) ? InputCount(turns, text) : 0;
             // The Codex app (or the local daemon) holding the thread refuses this server's resume with "active writer", the
             // same answer turn/start gives; either way the message goes through the queue to the holder.
             string model;
             try {
-                model = await ResumeAsync(server, threadId, read.GetProperty("thread").TryGetProperty("cwd", out var cwd) &&
+                model = await ResumeAsync(server, threadId, thread.TryGetProperty("cwd", out var cwd) &&
                     cwd.ValueKind == JsonValueKind.String ? cwd.GetString()! : Environment.CurrentDirectory, token).ConfigureAwait(false);
             } catch (CodexRpcException error) when (ActiveWriter(error)) {
                 if (mode != CodexDeliveryMode.Existing)
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
                 return await QueueInsteadAsync(server, watch, threadId, text, "unknown", known, token).ConfigureAwait(false);
             }
+            // Another writer may have stopped the turn or paused its goal while we were acquiring ownership.
+            if (mode != CodexDeliveryMode.Existing)
+                await CheckMessageTargetAsync(server, threadId, LastTurn(await ReadThreadAsync().ConfigureAwait(false)), token).ConfigureAwait(false);
             try {
-                if (turnStatus == "inProgress") {
+                if (mode == CodexDeliveryMode.Existing && running.ValueKind == JsonValueKind.Object && Status(running) == "inProgress") {
                     var turnId = running.GetProperty("id").GetString()!;
                     try {
                         await server.CallAsync("turn/steer", new JsonObject { ["threadId"] = threadId, ["expectedTurnId"] = turnId, ["input"] = Input(text) },
@@ -393,7 +399,8 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         }
     }
 
-    private static async Task CheckMessageTargetAsync(CodexAppServer server, string threadId, string? turnStatus, CancellationToken token) {
+    private static async Task CheckMessageTargetAsync(CodexAppServer server, string threadId, JsonElement lastTurn, CancellationToken token) {
+        var turnStatus = lastTurn.ValueKind == JsonValueKind.Object ? Status(lastTurn) : null;
         if (await ArchivedAsync(server, threadId, token, requireComplete: true).ConfigureAwait(false))
             throw new CodexDeliveryRefusedException("codex-thread-archived");
         if (turnStatus == "interrupted")

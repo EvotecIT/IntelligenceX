@@ -28,7 +28,7 @@ public sealed partial class CoordinationEngine {
         Require(!idRetired, "message-id-retired");
         Require(state.ThreadMessages.Values.Count(w => w.Owner == caller.Id && !WakeClosed(w)) <
             state.Policy.Ask.MaximumWakes, "message-limit-reached");
-        var refusal = state.Policy.Machines.Any(machine => machine.Id == request.Machine && machine.Enabled)
+        var refusal = MessageMachineEnabled(request.Machine)
             ? request.Provider == "codex" ? null : "native-delivery-unavailable"
             : "target-machine-unavailable";
         if (refusal is null && request.Mode == "now" && !Fresh(request.Machine)) refusal = "target-machine-offline";
@@ -61,11 +61,15 @@ public sealed partial class CoordinationEngine {
 
     internal CoordinationWakePage ThreadMessagesToDeliver(CoordinationPrincipal caller, long afterOrder) {
         Require(caller.Role == "host", "messages-role-denied");
+        if (!MessageMachineEnabled(caller.MachineId)) return new([], null);
         var items = state.ThreadMessages.Values.Where(w => w.Order > afterOrder && w.State == "due" && w.MachineId == caller.MachineId &&
             w.ExpiresAtUtc > now && caller.Projects.Contains(w.Message!.Project, StringComparer.Ordinal) &&
             w.Delivery is null or { Stage: "held" }).OrderBy(w => w.Order).Take(17).ToArray();
         return new(items.Take(16).ToArray(), items.Length > 16 ? items[15].Order : null);
     }
+
+    private bool MessageMachineEnabled(string? machineId) =>
+        state.Policy.Machines.Any(machine => machine.Id == machineId && machine.Enabled);
 
     private static CoordinationThreadMessageStatus ThreadMessageView(CoordinationWake message) => new(message.Id,
         message.MachineId, message.Provider, message.SessionId, message.Message!.Mode,

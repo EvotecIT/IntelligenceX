@@ -110,9 +110,11 @@ public sealed partial class CoordinationEngine {
                     Minutes(wake.ExpiresAtUtc - wake.CreatedAtUtc) + "; this wake expired.");
             else if (wake.State == "due" && wake.Delivery is { Stage: "sending", AtUtc: { } since } && now - since > unconfirmed)
                 Close(wake with { Delivery = wake.Delivery with { Stage = "uncertain", EvidenceRef = "delivery-unconfirmed" } }, "uncertain", "service");
-            else if (wake.Message is not null && wake.State == "due" && wake.Delivery is null or { Stage: "held" } &&
-                wake.ExpiresAtUtc <= now)
-                Close(wake with { Delivery = null, Outcome = "target-did-not-accept-before-deadline" }, "refused", "service");
+            else if (wake.Message is not null && wake.State == "due" && wake.Delivery is null or { Stage: "held" }) {
+                var reason = !MessageMachineEnabled(wake.MachineId) ? "target-machine-unavailable"
+                    : wake.ExpiresAtUtc <= now ? "target-did-not-accept-before-deadline" : null;
+                if (reason is not null) Close(wake with { Delivery = null, Outcome = reason }, "refused", "service");
+            }
             else if (WakeClosed(wake) && wake.ClosedAtUtc is { } closed && now - closed > retain)
                 WakeTable(wake).Remove(wake.Id);
         }
@@ -150,6 +152,7 @@ public sealed partial class CoordinationEngine {
         if (command.Stage == "sending") {
             if (current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id) return wake;
             Require(wake.Message is null || wake.ExpiresAtUtc > now, "message-delivery-expired");
+            Require(wake.Message is null || MessageMachineEnabled(wake.MachineId), "target-machine-unavailable");
             Require(wake.State == "due" && current is null or { Stage: "held" } && current?.AttemptId != command.AttemptId,
                 "delivery-needs-reconciliation");
             wake = wake with { Delivery = new(command.AttemptId, "sending", caller.Id, AtUtc: now) };
