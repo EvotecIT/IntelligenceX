@@ -38,7 +38,9 @@ public static class AgentHost {
             using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; stop.Cancel(); });
             using var publisher = new SignInPublisher(settings.ReporterConfig);
             var publishing = publisher.RunAsync(stop.Token);
+            var local = RunLocalAsync(settings, stop.Token);
             await RunAsync(settings, settings.MachineId, stop.Token, publisher.Publish).ConfigureAwait(false);
+            await local.ConfigureAwait(false);
             try { await publishing.ConfigureAwait(false); } catch (OperationCanceledException) { }
             return 0;
         }
@@ -64,6 +66,72 @@ public static class AgentHost {
         } catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { }
         Console.WriteLine(JsonSerializer.Serialize(new { codex, claude, stateDirectory = settings.StateDirectory, workspaceRoot = settings.WorkspaceRoot }));
         return codex.GetType().GetProperty("available")?.GetValue(codex) is true ? 0 : 1;
+    }
+
+    /// <summary>Serves the local coordination store once a policy for this machine has been cached, runs a second agent
+    /// instance against it (its own state folder, the same helper and delivery code), keeps its policy current and
+    /// imports its finished requests into the Ledger whenever the Ledger answers.</summary>
+    internal static async Task RunLocalAsync(AgentSettings settings, CancellationToken stop) {
+        while (!stop.IsCancellationRequested) {
+            LocalCoordination? local = null;
+            LedgerReadClient? ledger = null, client = null;
+            CancellationTokenSource? restart = null;
+            Task? running = null;
+            try {
+                // The Ledger's client first: settings it can't load fail before the store binds its port and writes its file.
+                ledger = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(settings.CoordinationConfig));
+                local = await LocalCoordination.StartAsync(settings, stop).ConfigureAwait(false);
+                if (local is null) {
+                    await Task.Delay(TimeSpan.FromMinutes(1), stop).ConfigureAwait(false);
+                    continue;
+                }
+                AgentService.Log("local-store-started", local.Endpoint);
+                client = LedgerReadClient.ForCoordination(new CoordinationClientSettings(local.Endpoint, local.HostToken));
+                var service = new AgentService(settings with {
+                        StateDirectory = Path.Combine(LocalCoordination.Folder(settings), "agent"), HookStateDirectory = settings.StateDirectory },
+                    settings.MachineId, client, publishSignIn: _ => { }, cachesPolicy: false) {
+                    // The instance that works the Ledger already asks the user to sign in; a second dialog would repeat it.
+                    SignInPrompt = (_, _) => Task.CompletedTask
+                };
+                restart = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                running = service.RunAsync(restart.Token);
+                while (!stop.IsCancellationRequested && !running.IsCompleted) {
+                    if (local.Stale(settings)) {
+                        // The store's principals carry the projects it started with, and a policy needs this machine:
+                        // restart it to match the Ledger (it stays closed when the machine was removed).
+                        AgentService.Log("local-store-stale", local.Endpoint);
+                        break;
+                    }
+                    try {
+                        await local.RefreshPolicyAsync(settings, stop).ConfigureAwait(false);
+                        var imported = await local.ExportAsync(ledger, stop).ConfigureAwait(false);
+                        if (imported > 0) AgentService.Log("local-imported", imported.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    } catch (Exception error) when (error is HttpRequestException or IOException or TaskCanceledException or JsonException &&
+                        !stop.IsCancellationRequested) {
+                        // The Ledger is still unreachable; the next pass tries again.
+                    }
+                    await Task.WhenAny(running, Task.Delay(TimeSpan.FromMinutes(1), stop)).ConfigureAwait(false);
+                }
+                if (running.IsCompleted) await running.ConfigureAwait(false);
+            } catch (OperationCanceledException) when (stop.IsCancellationRequested) {
+                return;
+            } catch (Exception error) {
+                AgentService.Log("local-store-restart", error.GetType().Name + ": " + error.Message);
+                try { await Task.Delay(TimeSpan.FromSeconds(30), stop).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return; }
+            } finally {
+                // The agent instance and its helpers stop before the store and clients they use are released, on every path.
+                if (running is not null) {
+                    await restart!.CancelAsync().ConfigureAwait(false);
+                    try { await running.ConfigureAwait(false); }
+                    catch (Exception error) when (error is OperationCanceledException || !stop.IsCancellationRequested) { }
+                }
+                restart?.Dispose();
+                client?.Dispose();
+                ledger?.Dispose();
+                if (local is not null) await local.DisposeAsync().ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>Runs until stopped. A failure restarts the service loop after a pause, so one bad sweep never ends it.</summary>
@@ -92,16 +160,23 @@ internal sealed partial class AgentService {
     private readonly ClaudeRunner _claudeHelper;
     private readonly ConcurrentDictionary<string, Task> _active = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _runs = new(StringComparer.Ordinal);
+    /// <summary>The grant of each helper run in <see cref="_runs"/>, reported with every heartbeat so the service renews it.</summary>
+    private readonly ConcurrentDictionary<string, CoordinationActiveGrant> _running = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _deferred = new(StringComparer.Ordinal);
     private readonly string _bootId;
     private CancellationToken _life;
     private AskPolicy _policy = new();
     private int _grantSeconds = 120;
+    /// <summary>Set once the service acknowledged that it renews listed grants; until then heartbeats omit the list.</summary>
+    private volatile bool _renewsActiveGrants;
 
     private readonly Action<SignInFact> _publishSignIn;
+    /// <summary>True for the instance that works the Ledger: it keeps the policy copy the local store starts from.</summary>
+    private readonly bool _cachesPolicy;
 
     internal AgentService(AgentSettings settings, string machineId, LedgerReadClient? ledger = null,
-        Action<SignInFact>? publishSignIn = null) {
+        Action<SignInFact>? publishSignIn = null, bool cachesPolicy = true) {
+        _cachesPolicy = cachesPolicy;
         _publishSignIn = publishSignIn ?? (_ => { });
         _settings = settings;
         _machineId = machineId;
@@ -111,7 +186,7 @@ internal sealed partial class AgentService {
         Directory.CreateDirectory(settings.WorkspaceRoot);
         _claude = new(settings.ClaudeExecutable, settings.StateDirectory);
         _claudeHelper = new(settings.ClaudeExecutable, settings.ClaudeHelperPermissionMode);
-        _bootId = BootIdentity.Get(settings.StateDirectory, machineId);
+        _bootId = BootIdentity.Get(settings.HookState, machineId);
     }
 
     private static (string Line, DateTimeOffset At) _lastLog;
@@ -160,6 +235,20 @@ internal sealed partial class AgentService {
         }
     }
 
+    /// <summary>The grants this host has taken up: the helpers running now first, then unfinished run records, at most
+    /// what one observation may list. A listed grant is never returned to the queue; only running ones are renewed.
+    /// Null while a run record can't be read, or when there are more than one observation may list, so the service
+    /// keeps reconciliation for everything instead of treating a missing grant as never taken up.</summary>
+    internal CoordinationActiveGrant[]? ActiveGrants() {
+        var running = _running.Values.ToArray();
+        if (RunRecord.Unfinished(_settings.StateDirectory) is not { } unfinished) return null;
+        var taken = unfinished
+            .Where(r => !running.Any(g => g.RequestId == r.RequestId && g.Generation == r.Generation))
+            .Select(r => new CoordinationActiveGrant(r.RequestId, r.Generation, r.GrantId, Running: false));
+        var all = running.OrderBy(g => g.RequestId, StringComparer.Ordinal).ThenBy(g => g.Generation).Concat(taken).ToArray();
+        return all.Length <= Coordination.CoordinationEngine.MaximumActiveGrants ? all : null;
+    }
+
     private async Task HeartbeatAsync(CancellationToken stop) {
         // A provider is offered while its status check says it is signed in. Starting one just to prove it answers cost a
         // process per machine every minute; a helper that can't start fails and is retried instead.
@@ -168,12 +257,23 @@ internal sealed partial class AgentService {
             .Where(provider => _signIn.TryGetValue(provider, out var state) && state.Ready).ToArray();
         try {
             var ack = await _ledger.HostAsync(new CoordinationHost(_machineId, _bootId, DateTimeOffset.UtcNow, _settings.Capabilities,
-                CreatableProviders: creatable), stop).ConfigureAwait(false);
+                CreatableProviders: creatable) { ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null }, stop).ConfigureAwait(false);
+            _renewsActiveGrants = ack.RenewsActiveGrants;
             if (ack.GrantSeconds is > 0) _grantSeconds = ack.GrantSeconds.Value;
             if (ack.Ask is not null) _policy = ack.Ask;
+            if (_cachesPolicy && ack.PolicyRevision is { } revision && ack.Projects is { } projects &&
+                (LocalCoordination.Cached(_settings) is not { } cached || cached.Policy.Revision != revision || !cached.Projects.SequenceEqual(projects)))
+                LocalCoordination.Cache(_settings, await _ledger.HostPolicyAsync(stop).ConfigureAwait(false), projects);
+            // An answer without a policy (a Ledger too old to send one) still ends the local store's bootstrap policy.
+            else if (_cachesPolicy && ack.PolicyRevision is null) LocalCoordination.CloseBootstrap(_settings);
         } catch (Exception error) when (error is HttpRequestException or IOException or TaskCanceledException or
             CoordinationCommandRejectedException or JsonException && !stop.IsCancellationRequested) {
             Log("heartbeat-unavailable", error.GetType().Name + ": " + error.Message);
+            // The Ledger answered and refused this host (not enrolled, removed, or its token revoked): the bootstrap policy
+            // must not keep serving it, so the store waits for a policy the Ledger gives.
+            if (_cachesPolicy && error is CoordinationCommandRejectedException or HttpRequestException {
+                    StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden })
+                LocalCoordination.CloseBootstrap(_settings);
         }
     }
 

@@ -163,12 +163,14 @@ one needs attention), and learns of a Claude usage limit or lapsed login from th
 - While the Claude CLI can't send, Claude deliveries are held in the Ledger (`claude-sign-in-required`), never dropped.
 - The reporter publishes a `sign-in` item per provider and machine (`<machine>:sign-in:<provider>`). It is needs-you with
   reason `sign-in-required` while sign-in is needed, done with `signed-in` afterwards, and done with `sign-in-unknown`
-  while the last check couldn't tell. Its `signIn` field carries `provider`, `required`, `reason` (signed-in, unknown,
+  while no check has given an answer yet. Its `signIn` field carries `provider`, `required`, `reason` (signed-in, unknown,
   signed-out, expired, usage-limit), `command` (`claude auth login` or `codex login`), `sinceUtc` (when this state
   began), `atUtc` and `held` (Claude deliveries waiting on it). Read one with `GET /api/ledger/v1/items/<machine>:sign-in:<provider>`.
-- A check that times out or can't be read is `unknown`: the provider stays usable and nobody is asked to sign in. A
-  signed-out answer from a status check counts only when the next check, a minute later, agrees; until then the state
-  is `unknown`. A send that fails because of sign-in or a usage limit counts at once.
+- A check that times out or can't be read is inconclusive: the provider stays usable, nobody is asked to sign in, and
+  the state already known is kept, so a slow check doesn't flip the item. The agent log records it as
+  `sign-in-check-inconclusive` with the cause (timed out, or the exit code). A signed-out answer from a status check
+  counts only when the next check, a minute later, agrees; until then the known state is kept. A send that fails
+  because of sign-in or a usage limit counts at once.
 - On a Mac the service shows a notification and a dialog whose "Sign in" button opens Terminal running that command.
   AppleScript notifications can't carry an action of their own, so the dialog is the one-tap route.
 - When the next check or send succeeds, the item is cleared and held deliveries go out.
@@ -249,6 +251,18 @@ starting an app server every minute.
   app runs it as its next turn (`codex-queued-in-app`). Without a daemon (or with a CLI too old for `--resume`) the message only waits
   in the queue, which nothing may drain, so the delivery is recorded as uncertain (`codex-queued-not-resumed`), never as
   delivered, and isn't sent again.
-- After a reboot or a lapsed grant the helper is stopped and its work so far is returned as a failed result; it isn't
-  resumed in place.
+- A helper runs for as long as it needs. Each heartbeat lists the grants of the helpers the host is running
+  (`activeGrants`), and the service renews those grants, so a long build or test run never lapses while the helper
+  and its host are alive. A grant ends only when its host stops reporting it (the helper or the host died), the host
+  restarts, its source changes, or someone stops or cancels the work.
+- Admitted work whose host never took it up (no binding, no execution) goes back to the queue when its grant lapses
+  and is admitted again with a new grant. Hosts that don't send `activeGrants` keep the older never-created
+  reconciliation.
+- After a reboot, or when a host stops reporting a running helper, the helper is stopped and its work so far is
+  returned as a failed result; it isn't resumed in place.
+- Capacity is the machine's `agentSlots` in policy. Codex and Claude helpers share it, and each gets its own grant,
+  thread and workspace, so concurrent helpers never share a checkout. The Macs run at most four helpers at once.
+  The slots are a ceiling: while the machine's reporter shows memory pressure or sustained CPU, the heartbeat records
+  a load hold, and a machine that already runs a helper admits no other (`machine-busy`). One with none still admits
+  one, and load never stops a running helper.
 - Workspace content left by a helper holds its retirement for review instead of being deleted.

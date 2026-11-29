@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
 using IntelligenceX.Ledger.Agents;
 using Xunit;
@@ -74,6 +76,20 @@ public sealed class AgentSetupTests : IDisposable {
         Assert.Null(agent["claudeExecutable"]);
     }
 
+    // The repository roots decide what the local store's bootstrap policy allows. They live in the reporter's settings,
+    // which older agent versions also read, so a reinstall keeps them and only an explicit --repository-root replaces them.
+    [Fact]
+    public void RepositoryRootsStayInTheReporterUnlessReplaced() {
+        var config = Reporter();
+        var reporter = JsonNode.Parse(File.ReadAllText(config))!.AsObject();
+        reporter["repositoryRoots"] = new JsonArray("/stored");
+        var options = Options(config, Version(hook: false), ["macos-shell"]);
+        Assert.Null(AgentInstaller.RepositoryRoots(options, reporter));
+        Assert.Equal(["/chosen"], AgentInstaller.RepositoryRoots(options with { RepositoryRoots = ["/chosen"] }, reporter)!);
+        Assert.Null(AgentInstaller.AgentSettings(options with { RepositoryRoots = ["/chosen"] }, null, reporter, _root, "host.json",
+            NoClis)["repositoryRoots"]);
+    }
+
     [Fact]
     public void InstallNeedsTheMachineClientFilesAnInstalledVersionAndACapability() {
         var config = Reporter();
@@ -131,6 +147,39 @@ public sealed class AgentSetupTests : IDisposable {
         Assert.False(AgentEnrollment.Enroll(service, "mac-studio", output, local: true, apply: true).ConfigurationChanged);
         Assert.Equal("pc-host", AgentEnrollment.Enroll(service, "win-pc", output, local: true, apply: false).HostPrincipal);
         Assert.Throws<InvalidOperationException>(() => AgentEnrollment.Enroll(service, "not a machine", output, local: true, apply: false));
+    }
+
+    [Fact]
+    public void RemoteEnrollmentPinsTheConfiguredServerCertificate() {
+        Directory.CreateDirectory(_root);
+        const string password = "ledger-enrollment-fixture";
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=ledger-fixture", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+        var pfx = Path.Combine(_root, "ledger.pfx");
+        File.WriteAllBytes(pfx, certificate.Export(X509ContentType.Pkcs12, password));
+
+        var configuration = Path.Combine(_root, "configuration.json");
+        File.WriteAllText(configuration, """
+            {"principals":[{"id":"pc-host","role":"host","token":"t1","projects":["IntelligenceX"],"machineId":"win-pc"}]}
+            """);
+        var service = Path.Combine(_root, "service.json");
+        File.WriteAllText(service, new JsonObject {
+            ["coordinationConfigPath"] = configuration,
+            ["lanAddress"] = "192.0.2.1",
+            ["port"] = 17348,
+            ["certificatePath"] = pfx,
+            ["certificatePassword"] = password
+        }.ToJsonString());
+        var output = Path.Combine(_root, "out");
+
+        AgentEnrollment.Enroll(service, "mac-studio", output, local: false, apply: true);
+
+        foreach (var file in new[] { "host-client.json", "sessions-client.json" }) {
+            var client = JsonNode.Parse(File.ReadAllText(Path.Combine(output, file)))!;
+            Assert.Equal("https://192.0.2.1:17348/", client["endpoint"]!.GetValue<string>());
+            Assert.Equal(certificate.GetCertHashString(HashAlgorithmName.SHA256), client["certificateSha256"]!.GetValue<string>());
+        }
     }
 
     [Fact]

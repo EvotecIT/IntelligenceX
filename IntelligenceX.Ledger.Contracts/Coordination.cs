@@ -73,6 +73,11 @@ public sealed record CoordinationWork(CoordinationRequest Request, string Reques
     string? BootId = null, string? ExecutionId = null, string? ResultRef = null,
     string? Reason = null, Dictionary<string, DateTimeOffset>? Stages = null, string? Provider = null,
     long? AuthorizedControlRevision = null) {
+    /// <summary>"local" when this machine's local coordination store took the request because the Ledger was
+    /// unreachable. Set by the ask tools only; the service never sends it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Route { get; init; }
+
     /// <summary>"ask" for work created by a single ask; null for ordinary submissions.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Origin { get; init; }
@@ -109,7 +114,23 @@ public sealed record ExecutionReceipt(string GrantId, long Generation, string Bo
 /// <summary>Qualified machine observation. The service does not launch programs or change tool workflows.
 /// CreatableProviders lists only currently observed eligible creation routes; unknown/unavailable routes are omitted.</summary>
 public sealed record CoordinationHost(string MachineId, string BootId, DateTimeOffset ObservedAtUtc,
-    string[] Capabilities, int[]? Processors = null, string[]? CreatableProviders = null);
+    string[] Capabilities, int[]? Processors = null, string[]? CreatableProviders = null) {
+    /// <summary>Every grant this host holds local state for. Each observation renews the grants marked running, so a
+    /// helper keeps its grant for as long as it works. A grant the host doesn't list was never taken up there, which is
+    /// what lets lapsed admitted work return to the queue. Null from hosts that predate the field: their grants renew
+    /// only through renew receipts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CoordinationActiveGrant[]? ActiveGrants { get; init; }
+    /// <summary>Set by the service from the machine's reporter: why new helpers wait there (memory-pressure or
+    /// sustained-cpu). A busy machine keeps every helper it is running and admits a new one only when it runs none, so
+    /// one helper can always work through a long sequence. Whatever a host sends here is replaced.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LoadHold { get; init; }
+}
+
+/// <summary>One grant a host holds local state for: the request, its admitted generation and the grant identity.
+/// Running is true while a helper run for it is live on the host; only those grants are renewed.</summary>
+public sealed record CoordinationActiveGrant(string RequestId, long Generation, string GrantId, bool Running = true);
 
 /// <summary>Host-enrolled worker eligibility for bounded requested execution. Known unavailable or provider-limit
 /// conditions must be reported as ineligible with an explicit reason. Native providers enforce their own limits.
@@ -172,4 +193,9 @@ public sealed record CoordinationChange(long Sequence, string RequestId, string 
 
 public sealed record MachineAdmission(string Id, ResourceDemand Used, MachineCapacity Capacity, bool Fresh);
 public sealed record CoordinationSummary(DateTimeOffset AsOfUtc, long PolicyRevision,
-    Dictionary<string, int> Counts, MachineAdmission[] Machines, CoordinationWork[] Items, bool Truncated);
+    Dictionary<string, int> Counts, MachineAdmission[] Machines, CoordinationWork[] Items, bool Truncated) {
+    /// <summary>"local" when this summary comes from this machine's local coordination store because the Ledger was
+    /// unreachable. Set by the tools only.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Route { get; init; }
+}

@@ -98,7 +98,9 @@ public static class Program {
         // temporary container is owned by this certificate and removed on disposal; no store is opened.
         using var serverCertificate = settings.CertificatePath is null ? null : X509CertificateLoader.LoadPkcs12FromFile(
             settings.CertificatePath, settings.CertificatePassword,
-            OperatingSystem.IsWindows() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet);
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? X509KeyStorageFlags.DefaultKeySet
+                : X509KeyStorageFlags.EphemeralKeySet);
         builder.WebHost.ConfigureKestrel(server => {
             server.Limits.MaxRequestBodySize = LedgerJson.MaximumBatchBytes;
             server.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
@@ -173,7 +175,8 @@ public static class Program {
         LeaseEndpoints.Map(app, store, settings);
         Catalog.WorkCatalogEndpoints.Map(app, catalog, runtime);
         if (coordinationStore is not null) {
-            CoordinationEndpoints.Map(app, coordinationStore, settings.DataDirectory, (link, ct) => store.RecordLinksAsync([link], ct));
+            CoordinationEndpoints.Map(app, coordinationStore, settings.DataDirectory, (link, ct) => store.RecordLinksAsync([link], ct),
+                (machine, ct) => LeaseEndpoints.HelperLoadHoldAsync(store, settings, machine, ct));
         }
         app.MapGet(prefix + "/policy", async (CancellationToken ct) => Results.Ok(await ReadPolicy(ct)));
         app.MapPost(prefix + "/events", async (LedgerEvent[] events, CancellationToken ct) => {
