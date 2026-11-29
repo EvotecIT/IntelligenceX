@@ -52,6 +52,7 @@ public sealed class LocalCoordinationTests {
                 File.WriteAllBytes(image, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3]);
                 var work = await AskAsync(asks, id: null, machine: null, images: [image]);
                 Assert.Equal("local", work.Route);
+                Assert.Null(work.Request.MachineId);
                 Assert.Equal("unreachable", Outcome(await Assert.ThrowsAsync<McpException>(() => AskAsync(asks, null, "other-machine"))));
                 Assert.Equal("unreachable", Outcome(await Assert.ThrowsAsync<McpException>(() => AskAsync(asks, "ask-maybe-in-the-ledger", null))));
                 Assert.Equal(work.Request.Id, (await AskAsync(asks, work.Request.Id, null, images: [image])).Request.Id);
@@ -74,10 +75,23 @@ public sealed class LocalCoordinationTests {
                 var imported = await sessions.RequestAsync(work.Request.Id, token);
                 Assert.Equal("cancelled", imported.Work.State);
                 // Its title and image came with it: a retry naming them matches the Ledger's copy, and the image reads there.
-                Assert.Equal(work.Request.Id, (await AskAsync(new AskTools(sessions), work.Request.Id, "synthetic-machine", images: [image])).Request.Id);
+                Assert.Equal(work.Request.Id, (await AskAsync(new AskTools(sessions), work.Request.Id, null, images: [image])).Request.Id);
                 var imageId = Assert.Single(imported.Work.Request.Helper!.Images!);
                 Assert.True(File.Exists(await sessions.DownloadImageAsync(imageId, Path.Combine(root, "downloaded"), token)));
+                const string legacyId = "legacy-local-selector";
+                var legacy = new CoordinationArchiveEntry(legacyId, DateTimeOffset.UtcNow, imported.Work with {
+                    LocalAskSelectorRecorded = null,
+                    Request = imported.Work.Request with { Id = legacyId, GoalId = "ask-" + legacyId, MachineId = "synthetic-machine" }
+                }, null, null, null, null, [], [], null);
+                await ledger.ImportAsync(new(JsonSerializer.SerializeToElement(legacy, LedgerJson.Options), null) { Title = "Local probe" }, token);
+                Assert.Equal(legacyId, (await AskAsync(new AskTools(sessions), legacyId, null, images: [image])).Request.Id);
                 Assert.Empty((await sessions.CoordinationStatusAsync("sample", token)).Items);
+                var combined = await new CoordinationTools(sessions, route).Status("sample", token);
+                Assert.Equal("ledger+local", combined.Route);
+                var remaining = Assert.Single(combined.Items);
+                Assert.Equal(pending.Request.Id, remaining.Request.Id);
+                Assert.Equal("local", remaining.Route);
+                Assert.Single(combined.Machines, machine => machine.Id == "synthetic-machine");
 
                 // New projects mean new principal scopes, and a policy without this machine closes the store: either way
                 // the agent restarts it.
@@ -226,6 +240,33 @@ public sealed class LocalCoordinationTests {
         var work = new CoordinationWork(request, "synthetic-machine-sessions", 1, "cancelled", CoordinationLifecycleTests.Now,
             Machine: machine, Stages: new() { ["accepted"] = CoordinationLifecycleTests.Now });
         return new(id, CoordinationLifecycleTests.Now, work, null, null, null, null, [], [], null);
+    }
+
+    [Fact]
+    public async Task LedgerAdmitsARequestWithAnAcceptedImportedDependencyAfterPreview() {
+        var hostToken = new string('h', 32);
+        var sessionsToken = new string('s', 32);
+        await CoordinationHttpTests.WithService(new() {
+            InitialPolicy = Policy,
+            Principals = [
+                new("synthetic-machine-host", "host", hostToken, ["sample"], "synthetic-machine"),
+                new("synthetic-machine-sessions", "client", sessionsToken, ["sample"], "synthetic-machine")]
+        }, async (endpoint, _, token) => {
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken));
+            var local = Finished("finished-during-outage", "synthetic-machine");
+            var accepted = local with { Work = local.Work with { State = "succeeded" } };
+            await host.ImportAsync(new(JsonSerializer.SerializeToElement(accepted, LedgerJson.Options), null), token);
+
+            var goal = await client.SetGoalAsync(new(new("after-outage", "", 0, false, false, "authorization", ["accepted"]), 0), token);
+            var request = new CoordinationRequest("after-outage-build", goal.Id, "build", "reservation", "synthetic-machine", null,
+                new(BuildSlots: 1), new("sample", "main", new('a', 40), null, "checkpoint", "validate"),
+                [accepted.RequestId], goal.ControlRevision, "authorization");
+            Assert.Equal("queued", (await client.SubmitAsync(request, false, token)).State);
+            Assert.Equal("queued", (await client.SubmitAsync(request, true, token)).State);
+            await host.HostAsync(new("synthetic-machine", "boot", DateTimeOffset.UtcNow, ["reservation"]), token);
+            Assert.Equal("admitted", (await client.RequestAsync(request.Id, token)).Work.State);
+        });
     }
 
     private static string Code(Action action) => Assert.Throws<CoordinationConflictException>(action).Message;

@@ -48,8 +48,17 @@ public sealed partial class LedgerReadClient {
 
     /// <summary>Reads the questions, notices and answers this host has to deliver.</summary>
     public Task<CoordinationQuestionPage> QuestionsAsync(CancellationToken token = default, long afterOrder = 0) =>
-        GetAsync("api/coordination/v1/questions?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        QuestionsAsync(afterOrder, null, null, token);
+
+    /// <summary>Reads one recipient's questions and notices before the service applies its page limit.</summary>
+    public Task<CoordinationQuestionPage> QuestionsAsync(long afterOrder, string? provider, string? sessionId, CancellationToken token = default) =>
+        GetAsync("api/coordination/v1/questions" + DeliveryQuery(afterOrder, provider, sessionId),
             LedgerReadJson.Default.CoordinationQuestionPage, token);
+
+    private static string DeliveryQuery(long afterOrder, string? provider, string? sessionId) =>
+        "?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+        (provider is null ? "" : "&provider=" + Uri.EscapeDataString(provider)) +
+        (sessionId is null ? "" : "&sessionId=" + Uri.EscapeDataString(sessionId));
 
     /// <summary>Records tokens spent for one request (host).</summary>
     public Task<CoordinationUsageView> RecordUsageAsync(string id, CoordinationUsage usage, CancellationToken token = default) =>

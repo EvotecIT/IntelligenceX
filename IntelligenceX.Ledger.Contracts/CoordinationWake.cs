@@ -12,7 +12,11 @@ public sealed record CoordinationWakeRequest(string Id, string Prompt, string Se
 public sealed record CoordinationWake(string Id, string Owner, string MachineId, string Provider, string SessionId,
     string? Address, string Prompt, string? Repo, int? Pr, DateTimeOffset CreatedAtUtc, DateTimeOffset? DueAtUtc,
     DateTimeOffset ExpiresAtUtc, string State = "waiting", string? Outcome = null, CoordinationDelivery? Delivery = null,
-    long Order = 0, DateTimeOffset? ClosedAtUtc = null, double? AfterMinutes = null);
+    long Order = 0, DateTimeOffset? ClosedAtUtc = null, double? AfterMinutes = null) {
+    /// <summary>Present only for an addressed message using the same delivery outbox.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CoordinationThreadMessageOrigin? Message { get; init; }
+}
 
 /// <summary>Due wakes a host has to deliver, oldest first.</summary>
 public sealed record CoordinationWakePage(CoordinationWake[] Items, long? NextOrder);

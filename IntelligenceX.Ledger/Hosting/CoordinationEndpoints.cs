@@ -27,7 +27,7 @@ internal static partial class CoordinationEndpoints {
     }
 
     internal static CoordinationPrincipal Caller(HttpContext context) => (CoordinationPrincipal)context.Items[typeof(CoordinationPrincipal)]!;
-    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/images", "/imports" }
+    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/messages", "/images", "/imports" }
         .Any(suffix => path.StartsWithSegments(Prefix + suffix));
 
     internal static async Task<bool> AuthenticateAsync(HttpContext context, string bearer, CoordinationConfiguration config,
@@ -66,6 +66,7 @@ internal static partial class CoordinationEndpoints {
         MapAsk(app, store, artifacts, images);
         MapImports(app, store, artifacts);
         MapWakes(app, store);
+        MapThreadMessages(app, store);
         app.MapGet(Prefix + "/workers/{provider}/{sessionId}", async (string provider, string sessionId,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((e, _) =>
                 e.WorkerStatus(provider, sessionId, Caller(http)), DateTimeOffset.UtcNow, ct)));
@@ -77,12 +78,9 @@ internal static partial class CoordinationEndpoints {
             await store.ExecuteAsync((_, s) => s.Goals.TryGetValue(id, out var goal) &&
                 (goal.Owner == Caller(http).Id || Caller(http).Role == "operator") ? Results.Ok(goal) : Results.NotFound(), DateTimeOffset.UtcNow, ct));
         app.MapPost(Prefix + "/requests", async (CoordinationRequest request, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.ExecuteAsync(request?.Id, (e, _, archived) => e.Submit(request!, Caller(http), archived), DateTimeOffset.UtcNow, ct)));
+            Results.Ok(await store.SubmitAsync(request, Caller(http), preview: false, DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/preview", async (CoordinationRequest request, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.ExecuteAsync(request?.Id, (_, s, archived) => {
-                var copy = JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.Serialize(s))!;
-                return new CoordinationEngine(copy, DateTimeOffset.UtcNow).Submit(request!, Caller(http), archived);
-            }, DateTimeOffset.UtcNow, ct)));
+            Results.Ok(await store.SubmitAsync(request, Caller(http), preview: true, DateTimeOffset.UtcNow, ct)));
         app.MapGet(Prefix + "/requests", async (long? afterOrder, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((e, s) => {
                 var p = Caller(http);

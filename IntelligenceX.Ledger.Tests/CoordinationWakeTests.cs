@@ -18,6 +18,40 @@ public sealed class CoordinationWakeTests {
         new(id, "CI finished: merge if green, otherwise fix it.", "codex", "Thread-A", Repo: "EvotecIT/Sample", Pr: pr);
 
     [Fact]
+    public async Task TimedAndCiWakesSurviveReopeningTheStoreAndKeepTheirReceipts() {
+        var directory = LedgerTestPaths.NewDirectory("wake-restart");
+        var path = Path.Combine(directory, "coordination.sqlite");
+        var policy = CreateState().Policy;
+        try {
+            using (var before = new CoordinationStore(path, policy)) {
+                await before.InitializeAsync();
+                await before.ExecuteAsync((engine, _) => engine.Wake(
+                    new("timer", "Check progress.", "codex", "Thread-A", AfterMinutes: 2), Sessions), Now);
+                await before.ExecuteAsync((engine, _) => engine.Wake(Ci(), Sessions), Now);
+            }
+            var recoveredAt = Now.AddMinutes(3);
+            using (var recovered = new CoordinationStore(path, policy)) {
+                await recovered.InitializeAsync();
+                var due = await recovered.ExecuteAsync((engine, _) => {
+                    engine.ApplyWakes();
+                    Assert.Equal([("evotecit/sample", 7)], engine.WatchedPullRequests());
+                    engine.ChecksFinished("EvotecIT/Sample", 7, "Passed.", recoveredAt);
+                    return engine.WakesToDeliver(PcHost, 0).Items;
+                }, recoveredAt);
+                Assert.Equal(["timer", "wake-1"], due.Select(wake => wake.Id));
+                await recovered.ExecuteAsync((engine, _) =>
+                    engine.RecordWakeDelivery("timer", new("delivery", "sending"), PcHost), recoveredAt);
+                await recovered.ExecuteAsync((engine, _) =>
+                    engine.RecordWakeDelivery("timer", new("delivery", "submitted", "native-turn"), PcHost), recoveredAt);
+            }
+            using var checkedAgain = new CoordinationStore(path, policy);
+            await checkedAgain.InitializeAsync();
+            var remaining = await checkedAgain.ExecuteAsync((engine, _) => engine.WakesToDeliver(PcHost, 0).Items, recoveredAt);
+            Assert.Equal("wake-1", Assert.Single(remaining).Id);
+        } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
+    }
+
+    [Fact]
     public void ACiWakeWaitsForTheChecksThenIsDeliveredOnceToItsSession() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);

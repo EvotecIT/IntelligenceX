@@ -1,0 +1,27 @@
+namespace IntelligenceX.Ledger.Contracts;
+
+public sealed partial class LedgerReadClient {
+    /// <summary>Reads addressed messages visible to this destination host, independently of legacy wakes.</summary>
+    public Task<CoordinationWakePage> ThreadMessagesAsync(long afterOrder, CancellationToken token = default) =>
+        GetAsync("api/coordination/v1/messages" + DeliveryQuery(afterOrder, null, null), LedgerReadJson.Default.CoordinationWakePage, token);
+
+    /// <summary>Claims an addressed delivery or records its receipt as the destination host.</summary>
+    public Task<CoordinationWake> ThreadMessageDeliveryAsync(string id, CoordinationWakeDeliveryCommand command,
+        CancellationToken token = default) => PostAsync("messages/" + Uri.EscapeDataString(id) + "/delivery", command,
+            LedgerReadJson.Default.CoordinationWakeDeliveryCommand, LedgerReadJson.Default.CoordinationWake, token);
+
+    /// <summary>Submits one immutable message to an exact existing session.</summary>
+    public Task<CoordinationThreadMessageStatus> SendThreadMessageAsync(CoordinationThreadMessageRequest command, CancellationToken token = default) =>
+        PostAsync("messages", command, LedgerReadJson.Default.CoordinationThreadMessageRequest,
+            LedgerReadJson.Default.CoordinationThreadMessageStatus, token);
+
+    /// <summary>Reads the sender-visible delivery state of one addressed message.</summary>
+    public Task<CoordinationThreadMessageStatus> ThreadMessageStatusAsync(string id, CancellationToken token = default) =>
+        GetAsync("api/coordination/v1/messages/" + Uri.EscapeDataString(id), LedgerReadJson.Default.CoordinationThreadMessageStatus, token);
+
+    /// <summary>Replies to the original sender of an addressed message.</summary>
+    public Task<CoordinationThreadMessageStatus> ReplyToThreadMessageAsync(string id, CoordinationThreadMessageReply command,
+        CancellationToken token = default) =>
+        PostAsync("messages/" + Uri.EscapeDataString(id) + "/reply", command,
+            LedgerReadJson.Default.CoordinationThreadMessageReply, LedgerReadJson.Default.CoordinationThreadMessageStatus, token);
+}

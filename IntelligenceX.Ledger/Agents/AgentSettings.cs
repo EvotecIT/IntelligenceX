@@ -226,7 +226,11 @@ internal sealed record RunRecord {
                         active("run:" + record.RequestId + ":" + record.Generation)) continue;
                 }
                 // A token file or set-aside record goes only with (or after) its run record.
-                else if (File.Exists(Path.Combine(folder, Path.GetFileName(file)[..32] + ".json"))) continue;
+                else {
+                    var name = Path.GetFileName(file);
+                    if (name.Length <= 32 || !name[..32].All(Uri.IsHexDigit) ||
+                        File.Exists(Path.Combine(folder, name[..32] + ".json"))) continue;
+                }
                 File.Delete(file);
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         }

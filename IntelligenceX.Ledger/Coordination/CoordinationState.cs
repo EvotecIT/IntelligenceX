@@ -29,6 +29,8 @@ public sealed record CoordinationState {
     public Dictionary<string, CoordinationQuestion> Questions { get; init; } = [];
     /// <summary>Sessions waiting to be woken once, by wake id. Closed wakes are dropped after the retention period.</summary>
     public Dictionary<string, CoordinationWake> Wakes { get; init; } = [];
+    // Stored separately so an older agent or writer can never reinterpret a message as an ordinary wake.
+    internal Dictionary<string, CoordinationWake> ThreadMessages { get; set; } = [];
     /// <summary>Provider, model and tokens spent on behalf of each request.</summary>
     public Dictionary<string, List<CoordinationUsage>> Usage { get; init; } = [];
 }

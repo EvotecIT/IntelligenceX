@@ -24,11 +24,55 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
     [McpServerTool(Name = "coordination_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("One compact project answer: queue counts, admitted machine capacity and up to eight outstanding requests with next conditions. No local scanning or model polling is needed.")]
     public async Task<CoordinationSummary> Status(string project, CancellationToken token = default) {
-        try { return await client.CoordinationStatusAsync(project, token).ConfigureAwait(false); }
-        catch (LedgerUnreachableException error) when (_local.Current() is { } local) {
-            try { return await local.Client.CoordinationStatusAsync(project, token).ConfigureAwait(false) with { Route = "local" }; }
-            catch (HttpRequestException) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error); throw; }
+        CoordinationSummary central;
+        try { central = await client.CoordinationStatusAsync(project, token).ConfigureAwait(false); }
+        catch (LedgerUnreachableException error) {
+            if (_local.Current() is not { } fallback) throw Unreachable.Exception(error, local: "local-store-not-configured");
+            try {
+                return await fallback.Client.CoordinationStatusAsync(project, token).ConfigureAwait(false) with { Route = "local" };
+            } catch (HttpRequestException localError) {
+                throw Unreachable.Exception(error, local: SummaryError(localError));
+            }
+        } catch (HttpRequestException error) {
+            throw new McpException(JsonSerializer.Serialize(new { outcome = "unavailable", reason = SummaryError(error), route = "ledger" }), error);
         }
+        if (_local.Current() is not { } local) return central;
+        try {
+            var nearby = await local.Client.CoordinationStatusAsync(project, token).ConfigureAwait(false);
+            return MergeSummary(central, nearby);
+        } catch (HttpRequestException localError) {
+            // A stale local client file can survive shutdown while the store still holds work.
+            return central with { LocalStatus = SummaryError(localError) };
+        }
+    }
+
+    private static string SummaryError(HttpRequestException error) => error switch {
+        LedgerUnreachableException transport => transport.Reason,
+        { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden } => "credentials-refused",
+        { StatusCode: System.Net.HttpStatusCode.Conflict } => "project-required-or-denied",
+        { StatusCode: System.Net.HttpStatusCode.ServiceUnavailable } => "service-unavailable",
+        { StatusCode: { } status } => "http-" + (int)status,
+        _ => "request-failed"
+    };
+
+    private static CoordinationSummary MergeSummary(CoordinationSummary central, CoordinationSummary local) {
+        var counts = central.Counts.Concat(local.Counts).GroupBy(pair => pair.Key, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Sum(pair => pair.Value), StringComparer.Ordinal);
+        var localMachines = local.Machines.ToDictionary(machine => machine.Id, StringComparer.Ordinal);
+        var machines = central.Machines.Select(machine => {
+            if (!localMachines.Remove(machine.Id, out var nearby)) return machine;
+            var left = machine.Used;
+            var right = nearby.Used;
+            return machine with { Used = new(left.AgentSlots + right.AgentSlots, left.BuildSlots + right.BuildSlots,
+                left.CpuUnits + right.CpuUnits, left.MemoryMiB + right.MemoryMiB, left.Exclusive || right.Exclusive,
+                (left.Processors ?? []).Concat(right.Processors ?? []).Distinct().ToArray()) };
+        }).ToArray();
+        const int limit = 8;
+        var items = central.Items.Concat(local.Items.Select(work => work with { Route = "local" }))
+            .DistinctBy(work => work.Request.Id).OrderBy(work => work.RequestedAtUtc)
+            .ThenBy(work => work.Request.Id, StringComparer.Ordinal).Take(limit + 1).ToArray();
+        return central with { Counts = counts, Machines = [.. machines, .. localMachines.Values], Items = items.Take(limit).ToArray(),
+            Truncated = central.Truncated || local.Truncated || items.Length > limit, Route = "ledger+local" };
     }
 
     [McpServerTool(Name = "request_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]

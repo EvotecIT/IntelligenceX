@@ -18,8 +18,8 @@ internal static partial class CoordinationEndpoints {
             return Results.Ok(await store.AskAsync(ask, Caller(http), DateTimeOffset.UtcNow, ct,
                 ask.Continues is { } earlier ? await PreviousResultAsync(store, artifacts, earlier, Caller(http), ct) : null));
         });
-        app.MapGet(Prefix + "/questions", async (long? afterOrder, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.ExecuteAsync((engine, _) => engine.QuestionsToDeliver(Caller(http), Math.Max(0, afterOrder ?? 0)),
+        app.MapGet(Prefix + "/questions", async (long? afterOrder, string? provider, string? sessionId, HttpContext http, CancellationToken ct) =>
+            Results.Ok(await store.ExecuteAsync((engine, _) => engine.QuestionsToDeliver(Caller(http), Math.Max(0, afterOrder ?? 0), provider, sessionId),
                 DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/{id}/questions", async (string id, CoordinationQuestionCommand command,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>

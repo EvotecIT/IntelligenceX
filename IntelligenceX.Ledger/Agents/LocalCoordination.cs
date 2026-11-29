@@ -158,7 +158,9 @@ internal sealed class LocalCoordination : IAsyncDisposable {
             new CoordinationPrincipal(settings.MachineId + "-host", "host", tokens.Host, snapshot.Projects, settings.MachineId),
             new CoordinationPrincipal(settings.MachineId + "-sessions", "client", tokens.Sessions, snapshot.Projects, settings.MachineId)
         };
-        var store = new CoordinationStore(Path.Combine(folder, "coordination.sqlite"), LocalPolicy(snapshot.Policy, settings, 1), principals);
+        var store = new CoordinationStore(Path.Combine(folder, "coordination.sqlite"), LocalPolicy(snapshot.Policy, settings, 1), principals) {
+            LocalAskMachine = settings.MachineId
+        };
         WebApplication? app = null;
         try {
             return await ServeAsync(settings, snapshot, folder, tokens, principals, store, started => app = started, token).ConfigureAwait(false);

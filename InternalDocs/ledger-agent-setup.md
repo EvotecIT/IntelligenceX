@@ -80,3 +80,20 @@ process), run the runtime update, then install the agent from the same kit, whic
 - An `ask` from another machine to this one comes back with a result.
 - The agent's own log is `agent-service/agent.log`, with one previous copy kept as `agent.log.1`. A line is written when
   something changes, not on every sweep.
+
+## Send a message to an existing Codex chat
+
+Use the `ix_ask` message tool with a stable message ID, the Ledger project, the destination machine ID, provider
+`codex`, and the full chat UUID. Set `apply=true` for a message the owner has authorized. Both machines use the
+same Ledger. The destination agent checks the exact chat with its installed Codex client.
+
+| Mode | Behavior |
+| --- | --- |
+| `now` | Start a turn on an idle chat if the destination can acquire its writer promptly. Busy, offline or held targets return a reason. |
+| `queue` | Let the destination put the message behind the current turn through Codex's queue. A message can stay queued until that client's writer takes it. |
+
+Read `message_status` for the outcome. `accepted` means the Ledger stored the intent, `queued` means delivery is
+deferred, and `delivered` requires a native start or a recipient reply. Retry with the same ID and identical
+arguments if the original response was lost. `message_reply` uses the original message ID to route an authorized
+reply to the sender. Claude targets return `native-delivery-unavailable` until there is a qualified route that
+preserves Claude's inbound approvals.

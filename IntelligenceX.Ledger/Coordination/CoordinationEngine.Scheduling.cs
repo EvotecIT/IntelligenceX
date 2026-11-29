@@ -48,9 +48,13 @@ public sealed partial class CoordinationEngine {
         if (!RequesterReady(work)) return "requester-held";
         var goal = state.Goals[work.Request.GoalId];
         if (goal.Paused || goal.Stopped || goal.Accepted || !Authorized(work, goal)) return "goal-held-or-changed";
-        return work.Request.Dependencies.Any(id => state.Work[id].State != "succeeded" ||
-            state.Work[id].Stages?.ContainsKey("accepted") != true) ? "dependency-not-accepted" : null;
+        return work.Request.Dependencies.Any(id => state.Work.TryGetValue(id, out var dependency)
+            ? !DependencyAccepted(dependency) : work.AcceptedArchivedDependencies?.Contains(id, StringComparer.Ordinal) != true)
+            ? "dependency-not-accepted" : null;
     }
+
+    private static bool DependencyAccepted(CoordinationWork work) =>
+        work.State == "succeeded" && work.Stages?.ContainsKey("accepted") == true;
 
     /// <summary>Reads bounded queued reviews that this host may prepare within its project and machine scope.
     /// Source preparation grants no native assignment. The normal scheduler and binding checks retain admission.</summary>

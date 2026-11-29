@@ -38,7 +38,9 @@ public sealed partial class CoordinationEngine {
         var pullRequest = CoordinationAsk.PullRequestReference(ask.PullRequest);
         bool Same(CoordinationWork work) => work.Requester == caller.Id && IsAsk(work) && work.Request.TaskBrief == ask.Task &&
             work.Request.ReturnTo is { } back && back.Provider == ask.ReturnProvider && back.SessionId == ask.ReturnSessionId &&
-            (work.Request.MachineId == ask.MachineId || ask.Continues is not null && ask.MachineId is null) &&
+            (work.Request.MachineId == ask.MachineId || ask.MachineId is null && (ask.Continues is not null ||
+                work.LocalAskSelectorRecorded != true && work.Request.MachineId == caller.MachineId &&
+                (LocalAskMachine == caller.MachineId || archived?.Work == work && ArchivedImportMachine == caller.MachineId))) &&
             work.Request.Checkpoint.Project == ask.Project &&
             work.Request.Checkpoint.Branch == ask.Branch && work.Request.Checkpoint.Commit == ask.Commit &&
             (ask.Provider is null || work.Request.RequiredProvider == ask.Provider) &&
@@ -79,8 +81,9 @@ public sealed partial class CoordinationEngine {
                     Capability = ask.Capability ?? (ask.MachineId is null ? prior.Request.Capability : null) };
             }
         }
-        var machine = ask.MachineId is null ? null : state.Policy.Machines.FirstOrDefault(m => m.Id == ask.MachineId);
-        Require(ask.MachineId is null || machine is not null, "ask-machine-unknown");
+        var effectiveMachineId = ask.MachineId ?? LocalAskMachine;
+        var machine = effectiveMachineId is null ? null : state.Policy.Machines.FirstOrDefault(m => m.Id == effectiveMachineId);
+        Require(effectiveMachineId is null || machine is not null, "ask-machine-unknown");
         var capability = ask.Capability ?? machine?.Capabilities.FirstOrDefault();
         Require(capability is not null, "ask-machine-or-capability-required");
         // The provider has to be one a machine with the capability (the named one, if any) may create.
@@ -118,7 +121,10 @@ public sealed partial class CoordinationEngine {
         var goal = new CoordinationGoal(goalId, caller.Id, 1, false, false, AskOrigin, ["result-delivered"], ControlRevision: 1);
         state.Goals[goalId] = goal;
         Note(goalId, "goal-updated", caller.Id, goal.Revision);
-        Put(new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now) { Origin = AskOrigin }, "requested", caller.Id);
+        var queued = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now) {
+            Origin = AskOrigin, LocalAskSelectorRecorded = LocalAskMachine is null ? null : true
+        };
+        Put(queued, "requested", caller.Id);
         Schedule();
         return state.Work[ask.Id];
     }
@@ -218,16 +224,19 @@ public sealed partial class CoordinationEngine {
 
     /// <summary>Questions and notices the calling host has to deliver: to requesters on its machine, and answers to helpers
     /// it runs. Sending and uncertain deliveries are excluded so they are never repeated.</summary>
-    public CoordinationQuestionPage QuestionsToDeliver(CoordinationPrincipal caller, long afterOrder) {
+    public CoordinationQuestionPage QuestionsToDeliver(CoordinationPrincipal caller, long afterOrder, string? provider = null, string? sessionId = null) {
         Require(caller.Role == "host", "questions-role-denied");
+        var filtered = provider is not null || sessionId is not null;
+        Require(!filtered || provider is "codex" or "claude" && Id(sessionId), "invalid-delivery-recipient");
         var items = new List<CoordinationQuestionItem>();
         foreach (var q in state.Questions.Values.Where(q => q.Order > afterOrder).OrderBy(q => q.Order)) {
             if (!state.Work.TryGetValue(q.RequestId, out var work) || work.Request.ReturnTo is not { } returnTo) continue;
+            if (filtered && (returnTo.Provider != provider || returnTo.SessionId != sessionId)) continue;
             // A question reaches the requester only while the helper still waits on it; notices always do.
             if (returnTo.MachineId == caller.MachineId && q.Delivery is null or { Stage: "held" } &&
                 (q.Kind != "question" || q.State == "asked" && q.Generation == work.Generation && work.State == "question"))
                 items.Add(new(q, "question", returnTo, work.Machine, work.Provider));
-            else if (work.Machine == caller.MachineId && q.Kind == "question" && q.Generation == work.Generation &&
+            else if (!filtered && work.Machine == caller.MachineId && q.Kind == "question" && q.Generation == work.Generation &&
                 q.State is "answered" or "expired" && q.AnswerDelivery is null or { Stage: "held" })
                 items.Add(new(q, "answer", returnTo, work.Machine, work.Provider));
             if (items.Count > 16) break;

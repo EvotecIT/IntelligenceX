@@ -1,0 +1,46 @@
+using System.ComponentModel;
+using System.Text.Json;
+using IntelligenceX.Ledger.Contracts;
+using ModelContextProtocol;
+using ModelContextProtocol.Server;
+
+namespace IntelligenceX.Ledger.Mcp;
+
+/// <summary>Addressed delivery to an existing session through the destination host's normal client.</summary>
+[McpServerToolType]
+public sealed class ThreadMessageTools(LedgerReadClient client) {
+    [McpServerTool(Name = "message", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Send user-authorized text to one exact existing session on an enrolled machine. Provide a stable id, project, machine, provider and full session UUID. mode=now starts an idle session immediately or reports why it cannot; mode=queue allows delivery after its current turn. apply=true is required. Acceptance is not delivery. Never reuse an id with changed text or routing.")]
+    public Task<CoordinationThreadMessageStatus> Send(string id, string project, string machine, string provider,
+        string sessionId, string text, string mode, bool apply = false, CancellationToken token = default) {
+        RequireApply(apply);
+        var from = AskTools.CurrentSession();
+        return Command(client.SendThreadMessageAsync(new(id, project, machine, provider, sessionId, text, mode, from.Provider, from.SessionId), token), id);
+    }
+
+    [McpServerTool(Name = "message_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Check one addressed message by its immutable id. Accepted, sending, queued, delivered, refused and uncertain are distinct states.")]
+    public Task<CoordinationThreadMessageStatus> Status(string id, CancellationToken token = default) =>
+        client.ThreadMessageStatusAsync(id, token);
+
+    [McpServerTool(Name = "message_reply", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Send an authorized reply to the original sender of a Ledger message. Use a new stable reply id, the original message id, and an explicit mode of now or queue. apply=true is required.")]
+    public Task<CoordinationThreadMessageStatus> Reply(string id, string originalId, string text, string mode,
+        bool apply = false, CancellationToken token = default) {
+        RequireApply(apply);
+        var from = AskTools.CurrentSession();
+        return Command(client.ReplyToThreadMessageAsync(originalId, new(id, text, mode, from.Provider, from.SessionId), token), id);
+    }
+
+    private static void RequireApply(bool apply) {
+        if (!apply) throw new McpException("{\"outcome\":\"refused\",\"reason\":\"apply-required\"}");
+    }
+
+    private static async Task<CoordinationThreadMessageStatus> Command(Task<CoordinationThreadMessageStatus> task, string id) {
+        try { return await task.ConfigureAwait(false); }
+        catch (LedgerUnreachableException error) { throw Unreachable.Exception(error, id, "message", retried: true); }
+        catch (CoordinationCommandRejectedException error) {
+            throw new McpException(JsonSerializer.Serialize(new { id, outcome = "refused", reason = error.ErrorCode }), error);
+        }
+    }
+}

@@ -43,7 +43,7 @@ public static class Program {
                         return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = error.Message }] };
                     }
                 }));
-            if (commands) mcp.WithTools<CoordinationTools>().WithTools<AskTools>(); else mcp.WithTools<LedgerTools>();
+            if (commands) mcp.WithTools<CoordinationTools>().WithTools<AskTools>().WithTools<ThreadMessageTools>(); else mcp.WithTools<LedgerTools>();
             if (leases) mcp.WithTools<LeaseTools>();
             using var host = builder.Build();
             await lifetime.RunAsync(host);

@@ -8,7 +8,7 @@ namespace IntelligenceX.Ledger.Coordination;
 /// turn. The service watches the checks without a model; the host on the session's machine delivers the wake once.</summary>
 public sealed partial class CoordinationEngine {
     private static readonly Regex RepoName = new("^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$", RegexOptions.CultureInvariant);
-    private static bool WakeClosed(CoordinationWake wake) => wake.State is "delivered" or "uncertain" or "cancelled";
+    private static bool WakeClosed(CoordinationWake wake) => wake.State is "delivered" or "uncertain" or "cancelled" or "refused" or "queued";
 
     /// <summary>Records a wake for a session on the caller's machine. An identical retry returns the existing wake; any
     /// other reuse of the id is rejected. A newer wake for the same session and pull request replaces a waiting one.</summary>
@@ -89,17 +89,20 @@ public sealed partial class CoordinationEngine {
 
     private CoordinationWake Close(CoordinationWake wake, string closed, string principal) {
         wake = wake with { State = closed, ClosedAtUtc = now };
-        state.Wakes[wake.Id] = wake;
+        WakeTable(wake)[wake.Id] = wake;
         Note(wake.Id, "wake-" + closed, principal, 0);
         return wake;
     }
+
+    private Dictionary<string, CoordinationWake> WakeTable(CoordinationWake wake) =>
+        wake.Message is null ? state.Wakes : state.ThreadMessages;
 
     /// <summary>Timed wakes fall due, wakes past their expiry are delivered as expired, a delivery left sending past the
     /// policy's wait becomes uncertain (never resent), and closed wakes are dropped after the retention period.</summary>
     internal void ApplyWakes() {
         var unconfirmed = TimeSpan.FromMinutes(state.Policy.Ask.DeliveryUnconfirmedMinutes);
         var retain = TimeSpan.FromDays(state.Policy.RetainFinishedDays);
-        foreach (var wake in state.Wakes.Values.ToArray()) {
+        foreach (var wake in state.Wakes.Values.Concat(state.ThreadMessages.Values).ToArray()) {
             if (wake.State == "waiting" && wake.Repo is null && wake.DueAtUtc is { } at && at <= now)
                 MakeDue(wake, "The " + Minutes(at - wake.CreatedAtUtc) + " you asked to wait have passed.");
             else if (wake.State == "waiting" && wake.Repo is not null && wake.ExpiresAtUtc <= now)
@@ -107,8 +110,11 @@ public sealed partial class CoordinationEngine {
                     Minutes(wake.ExpiresAtUtc - wake.CreatedAtUtc) + "; this wake expired.");
             else if (wake.State == "due" && wake.Delivery is { Stage: "sending", AtUtc: { } since } && now - since > unconfirmed)
                 Close(wake with { Delivery = wake.Delivery with { Stage = "uncertain", EvidenceRef = "delivery-unconfirmed" } }, "uncertain", "service");
+            else if (wake.Message is not null && wake.State == "due" && wake.Delivery is null or { Stage: "held" } &&
+                wake.ExpiresAtUtc <= now)
+                Close(wake with { Delivery = null, Outcome = "target-did-not-accept-before-deadline" }, "refused", "service");
             else if (WakeClosed(wake) && wake.ClosedAtUtc is { } closed && now - closed > retain)
-                state.Wakes.Remove(wake.Id);
+                WakeTable(wake).Remove(wake.Id);
         }
     }
 
@@ -128,13 +134,22 @@ public sealed partial class CoordinationEngine {
 
     /// <summary>Starts or records one wake delivery by the host on the session's machine. A sending or uncertain attempt is
     /// never restarted; only a negative observation (not-submitted) or a pre-send hold permits a new attempt id.</summary>
-    public CoordinationWake RecordWakeDelivery(string id, CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) {
-        Require(state.Wakes.TryGetValue(id, out var wake) && caller.Role == "host" && wake.MachineId == caller.MachineId,
+    public CoordinationWake RecordWakeDelivery(string id, CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) =>
+        RecordSessionDelivery(state.Wakes, id, command, caller);
+
+    internal CoordinationWake RecordThreadMessageDelivery(string id, CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) =>
+        RecordSessionDelivery(state.ThreadMessages, id, command, caller);
+
+    private CoordinationWake RecordSessionDelivery(Dictionary<string, CoordinationWake> table, string id,
+        CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) {
+        Require(table.TryGetValue(id, out var wake) && caller.Role == "host" && wake.MachineId == caller.MachineId,
             "wake-delivery-owner-conflict");
+        Require(wake.Message is null || caller.Projects.Contains(wake.Message.Project, StringComparer.Ordinal), "project-not-authorized");
         Require(Id(command.AttemptId) && (command.EvidenceRef is null || Id(command.EvidenceRef)), "invalid-wake-delivery");
         var current = wake.Delivery;
         if (command.Stage == "sending") {
             if (current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id) return wake;
+            Require(wake.Message is null || wake.ExpiresAtUtc > now, "message-delivery-expired");
             Require(wake.State == "due" && current is null or { Stage: "held" } && current?.AttemptId != command.AttemptId,
                 "delivery-needs-reconciliation");
             wake = wake with { Delivery = new(command.AttemptId, "sending", caller.Id, AtUtc: now) };
@@ -143,15 +158,19 @@ public sealed partial class CoordinationEngine {
             Require(wake.State == "due" && current is null or { Stage: "held" } && command.EvidenceRef is not null, "delivery-needs-reconciliation");
             wake = wake with { Delivery = new(command.AttemptId, "held", caller.Id, command.EvidenceRef) };
         } else {
-            Require(command.Stage is "submitted" or "uncertain" or "not-submitted" && command.EvidenceRef is not null, "invalid-delivery-stage");
+            Require((command.Stage is "submitted" or "uncertain" or "not-submitted" ||
+                wake.Message is not null && command.Stage is "queued" or "refused") && command.EvidenceRef is not null, "invalid-delivery-stage");
             if (current is not null && current.AttemptId == command.AttemptId && current.Stage == command.Stage) return wake;
             Require(current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id,
                 "delivery-attempt-conflict");
-            if (command.Stage == "not-submitted") wake = wake with { Delivery = null };
+            if (command.Stage == "not-submitted") {
+                wake = wake with { Delivery = wake.Message?.Mode == "queue"
+                    ? new(command.AttemptId, "held", caller.Id, command.EvidenceRef) : null };
+            }
             else return Close(wake with { Delivery = new(command.AttemptId, command.Stage, caller.Id, command.EvidenceRef) },
-                command.Stage == "submitted" ? "delivered" : "uncertain", caller.Id);
+                command.Stage == "submitted" ? "delivered" : command.Stage, caller.Id);
         }
-        state.Wakes[id] = wake;
+        table[id] = wake;
         Note(id, "wake-" + command.Stage, caller.Id, 0, command.EvidenceRef);
         return wake;
     }

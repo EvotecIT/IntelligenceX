@@ -61,6 +61,10 @@ internal sealed class CodexAppServer : IAsyncDisposable {
         return await OpenAsync(codex, socketPath, live: false, token).ConfigureAwait(false);
     }
 
+    /// <summary>Opens an exclusive client without joining a live server where turn/start can steer an active turn.</summary>
+    internal static Task<CodexAppServer> OpenPrivateAsync(string codex, CancellationToken token) =>
+        OpenAsync(codex, "", live: false, token);
+
     /// <summary>Control sockets that didn't answer, with the socket file's write time then. A daemon that died leaves
     /// its socket file behind; trying it costs every connection the handshake and initialize timeouts first, so it is
     /// skipped until the file changes (a daemon that starts again recreates it).</summary>
