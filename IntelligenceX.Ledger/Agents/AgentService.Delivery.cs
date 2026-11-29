@@ -87,7 +87,8 @@ internal sealed partial class AgentService {
         try {
             return await SendToSessionAsync(wake.Id, to, text, deadline.Token, usage: false, mode, stop).ConfigureAwait(false);
         } catch (OperationCanceledException) when (!stop.IsCancellationRequested) {
-            return ("uncertain", "native-delivery-unconfirmed");
+            if (mode == CodexDeliveryMode.Queue) Defer("deliver:" + wake.Id);
+            return (mode == CodexDeliveryMode.Now ? "refused" : "not-submitted", "codex-native-check-timeout");
         }
     }
 

@@ -94,6 +94,15 @@ public sealed class LocalCoordinationTests {
                 Assert.Equal("local", remaining.Route);
                 Assert.Single(combined.Machines, machine => machine.Id == "synthetic-machine");
 
+                using var stalled = new TcpListener(IPAddress.Loopback, 0);
+                stalled.Start();
+                using var silentLocal = LedgerReadClient.ForCoordination(new(
+                    $"http://127.0.0.1:{((IPEndPoint)stalled.LocalEndpoint).Port}/", new string('t', 32)));
+                var centralOnly = await new CoordinationTools(sessions, LocalRoute.For(silentLocal, settings.MachineId)).Status("sample", token);
+                Assert.Equal("request-timeout", centralOnly.LocalStatus);
+                Assert.Null(centralOnly.Route);
+                Assert.Equal(2, centralOnly.Machines.Length);
+
                 // New projects mean new principal scopes, and a policy without this machine closes the store: either way
                 // the agent restarts it.
                 Assert.False(local.Stale(settings));

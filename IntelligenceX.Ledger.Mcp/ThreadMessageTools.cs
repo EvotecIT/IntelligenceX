@@ -10,11 +10,12 @@ namespace IntelligenceX.Ledger.Mcp;
 [McpServerToolType]
 public sealed class ThreadMessageTools(LedgerReadClient client) {
     [McpServerTool(Name = "message", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Send user-authorized text to one exact existing session on an enrolled machine. Provide a stable id, project, machine, provider and full session UUID. mode=now starts an idle session immediately or reports why it cannot; mode=queue allows delivery after its current turn. apply=true is required. Acceptance is not delivery. Never reuse an id with changed text or routing.")]
+    [Description("Send user-authorized text to one exact existing session on an enrolled machine. Provide a stable id, project, machine, provider and full session UUID. mode=now starts an idle session immediately or reports why it cannot; mode=queue allows delivery after its current turn. apply=true is required. Specify your own senderSessionId and senderProvider if the current client does not supply them. Acceptance is not delivery. Never reuse an id with changed text or routing.")]
     public Task<CoordinationThreadMessageStatus> Send(string id, string project, string machine, string provider,
-        string sessionId, string text, string mode, bool apply = false, CancellationToken token = default) {
+        string sessionId, string text, string mode, bool apply = false, string? senderSessionId = null, string? senderProvider = null,
+        CancellationToken token = default) {
         RequireApply(apply);
-        var from = AskTools.CurrentSession();
+        var from = AskTools.CurrentSession(senderSessionId, senderProvider);
         return Command(client.SendThreadMessageAsync(new(id, project, machine, provider, sessionId, text, mode, from.Provider, from.SessionId), token), id);
     }
 
@@ -26,9 +27,9 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
     [McpServerTool(Name = "message_reply", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Send an authorized reply to the original sender of a Ledger message. Use a new stable reply id, the original message id, and an explicit mode of now or queue. apply=true is required.")]
     public Task<CoordinationThreadMessageStatus> Reply(string id, string originalId, string text, string mode,
-        bool apply = false, CancellationToken token = default) {
+        bool apply = false, string? senderSessionId = null, string? senderProvider = null, CancellationToken token = default) {
         RequireApply(apply);
-        var from = AskTools.CurrentSession();
+        var from = AskTools.CurrentSession(senderSessionId, senderProvider);
         return Command(client.ReplyToThreadMessageAsync(originalId, new(id, text, mode, from.Provider, from.SessionId), token), id);
     }
 

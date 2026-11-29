@@ -369,8 +369,10 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             }
             // A private reader interprets an unfinished rollout owned by another writer as interrupted.
             // Check the turn only after resume establishes this writer, then recheck archive and goal controls.
-            if (mode != CodexDeliveryMode.Existing)
+            if (mode != CodexDeliveryMode.Existing) {
                 await CheckMessageTargetAsync(server, threadId, LastTurn(await ReadThreadAsync().ConfigureAwait(false)), token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+            }
             try {
                 if (mode == CodexDeliveryMode.Existing && running.ValueKind == JsonValueKind.Object && Status(running) == "inProgress") {
                     var turnId = running.GetProperty("id").GetString()!;
@@ -390,6 +392,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
                 return await QueueInsteadAsync(server, watch, threadId, text, model, known, token).ConfigureAwait(false);
             } catch (Exception error) when (error is TimeoutException or System.Net.WebSockets.WebSocketException ||
+                mode != CodexDeliveryMode.Existing && error is OperationCanceledException ||
                 error is IOException and not CodexRpcException) {
                 // The request was written; whether the thread took it is unknown.
                 throw new DeliveryUncertainException("Codex delivery outcome unknown.", error);
@@ -412,7 +415,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         try {
             var response = await server.CallAsync("thread/goal/get", new JsonObject { ["threadId"] = threadId }, CallTimeout, token).ConfigureAwait(false);
             if (response.TryGetProperty("goal", out var goal) && goal.ValueKind == JsonValueKind.Object &&
-                goal.TryGetProperty("status", out var status) && status.GetString() is "paused" or "blocked" or "usageLimited")
+                goal.TryGetProperty("status", out var status) && status.GetString() is "paused" or "blocked" or "usageLimited" or "budgetLimited")
                 throw new CodexDeliveryRefusedException("codex-thread-held");
         } catch (CodexRpcException error) when (error.Code == -32601) {
             throw new CodexDeliveryRefusedException("codex-goal-controls-unavailable");

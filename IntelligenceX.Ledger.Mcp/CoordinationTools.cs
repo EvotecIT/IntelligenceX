@@ -30,6 +30,8 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
             if (_local.Current() is not { } fallback) throw Unreachable.Exception(error, local: "local-store-not-configured");
             try {
                 return await fallback.Client.CoordinationStatusAsync(project, token).ConfigureAwait(false) with { Route = "local" };
+            } catch (OperationCanceledException) when (!token.IsCancellationRequested) {
+                throw Unreachable.Exception(error, local: "request-timeout");
             } catch (HttpRequestException localError) {
                 throw Unreachable.Exception(error, local: SummaryError(localError));
             }
@@ -37,9 +39,13 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
             throw new McpException(JsonSerializer.Serialize(new { outcome = "unavailable", reason = SummaryError(error), route = "ledger" }), error);
         }
         if (_local.Current() is not { } local) return central;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
         try {
-            var nearby = await local.Client.CoordinationStatusAsync(project, token).ConfigureAwait(false);
+            var nearby = await local.Client.CoordinationStatusAsync(project, deadline.Token).ConfigureAwait(false);
             return MergeSummary(central, nearby);
+        } catch (OperationCanceledException) when (!token.IsCancellationRequested) {
+            return central with { LocalStatus = "request-timeout" };
         } catch (HttpRequestException localError) {
             // A stale local client file can survive shutdown while the store still holds work.
             return central with { LocalStatus = SummaryError(localError) };

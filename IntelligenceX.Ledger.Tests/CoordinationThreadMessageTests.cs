@@ -1,4 +1,5 @@
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Mcp;
 using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
@@ -33,7 +34,8 @@ public sealed class CoordinationThreadMessageTests {
             var unsupported = await pc.SendThreadMessageAsync(Send with { Id = "unsupported", Provider = "claude", Mode = "queue" }, token);
             Assert.Equal(("refused", "native-delivery-unavailable"), (unsupported.State, unsupported.Reason));
             await macHost.HostAsync(new("mac", "mac-boot", DateTimeOffset.UtcNow, ["reservation"]), token);
-            var accepted = await pc.SendThreadMessageAsync(Send, token);
+            var accepted = await new ThreadMessageTools(pc).Send(Send.Id, Send.Project, Send.Machine, Send.Provider,
+                Send.SessionId, Send.Text, Send.Mode, apply: true, senderSessionId: Sender, senderProvider: "codex", token: token);
             Assert.Equal(("accepted", "now"), (accepted.State, accepted.Mode));
             Assert.Equal(accepted, await pc.SendThreadMessageAsync(Send, token));
             Assert.Equal("message-id-conflict", (await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
@@ -61,7 +63,8 @@ public sealed class CoordinationThreadMessageTests {
             Assert.Equal(("delivered", "codex-turn-456"), await State(pc, queued.Id, token));
             Assert.Equal("message-reply-recipient-conflict", (await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
                 pc.ReplyToThreadMessageAsync(queued.Id, reply, token))).ErrorCode);
-            var returned = await mac.ReplyToThreadMessageAsync(queued.Id, reply, token);
+            var returned = await new ThreadMessageTools(mac).Reply(reply.Id, queued.Id, reply.Text, reply.Mode,
+                apply: true, senderSessionId: Recipient, senderProvider: "codex", token: token);
             Assert.Equal(("pc", Sender, "accepted"), (returned.Machine, returned.SessionId, returned.State));
             Assert.Equal(returned, await mac.ReplyToThreadMessageAsync(queued.Id, reply, token));
             Assert.Equal(reply.Id, Assert.Single((await pcHost.ThreadMessagesAsync(0, token)).Items).Id);
