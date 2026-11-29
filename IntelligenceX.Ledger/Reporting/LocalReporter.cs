@@ -132,6 +132,7 @@ public static class LocalReporter {
         AgentSourceDiagnostic[] metadataDiagnostics = [];
         var archives = new SessionArchiveCache();
         var archiveCleanup = new ArchiveCleanupStore(settings);
+        var captureGate = new object();
         var claudeAccounts = new ClaudeDesktopAccounts();
         var claudeCliRoots = ClaudeDesktopAccounts.CliProfileRoots();
         await using var watcher = new AgentWorkWatcher(options: new AgentWorkOptions { ActiveWithin = null, LocalSourcesOnly = true },
@@ -141,7 +142,7 @@ public static class LocalReporter {
                     LocalAgentWorkStateService.DiscoverRoots().Where(r =>
                         r.SourceKind == IntelligenceX.Telemetry.Usage.UsageSourceKind.LocalLogs && r.ProviderId == "codex"), ct);
                 Volatile.Write(ref metadataDiagnostics, available.Diagnostics.ToArray());
-                archives.Observe(available.Sessions, DateTimeOffset.UtcNow, readStartedAtUtc);
+                lock (captureGate) archives.Observe(available.Sessions, DateTimeOffset.UtcNow, readStartedAtUtc);
                 return available.Sessions;
             }, github: settings.GitHub ? github : null);
         var changes = new ReporterChangeTracker(spool, settings.SpoolDirectory);
@@ -152,11 +153,11 @@ public static class LocalReporter {
             "IntelligenceX Ledger " + settings.MachineId, settings.ProbeEndpoint);
         string[] coverage = ["collection-starting"];
         SessionPolicy? lifecyclePolicy = null;
-        var captureGate = new object();
-        void Capture(AgentWorkSnapshot snapshot) {
+        void Capture() {
             lock (captureGate) {
+            var snapshot = watcher.CurrentSnapshot;
             // Local receipts can be recorded before draining the historical sessions into the upload spool.
-            try { archiveCleanup.Observe(snapshot.Sessions, archives, DateTimeOffset.UtcNow); }
+            try { archiveCleanup.Observe(snapshot.Sessions, archives, DateTimeOffset.UtcNow, snapshot.MetadataCheckedAtUtc); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
                 Console.Error.WriteLine("archive-cleanup-observation-unavailable");
             }
@@ -227,7 +228,7 @@ public static class LocalReporter {
         _ = uploader.ContinueWith(_ => stop.Cancel(), TaskContinuationOptions.OnlyOnFaulted);
         try {
         await watcher.StartAsync(stop.Token);
-        watcher.SnapshotChanged += (_, change) => Capture(change.Snapshot);
+        watcher.SnapshotChanged += (_, _) => Capture();
         async Task CensusLoop() {
             using var censusTimer = new PeriodicTimer(CheckoutScanner.Interval);
             do {
@@ -269,7 +270,7 @@ public static class LocalReporter {
                 }
             }
             await workspaces.RefreshAsync(watcher.CurrentSnapshot.Sessions, DateTimeOffset.UtcNow, stop.Token, Volatile.Read(ref lifecyclePolicy));
-            Capture(watcher.CurrentSnapshot);
+            Capture();
             if (prCatalog is not null && DateTimeOffset.UtcNow - proofsChecked > TimeSpan.FromMinutes(5)) {
                 proofsChecked = DateTimeOffset.UtcNow;
                 try {

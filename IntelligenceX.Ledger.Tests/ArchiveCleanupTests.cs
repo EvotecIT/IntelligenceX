@@ -93,6 +93,8 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Throws<InvalidDataException>(() => store.Register(id, local, null, [child], ReadyAt));
         Assert.Throws<InvalidDataException>(() => store.Register(id, local, scratch, [], ReadyAt));
         Assert.Throws<InvalidDataException>(() => store.Register(id, local with { IsArchived = true }, null, [scratch], ReadyAt));
+        Assert.Throws<InvalidDataException>(() => store.Register(id, local with { SessionSource = "cli" }, null, [scratch], ReadyAt));
+        Assert.Throws<InvalidDataException>(() => store.Register(id, local with { SessionSource = null }, null, [scratch], ReadyAt));
         Assert.Null(store.Read(id).Registration);
 
         store.Register(id, local, null, [scratch], ReadyAt);
@@ -127,7 +129,26 @@ public sealed class ArchiveCleanupTests : IDisposable {
         store.Register(id, local, local.WorkingDirectory, [], ReadyAt);
         var archivedAt = ReadyAt.AddSeconds(1);
         _archives.Observe([local with { IsArchived = true, WorkingDirectory = CreateDirectory("other-workspace") }], archivedAt);
-        store.Observe([local with { IsArchived = true }], _archives, archivedAt);
+        store.Observe([local with { IsArchived = true }], _archives, archivedAt, archivedAt);
+        var receipt = store.Read(id).Receipt!;
+        Assert.Equal("chat-binding-unconfirmed", receipt.State);
+        Assert.Empty(receipt.Paths);
+    }
+
+    [Fact]
+    public void NewArchiveCannotUseTurnStateFromBeforeItsMetadataRead() {
+        var local = NewChat();
+        var store = NewStore();
+        var id = Guid.Parse(local.Id);
+        store.Register(id, local, local.WorkingDirectory, [], ReadyAt);
+        var archived = local with { IsArchived = true };
+        var archivedAt = ReadyAt.AddSeconds(2);
+        _archives.Observe([archived], archivedAt);
+
+        store.Observe([archived], _archives, archivedAt, ReadyAt.AddSeconds(1));
+        Assert.Null(store.Read(id).Receipt);
+
+        store.Observe([archived with { TurnOpen = true }], _archives, archivedAt, archivedAt);
         var receipt = store.Read(id).Receipt!;
         Assert.Equal("chat-binding-unconfirmed", receipt.State);
         Assert.Empty(receipt.Paths);
@@ -142,7 +163,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var archivedAt = ReadyAt.AddSeconds(1);
         var archived = local with { IsArchived = true };
         _archives.Observe([archived], archivedAt);
-        store.Observe([archived, archived with { WorkingDirectory = CreateDirectory("other-workspace") }], _archives, archivedAt);
+        store.Observe([archived, archived with { WorkingDirectory = CreateDirectory("other-workspace") }], _archives, archivedAt, archivedAt);
         var receipt = store.Read(id).Receipt!;
         Assert.Equal("archive-state-unavailable", receipt.State);
         Assert.Empty(receipt.Paths);
@@ -166,8 +187,8 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var databasePath = Path.Combine(source.Path, "state_5.sqlite");
         using var database = new SQLite();
         await using (var writer = await database.OpenSessionAsync(databasePath)) {
-            await writer.ExecuteNonQueryAsync("CREATE TABLE threads(id TEXT PRIMARY KEY, cwd TEXT, archived INTEGER, thread_source TEXT)");
-            await writer.ExecuteNonQueryAsync("INSERT INTO threads VALUES (@id, @cwd, 0, 'user')",
+            await writer.ExecuteNonQueryAsync("CREATE TABLE threads(id TEXT PRIMARY KEY, cwd TEXT, archived INTEGER, thread_source TEXT, source TEXT)");
+            await writer.ExecuteNonQueryAsync("INSERT INTO threads VALUES (@id, @cwd, 0, 'user', 'desktop')",
                 new Dictionary<string, object?> { ["id"] = local.Id, ["cwd"] = local.WorkingDirectory });
         }
 
@@ -182,7 +203,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
             _archives.Observe(metadata, now);
             var snapshot = LocalAgentWorkStateService.ReadLocal([source], nowUtc: now, codexMetadata: metadata,
                 options: new AgentWorkOptions { ActiveWithin = null });
-            store.Observe(snapshot.Sessions, _archives, now);
+            store.Observe(snapshot.Sessions, _archives, now, now);
         }
 
         await ObserveAsync(ReadyAt.AddSeconds(1));
@@ -246,14 +267,14 @@ public sealed class ArchiveCleanupTests : IDisposable {
 
         // A metadata read spanning registration could have saved an obsolete archive flag.
         _archives.Observe([archived], ReadyAt.AddSeconds(1), readStartedAtUtc: ReadyAt.AddSeconds(-1));
-        store.Observe([archived], _archives, ReadyAt.AddSeconds(1));
+        store.Observe([archived], _archives, ReadyAt.AddSeconds(1), ReadyAt.AddSeconds(1));
         var held = store.Read(id).Receipt!;
         Assert.Equal("waiting-for-new-archive", held.State);
         Assert.Empty(held.Paths);
 
         var freshRead = ReadyAt.AddSeconds(2);
         _archives.Observe([archived], freshRead.AddSeconds(1), readStartedAtUtc: freshRead);
-        store.Observe([archived], _archives, freshRead.AddSeconds(1));
+        store.Observe([archived], _archives, freshRead.AddSeconds(1), freshRead.AddSeconds(1));
         var receipt = store.Read(id).Receipt!;
         Assert.Equal("retained", receipt.State);
         Assert.Equal(freshRead, receipt.ArchiveObservedAtUtc);
@@ -292,7 +313,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
 
     private void Capture(ArchiveCleanupStore store, AgentSessionState session, DateTimeOffset now) {
         _archives.Observe([session], now);
-        store.Observe([session], _archives, now);
+        store.Observe([session], _archives, now, now);
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);

@@ -8,6 +8,10 @@ internal static partial class Program {
         if (args.Length == 1 && args[0] == "--app-server-tests") {
             return RunAppServerCompletionTests();
         }
+        if (args.Length == 1 && args[0] == "--external-command-timeout-fixture") {
+            System.Threading.Thread.Sleep(TimeSpan.FromSeconds(30));
+            return 0;
+        }
         var failed = 0;
         failed += RunAppServerCompletionTests();
         failed += Run("Desktop companion resolves only paired bundle", TestDesktopCompanionResolvesOnlyPairedBundle);

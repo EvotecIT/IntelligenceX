@@ -34,7 +34,7 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
         IEnumerable<string> scratch, DateTimeOffset now) {
         if (id == Guid.Empty || !Guid.TryParse(nativeSession.Id, out var nativeId) || id != nativeId ||
             nativeSession is not { Provider: "codex", ThreadSource: "user", ArchiveStateKnown: true, IsArchived: false, SourceRootId.Length: > 0 } ||
-            !TryNormalize(nativeSession.WorkingDirectory, out var cwd))
+            SessionOrigin.For(nativeSession).Origin != "human" || !TryNormalize(nativeSession.WorkingDirectory, out var cwd))
             throw new InvalidDataException("Registration requires a matching, active, manually started local Codex chat with known archive state and working directory.");
 
         var scratchPaths = scratch.Select(ExistingDirectory).ToArray();
@@ -61,7 +61,8 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
         return registration;
     }
 
-    internal void Observe(IReadOnlyList<AgentSessionState> sessions, SessionArchiveCache archives, DateTimeOffset now) {
+    internal void Observe(IReadOnlyList<AgentSessionState> sessions, SessionArchiveCache archives, DateTimeOffset now,
+        DateTimeOffset? metadataCheckedAtUtc) {
         if (!Directory.Exists(_directory)) return;
         Dictionary<(string Root, Guid Id), AgentSessionState?>? sessionsById = null;
         foreach (var file in Directory.EnumerateFiles(_directory, "*.ready.json")) {
@@ -76,6 +77,9 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
                 sessionsById ??= IndexSessions(sessions);
                 sessionsById.TryGetValue((registration.SourceRootId, registration.ThreadId), out var session);
                 var evidence = session is null ? null : archives.For(session);
+                // The metadata callback can finish before the watcher publishes a snapshot that includes its read.
+                if (evidence is not null && (metadataCheckedAtUtc is null || evidence.ReadStartedAtUtc > metadataCheckedAtUtc ||
+                    session!.IsArchived != evidence.Archived || !session.ArchiveStateKnown)) continue;
                 var receipt = Evaluate(registration, session, evidence, prior, now);
                 if (retrying || prior is null || prior.State != receipt.State || prior.ArchiveObservedAtUtc != receipt.ArchiveObservedAtUtc ||
                     prior.Paths is null || !prior.Paths.SequenceEqual(receipt.Paths)) {
