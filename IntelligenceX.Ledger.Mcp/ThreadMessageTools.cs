@@ -16,7 +16,8 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
         CancellationToken token = default) {
         RequireApply(apply);
         var from = AskTools.CurrentSession(senderSessionId, senderProvider);
-        return Command(client.SendThreadMessageAsync(new(id, project, machine, provider, sessionId, text, mode, from.Provider, from.SessionId), token), id);
+        return Command(client.SendThreadMessageAsync(new(id, project, machine, provider, sessionId, text, mode, from.Provider, from.SessionId), token),
+            id, "message", token);
     }
 
     [McpServerTool(Name = "message_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -30,18 +31,27 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
         bool apply = false, string? senderSessionId = null, string? senderProvider = null, CancellationToken token = default) {
         RequireApply(apply);
         var from = AskTools.CurrentSession(senderSessionId, senderProvider);
-        return Command(client.ReplyToThreadMessageAsync(originalId, new(id, text, mode, from.Provider, from.SessionId), token), id);
+        return Command(client.ReplyToThreadMessageAsync(originalId, new(id, text, mode, from.Provider, from.SessionId), token),
+            id, "message_reply", token);
     }
 
     private static void RequireApply(bool apply) {
         if (!apply) throw new McpException("{\"outcome\":\"refused\",\"reason\":\"apply-required\"}");
     }
 
-    private static async Task<CoordinationThreadMessageStatus> Command(Task<CoordinationThreadMessageStatus> task, string id) {
+    private static async Task<CoordinationThreadMessageStatus> Command(Task<CoordinationThreadMessageStatus> task, string id,
+        string tool, CancellationToken token) {
         try { return await task.ConfigureAwait(false); }
-        catch (LedgerUnreachableException error) { throw Unreachable.Exception(error, id, "message", retried: true); }
+        catch (LedgerUnreachableException error) { throw Unreachable.Exception(error, id, tool, retried: true); }
         catch (CoordinationCommandRejectedException error) {
             throw new McpException(JsonSerializer.Serialize(new { id, outcome = "refused", reason = error.ErrorCode }), error);
+        } catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden) {
+            throw new McpException(JsonSerializer.Serialize(new { id, outcome = "refused", reason = "credentials-refused" }), error);
+        } catch (Exception error) when (!token.IsCancellationRequested &&
+            error is IOException or HttpRequestException or JsonException or OperationCanceledException) {
+            throw new McpException(JsonSerializer.Serialize(new {
+                id, outcome = "uncertain", retry = "Call " + tool + " again with the same id and arguments."
+            }), error);
         }
     }
 }

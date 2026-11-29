@@ -87,10 +87,12 @@ internal sealed partial class AgentService {
         try {
             return await SendToSessionAsync(wake.Id, to, text, deadline.Token, usage: false, mode, stop).ConfigureAwait(false);
         } catch (OperationCanceledException) when (!stop.IsCancellationRequested) {
-            if (mode == CodexDeliveryMode.Queue) Defer("deliver:" + wake.Id);
+            if (mode == CodexDeliveryMode.Queue) Defer(MessageRetryPrefix + wake.Id);
             return (mode == CodexDeliveryMode.Now ? "refused" : "not-submitted", "codex-native-check-timeout");
         }
     }
+
+    private const string MessageRetryPrefix = "message-deliver:";
 
     /// <summary>The one-shot sender's permission mode and whether a SendMessage success then means the session has it. Under
     /// ask.claudeSenderMode "recipient" the sender runs in the recipient's recorded mode; under "default" it runs in the
@@ -160,6 +162,7 @@ internal sealed partial class AgentService {
     private async Task<(string Stage, string Evidence)> SendToSessionAsync(string requestId, CoordinationReturnBinding to, string text,
         CancellationToken stop, bool usage = true, CodexDeliveryMode mode = CodexDeliveryMode.Existing,
         CancellationToken? followToken = null) {
+        var retryKey = (mode == CodexDeliveryMode.Existing ? "deliver:" : MessageRetryPrefix) + requestId;
         if (to.Provider == "claude") {
             // SendMessage addresses sessions by the name ListAgents shows; the asker supplied its own.
             ClaudeSendOutcome sent;
@@ -171,15 +174,15 @@ internal sealed partial class AgentService {
             catch (ClaudeLaunchException error) {
                 // The CLI didn't start, so nothing was sent: the delivery returns to pending and is retried after a pause.
                 Log("delivery-not-submitted", requestId + " claude " + error.Message);
-                Backoff("deliver:" + requestId);
+                Backoff(retryKey);
                 return ("not-submitted", "claude-cli-unavailable");
             }
             if (usage) await RecordUsageAsync(requestId, "delivery", "claude", sent.Model, sent.Tokens, sent.CostUsd, to.SessionId, stop).ConfigureAwait(false);
-            if (sent.Stage == "submitted") Succeeded("deliver:" + requestId);
+            if (sent.Stage == "submitted") Succeeded(retryKey);
             if (sent.Failure is { } failure) Observe("claude", false, failure);
             else if (sent.Stage == "submitted") Observe("claude", true, "sent");
             if (sent.Stage == "not-submitted") {
-                Defer("deliver:" + requestId);
+                Defer(retryKey);
                 // The CLI worked but the session didn't answer: it has ended or isn't open. The message waits for the
                 // session's next turn (inbox hook), and is sent again only as often as the policy allows.
                 if (sent.Failure is null) MarkUnreachable(requestId);
@@ -195,13 +198,13 @@ internal sealed partial class AgentService {
         // The thread is reserved before the first await and released on every outcome except a started turn, whose
         // follower releases it when the turn or its server ends.
         if (!_following.TryAdd(to.SessionId, 0)) {
-            Defer("deliver:" + requestId);
+            Defer(retryKey);
             return (mode == CodexDeliveryMode.Now ? "refused" : "not-submitted", "codex-thread-busy-with-agent-turn");
         }
         var followed = false;
         try {
             var (delivery, server, watch) = await _codex.DeliverAsync(to.SessionId, text, stop, mode).ConfigureAwait(false);
-            Succeeded("deliver:" + requestId);
+            Succeeded(retryKey);
             if (delivery.Route is "queue" or "queue-app" or "queue-held" or "queue-parked") {
                 if (usage) await RecordUsageAsync(requestId, "wake", "codex", delivery.Model, TurnTokens.None, null, to.SessionId, stop).ConfigureAwait(false);
                 // A queued message the daemon resumed runs as the thread's next turn. One only parked in the queue (no
@@ -230,7 +233,7 @@ internal sealed partial class AgentService {
             return ("uncertain", "codex-delivery-unresolved");
         } catch (CodexDeliveryRefusedException error) {
             if (mode == CodexDeliveryMode.Queue && error.Message is "codex-thread-busy" or "codex-thread-writer-held") {
-                Defer("deliver:" + requestId);
+                Defer(retryKey);
                 return ("not-submitted", error.Message);
             }
             return ("refused", error.Message);
@@ -246,7 +249,7 @@ internal sealed partial class AgentService {
             InvalidOperationException or System.Net.WebSockets.WebSocketException) {
             // Nothing reached the thread: the attempt returns to pending and is retried after a pause that grows each time.
             Log("delivery-not-submitted", requestId + " " + error.Message);
-            Backoff("deliver:" + requestId);
+            Backoff(retryKey);
             return (mode == CodexDeliveryMode.Now ? "refused" : "not-submitted", "codex-thread-unreachable");
         } finally {
             if (!followed) _following.TryRemove(to.SessionId, out _);

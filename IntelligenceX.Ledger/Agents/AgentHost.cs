@@ -367,8 +367,8 @@ internal sealed partial class AgentService {
             foreach (var message in await PageAsync(after => _ledger.ThreadMessagesAsync(after, stop), page => page.Items,
                 page => page.NextOrder).ConfigureAwait(false)) {
                 if (message.MachineId == _machineId && message.Provider == "codex" && message.Message is not null &&
-                    !Deferred("deliver:" + message.Id))
-                    Start("message:" + message.Id, () => DeliverWakeAsync(message, stop), message.Id);
+                    !Deferred(MessageRetryPrefix + message.Id))
+                    Start("message:" + message.Id, () => DeliverWakeAsync(message, stop));
             }
         } catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Unauthorized) {
             // An older Ledger has no addressed-message feed. Continue serving its ordinary wakes and work.
