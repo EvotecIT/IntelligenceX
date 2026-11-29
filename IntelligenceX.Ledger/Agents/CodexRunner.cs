@@ -352,8 +352,8 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                     ? history.EnumerateArray().LastOrDefault() : default;
             var thread = await ReadThreadAsync().ConfigureAwait(false);
             var running = LastTurn(thread);
-            if (mode != CodexDeliveryMode.Existing)
-                await CheckMessageTargetAsync(server, threadId, running, token).ConfigureAwait(false);
+            if (mode != CodexDeliveryMode.Existing && await ArchivedAsync(server, threadId, token, requireComplete: true).ConfigureAwait(false))
+                throw new CodexDeliveryRefusedException("codex-thread-archived");
             // How often the thread already holds this exact text as user input, before anything is queued.
             var known = thread.TryGetProperty("turns", out var turns) ? InputCount(turns, text) : 0;
             // The Codex app (or the local daemon) holding the thread refuses this server's resume with "active writer", the
@@ -367,7 +367,8 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
                 return await QueueInsteadAsync(server, watch, threadId, text, "unknown", known, token).ConfigureAwait(false);
             }
-            // Another writer may have stopped the turn or paused its goal while we were acquiring ownership.
+            // A private reader interprets an unfinished rollout owned by another writer as interrupted.
+            // Check the turn only after resume establishes this writer, then recheck archive and goal controls.
             if (mode != CodexDeliveryMode.Existing)
                 await CheckMessageTargetAsync(server, threadId, LastTurn(await ReadThreadAsync().ConfigureAwait(false)), token).ConfigureAwait(false);
             try {
@@ -393,8 +394,11 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 // The request was written; whether the thread took it is unknown.
                 throw new DeliveryUncertainException("Codex delivery outcome unknown.", error);
             }
-        } catch {
+        } catch (Exception error) {
             await server.DisposeAsync().ConfigureAwait(false);
+            if (mode != CodexDeliveryMode.Existing && error is CodexRpcException &&
+                error.Message.Contains("is archived", StringComparison.OrdinalIgnoreCase))
+                throw new CodexDeliveryRefusedException("codex-thread-archived");
             throw;
         }
     }
