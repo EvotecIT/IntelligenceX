@@ -648,16 +648,11 @@ internal static partial class Program {
     }
 
     private static void TestWebSetupRunProcessTimeoutReturnsPromptly() {
-        var command = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(command)) {
-            command = "dotnet";
-        }
-
         var timer = Stopwatch.StartNew();
         var result = IntelligenceX.Cli.Setup.Web.WebApi.RunSetupProcessForTests(
-            command!,
-            new[] { "--help" },
-            timeoutMs: 1).GetAwaiter().GetResult();
+            "dotnet",
+            new[] { typeof(Program).Assembly.Location, "--external-command-timeout-fixture" },
+            timeoutMs: 200).GetAwaiter().GetResult();
         timer.Stop();
 
         AssertEqual(true, result.TimedOut, "web setup timeout flag");
