@@ -80,9 +80,8 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         }
         Require(state.Policy.Machines.Any(m => (request.MachineId is null || request.MachineId == m.Id) &&
             m.Capabilities.Contains(request.Capability) && Fits(request.Resources, m, new())), "no-capable-machine");
-        var work = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now) {
-            AcceptedArchivedDependencies = archivedIds.Length == 0 ? null : archivedIds
-        };
+        var acceptedFromArchive = archivedIds.Length == 0 ? null : archivedIds.ToDictionary(ArchivedDependencyStage, _ => now);
+        var work = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now, Stages: acceptedFromArchive);
         Put(work, "requested", caller.Id);
         Schedule();
         return state.Work[request.Id];

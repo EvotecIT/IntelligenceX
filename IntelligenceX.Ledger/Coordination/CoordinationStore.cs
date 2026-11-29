@@ -129,7 +129,8 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
                     new Dictionary<string, object?> { ["request"] = requestId }, cancellationToken: ct) is string archivedJson)
                     archivedEntry = JsonSerializer.Deserialize<CoordinationArchiveEntry>(archivedJson, Json);
                 string? importedMachine = null;
-                if (checkLegacyImport && archivedEntry?.Work is { LocalAskSelectorRecorded: not true, Request.MachineId: not null } &&
+                if (checkLegacyImport && archivedEntry?.Work is { Request.MachineId: not null } archivedWork &&
+                    archivedWork.Stages?.ContainsKey(CoordinationEngine.LocalSelectorPreserved) != true &&
                     await tx.ExecuteScalarAsync("SELECT json FROM coordination_changes WHERE request=@request AND stage='imported' LIMIT 1",
                         new Dictionary<string, object?> { ["request"] = requestId }, cancellationToken: ct) is string importedJson &&
                     JsonSerializer.Deserialize<CoordinationChange>(importedJson, Json)?.EvidenceRef is { } source &&

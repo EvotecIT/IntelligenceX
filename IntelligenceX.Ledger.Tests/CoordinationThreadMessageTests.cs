@@ -50,15 +50,19 @@ public sealed class CoordinationThreadMessageTests {
             var queued = Send with { Id = "message-queued", Mode = "queue" };
             await pc.SendThreadMessageAsync(queued, token);
             await macHost.ThreadMessageDeliveryAsync(queued.Id, new("attempt-2", "sending"), token);
-            await macHost.ThreadMessageDeliveryAsync(queued.Id, new("attempt-2", "queued", "codex-queued-for-holder"), token);
-            Assert.Equal(("queued", "codex-queued-for-holder"), await State(pc, queued.Id, token));
-            Assert.Empty((await macHost.ThreadMessagesAsync(0, token)).Items);
+            await macHost.ThreadMessageDeliveryAsync(queued.Id, new("attempt-2", "not-submitted", "codex-thread-busy"), token);
+            Assert.Equal(("queued", "codex-thread-busy"), await State(pc, queued.Id, token));
+            Assert.Equal(queued.Id, Assert.Single((await macHost.ThreadMessagesAsync(0, token)).Items).Id);
             var reply = new CoordinationThreadMessageReply("reply-1", "Fixture result", "queue", "codex", Recipient);
+            Assert.Equal("message-reply-recipient-conflict", (await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
+                mac.ReplyToThreadMessageAsync(queued.Id, reply, token))).ErrorCode);
+            await macHost.ThreadMessageDeliveryAsync(queued.Id, new("attempt-after-idle", "sending"), token);
+            await macHost.ThreadMessageDeliveryAsync(queued.Id, new("attempt-after-idle", "submitted", "codex-turn-456"), token);
+            Assert.Equal(("delivered", "codex-turn-456"), await State(pc, queued.Id, token));
             Assert.Equal("message-reply-recipient-conflict", (await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
                 pc.ReplyToThreadMessageAsync(queued.Id, reply, token))).ErrorCode);
             var returned = await mac.ReplyToThreadMessageAsync(queued.Id, reply, token);
             Assert.Equal(("pc", Sender, "accepted"), (returned.Machine, returned.SessionId, returned.State));
-            Assert.Equal(("delivered", "recipient-replied"), await State(pc, queued.Id, token));
             Assert.Equal(returned, await mac.ReplyToThreadMessageAsync(queued.Id, reply, token));
             Assert.Equal(reply.Id, Assert.Single((await pcHost.ThreadMessagesAsync(0, token)).Items).Id);
             await pcHost.ThreadMessageDeliveryAsync(reply.Id, new("attempt-3", "sending"), token);

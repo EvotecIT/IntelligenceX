@@ -145,6 +145,10 @@ internal sealed partial class AgentService {
                 Log("receipt-recorded", receipt.RequestId + " " + receipt.Stage);
             } catch (CoordinationCommandRejectedException error) {
                 Log("receipt-dropped", receipt.RequestId + " " + error.Message);
+            } catch (HttpRequestException error) when (receipt.Kind == "message" &&
+                error.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Unauthorized) {
+                // Retain the receipt across a writer rollback while continuing the older feeds.
+                continue;
             }
             File.Delete(file);
         }
@@ -205,8 +209,8 @@ internal sealed partial class AgentService {
                 return delivery.Route switch {
                     "queue" => ("submitted", "codex-queued-resumed"),
                     "queue-app" => ("submitted", "codex-queued-in-app"),
-                    "queue-held" => (mode == CodexDeliveryMode.Queue ? "queued" : "uncertain", "codex-queued-for-holder"),
-                    _ => (mode == CodexDeliveryMode.Queue ? "queued" : "uncertain", "codex-queued-not-resumed")
+                    "queue-held" => ("uncertain", "codex-queued-for-holder"),
+                    _ => ("uncertain", "codex-queued-not-resumed")
                 };
             }
             if (delivery.Route == "turn") {
@@ -224,6 +228,10 @@ internal sealed partial class AgentService {
             Log("delivery-uncertain", requestId + " " + error.Message);
             return ("uncertain", "codex-delivery-unresolved");
         } catch (CodexDeliveryRefusedException error) {
+            if (mode == CodexDeliveryMode.Queue && error.Message is "codex-thread-busy" or "codex-thread-writer-held") {
+                Defer("deliver:" + requestId);
+                return ("not-submitted", error.Message);
+            }
             return ("refused", error.Message);
         } catch (CodexRpcException error) when (error.Message.Contains("is archived", StringComparison.OrdinalIgnoreCase)) {
             // An archived thread can't take input, and retrying won't change that: the delivery ends, unsent.

@@ -213,24 +213,23 @@ internal sealed record RunRecord {
     }
 
     /// <summary>Removes run records older than <paramref name="age"/> once the run is done and its helper retired (or it
-    /// never had a thread), with their token files and set-aside records.</summary>
+    /// never had a thread), with the associated tokens and quarantine marker. An orphaned quarantine marker
+    /// remains evidence that an unresolved grant was taken up.</summary>
     public static void Prune(string stateDirectory, TimeSpan age, Func<string, bool> active) {
         var folder = Path.Combine(stateDirectory, "runs");
         if (!Directory.Exists(folder)) return;
-        foreach (var file in Directory.EnumerateFiles(folder)) {
+        foreach (var file in Directory.EnumerateFiles(folder, "*.json")) {
             try {
+                var name = Path.GetFileName(file);
+                if (name.Length != 37 || !name.EndsWith(".json", StringComparison.Ordinal) || !name[..32].All(Uri.IsHexDigit))
+                    continue;
                 if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < age) continue;
-                if (file.EndsWith(".json", StringComparison.Ordinal) && !file.EndsWith(".tokens.json", StringComparison.Ordinal)) {
-                    var record = JsonSerializer.Deserialize<RunRecord>(File.ReadAllText(file));
-                    if (record is null || record.Phase != "done" || record.ThreadId is not null && !record.Retired ||
-                        active("run:" + record.RequestId + ":" + record.Generation)) continue;
-                }
-                // A token file or set-aside record goes only with (or after) its run record.
-                else {
-                    var name = Path.GetFileName(file);
-                    if (name.Length <= 32 || !name[..32].All(Uri.IsHexDigit) ||
-                        File.Exists(Path.Combine(folder, name[..32] + ".json"))) continue;
-                }
+                var record = JsonSerializer.Deserialize<RunRecord>(File.ReadAllText(file));
+                if (record is null || file != FileFor(stateDirectory, record.RequestId, record.Generation) ||
+                    record.Phase != "done" || record.ThreadId is not null && !record.Retired ||
+                    active("run:" + record.RequestId + ":" + record.Generation)) continue;
+                File.Delete(Path.ChangeExtension(file, ".tokens.json"));
+                File.Delete(file + QuarantineSuffix);
                 File.Delete(file);
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         }

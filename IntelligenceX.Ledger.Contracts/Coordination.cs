@@ -82,13 +82,6 @@ public sealed record CoordinationWork(CoordinationRequest Request, string Reques
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Origin { get; init; }
 
-    /// <summary>Dependencies resolved from the archive when this intent was submitted.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string[]? AcceptedArchivedDependencies { get; init; }
-
-    /// <summary>For local asks, true when Request.MachineId retains the caller's original selector.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public bool? LocalAskSelectorRecorded { get; init; }
 }
 
 /// <summary>Current host's qualified negative native observation for one stranded grant. OriginalBootId names

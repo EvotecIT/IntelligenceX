@@ -11,13 +11,17 @@ public sealed partial class CoordinationEngine {
         work.BootId is null && work.ExecutionId is null && work.ResultRef is null &&
         !state.Bindings.ContainsKey(work.Request.Id) && !state.ResultOutbox.ContainsKey(work.Request.Id) &&
         !state.Reconciliations.ContainsKey(work.Request.Id) && !state.Retirements.ContainsKey(work.Request.Id) &&
-        (work.Stages is null || work.Stages.Keys.All(stage => stage is "requested" or "reauthorized" ||
+        (work.Stages is null || work.Stages.Keys.All(stage => stage is "requested" or "reauthorized" || RequestMetadataStage(work, stage) ||
             Requeued(work) && stage is "admitted" or "requeued" ||
             work.State == "cancelled" && stage is "cancelled" or "cancellation-accepted" or "accepted"));
 
     private static bool Requeued(CoordinationWork work) => work.Stages?.ContainsKey("requeued") == true &&
         work.Stages.Keys.All(stage => stage is "requested" or "reauthorized" or "admitted" or "requeued" or
-            "cancelled" or "cancellation-accepted" or "accepted");
+            "cancelled" or "cancellation-accepted" or "accepted" || RequestMetadataStage(work, stage));
+
+    private static bool RequestMetadataStage(CoordinationWork work, string stage) =>
+        stage == LocalSelectorPreserved && IsAsk(work) ||
+        work.Request.Dependencies.Any(dependency => stage == ArchivedDependencyStage(dependency));
 
     private bool AcceptedUnadmittedCancellation(CoordinationWork work) => work.State == "cancelled" &&
         Id(work.Reason) && work.Stages?.ContainsKey("cancelled") == true &&

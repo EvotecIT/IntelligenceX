@@ -8,7 +8,7 @@ namespace IntelligenceX.Ledger.Coordination;
 /// turn. The service watches the checks without a model; the host on the session's machine delivers the wake once.</summary>
 public sealed partial class CoordinationEngine {
     private static readonly Regex RepoName = new("^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$", RegexOptions.CultureInvariant);
-    private static bool WakeClosed(CoordinationWake wake) => wake.State is "delivered" or "uncertain" or "cancelled" or "refused" or "queued";
+    private static bool WakeClosed(CoordinationWake wake) => wake.State is "delivered" or "uncertain" or "cancelled" or "refused";
 
     /// <summary>Records a wake for a session on the caller's machine. An identical retry returns the existing wake; any
     /// other reuse of the id is rejected. A newer wake for the same session and pull request replaces a waiting one.</summary>
@@ -159,7 +159,7 @@ public sealed partial class CoordinationEngine {
             wake = wake with { Delivery = new(command.AttemptId, "held", caller.Id, command.EvidenceRef) };
         } else {
             Require((command.Stage is "submitted" or "uncertain" or "not-submitted" ||
-                wake.Message is not null && command.Stage is "queued" or "refused") && command.EvidenceRef is not null, "invalid-delivery-stage");
+                wake.Message is not null && command.Stage == "refused") && command.EvidenceRef is not null, "invalid-delivery-stage");
             if (current is not null && current.AttemptId == command.AttemptId && current.Stage == command.Stage) return wake;
             Require(current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id,
                 "delivery-attempt-conflict");

@@ -90,10 +90,10 @@ same Ledger. The destination agent checks the exact chat with its installed Code
 | Mode | Behavior |
 | --- | --- |
 | `now` | Start a turn on an idle chat if the destination can acquire its writer promptly. Busy, offline or held targets return a reason. |
-| `queue` | Let the destination put the message behind the current turn through Codex's queue. A message can stay queued until that client's writer takes it. |
+| `queue` | Keep the message in Ledger while the chat is busy or another client owns its writer. The destination checks the chat again before starting a turn. |
 
 Read `message_status` for the outcome. `accepted` means the Ledger stored the intent, `queued` means delivery is
-deferred, and `delivered` requires a native start or a recipient reply. Retry with the same ID and identical
+deferred, and `delivered` means the native client confirmed a turn start. Retry with the same ID and identical
 arguments if the original response was lost. `message_reply` uses the original message ID to route an authorized
 reply to the sender. Claude targets return `native-delivery-unavailable` until there is a qualified route that
 preserves Claude's inbound approvals.

@@ -80,7 +80,8 @@ public sealed class LocalCoordinationTests {
                 Assert.True(File.Exists(await sessions.DownloadImageAsync(imageId, Path.Combine(root, "downloaded"), token)));
                 const string legacyId = "legacy-local-selector";
                 var legacy = new CoordinationArchiveEntry(legacyId, DateTimeOffset.UtcNow, imported.Work with {
-                    LocalAskSelectorRecorded = null,
+                    Stages = imported.Work.Stages!.Where(stage => stage.Key != CoordinationEngine.LocalSelectorPreserved)
+                        .ToDictionary(stage => stage.Key, stage => stage.Value),
                     Request = imported.Work.Request with { Id = legacyId, GoalId = "ask-" + legacyId, MachineId = "synthetic-machine" }
                 }, null, null, null, null, [], [], null);
                 await ledger.ImportAsync(new(JsonSerializer.SerializeToElement(legacy, LedgerJson.Options), null) { Title = "Local probe" }, token);

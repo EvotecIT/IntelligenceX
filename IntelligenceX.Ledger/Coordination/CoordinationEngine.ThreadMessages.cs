@@ -44,16 +44,12 @@ public sealed partial class CoordinationEngine {
     internal CoordinationThreadMessageStatus ReplyToThreadMessage(string id, CoordinationThreadMessageReply reply,
         CoordinationPrincipal caller, bool idRetired) {
         Require(state.ThreadMessages.TryGetValue(id, out var original) && original.Message is { } &&
-            original.State is "delivered" or "queued" && original.MachineId == caller.MachineId &&
+            original.State == "delivered" && original.MachineId == caller.MachineId &&
             original.Provider == reply.SenderProvider && Guid.TryParseExact(reply.SenderSessionId, "D", out var sender) &&
             original.SessionId == sender.ToString("D"), "message-reply-recipient-conflict");
         var from = original.Message!;
-        var sent = SendThreadMessage(new(reply.Id, from.Project, from.Machine, from.Provider, from.SessionId,
+        return SendThreadMessage(new(reply.Id, from.Project, from.Machine, from.Provider, from.SessionId,
             reply.Text, reply.Mode, reply.SenderProvider, reply.SenderSessionId), caller, idRetired, id);
-        if (original.State == "queued")
-            Close(original with { Delivery = original.Delivery! with { Stage = "submitted", EvidenceRef = "recipient-replied" } },
-                "delivered", caller.Id);
-        return sent;
     }
 
     internal CoordinationThreadMessageStatus ThreadMessageStatus(string id, CoordinationPrincipal caller) {

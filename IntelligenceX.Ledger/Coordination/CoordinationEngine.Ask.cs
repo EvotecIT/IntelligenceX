@@ -5,6 +5,7 @@ using static IntelligenceX.Ledger.Coordination.CoordinationValidation;
 namespace IntelligenceX.Ledger.Coordination;
 
 public sealed partial class CoordinationEngine {
+    internal const string LocalSelectorPreserved = "local-selector-preserved";
     internal const string AskOrigin = "ask";
     private const int MaximumTextBytes = 8192;
     private const int MaximumUsagePerRequest = 256;
@@ -39,7 +40,7 @@ public sealed partial class CoordinationEngine {
         bool Same(CoordinationWork work) => work.Requester == caller.Id && IsAsk(work) && work.Request.TaskBrief == ask.Task &&
             work.Request.ReturnTo is { } back && back.Provider == ask.ReturnProvider && back.SessionId == ask.ReturnSessionId &&
             (work.Request.MachineId == ask.MachineId || ask.MachineId is null && (ask.Continues is not null ||
-                work.LocalAskSelectorRecorded != true && work.Request.MachineId == caller.MachineId &&
+                work.Stages?.ContainsKey(LocalSelectorPreserved) != true && work.Request.MachineId == caller.MachineId &&
                 (LocalAskMachine == caller.MachineId || archived?.Work == work && ArchivedImportMachine == caller.MachineId))) &&
             work.Request.Checkpoint.Project == ask.Project &&
             work.Request.Checkpoint.Branch == ask.Branch && work.Request.Checkpoint.Commit == ask.Commit &&
@@ -121,9 +122,8 @@ public sealed partial class CoordinationEngine {
         var goal = new CoordinationGoal(goalId, caller.Id, 1, false, false, AskOrigin, ["result-delivered"], ControlRevision: 1);
         state.Goals[goalId] = goal;
         Note(goalId, "goal-updated", caller.Id, goal.Revision);
-        var queued = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now) {
-            Origin = AskOrigin, LocalAskSelectorRecorded = LocalAskMachine is null ? null : true
-        };
+        var stages = LocalAskMachine is null ? null : new Dictionary<string, DateTimeOffset> { [LocalSelectorPreserved] = now };
+        var queued = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now, Stages: stages) { Origin = AskOrigin };
         Put(queued, "requested", caller.Id);
         Schedule();
         return state.Work[ask.Id];

@@ -52,16 +52,16 @@ public static class LedgerInbox {
             if (hook.RootElement.TryGetProperty("permission_mode", out var mode) && mode.ValueKind == JsonValueKind.String)
                 try { ClaudeSessionModes.Record(stateDirectory, session, mode.GetString()); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            if (eventName != "UserPromptSubmit") return 0;
+            if (eventName != "UserPromptSubmit" || BootId(stateDirectory) is not { } bootId) return 0;
             using var collect = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
             collect.CancelAfter(CollectBudget - OutputReserve);
             using var wakes = CancellationTokenSource.CreateLinkedTokenSource(collect.Token);
             wakes.CancelAfter(CollectBudget - WakeReserve);
             var held = await Task.WhenAll(
-                CollectStoreAsync(() => CoordinationClientSettings.Load(coordinationConfig), stateDirectory, machineId, session,
+                CollectStoreAsync(() => CoordinationClientSettings.Load(coordinationConfig), bootId, machineId, session,
                     eventName, collect.Token, wakes.Token),
                 CollectStoreAsync(() => LocalHostSettings(coordinationConfig, stateDirectory, machineId),
-                    Path.Combine(stateDirectory, "local-coordination", "agent"), machineId, session, eventName,
+                    bootId, machineId, session, eventName,
                     collect.Token, wakes.Token)).ConfigureAwait(false);
             var parts = held.SelectMany(items => items.Parts).ToArray();
             var printed = false;
@@ -100,16 +100,17 @@ public static class LedgerInbox {
             ? new CoordinationClientSettings(route.Endpoint, token) : null;
     }
 
-    private static async Task<Collected> CollectStoreAsync(Func<CoordinationClientSettings?> settings, string stateDirectory,
+    private static async Task<Collected> CollectStoreAsync(Func<CoordinationClientSettings?> settings, string bootId,
         string machineId, string session, string eventName, CancellationToken token, CancellationToken wakeToken) {
         var collected = new Collected();
         try {
-            if (BootId(stateDirectory) is not { } bootId || settings() is not { } config) return collected;
+            if (settings() is not { } config) return collected;
             collected.Client = LedgerReadClient.ForCoordination(config);
             await CollectAsync(collected.Client, machineId, bootId, session, eventName, collected, token, wakeToken).ConfigureAwait(false);
             return collected;
         } catch (Exception error) when (error is IOException or JsonException or HttpRequestException or InvalidDataException or
-            OperationCanceledException or CoordinationCommandRejectedException or UnauthorizedAccessException) {
+            OperationCanceledException or CoordinationCommandRejectedException or UnauthorizedAccessException or
+            InvalidOperationException or ArgumentException) {
             // A failed store releases only the claims made against that store.
             collected.Parts.Clear();
             collected.Receipts.Clear();
