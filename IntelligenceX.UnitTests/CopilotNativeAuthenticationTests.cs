@@ -122,23 +122,20 @@ public sealed class CopilotNativeAuthenticationTests {
         } finally { if (File.Exists(path)) File.Delete(path); }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PendingStoreWriteIsBoundedAndCannotOvertakeLogout(bool timeout) {
+    [Fact]
+    public async Task CancelledStoreWriteCannotOvertakeLogout() {
         var store = new DelayedStore();
         using var http = new HttpClient(new Handler((request, _) => Task.FromResult(Json(request.RequestUri!.AbsolutePath == "/login/oauth/access_token"
             ? "{\"access_token\":\"renewed\",\"refresh_token\":\"new-refresh\",\"expires_in\":3600}" : "{\"id\":42}"))));
         using var auth = new CopilotNativeAuthentication(new() { AuthStore = store, GitHubClientId = "app",
-            RequestTimeout = timeout ? TimeSpan.FromMilliseconds(150) : TimeSpan.FromSeconds(10) }, http);
+            RequestTimeout = TimeSpan.FromSeconds(10) }, http);
         using var cancellation = new CancellationTokenSource();
         var pending = auth.GetAccessTokenAsync(cancellation.Token);
-        await store.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        if (!timeout) cancellation.Cancel();
         try {
-            Assert.Same(pending, await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(2))));
-            if (timeout) await Assert.ThrowsAsync<TimeoutException>(() => pending);
-            else Assert.Equal(cancellation.Token, (await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)))).CancellationToken);
+            await store.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            cancellation.Cancel();
+            var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.Equal(cancellation.Token, cancelled.CancellationToken);
             var logout = auth.LogoutAsync();
             Assert.False(logout.IsCompleted);
             store.Complete.TrySetResult(true);

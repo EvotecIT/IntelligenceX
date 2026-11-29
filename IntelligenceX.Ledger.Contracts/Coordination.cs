@@ -81,6 +81,7 @@ public sealed record CoordinationWork(CoordinationRequest Request, string Reques
     /// <summary>"ask" for work created by a single ask; null for ordinary submissions.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Origin { get; init; }
+
 }
 
 /// <summary>Current host's qualified negative native observation for one stranded grant. OriginalBootId names
@@ -194,8 +195,11 @@ public sealed record CoordinationChange(long Sequence, string RequestId, string 
 public sealed record MachineAdmission(string Id, ResourceDemand Used, MachineCapacity Capacity, bool Fresh);
 public sealed record CoordinationSummary(DateTimeOffset AsOfUtc, long PolicyRevision,
     Dictionary<string, int> Counts, MachineAdmission[] Machines, CoordinationWork[] Items, bool Truncated) {
-    /// <summary>"local" when this summary comes from this machine's local coordination store because the Ledger was
-    /// unreachable. Set by the tools only.</summary>
+    /// <summary>"local" for a fallback summary or "ledger+local" for a combined summary. Set by the tools only.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Route { get; init; }
+
+    /// <summary>The local feed's failure reason when the Ledger answered but this machine's local store could not.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LocalStatus { get; init; }
 }

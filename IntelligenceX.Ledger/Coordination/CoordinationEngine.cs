@@ -7,6 +7,10 @@ namespace IntelligenceX.Ledger.Coordination;
 /// <summary>Deterministic admission and lifecycle rules shared by every command surface.</summary>
 public sealed partial class CoordinationEngine(CoordinationState state, DateTimeOffset now,
     IReadOnlyCollection<CoordinationPrincipal>? configuredPrincipals = null) {
+    internal IReadOnlyDictionary<string, CoordinationWork> ArchivedDependencies { get; init; } =
+        new Dictionary<string, CoordinationWork>(StringComparer.Ordinal);
+    internal string? LocalAskMachine { get; init; }
+    internal string? ArchivedImportMachine { get; init; }
     public List<CoordinationChange> Changes { get; } = [];
     private static readonly HashSet<string> Occupied = ["admitted", "submitted", "started", "question", "reconcile"];
     private static readonly HashSet<string> Terminal = ["succeeded", "failed", "cancelled"];
@@ -62,8 +66,11 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
             goal.AuthorizationRef == request.AuthorizationRef, "goal-control-conflict");
         ValidateReturnBinding(request, caller);
         Require(goal.Owner == caller.Id || request.ReturnTo?.ParentRequestId is not null, "goal-owner-conflict");
-        Require(request.Dependencies.All(state.Work.ContainsKey), "dependency-not-found");
-        Require(request.Dependencies.All(id => state.Work[id].Request.Checkpoint.Project == request.Checkpoint.Project), "dependency-project-conflict");
+        var resolved = request.Dependencies.Select(id => state.Work.GetValueOrDefault(id) ?? ArchivedDependencies.GetValueOrDefault(id)).ToArray();
+        Require(resolved.All(work => work is not null), "dependency-not-found");
+        Require(resolved.All(work => work!.Request.Checkpoint.Project == request.Checkpoint.Project), "dependency-project-conflict");
+        var archivedIds = request.Dependencies.Where(id => !state.Work.ContainsKey(id)).ToArray();
+        Require(archivedIds.All(id => DependencyAccepted(ArchivedDependencies[id])), "dependency-not-accepted");
         Require(state.Work.Values.Count(w => w.State == "queued") < state.Policy.MaximumQueued, "queue-full");
         if (request.Checkpoint.PredecessorRequest is { } predecessor) {
             Require(state.Work.TryGetValue(predecessor, out var previous) && Terminal.Contains(previous.State) &&
@@ -73,7 +80,8 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         }
         Require(state.Policy.Machines.Any(m => (request.MachineId is null || request.MachineId == m.Id) &&
             m.Capabilities.Contains(request.Capability) && Fits(request.Resources, m, new())), "no-capable-machine");
-        var work = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now);
+        var acceptedFromArchive = archivedIds.Length == 0 ? null : archivedIds.ToDictionary(ArchivedDependencyStage, _ => now);
+        var work = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now, Stages: acceptedFromArchive);
         Put(work, "requested", caller.Id);
         Schedule();
         return state.Work[request.Id];

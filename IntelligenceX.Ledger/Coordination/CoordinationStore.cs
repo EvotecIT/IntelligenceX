@@ -10,6 +10,7 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
     private readonly SQLite _database = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private FileStream? _writerLease;
+    internal string? LocalAskMachine { get; init; }
 
     /// <summary>Called with the requests a command moved to the archive table, after it commits and before the next
     /// command starts.</summary>
@@ -36,6 +37,7 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
               json_extract(json,'$.binding.provider'), replace(lower(json_extract(json,'$.binding.sessionId')),'-',''),
               json_extract(json,'$.binding.machineId'));
             CREATE TABLE IF NOT EXISTS coordination_ask_titles(request TEXT PRIMARY KEY,title TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_thread_messages(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             """, cancellationToken: token);
         await db.ExecuteNonQueryAsync("INSERT OR IGNORE INTO coordination_state(id,json) VALUES(1,@json)",
             new Dictionary<string, object?> { ["json"] = JsonSerializer.Serialize(new CoordinationState {
@@ -52,6 +54,19 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
     public Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
         DateTimeOffset now, CancellationToken token = default) =>
         ExecuteAsync(requestId, command, now, token, null);
+
+    internal Task<CoordinationWork> SubmitAsync(CoordinationRequest request, CoordinationPrincipal caller, bool preview,
+        DateTimeOffset now, CancellationToken token) =>
+        ExecuteAsync(request?.Id, (engine, state, archived) => {
+            if (!preview) return engine.Submit(request!, caller, archived);
+            var copy = JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.Serialize(state, Json), Json)!;
+            return new CoordinationEngine(copy, now, configuredPrincipals) { ArchivedDependencies = engine.ArchivedDependencies }
+                .Submit(request!, caller, archived);
+        }, now, token, null, request?.Dependencies);
+
+    internal Task<CoordinationThreadMessageStatus> ThreadMessageAsync(string id,
+        Func<CoordinationEngine, bool, CoordinationThreadMessageStatus> command, DateTimeOffset now, CancellationToken token) =>
+        ExecuteAsync(null, (engine, _, _) => command(engine, engine.ThreadMessageIdRetired), now, token, null, messageId: id);
 
     /// <summary>The display title an ask was submitted with, if any.</summary>
     internal async Task<string?> AskTitleAsync(string requestId, CancellationToken token = default) {
@@ -78,11 +93,13 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
         var title = ask?.DisplayTitle?.Trim();
         CoordinationValidation.Require(ask?.DisplayTitle is null || title is { Length: > 0 and <= 120 } &&
             !title.Any(char.IsControl), "invalid-display-title");
-        return ExecuteAsync(ask?.Id, (engine, _, archived) => engine.Ask(ask!, caller, archived, previousResult), now, token, title);
+        return ExecuteAsync(ask?.Id, (engine, _, archived) => engine.Ask(ask!, caller, archived, previousResult), now, token, title,
+            checkLegacyImport: ask?.MachineId is null);
     }
 
     private async Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
-        DateTimeOffset now, CancellationToken token, string? askTitle) {
+        DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,
+        bool checkLegacyImport = false) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         await _gate.WaitAsync(token);
         try {
@@ -91,6 +108,9 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
             var committed = await db.RunInTransactionAsync(async (tx, ct) => {
                 var value = (string)(await tx.ExecuteScalarAsync("SELECT json FROM coordination_state WHERE id=1", cancellationToken: ct))!;
                 var state = JsonSerializer.Deserialize<CoordinationState>(value, Json)!;
+                var messageState = await tx.ExecuteScalarAsync("SELECT json FROM coordination_thread_messages WHERE id=1",
+                    cancellationToken: ct) as string ?? "{}";
+                state.ThreadMessages = JsonSerializer.Deserialize<Dictionary<string, CoordinationWake>>(messageState, Json)!;
                 if (state.ResultDeliveryAttempts is null) {
                     // Legacy projections retain only the latest attempt. The journal retains every send identity.
                     var sends = await tx.QueryAsListAsync("SELECT json FROM coordination_changes WHERE stage='result-sending' ORDER BY sequence",
@@ -108,7 +128,29 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
                 if (requestId is not null && await tx.ExecuteScalarAsync("SELECT json FROM coordination_archive WHERE request=@request",
                     new Dictionary<string, object?> { ["request"] = requestId }, cancellationToken: ct) is string archivedJson)
                     archivedEntry = JsonSerializer.Deserialize<CoordinationArchiveEntry>(archivedJson, Json);
-                var engine = new CoordinationEngine(state, now, configuredPrincipals);
+                string? importedMachine = null;
+                if (checkLegacyImport && archivedEntry?.Work is { Request.MachineId: not null } archivedWork &&
+                    archivedWork.Stages?.ContainsKey(CoordinationEngine.LocalSelectorPreserved) != true &&
+                    await tx.ExecuteScalarAsync("SELECT json FROM coordination_changes WHERE request=@request AND stage='imported' LIMIT 1",
+                        new Dictionary<string, object?> { ["request"] = requestId }, cancellationToken: ct) is string importedJson &&
+                    JsonSerializer.Deserialize<CoordinationChange>(importedJson, Json)?.EvidenceRef is { } source &&
+                    source.StartsWith("local:", StringComparison.Ordinal))
+                    importedMachine = source["local:".Length..];
+                var archivedDependencies = new Dictionary<string, CoordinationWork>(StringComparer.Ordinal);
+                foreach (var id in (dependencyIds ?? []).Take(64).Distinct(StringComparer.Ordinal)
+                    .Where(id => CoordinationValidation.Id(id) && !state.Work.ContainsKey(id))) {
+                    if (await tx.ExecuteScalarAsync("SELECT json FROM coordination_archive WHERE request=@request",
+                        new Dictionary<string, object?> { ["request"] = id }, cancellationToken: ct) is string dependencyJson &&
+                        JsonSerializer.Deserialize<CoordinationArchiveEntry>(dependencyJson, Json) is { } dependency)
+                        archivedDependencies.Add(id, dependency.Work);
+                }
+                var messageRetired = CoordinationValidation.Id(messageId) && !state.ThreadMessages.ContainsKey(messageId!) &&
+                    await tx.ExecuteScalarAsync("SELECT 1 FROM coordination_changes WHERE request=@request AND stage='thread-message-accepted' LIMIT 1",
+                        new Dictionary<string, object?> { ["request"] = messageId }, cancellationToken: ct) is not null;
+                var engine = new CoordinationEngine(state, now, configuredPrincipals) {
+                    ArchivedDependencies = archivedDependencies, LocalAskMachine = LocalAskMachine, ArchivedImportMachine = importedMachine,
+                    ThreadMessageIdRetired = messageRetired
+                };
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));
                 var result = command(engine, state, archivedEntry);
                 if (askTitle is not null) {
@@ -122,6 +164,10 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
                 var updated = JsonSerializer.Serialize(state, Json);
                 if (updated != value) await tx.ExecuteNonQueryAsync("UPDATE coordination_state SET json=@json WHERE id=1",
                     new Dictionary<string, object?> { ["json"] = updated }, ct);
+                var updatedMessages = JsonSerializer.Serialize(state.ThreadMessages, Json);
+                if (updatedMessages != messageState) await tx.ExecuteNonQueryAsync(
+                    "INSERT OR REPLACE INTO coordination_thread_messages(id,json) VALUES(1,@json)",
+                    new Dictionary<string, object?> { ["json"] = updatedMessages }, ct);
                 foreach (var entry in engine.Archived) await tx.ExecuteNonQueryAsync(
                     "INSERT OR REPLACE INTO coordination_archive(request,finished,json) VALUES(@request,@finished,@json)",
                     new Dictionary<string, object?> { ["request"] = entry.RequestId, ["finished"] = entry.FinishedAtUtc.UtcDateTime.ToString("O"),

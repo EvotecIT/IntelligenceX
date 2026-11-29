@@ -20,12 +20,14 @@ internal sealed class CodexAppServer : IAsyncDisposable {
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly CancellationTokenSource _closing = new();
     private readonly Task _reader;
+    private readonly bool _declineServerRequests;
     private long _next;
     private Exception? _failure;
 
-    private CodexAppServer(Process process, WebSocket? socket) {
+    private CodexAppServer(Process process, WebSocket? socket, bool declineServerRequests) {
         _process = process;
         _socket = socket;
+        _declineServerRequests = declineServerRequests;
         _reader = Task.Run(ReadLoopAsync);
     }
 
@@ -61,6 +63,10 @@ internal sealed class CodexAppServer : IAsyncDisposable {
         return await OpenAsync(codex, socketPath, live: false, token).ConfigureAwait(false);
     }
 
+    /// <summary>Opens an exclusive delivery client that declines requests requiring a user or a UI.</summary>
+    internal static Task<CodexAppServer> OpenPrivateAsync(string codex, CancellationToken token) =>
+        OpenAsync(codex, "", live: false, token, declineServerRequests: true);
+
     /// <summary>Control sockets that didn't answer, with the socket file's write time then. A daemon that died leaves
     /// its socket file behind; trying it costs every connection the handshake and initialize timeouts first, so it is
     /// skipped until the file changes (a daemon that starts again recreates it).</summary>
@@ -77,7 +83,8 @@ internal sealed class CodexAppServer : IAsyncDisposable {
 
     internal static void MarkDead(string socketPath, DateTime stamp) => DeadSockets[socketPath] = stamp;
 
-    private static async Task<CodexAppServer> OpenAsync(string codex, string socketPath, bool live, CancellationToken token) {
+    private static async Task<CodexAppServer> OpenAsync(string codex, string socketPath, bool live, CancellationToken token,
+        bool declineServerRequests = false) {
         var start = new ProcessStartInfo(codex) {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             UseShellExecute = false, CreateNoWindow = true
@@ -94,7 +101,7 @@ internal sealed class CodexAppServer : IAsyncDisposable {
                 await HandshakeAsync(stream, token).ConfigureAwait(false);
                 socket = WebSocket.CreateFromStream(stream, new WebSocketCreationOptions { IsServer = false, KeepAliveInterval = TimeSpan.Zero });
             }
-            server = new CodexAppServer(process, socket);
+            server = new CodexAppServer(process, socket, declineServerRequests);
             await server.CallAsync("initialize", new JsonObject {
                 ["clientInfo"] = new JsonObject { ["name"] = "intelligencex-ledger-agent", ["version"] = "1.0.0" },
                 ["capabilities"] = new JsonObject { ["experimentalApi"] = true }
@@ -176,7 +183,7 @@ internal sealed class CodexAppServer : IAsyncDisposable {
                     message.Write(buffer, 0, received.Count);
                     if (message.Length > MaximumMessageBytes) throw new InvalidDataException("Codex message exceeds its bound.");
                     if (!received.EndOfMessage) continue;
-                    Dispatch(message.ToArray());
+                    await DispatchAsync(message.ToArray()).ConfigureAwait(false);
                     message.SetLength(0);
                 }
             } else {
@@ -184,7 +191,7 @@ internal sealed class CodexAppServer : IAsyncDisposable {
                 while (!_closing.IsCancellationRequested) {
                     var line = await reader.ReadLineAsync(_closing.Token).ConfigureAwait(false) ?? throw new IOException("Codex app server exited.");
                     if (line.Length > MaximumMessageBytes) throw new InvalidDataException("Codex message exceeds its bound.");
-                    if (line.Length > 0) Dispatch(Encoding.UTF8.GetBytes(line));
+                    if (line.Length > 0) await DispatchAsync(Encoding.UTF8.GetBytes(line)).ConfigureAwait(false);
                 }
             }
         } catch (Exception error) {
@@ -193,7 +200,7 @@ internal sealed class CodexAppServer : IAsyncDisposable {
         }
     }
 
-    private void Dispatch(byte[] bytes) {
+    private async Task DispatchAsync(byte[] bytes) {
         JsonElement root;
         try { root = JsonDocument.Parse(bytes).RootElement.Clone(); } catch (JsonException) { return; }
         if (root.ValueKind != JsonValueKind.Object) return;
@@ -208,11 +215,41 @@ internal sealed class CodexAppServer : IAsyncDisposable {
             return;
         }
         if (!hasMethod) return;
+        if (hasId && _declineServerRequests) {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            await SendAsync(DeclinedServerRequest(id, method.GetString()!), deadline.Token).ConfigureAwait(false);
+            return;
+        }
         var parameters = root.TryGetProperty("params", out var value) ? value : default;
         try {
             if (hasId) ServerRequest?.Invoke(method.GetString()!, parameters);
             else Notification?.Invoke(method.GetString()!, parameters);
         } catch (Exception) { /* Observers own their failures; the connection keeps reading. */ }
+    }
+
+    // This background connection has no user or tool UI. Keep the recipient's normal approval policy and explicitly
+    // decline prompts that require one. The id may be a number or a string, so echo the original JSON value.
+    internal static JsonObject DeclinedServerRequest(JsonElement id, string method) {
+        var response = new JsonObject { ["id"] = JsonNode.Parse(id.GetRawText()) };
+        switch (method) {
+            case "item/commandExecution/requestApproval":
+            case "item/fileChange/requestApproval":
+                response["result"] = new JsonObject { ["decision"] = "decline" };
+                break;
+            case "item/permissions/requestApproval":
+                response["result"] = new JsonObject { ["permissions"] = new JsonObject(), ["scope"] = "turn" };
+                break;
+            case "mcpServer/elicitation/request":
+                response["result"] = new JsonObject { ["action"] = "decline", ["content"] = null };
+                break;
+            default:
+                response["error"] = new JsonObject {
+                    ["code"] = -32601, ["message"] = "This Ledger delivery connection does not handle interactive client requests."
+                };
+                break;
+        }
+        return response;
     }
 
     private int _disposed;

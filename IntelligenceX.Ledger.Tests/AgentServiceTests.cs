@@ -116,11 +116,19 @@ public sealed class AgentServiceTests {
             Done("waiting-review", retired: false);
             Done("retired", retired: true);
             File.WriteAllText(RunRecord.TokensFile(directory, "waiting-review", 1), "{}");
+            File.WriteAllText(RunRecord.TokensFile(directory, "retired", 1), "{}");
+            File.WriteAllText(RunRecord.FileFor(directory, "unresolved", 1), "{");
+            Assert.Null(RunRecord.Load(directory, "unresolved", 1));
+            var stray = Path.Combine(directory, "runs", "note.txt");
+            File.WriteAllText(stray, "Keep unrelated files");
             foreach (var file in Directory.EnumerateFiles(Path.Combine(directory, "runs"))) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-30));
             RunRecord.Prune(directory, TimeSpan.FromDays(14), _ => false);
             Assert.NotNull(RunRecord.Load(directory, "waiting-review", 1));
             Assert.True(File.Exists(RunRecord.TokensFile(directory, "waiting-review", 1)));
             Assert.Null(RunRecord.Load(directory, "retired", 1));
+            Assert.False(File.Exists(RunRecord.TokensFile(directory, "retired", 1)));
+            Assert.Contains(("unresolved", 1L, "quarantined"), RunRecord.Unfinished(directory)!);
+            Assert.True(File.Exists(stray));
         } finally {
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         }

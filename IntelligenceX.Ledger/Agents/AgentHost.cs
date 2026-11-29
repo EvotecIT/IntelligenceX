@@ -158,7 +158,8 @@ internal sealed partial class AgentService {
     private readonly CodexRunner _codex;
     private readonly ClaudeSender _claude;
     private readonly ClaudeRunner _claudeHelper;
-    private readonly ConcurrentDictionary<string, Task> _active = new(StringComparer.Ordinal);
+    private sealed record ActiveOperation(Task Task, string? DeliveryId);
+    private readonly ConcurrentDictionary<string, ActiveOperation> _active = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _runs = new(StringComparer.Ordinal);
     /// <summary>The grant of each helper run in <see cref="_runs"/>, reported with every heartbeat so the service renews it.</summary>
     private readonly ConcurrentDictionary<string, CoordinationActiveGrant> _running = new(StringComparer.Ordinal);
@@ -231,7 +232,7 @@ internal sealed partial class AgentService {
             }
         } finally {
             await life.CancelAsync().ConfigureAwait(false);
-            await Task.WhenAll(_active.Values.Select(task => task.ContinueWith(_ => { }, TaskScheduler.Default))).ConfigureAwait(false);
+            await Task.WhenAll(_active.Values.Select(active => active.Task.ContinueWith(_ => { }, TaskScheduler.Default))).ConfigureAwait(false);
         }
     }
 
@@ -301,7 +302,7 @@ internal sealed partial class AgentService {
             // At a usage limit one delivery goes through now and then to see whether the limit has passed.
             if (result.ReturnTo.Provider == "claude" && !claudeReady && probe && !Unreachable(result.RequestId) && !Deferred("deliver:" + result.RequestId)) {
                 probe = false;
-                Start("result:" + result.RequestId + ":" + result.Generation, () => DeliverResultAsync(result, stop));
+                Start("result:" + result.RequestId + ":" + result.Generation, () => DeliverResultAsync(result, stop), result.RequestId);
                 continue;
             }
             if (result.ReturnTo.Provider == "claude" && !claudeReady) {
@@ -318,7 +319,7 @@ internal sealed partial class AgentService {
                 continue;
             }
             if (Deferred("deliver:" + result.RequestId)) continue;
-            Start("result:" + result.RequestId + ":" + result.Generation, () => DeliverResultAsync(result, stop));
+            Start("result:" + result.RequestId + ":" + result.Generation, () => DeliverResultAsync(result, stop), result.RequestId);
         }
         foreach (var item in await PageAsync(after => _ledger.QuestionsAsync(stop, after), page => page.Items,
             page => page.NextOrder).ConfigureAwait(false)) {
@@ -329,7 +330,7 @@ internal sealed partial class AgentService {
             if (item.ReturnTo.Provider == "claude" && !claudeReady && probe && !Unreachable(question.RequestId) &&
                 !Deferred("deliver:" + question.RequestId)) {
                 probe = false;
-                Start("question:" + question.RequestId + "#" + question.Number, () => DeliverQuestionAsync(item, stop));
+                Start("question:" + question.RequestId + "#" + question.Number, () => DeliverQuestionAsync(item, stop), question.RequestId);
                 continue;
             }
             if (item.ReturnTo.Provider == "claude" && !claudeReady) {
@@ -346,7 +347,7 @@ internal sealed partial class AgentService {
                 continue;
             }
             if (Deferred("deliver:" + question.RequestId)) continue;
-            Start("question:" + question.RequestId + "#" + question.Number, () => DeliverQuestionAsync(item, stop));
+            Start("question:" + question.RequestId + "#" + question.Number, () => DeliverQuestionAsync(item, stop), question.RequestId);
         }
         foreach (var wake in await PageAsync(after => _ledger.WakesAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
             if (wake.MachineId != _machineId || wake.Provider is not ("codex" or "claude")) continue;
@@ -360,13 +361,21 @@ internal sealed partial class AgentService {
             }
             if (wake.Provider == "claude" && !claudeReady) probe = false;
             if (Deferred("deliver:" + wake.Id)) continue;
-            Start("wake:" + wake.Id, () => DeliverWakeAsync(wake, stop));
+            Start("wake:" + wake.Id, () => DeliverWakeAsync(wake, stop), wake.Id);
+        }
+        try {
+            foreach (var message in await PageAsync(after => _ledger.ThreadMessagesAsync(after, stop), page => page.Items,
+                page => page.NextOrder).ConfigureAwait(false)) {
+                if (message.MachineId == _machineId && message.Provider == "codex" && message.Message is not null &&
+                    !Deferred(MessageRetryPrefix + message.Id))
+                    Start("message:" + message.Id, () => DeliverWakeAsync(message, stop));
+            }
+        } catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Unauthorized) {
+            // An older Ledger has no addressed-message feed. Continue serving its ordinary wakes and work.
         }
         CountHeld(held);
         // Deliveries in progress aren't in the feeds; their entries stay until the outcome is known.
-        waiting.AddRange(_active.Keys.Where(key => key.StartsWith("result:", StringComparison.Ordinal) || key.StartsWith("question:", StringComparison.Ordinal) ||
-                key.StartsWith("wake:", StringComparison.Ordinal) && key.Count(c => c == ':') == 1)
-            .Select(key => key[(key.IndexOf(':') + 1)..].Split(['#', ':'])[0]));
+        waiting.AddRange(_active.Values.Select(active => active.DeliveryId).OfType<string>());
         ForgetUnreachable(waiting);
         foreach (var job in await PageAsync(after => _ledger.RetirementsAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
             if (job.Binding.MachineId != _machineId || job.Binding.Provider is not ("codex" or "claude") || job.CompletedAtUtc is not null ||
@@ -392,7 +401,7 @@ internal sealed partial class AgentService {
 
     /// <summary>Starts one operation unless it is running or paused after a failure; a failed operation waits a minute
     /// before a sweep tries it again, so a persistent fault is retried and logged once a minute rather than every sweep.</summary>
-    private void Start(string key, Func<Task> operation) {
+    private void Start(string key, Func<Task> operation, string? deliveryId = null) {
         if (_active.ContainsKey(key) || Deferred(key)) return;
         // Registered before it runs, so a fast operation can't remove its key before the key is added.
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -405,11 +414,12 @@ internal sealed partial class AgentService {
                 Log("operation-held", key + " " + error.GetType().Name + ": " + error.Message);
             }
         });
-        if (!_active.TryAdd(key, task)) {
+        var active = new ActiveOperation(task, deliveryId);
+        if (!_active.TryAdd(key, active)) {
             gate.SetResult(false);
             return;
         }
-        _ = task.ContinueWith(done => _active.TryRemove(new KeyValuePair<string, Task>(key, done)), TaskScheduler.Default);
+        _ = task.ContinueWith(_ => _active.TryRemove(new KeyValuePair<string, ActiveOperation>(key, active)), TaskScheduler.Default);
         gate.SetResult(true);
     }
 

@@ -29,7 +29,11 @@ public sealed partial class LedgerReadClient {
 
     /// <summary>Reads bounded result intents visible to this requester or the enrolled destination host.</summary>
     public Task<CoordinationResultPage> ResultsAsync(CancellationToken token = default, long afterOrder = 0) =>
-        GetAsync("api/coordination/v1/results?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        ResultsAsync(afterOrder, null, null, token);
+
+    /// <summary>Reads one recipient's deliverable results before the service applies its page limit.</summary>
+    public Task<CoordinationResultPage> ResultsAsync(long afterOrder, string? provider, string? sessionId, CancellationToken token = default) =>
+        GetAsync("api/coordination/v1/results" + DeliveryQuery(afterOrder, provider, sessionId),
             LedgerReadJson.Default.CoordinationResultPage, token);
 
     /// <summary>Reads outstanding cleanup obligations independently of active worker capacity.</summary>

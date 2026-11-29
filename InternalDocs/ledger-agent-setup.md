@@ -81,6 +81,24 @@ process), run the runtime update, then install the agent from the same kit, whic
 - The agent's own log is `agent-service/agent.log`, with one previous copy kept as `agent.log.1`. A line is written when
   something changes, not on every sweep.
 
+## Send a message to an existing Codex chat
+
+Use the `ix_ask` message tool with a stable message ID, the Ledger project, the destination machine ID, provider
+`codex`, and the full chat UUID. Set `apply=true` for a message the owner has authorized. Both machines use the
+same Ledger. The destination agent checks the exact chat with its installed Codex client. If the calling client
+doesn't expose its own session ID, pass the sender's exact `senderSessionId` and `senderProvider`.
+
+| Mode | Behavior |
+| --- | --- |
+| `now` | Start a turn on an idle chat if the destination can acquire its writer promptly. Busy, offline or held targets return a reason. |
+| `queue` | Keep the message in Ledger while the chat is busy or another client owns its writer. The destination checks the chat again before starting a turn. |
+
+Read `message_status` for the outcome. `accepted` means the Ledger stored the intent, `queued` means delivery is
+deferred, and `delivered` means the native client confirmed a turn start. Retry with the same ID and identical
+arguments if the original response was lost. `message_reply` uses the original message ID to route an authorized
+reply to the sender. Claude targets return `native-delivery-unavailable` until there is a qualified route that
+preserves Claude's inbound approvals.
+
 ## Observe cleanup after archiving a Codex chat
 
 At the end of a task in a manually started Codex chat, register its exact chat ID and its linked checkout, any

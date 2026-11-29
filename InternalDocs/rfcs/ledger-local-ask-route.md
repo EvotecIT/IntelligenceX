@@ -117,13 +117,14 @@ the reporter's `repositoryRoots` for the bootstrap policy.
   `agentSlots`. The local agent can report its running helpers in the Ledger heartbeat as occupied, which closes this.
 - **Follow-ups after the import.** The Ledger resolves `continues` from live work only, so once a local ask is imported
   (an hour after it finished) a follow-up starts fresh rather than continuing it.
-- **Dependencies.** A local ask can't depend on a Ledger request, and a Ledger request can't depend on a local one,
-  imported or not: the Ledger resolves dependencies from live work only.
-- **Status after recovery.** Once the Ledger answers, `coordination_status` shows the Ledger's work only, so a local
-  ask still running is visible through `request_status` (which finds it locally) but not in the project summary.
-- **Retries after the import.** A local ask that named no machine is stored with this machine's id. While the local
-  file is there, a retry goes to the local store and matches; after the file is removed, a retry without `machine`
-  doesn't match the Ledger's copy and is refused as `request-id-conflict` (nothing runs twice).
+- **Dependencies.** The Ledger can use an imported, accepted, successful request from the same project as a dependency.
+  Work still in the local store is visible only to its own machine.
+- **Status after recovery.** `coordination_status` shows pending work in both stores from the originating machine and
+  lists each machine's capacity once. `localStatus` explains why the local portion is missing if its store can't answer.
+- **Retries after import.** New asks retain the original machine selector. Older local entries whose only possible
+  execution target was this machine also accept an omitted selector on an otherwise identical retry.
+- **Claude inbox.** The hook collects from both stores and records delivery with the store that holds each request.
+  The service filters each feed by the receiving session before pagination.
 - **Bootstrap scope.** The bootstrap policy trusts the checkouts on disk: any repository cloned under a repository
   root with an origin remote can be asked about locally until the Ledger's policy arrives. A clone added during an
   outage restarts the store, like a project change from the Ledger.

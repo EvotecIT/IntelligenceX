@@ -25,11 +25,17 @@ internal static partial class CoordinationEndpoints {
                 try { await bound(link, CancellationToken.None); } catch (Exception error) when (error is not OperationCanceledException) { }
             return Results.Ok(result);
         });
-        app.MapGet(Prefix + "/results", async (long? afterOrder, HttpContext http, CancellationToken ct) =>
+        app.MapGet(Prefix + "/results", async (long? afterOrder, string? provider, string? sessionId, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((_, state) => {
+                var caller = Caller(http);
+                var filtered = provider is not null || sessionId is not null;
+                CoordinationValidation.Require(!filtered || caller.Role == "host" && provider is "codex" or "claude" &&
+                    CoordinationValidation.Id(sessionId), "invalid-delivery-recipient");
                 var page = state.ResultOutbox.Values.Where(result =>
-                state.Work.TryGetValue(result.RequestId, out var work) && ResultVisible(result, work, Caller(http)) &&
-                work.Order > Math.Max(0, afterOrder ?? 0) && result.ConsumedAtUtc is null)
+                    state.Work.TryGetValue(result.RequestId, out var work) && ResultVisible(result, work, caller) &&
+                    work.Order > Math.Max(0, afterOrder ?? 0) && result.ConsumedAtUtc is null &&
+                    (!filtered || result.ReturnTo.MachineId == caller.MachineId && result.ReturnTo.Provider == provider &&
+                        result.ReturnTo.SessionId == sessionId && result.State is "intent" or "held"))
                     .OrderBy(result => state.Work[result.RequestId].Order).Take(17).ToArray();
                 return new CoordinationResultPage(page.Take(16).ToArray(), page.Length > 16 ? state.Work[page[15].RequestId].Order : null);
             }, DateTimeOffset.UtcNow, ct)));
