@@ -85,7 +85,8 @@ process), run the runtime update, then install the agent from the same kit, whic
 
 Use the `ix_ask` message tool with a stable message ID, the Ledger project, the destination machine ID, provider
 `codex`, and the full chat UUID. Set `apply=true` for a message the owner has authorized. Both machines use the
-same Ledger. The destination agent checks the exact chat with its installed Codex client.
+same Ledger. The destination agent checks the exact chat with its installed Codex client. If the calling client
+doesn't expose its own session ID, pass the sender's exact `senderSessionId` and `senderProvider`.
 
 | Mode | Behavior |
 | --- | --- |
@@ -97,3 +98,22 @@ deferred, and `delivered` means the native client confirmed a turn start. Retry 
 arguments if the original response was lost. `message_reply` uses the original message ID to route an authorized
 reply to the sender. Claude targets return `native-delivery-unavailable` until there is a qualified route that
 preserves Claude's inbound approvals.
+
+## Observe cleanup after archiving a Codex chat
+
+At the end of a task in a manually started Codex chat, register its exact chat ID and its linked checkout, any
+disposable scratch directories created for that task, or both. Run the command on the machine that owns the paths, using the same reporter
+configuration as the running reporter.
+
+```text
+IntelligenceX.Ledger archive-cleanup ready --config <reporter.json> --thread <chat-id> --worktree <checkout-path> --scratch <scratch-path>
+IntelligenceX.Ledger archive-cleanup status --config <reporter.json> --thread <chat-id>
+```
+
+The person who started the chat archives it in Codex Desktop. Once the local reporter observes that archive,
+it checks the registered paths if the chat identity and working directory match and the last turn is closed.
+The receipt reports each path and whether it is still present. Registration and receipt stay in the local reporter
+spool. If the reporter observes the chat reopen, it ends the original registration.
+
+Codex manages its own worktree snapshot and removal. This pilot only observes paths, so a scratch directory will
+remain until its owner removes it.

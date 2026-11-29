@@ -4,7 +4,9 @@ internal static partial class Program {
 #if !NET472
     private static void TestManageRunExternalCommandTimeoutReturnsPromptly() {
         var timer = Stopwatch.StartNew();
-        var result = global::IntelligenceX.Cli.Program.RunExternalCommandForTests("dotnet", "--help", timeoutMs: 1);
+        var fixture = typeof(Program).Assembly.Location;
+        var result = global::IntelligenceX.Cli.Program.RunExternalCommandForTests(
+            "dotnet", $"\"{fixture}\" --external-command-timeout-fixture", timeoutMs: 200);
         timer.Stop();
 
         if (result.ExitCode == int.MinValue) {
