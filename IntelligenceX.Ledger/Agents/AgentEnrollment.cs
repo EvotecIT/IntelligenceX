@@ -74,7 +74,8 @@ internal static class AgentEnrollment {
             var address = service["lanAddress"]?.GetValue<string>() ?? throw new InvalidOperationException("The service has no lanAddress for other machines.");
             endpoint = new UriBuilder(Uri.UriSchemeHttps, address, port, "/").Uri.ToString();
             using var certificate = X509CertificateLoader.LoadPkcs12FromFile(service["certificatePath"]!.GetValue<string>(),
-                service["certificatePassword"]?.GetValue<string>(), X509KeyStorageFlags.EphemeralKeySet);
+                service["certificatePassword"]?.GetValue<string>(),
+                OperatingSystem.IsMacOS() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet);
             pin = Convert.ToHexString(SHA256.HashData(certificate.RawData));
         }
         JsonObject Client(JsonObject principal) {

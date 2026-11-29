@@ -97,7 +97,9 @@ public static class Program {
         // temporary container is owned by this certificate and removed on disposal; no store is opened.
         using var serverCertificate = settings.CertificatePath is null ? null : X509CertificateLoader.LoadPkcs12FromFile(
             settings.CertificatePath, settings.CertificatePassword,
-            OperatingSystem.IsWindows() ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet);
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? X509KeyStorageFlags.DefaultKeySet
+                : X509KeyStorageFlags.EphemeralKeySet);
         builder.WebHost.ConfigureKestrel(server => {
             server.Limits.MaxRequestBodySize = LedgerJson.MaximumBatchBytes;
             server.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
