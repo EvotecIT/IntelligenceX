@@ -142,7 +142,7 @@ public static class LocalReporter {
                     LocalAgentWorkStateService.DiscoverRoots().Where(r =>
                         r.SourceKind == IntelligenceX.Telemetry.Usage.UsageSourceKind.LocalLogs && r.ProviderId == "codex"), ct);
                 Volatile.Write(ref metadataDiagnostics, available.Diagnostics.ToArray());
-                lock (captureGate) archives.Observe(available.Sessions, DateTimeOffset.UtcNow, readStartedAtUtc);
+                archives.Observe(available.Sessions, DateTimeOffset.UtcNow, readStartedAtUtc);
                 return available.Sessions;
             }, github: settings.GitHub ? github : null);
         var changes = new ReporterChangeTracker(spool, settings.SpoolDirectory);

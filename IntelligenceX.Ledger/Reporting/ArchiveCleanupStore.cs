@@ -151,8 +151,16 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
         }
     }
 
-    private static bool Contains(string parent, string path) => string.Equals(parent, path, PathComparison) ||
-        path.StartsWith(parent + Path.DirectorySeparatorChar, PathComparison);
+    private static bool Contains(string parent, string path) {
+        var comparison = PathComparison;
+        if (OperatingSystem.IsMacOS()) {
+            // A path that could alias the checkout on a case-folding volume can't be registered as scratch.
+            comparison = StringComparison.OrdinalIgnoreCase;
+            parent = parent.Normalize(System.Text.NormalizationForm.FormD);
+            path = path.Normalize(System.Text.NormalizationForm.FormD);
+        }
+        return string.Equals(parent, path, comparison) || path.StartsWith(parent + Path.DirectorySeparatorChar, comparison);
+    }
 
     private static string ExistingDirectory(string path) {
         if (!TryNormalize(path, out var fullPath) || PathState(fullPath) != "directory-present")

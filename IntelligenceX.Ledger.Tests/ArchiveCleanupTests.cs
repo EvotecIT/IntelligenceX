@@ -91,6 +91,10 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var id = Guid.Parse(local.Id);
 
         Assert.Throws<InvalidDataException>(() => store.Register(id, local, null, [child], ReadyAt));
+        var parent = Path.GetDirectoryName(local.WorkingDirectory!)!;
+        var caseAlias = Path.Combine(parent, Path.GetFileName(local.WorkingDirectory!).ToUpperInvariant(), "child");
+        if (Directory.Exists(caseAlias))
+            Assert.Throws<InvalidDataException>(() => store.Register(id, local, null, [caseAlias], ReadyAt));
         Assert.Throws<InvalidDataException>(() => store.Register(id, local, scratch, [], ReadyAt));
         Assert.Throws<InvalidDataException>(() => store.Register(id, local with { IsArchived = true }, null, [scratch], ReadyAt));
         Assert.Throws<InvalidDataException>(() => store.Register(id, local with { SessionSource = "cli" }, null, [scratch], ReadyAt));
