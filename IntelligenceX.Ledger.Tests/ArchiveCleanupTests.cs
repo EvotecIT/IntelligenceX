@@ -126,6 +126,21 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
+    public void LinkedWorkspaceCannotRegisterScratchInsideTheRealCheckout() {
+        var local = NewChat();
+        var child = Directory.CreateDirectory(Path.Combine(local.WorkingDirectory!, "child")).FullName;
+        var link = Path.Combine(_root, "workspace-alias");
+        try { Directory.CreateSymbolicLink(link, local.WorkingDirectory!); }
+        catch (Exception error) when (OperatingSystem.IsWindows() && error is IOException or UnauthorizedAccessException) { return; }
+        var store = NewStore();
+        var id = Guid.Parse(local.Id);
+        var rejected = Assert.Throws<InvalidDataException>(() =>
+            store.Register(id, local with { WorkingDirectory = link }, null, [child], ReadyAt));
+        Assert.Contains("linked path components", rejected.Message, StringComparison.Ordinal);
+        Assert.Null(store.Read(id).Registration);
+    }
+
+    [Fact]
     public void OldTurnWorkspaceCannotOverrideTheNativeArchivedWorkspace() {
         var local = NewChat();
         var store = NewStore();

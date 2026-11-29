@@ -36,6 +36,8 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
             nativeSession is not { Provider: "codex", ThreadSource: "user", ArchiveStateKnown: true, IsArchived: false, SourceRootId.Length: > 0 } ||
             SessionOrigin.For(nativeSession).Origin != "human" || !TryNormalize(nativeSession.WorkingDirectory, out var cwd))
             throw new InvalidDataException("Registration requires a matching, active, manually started local Codex chat with known archive state and working directory.");
+        if (PathState(cwd) != "directory-present")
+            throw new InvalidDataException("The chat working directory must exist and have no linked path components.");
 
         var scratchPaths = scratch.Select(ExistingDirectory).ToArray();
         if (worktree is not null) {
