@@ -1,4 +1,5 @@
 using IntelligenceX.Ledger.Agents;
+using System.Text.Json;
 using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
@@ -28,5 +29,27 @@ public sealed class CodexActiveTurnTests {
         var second = CodexAppServer.Request(3, "thread/fork", parameters);
         Assert.Equal(first["params"]!.ToJsonString(), second["params"]!.ToJsonString());
         Assert.Equal("source", second["params"]!["threadId"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("92", "item/commandExecution/requestApproval", "{\"decision\":\"decline\"}")]
+    [InlineData("\"file-approval\"", "item/fileChange/requestApproval", "{\"decision\":\"decline\"}")]
+    [InlineData("93", "item/permissions/requestApproval", "{\"permissions\":{},\"scope\":\"turn\"}")]
+    [InlineData("94", "mcpServer/elicitation/request", "{\"action\":\"decline\",\"content\":null}")]
+    public void BackgroundDeliveryDeclinesInteractiveRequests(string id, string method, string decision) {
+        using var requestId = JsonDocument.Parse(id);
+        var response = CodexAppServer.DeclinedServerRequest(requestId.RootElement, method);
+        Assert.Equal(id, response["id"]!.ToJsonString());
+        Assert.Equal(decision, response["result"]!.ToJsonString());
+        Assert.False(response.ContainsKey("error"));
+    }
+
+    [Fact]
+    public void BackgroundDeliveryRejectsUnsupportedClientRequests() {
+        using var requestId = JsonDocument.Parse("95");
+        var response = CodexAppServer.DeclinedServerRequest(requestId.RootElement, "item/tool/requestUserInput");
+        Assert.Equal(95, response["id"]!.GetValue<int>());
+        Assert.Equal(-32601, response["error"]!["code"]!.GetValue<int>());
+        Assert.False(response.ContainsKey("result"));
     }
 }
