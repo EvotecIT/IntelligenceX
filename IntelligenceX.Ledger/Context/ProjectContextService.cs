@@ -16,6 +16,10 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Snapshot? _snapshot;
+    private readonly IReadOnlyDictionary<string, string>? _repositoryProjects;
+
+    internal ProjectContextService(string? catalogPath, TimeProvider? timeProvider, IReadOnlyDictionary<string, string> repositoryProjects)
+        : this(catalogPath, timeProvider) => _repositoryProjects = repositoryProjects;
 
     private sealed record Section(string Project, KnowledgeSource Source, string Revision, string Heading, string Text, int Line);
     private sealed record Snapshot(DateTimeOffset LoadedAt, ProjectCatalog Catalog, Section[] Sections, string[] Coverage);
@@ -33,6 +37,15 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
         if (snapshot.Catalog.ObservedAtUtc != default && _time.GetUtcNow() - snapshot.Catalog.ObservedAtUtc > DirectoryFreshness)
             coverage.Add("directory-source-stale");
         return new(snapshot.LoadedAt, snapshot.Catalog.Projects.Select(project => View(snapshot, project, [])).ToArray(), coverage.ToArray());
+    }
+
+    internal async Task<string?> ProjectForRepositoryAsync(string repository, CancellationToken token) {
+        if (_repositoryProjects?.FirstOrDefault(pair =>
+            pair.Key.Equals(repository, StringComparison.OrdinalIgnoreCase)).Value is { } configured) return configured;
+        var snapshot = await LoadAsync(token);
+        var matches = snapshot.Catalog.Projects.Where(project =>
+            string.Equals(project.Repository, repository, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0].Id : null;
     }
 
     /// <summary>Returns one project with optional bounded supporting excerpts.</summary>

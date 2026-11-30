@@ -54,7 +54,12 @@ public sealed record CheckoutObservation(string Repo, string Path, string State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ChangedFiles = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UntrackedFiles = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Stashes = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? UnpushedBranches = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? UnpushedBranches = null) {
+    /// <summary>Commits reachable from this checkout and absent from all locally known remote refs.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? UnpushedCommits { get; init; }
+    /// <summary>Whether the checkout commit is reachable from the locally known origin default branch.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? InDefaultBranch { get; init; }
+}
 
 /// <summary>A machine's complete scan. It replaces that machine's previous scan as a whole.</summary>
 public sealed record CheckoutCensus(DateTimeOffset ObservedAtUtc, string[] Roots, CheckoutObservation[] Checkouts, bool Truncated = false);

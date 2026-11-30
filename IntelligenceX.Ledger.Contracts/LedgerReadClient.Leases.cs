@@ -29,6 +29,14 @@ public sealed partial class LedgerReadClient {
         GetAsync("api/ledger/v1/session-status?id=" + Uri.EscapeDataString(id), LedgerReadJson.Default.SessionStatus, token);
     public Task<PullRequestReadiness> PullRequestReadinessAsync(string repo, int pr, CancellationToken token = default) =>
         GetAsync("api/ledger/v1/pr-ready?repo=" + Uri.EscapeDataString(repo) + "&pr=" + pr, LedgerReadJson.Default.PullRequestReadiness, token);
+    /// <summary>Reads compact readiness observations and qualified owners for the repository's open pull requests.</summary>
+    public Task<PullRequestOverview> PullRequestOverviewAsync(string repo, string? after = null, CancellationToken token = default) =>
+        GetAsync("api/ledger/v1/pr-overview?repo=" + Uri.EscapeDataString(repo) +
+            (after is null ? "" : "&after=" + Uri.EscapeDataString(after)), LedgerReadJson.Default.PullRequestOverview, token);
+    public Task<StalledWork[]> StalledWorkAsync(CancellationToken token = default) =>
+        GetAsync("api/ledger/v1/stalled-work", LedgerReadJson.Default.StalledWorkArray, token);
+    public Task<CheckoutInventory> CheckoutInventoryAsync(string repo, CancellationToken token = default) =>
+        GetAsync("api/ledger/v1/checkout-inventory?repo=" + Uri.EscapeDataString(repo), LedgerReadJson.Default.CheckoutInventory, token);
     public Task<SessionCleanupPlan> CleanupPlanAsync(string? machine = null, CancellationToken token = default) =>
         GetAsync("api/ledger/v1/cleanup" + (machine is null ? "" : "?machine=" + Uri.EscapeDataString(machine)), LedgerReadJson.Default.SessionCleanupPlan, token);
     public Task<LeaseReply> AcquireLeaseAsync(LeaseAcquire value, CancellationToken token = default) =>

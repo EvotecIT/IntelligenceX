@@ -128,6 +128,7 @@ public sealed partial class CoordinationEngine {
             var candidates = state.Policy.Machines.Where(m => m.Enabled && (r.MachineId is null || m.Id == r.MachineId) &&
                 m.Capabilities.Contains(r.Capability) && Fits(r.Resources, m, new()) &&
                 Fresh(m.Id) && state.Hosts[m.Id].Capabilities.Contains(r.Capability) &&
+                (WatchedReviewSource.BaseCommit(r) is null || state.Hosts[m.Id].Capabilities.Contains(WatchedReviewSource.Capability)) &&
                 (r.Resources.Processors is null || r.Resources.Processors.All(p => state.Hosts[m.Id].Processors?.Contains(p) == true)) &&
                 (!needsWorker || workers.Any(w => w.MachineId == m.Id) || CreationProvider(r, m, state.Hosts[m.Id]) is not null))
                 .OrderBy(m => m.Id, StringComparer.Ordinal).ToArray();

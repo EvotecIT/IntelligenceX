@@ -38,6 +38,8 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
               json_extract(json,'$.binding.machineId'));
             CREATE TABLE IF NOT EXISTS coordination_ask_titles(request TEXT PRIMARY KEY,title TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_thread_messages(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_pr_watches(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_pr_reviews(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             """, cancellationToken: token);
         await db.ExecuteNonQueryAsync("INSERT OR IGNORE INTO coordination_state(id,json) VALUES(1,@json)",
             new Dictionary<string, object?> { ["json"] = JsonSerializer.Serialize(new CoordinationState {
@@ -48,6 +50,9 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
 
     public Task<T> ExecuteAsync<T>(Func<CoordinationEngine, CoordinationState, T> command, DateTimeOffset now,
         CancellationToken token = default) => ExecuteAsync(null, (engine, state, _) => command(engine, state), now, token);
+
+    internal Task<T> PrWatchAsync<T>(Func<CoordinationEngine, T> command, DateTimeOffset now, CancellationToken token) =>
+        ExecuteAsync(null, (engine, _, _) => command(engine), now, token, null, includePrWatches: true);
 
     /// <summary>Runs a command that creates request <paramref name="requestId"/>, with that id's archive entry read in the
     /// same transaction, so an id archived meanwhile can't be taken again.</summary>
@@ -99,7 +104,7 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
 
     private async Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
         DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,
-        bool checkLegacyImport = false) {
+        bool checkLegacyImport = false, bool includePrWatches = false) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         await _gate.WaitAsync(token);
         try {
@@ -111,6 +116,14 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
                 var messageState = await tx.ExecuteScalarAsync("SELECT json FROM coordination_thread_messages WHERE id=1",
                     cancellationToken: ct) as string ?? "{}";
                 state.ThreadMessages = JsonSerializer.Deserialize<Dictionary<string, CoordinationWake>>(messageState, Json)!;
+                var watchState = includePrWatches ? await tx.ExecuteScalarAsync("SELECT json FROM coordination_pr_watches WHERE id=1",
+                    cancellationToken: ct) as string ?? "{}" : null;
+                if (watchState is not null)
+                    state.PrWatches = JsonSerializer.Deserialize<Dictionary<string, PrWatchEntry>>(watchState, Json)!;
+                var reviewState = includePrWatches ? await tx.ExecuteScalarAsync("SELECT json FROM coordination_pr_reviews WHERE id=1",
+                    cancellationToken: ct) as string ?? "{}" : null;
+                if (reviewState is not null)
+                    state.PrReviews = JsonSerializer.Deserialize<Dictionary<string, PrWatchReview>>(reviewState, Json)!;
                 if (state.ResultDeliveryAttempts is null) {
                     // Legacy projections retain only the latest attempt. The journal retains every send identity.
                     var sends = await tx.QueryAsListAsync("SELECT json FROM coordination_changes WHERE stage='result-sending' ORDER BY sequence",
@@ -168,6 +181,12 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
                 if (updatedMessages != messageState) await tx.ExecuteNonQueryAsync(
                     "INSERT OR REPLACE INTO coordination_thread_messages(id,json) VALUES(1,@json)",
                     new Dictionary<string, object?> { ["json"] = updatedMessages }, ct);
+                if (watchState is not null && JsonSerializer.Serialize(state.PrWatches, Json) is { } updatedWatches && updatedWatches != watchState)
+                    await tx.ExecuteNonQueryAsync("INSERT OR REPLACE INTO coordination_pr_watches(id,json) VALUES(1,@json)",
+                        new Dictionary<string, object?> { ["json"] = updatedWatches }, ct);
+                if (reviewState is not null && JsonSerializer.Serialize(state.PrReviews, Json) is { } updatedReviews && updatedReviews != reviewState)
+                    await tx.ExecuteNonQueryAsync("INSERT OR REPLACE INTO coordination_pr_reviews(id,json) VALUES(1,@json)",
+                        new Dictionary<string, object?> { ["json"] = updatedReviews }, ct);
                 foreach (var entry in engine.Archived) await tx.ExecuteNonQueryAsync(
                     "INSERT OR REPLACE INTO coordination_archive(request,finished,json) VALUES(@request,@finished,@json)",
                     new Dictionary<string, object?> { ["request"] = entry.RequestId, ["finished"] = entry.FinishedAtUtc.UtcDateTime.ToString("O"),

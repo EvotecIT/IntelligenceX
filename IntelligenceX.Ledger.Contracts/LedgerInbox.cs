@@ -168,13 +168,13 @@ public static class LedgerInbox {
                     attested = true;
                 }
                 // Content first: a failed read leaves the result untouched.
-                var content = await ledger.ResultContentAsync(result.RequestId, token).ConfigureAwait(false);
+                var content = await ledger.DeliveryResultContentAsync(result.RequestId, token).ConfigureAwait(false);
                 // Registered first: if the begin commits but its reply is lost, the undo still releases it.
                 Func<CancellationToken, Task> undo = t => ledger.ResultReceiptAsync(result.RequestId, new(result.Generation, new(attempt, "not-submitted", evidence)), t);
                 collected.Undo.Add(undo);
                 try { await ledger.BeginResultAsync(result.RequestId, new(result.Generation, attempt), token).ConfigureAwait(false); }
                 catch (CoordinationCommandRejectedException) { collected.Undo.Remove(undo); continue; }
-                collected.Parts.Add("Result of your ask " + result.RequestId + ":\n\n" + content.Content);
+                collected.Parts.Add(CoordinationResultNotice.Format(result, content));
                 collected.Receipts.Add(t => ledger.ResultReceiptAsync(result.RequestId, new(result.Generation, new(attempt, "submitted", evidence)), t));
             }
             if (results.NextOrder is not { } next) break;

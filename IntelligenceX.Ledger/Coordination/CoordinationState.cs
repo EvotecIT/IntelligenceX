@@ -31,6 +31,8 @@ public sealed record CoordinationState {
     public Dictionary<string, CoordinationWake> Wakes { get; init; } = [];
     // Stored separately so an older agent or writer can never reinterpret a message as an ordinary wake.
     internal Dictionary<string, CoordinationWake> ThreadMessages { get; set; } = [];
+    internal Dictionary<string, PrWatchEntry> PrWatches { get; set; } = [];
+    internal Dictionary<string, PrWatchReview> PrReviews { get; set; } = [];
     /// <summary>Provider, model and tokens spent on behalf of each request.</summary>
     public Dictionary<string, List<CoordinationUsage>> Usage { get; init; } = [];
 }

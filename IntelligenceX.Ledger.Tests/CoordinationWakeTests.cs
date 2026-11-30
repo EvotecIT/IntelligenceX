@@ -18,6 +18,122 @@ public sealed class CoordinationWakeTests {
         new(id, "CI finished: merge if green, otherwise fix it.", "codex", "Thread-A", Repo: "EvotecIT/Sample", Pr: pr);
 
     [Fact]
+    public async Task PullRequestWatchPersistsTransitionsAndDetectsNewThreadWithUnchangedCount() {
+        var directory = LedgerTestPaths.NewDirectory("pr-watch-restart");
+        var path = Path.Combine(directory, "coordination.sqlite");
+        var policy = CreateState().Policy;
+        var before = new PullRequestReadiness {
+            Repo = "EvotecIT/Sample", Pr = 7, State = "open", Checks = "green", CheckCount = 4,
+            Mergeable = "mergeable", Verdict = "blocked", RecheckedAfterObservedHead = true,
+            CheckedAtUtc = Now.AddMinutes(1), HeadSha = new('a', 40), BaseSha = new('b', 40),
+            UnresolvedThreads = 1, UnresolvedThreadIds = ["first-thread"]
+        };
+        try {
+            using (var store = new CoordinationStore(path, policy)) {
+                await store.InitializeAsync();
+                await store.PrWatchAsync(engine => engine.WatchPullRequest(new("sample-watch", "sample",
+                    "EvotecIT/Sample", 7, "codex", "Thread-A"), Sessions), Now, default);
+                Assert.Equal(0, await store.PrWatchAsync(engine => engine.ObservePullRequest(before, Now), Now.AddMinutes(1), default));
+            }
+
+            using var recovered = new CoordinationStore(path, policy);
+            await recovered.InitializeAsync();
+            var at = Now.AddMinutes(2);
+            var changed = before with { BaseSha = new('c', 40), CheckedAtUtc = at, UnresolvedThreadIds = ["replacement-thread"] };
+            var mixed = changed with { Reasons = ["base-changed-during-read"] };
+            Assert.Equal(0, await recovered.PrWatchAsync(engine => engine.ObservePullRequest(mixed, at), at, default));
+            Assert.Equal(1, await recovered.PrWatchAsync(engine => engine.ObservePullRequest(changed, at), at, default));
+            Assert.Equal(0, await recovered.PrWatchAsync(engine => engine.ObservePullRequest(changed, at), at, default));
+            var display = await recovered.PrWatchAsync(engine => engine.PullRequestWatchStatus("sample-watch", Sessions), at, default);
+            var notice = Assert.Single(await recovered.ExecuteAsync((engine, _) => engine.WakesToDeliver(PcHost, 0).Items, at));
+            Assert.Equal(display.NotificationId, notice.Id);
+            Assert.Equal(new string('c', 40), display.BaseCommit);
+            Assert.Contains("review-thread", notice.Outcome);
+            Assert.Contains("base-changed", notice.Outcome);
+            Assert.Equal("thread-a", notice.SessionId);
+        } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
+    }
+
+    [Fact]
+    public void ReviewWatchesShareOneReadOnlyRequestPerExactHeadAndBase() {
+        var state = CreateState();
+        var reader = Sessions with { Id = "second-client" };
+        var op = Sessions with { Id = "operator", Role = "operator" };
+        var engine = new CoordinationEngine(state, Now, [Sessions, reader, op]);
+        var watch = new CoordinationPrWatchRequest("review-one", "sample", "EvotecIT/Sample", 7, "codex", "Thread-A", Action: "review");
+        engine.WatchPullRequest(watch, Sessions);
+        engine.WatchPullRequest(watch with { Id = "review-two", SessionId = "Thread-B" }, reader);
+        var observed = ReadyPull() with { HeadBranch = "feature/sample", HeadRepository = "EvotecIT/Sample" };
+        engine.WatchPullRequest(watch with { Id = "merge-awaiting-review", Action = "merge", ExpectedHead = observed.HeadSha }, op);
+
+        engine.ObservePullRequest(observed, Now);
+
+        var work = Assert.Single(state.Work).Value;
+        Assert.True(work.Request.ReadOnly);
+        Assert.Equal("review", work.Request.Helper?.Output);
+        Assert.Equal(observed.HeadSha, work.Request.Checkpoint.Commit);
+        Assert.Contains(observed.BaseSha!, work.Request.TaskBrief!);
+        Assert.Equal(work.Request.Id, engine.PullRequestWatchStatus("review-two", reader).Review?.RequestId);
+        var receipt = engine.PullRequestReviewStatus("sample", "EvotecIT/Sample", 7, observed.HeadSha!, observed.BaseSha!, reader);
+        Assert.Equal(work.Request.Id, receipt?.RequestId);
+        Assert.Null(engine.PullRequestReviewStatus("sample", "EvotecIT/Sample", 7, observed.HeadSha!, new('c', 40), reader));
+        Assert.Null(engine.ClaimPullRequestMerge(observed, Now));
+        Assert.Null(engine.ClaimPullRequestMerge(observed with { BaseSha = new('c', 40) }, Now));
+    }
+
+    [Fact]
+    public void PullRequestWatchRetainsATransientThreadWhileAPriorWakeIsPending() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.WatchPullRequest(new("watch-backlog", "sample", "EvotecIT/Sample", 7, "codex", "Thread-A"), Sessions);
+        var ready = ReadyPull();
+        Assert.Equal(1, engine.ObservePullRequest(ready, Now));
+        var first = Assert.Single(engine.WakesToDeliver(PcHost, 0).Items);
+        var at = Now.AddMinutes(1);
+        engine = new(state, at);
+        Assert.Equal(0, engine.ObservePullRequest(ready with { CheckedAtUtc = at, Verdict = "blocked",
+            UnresolvedThreads = 1, UnresolvedThreadIds = ["transient"] }, at));
+        at = at.AddMinutes(1);
+        engine = new(state, at);
+        Assert.Equal(0, engine.ObservePullRequest(ready with { CheckedAtUtc = at }, at));
+        engine.RecordWakeDelivery(first.Id, new("first", "sending"), PcHost);
+        engine.RecordWakeDelivery(first.Id, new("first", "submitted", "native-turn"), PcHost);
+
+        engine.WatchedPullRequestTransitions();
+
+        var queued = Assert.Single(engine.WakesToDeliver(PcHost, 0).Items);
+        Assert.Contains("review-thread", queued.Outcome);
+    }
+
+    [Fact]
+    public void AutomatedMergeClaimsOnlyTheOperatorPinnedFreshHeadAndDoesNotReplayAnUncertainSend() {
+        var state = CreateState();
+        var op = Sessions with { Id = "operator", Role = "operator" };
+        var engine = new CoordinationEngine(state, Now, [op]);
+        var request = new CoordinationPrWatchRequest("merge-one", "sample", "EvotecIT/Sample", 7, "codex", "Thread-A",
+            Action: "merge", ExpectedHead: new('a', 40));
+        Assert.Equal("pr-watch-role-denied", Assert.Throws<CoordinationConflictException>(() => engine.WatchPullRequest(request, Sessions)).Message);
+        engine.WatchPullRequest(request, op);
+
+        var current = ReadyPull();
+        Assert.Null(engine.ClaimPullRequestMerge(current with { HeadSha = new('c', 40) }, Now));
+        Assert.Null(engine.ClaimPullRequestMerge(current with { ChecksHeadSha = new('c', 40) }, Now));
+        Assert.Null(engine.ClaimPullRequestMerge(current with { CheckedAtUtc = Now.AddSeconds(-30) }, Now));
+        Assert.Null(engine.ClaimPullRequestMerge(current with { UnresolvedThreads = 1 }, Now));
+        var merge = Assert.IsType<PrWatchMergeCommand>(engine.ClaimPullRequestMerge(current, Now));
+        Assert.Equal(request.ExpectedHead, merge.HeadCommit);
+        Assert.True(engine.FinishPullRequestMerge(merge, "uncertain", null));
+        Assert.Null(engine.ClaimPullRequestMerge(current, Now));
+        Assert.Equal("uncertain", engine.PullRequestWatchStatus(request.Id, op).Merge?.State);
+    }
+
+    private static PullRequestReadiness ReadyPull() => new() {
+        Repo = "EvotecIT/Sample", Pr = 7, State = "open", Checks = "green", CheckCount = 5,
+        Mergeable = "mergeable", MergeState = "clean", Verdict = "ready", RecheckedAfterObservedHead = true,
+        CheckedAtUtc = Now, HeadSha = new('a', 40), BaseSha = new('b', 40)
+    };
+
+    [Fact]
     public async Task TimedAndCiWakesSurviveReopeningTheStoreAndKeepTheirReceipts() {
         var directory = LedgerTestPaths.NewDirectory("wake-restart");
         var path = Path.Combine(directory, "coordination.sqlite");

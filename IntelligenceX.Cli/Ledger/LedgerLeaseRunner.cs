@@ -21,6 +21,9 @@ internal static class LedgerLeaseRunner {
                 ["session_status", var id] => JsonSerializer.Serialize(await client.SessionStatusAsync(id), LedgerReadJson.Default.SessionStatus),
                 ["pr_ready", var repo, var number] when int.TryParse(number, out var pr) && pr > 0 =>
                     JsonSerializer.Serialize(await client.PullRequestReadinessAsync(repo, pr), LedgerReadJson.Default.PullRequestReadiness),
+                ["pr_overview", var repo] => JsonSerializer.Serialize(await client.PullRequestOverviewAsync(repo), LedgerReadJson.Default.PullRequestOverview),
+                ["pr_overview", var repo, "--after", var cursor] =>
+                    JsonSerializer.Serialize(await client.PullRequestOverviewAsync(repo, cursor), LedgerReadJson.Default.PullRequestOverview),
                 ["cleanup", "--dry-run"] => JsonSerializer.Serialize(await client.CleanupPlanAsync(), LedgerReadJson.Default.SessionCleanupPlan),
                 ["cleanup", "--dry-run", "--machine", var id] => JsonSerializer.Serialize(await client.CleanupPlanAsync(id), LedgerReadJson.Default.SessionCleanupPlan),
                 ["session_tree", var id] => JsonSerializer.Serialize(await client.SessionTreeAsync(id), LedgerReadJson.Default.SessionTree),

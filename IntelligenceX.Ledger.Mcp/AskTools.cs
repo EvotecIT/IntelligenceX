@@ -181,6 +181,43 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     [Description("Cancel one of your wakes that has not been delivered yet.")]
     public Task<CoordinationWake> WakeCancel(string id, CancellationToken token = default) => Command(client.CancelWakeAsync(id, token));
 
+    [McpServerTool(Name = "pr_watch", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Watch an enrolled project's PR. Action notify is the default; review schedules a local read-only review once per ready head and base. Reuse the same id after an uncertain registration.")]
+    public Task<CoordinationPrWatch> WatchPullRequest(string id, string project, string repo, int number,
+        string[]? events = null, string action = "notify", bool notifyOwnerOnBaseChange = false,
+        string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {
+        if (action is not ("notify" or "review")) throw new ArgumentException("Use notify or review.");
+        var (provider, session) = CurrentSession(sessionId, sessionProvider);
+        return Command(client.WatchPullRequestAsync(new(id, project, repo, number, provider, session, sessionAddress, events, action,
+                NotifyOwnerOnBaseChange: notifyOwnerOnBaseChange), token),
+            id, "pr-watch", retried: true);
+    }
+
+    [McpServerTool(Name = "pr_watch_merge", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true)]
+    [Description("Authorize an operator-only direct merge on a configured repository after readiness is verified. expectedHead must be the full approved head. The watch never retargets another commit.")]
+    public Task<CoordinationPrWatch> WatchPullRequestMerge(string id, string project, string repo, int number, string expectedHead,
+        string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {
+        var (provider, session) = CurrentSession(sessionId, sessionProvider);
+        return Command(client.WatchPullRequestAsync(new(id, project, repo, number, provider, session, sessionAddress,
+            Action: "merge", ExpectedHead: expectedHead), token), id, "pr-watch-merge", retried: true);
+    }
+
+    [McpServerTool(Name = "pr_watch_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Read a PR subscription you registered and its latest observed head, base, and notification ID.")]
+    public Task<CoordinationPrWatch> PullRequestWatchStatus(string id, CancellationToken token = default) =>
+        Command(client.PullRequestWatchStatusAsync(id, token));
+
+    [McpServerTool(Name = "pr_watch_review", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Look up the review receipt recorded for an exact ready PR head and base. Any authorized project client can see the receipt; full result content follows the ask's visibility rules.")]
+    public Task<PrWatchReviewLookup> PullRequestReviewStatus(string project, string repo, int number, string head, string baseCommit,
+        CancellationToken token = default) =>
+        Command(client.PullRequestReviewStatusAsync(project, repo, number, head, baseCommit, token));
+
+    [McpServerTool(Name = "pr_watch_cancel", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Cancel a PR subscription you registered. A delivery that already started can still arrive.")]
+    public Task<CoordinationPrWatch> CancelPullRequestWatch(string id, CancellationToken token = default) =>
+        Command(client.CancelPullRequestWatchAsync(id, token));
+
     [McpServerTool(Name = "ask_answer", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Answer question number N of an ask you made. The answer goes back into the same helper session, which then continues.")]
     public Task<CoordinationQuestion> Answer(string requestId, int number, string answer, CancellationToken token = default) =>

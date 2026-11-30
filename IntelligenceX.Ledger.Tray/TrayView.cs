@@ -350,6 +350,7 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
 /// </summary>
 internal sealed class ChangeNotifier {
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Item, string Episode), DateTimeOffset> _stalls = new();
     private bool _primed;
     private int _failures;
     private bool _downAnnounced;
@@ -364,6 +365,22 @@ internal sealed class ChangeNotifier {
         }
         _failures = 0;
         if (_downAnnounced) { _downAnnounced = false; notes.Add(("IX Ledger is working again", "The Ledger service is back.")); }
+        if (overview.Stalled is { } stalls) {
+            foreach (var key in _stalls.Where(entry => now - entry.Value > TimeSpan.FromDays(2)).Select(entry => entry.Key).ToArray())
+                _stalls.Remove(key);
+            foreach (var stall in stalls) {
+                var key = (stall.ItemId, stall.EpisodeId);
+                var seen = _stalls.ContainsKey(key);
+                _stalls[key] = now;
+                if (seen) continue;
+                var work = new List<string>();
+                if (stall.UnpushedCommits is > 0 and var commits)
+                    work.Add(commits + (commits == 1 ? " commit missing from local remote refs" : " commits missing from local remote refs"));
+                if (stall.ChangedFiles + stall.UntrackedFiles is > 0 and var files)
+                    work.Add(files + (files == 1 ? " uncommitted file" : " uncommitted files"));
+                notes.Add(("Stalled work on " + stall.Machine, (stall.PullRequest ?? stall.Repo) + " · " + string.Join(", ", work)));
+            }
+        }
         // Without a history read there is nothing to compare; priming on nothing would announce all of history later.
         if (overview.Auth is not { } auth) return notes;
         var fresh = auth.Changes.Where(change => _seen.Add(Key(change))).ToArray();

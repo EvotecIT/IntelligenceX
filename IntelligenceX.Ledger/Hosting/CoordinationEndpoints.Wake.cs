@@ -18,11 +18,32 @@ internal static partial class CoordinationEndpoints {
             CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) => engine.RecordWakeDelivery(id, command, Caller(http)),
                 DateTimeOffset.UtcNow, ct)));
     }
+
+    private static void MapPrWatches(WebApplication app, CoordinationStore store, Context.ProjectContextService? projects, PrWatchMergeExecutor? merges) {
+        app.MapPost(Prefix + "/pr-watches", async (CoordinationPrWatchRequest request, HttpContext http, CancellationToken ct) => {
+            var project = projects is not null && request.Repo is not null
+                ? await projects.ProjectForRepositoryAsync(request.Repo, ct) : null;
+            CoordinationValidation.Require(string.Equals(project ?? request.Repo, request.Project, StringComparison.Ordinal),
+                "pr-watch-repository-not-enrolled");
+            CoordinationValidation.Require(request.Action != "merge" || merges?.EnabledFor(request.Repo) == true,
+                "pr-merge-not-configured");
+            return Results.Ok(await store.PrWatchAsync(engine => engine.WatchPullRequest(request, Caller(http)), DateTimeOffset.UtcNow, ct));
+        });
+        app.MapGet(Prefix + "/pr-watches/{id}", async (string id, HttpContext http, CancellationToken ct) =>
+            Results.Ok(await store.PrWatchAsync(engine => engine.PullRequestWatchStatus(id, Caller(http)), DateTimeOffset.UtcNow, ct)));
+        app.MapGet(Prefix + "/pr-watches/review", async (string project, string repo, int number, string head, string baseCommit,
+            HttpContext http, CancellationToken ct) =>
+            Results.Ok(new PrWatchReviewLookup(await store.PrWatchAsync(
+                engine => engine.PullRequestReviewStatus(project, repo, number, head, baseCommit, Caller(http)), DateTimeOffset.UtcNow, ct))));
+        app.MapPost(Prefix + "/pr-watches/{id}/cancel", async (string id, HttpContext http, CancellationToken ct) =>
+            Results.Ok(await store.PrWatchAsync(engine => engine.PullRequestWatchStatus(id, Caller(http), cancel: true), DateTimeOffset.UtcNow, ct)));
+    }
 }
 
 /// <summary>Watches the pull requests that waiting wakes name, with the same cached GitHub read as pr_ready, and makes
 /// their wakes due once the checks on the current head have finished or the pull request has closed. No model runs.</summary>
-internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessService readiness) : BackgroundService {
+internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessService readiness, PrWatchMergeExecutor? merges = null,
+    LedgerRuntime? runtime = null) : BackgroundService {
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
 
     /// <summary>Timers and expiry run on their own loop, so slow GitHub reads never hold back a timed wake.</summary>
@@ -44,16 +65,42 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
 
     private async Task ChecksAsync(CancellationToken stop) {
         var watched = await store.ExecuteAsync((engine, _) => engine.WatchedPullRequests(), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
-        foreach (var (repo, pr) in watched) {
+        var transitions = await store.PrWatchAsync(engine => engine.WatchedPullRequestTransitions(), DateTimeOffset.UtcNow, stop)
+            .ConfigureAwait(false);
+        var subscriptions = transitions.ToHashSet();
+        foreach (var (repo, pr) in watched.Concat(transitions).Distinct()) {
             // A read covers only wakes that existed before it began: a fresh read is stamped after it collects, and a cached
             // one with when it was made, so the earlier of the two is the cutoff.
             var started = DateTimeOffset.UtcNow;
             var read = await readiness.ReadAsync(repo, pr, stop).ConfigureAwait(false);
+            if (subscriptions.Contains((repo, pr))) {
+                var copyToOwner = runtime is not null && read.PullRequestUrl is not null &&
+                    await store.PrWatchAsync(engine => engine.NeedsBaseOwner(read), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)
+                    ? await readiness.ReadExactOwnerAsync(read.PullRequestUrl, runtime, store, stop).ConfigureAwait(false)
+                    : null;
+                await store.PrWatchAsync(engine => engine.ObservePullRequest(read, started, copyToOwner), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
+                if (merges?.EnabledFor(repo) == true && read.Verdict == "ready")
+                    await MergeIfAuthorizedAsync(repo, pr, stop).ConfigureAwait(false);
+            }
             if (Outcome(read) is not { } outcome) continue;
             var cutoff = read.CheckedAtUtc < started ? read.CheckedAtUtc : started;
             await store.ExecuteAsync((engine, _) => engine.ChecksFinished(repo, pr, outcome, cutoff), DateTimeOffset.UtcNow, stop)
                 .ConfigureAwait(false);
         }
+    }
+
+    private async Task MergeIfAuthorizedAsync(string repo, int pr, CancellationToken stop) {
+        if (!await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return;
+        var started = DateTimeOffset.UtcNow;
+        var fresh = await readiness.ReadAsync(repo, pr, stop, forceRefresh: true).ConfigureAwait(false);
+        var review = await store.PrWatchAsync(engine => engine.ReviewForMerge(fresh), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
+        var approvedReview = await merges!.ApprovedReviewAsync(store, review, stop).ConfigureAwait(false);
+        var claim = await store.PrWatchAsync(engine => engine.ClaimPullRequestMerge(fresh, started, approvedReview), DateTimeOffset.UtcNow, stop)
+            .ConfigureAwait(false);
+        if (claim is null) return;
+        var outcome = await merges.MergeAsync(claim, stop).ConfigureAwait(false);
+        await store.PrWatchAsync(engine => engine.FinishPullRequestMerge(claim, outcome.State, outcome.Commit), DateTimeOffset.UtcNow, stop)
+            .ConfigureAwait(false);
     }
 
     /// <summary>What a wake reports once there is something to act on, or null while the checks are still running or the

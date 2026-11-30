@@ -7,7 +7,9 @@ namespace IntelligenceX.Ledger.Tray;
 /// <summary>Everything one poll read: the service's health, every machine's sign-in facts and changes, usage and the
 /// GitHub budget, and the supervisor's files when this machine hosts the Ledger. A read that failed is null with why.</summary>
 internal sealed record Overview(DateTimeOffset At, LedgerHealth? Health, string? HealthError, AuthStateView? Auth, BudgetStatus? Budget,
-    GitHubBudgetView? GitHub, Supervisor? Local);
+    GitHubBudgetView? GitHub, Supervisor? Local) {
+    public StalledWork[]? Stalled { get; init; }
+}
 
 /// <summary>The Windows supervisor's own record on the Ledger host: its last check, failures in a row, restarts and the
 /// deployed commit.</summary>
@@ -80,7 +82,8 @@ internal sealed class LedgerPoller(string clientConfig, string ledgerDirectory) 
         var auth = health is null ? null : await TryAsync(() => client.AuthStateAsync(changes: 100, token: token), token).ConfigureAwait(false);
         var budget = health is null ? null : await TryAsync(() => client.BudgetStatusAsync(token), token).ConfigureAwait(false);
         var github = health is null ? null : await TryAsync(() => client.GitHubBudgetAsync(token), token).ConfigureAwait(false);
-        return new(now, health, healthError, auth, budget, github, Supervisor.Read(ledgerDirectory, now));
+        var stalled = health is null ? null : await TryAsync(() => client.StalledWorkAsync(token), token).ConfigureAwait(false);
+        return new(now, health, healthError, auth, budget, github, Supervisor.Read(ledgerDirectory, now)) { Stalled = stalled };
     }
 
     private static async Task<T?> TryAsync<T>(Func<Task<T>> read, CancellationToken token) where T : class {

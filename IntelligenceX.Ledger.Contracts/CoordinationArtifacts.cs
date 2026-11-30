@@ -5,4 +5,8 @@ namespace IntelligenceX.Ledger.Contracts;
 public sealed record CoordinationArtifactCommand(long Generation, string GrantId, string BootId, string Content);
 
 /// <summary>Immutable UTF-8 result content. The service assigns its content digest; task authorization controls retrieval.</summary>
-public sealed record CoordinationArtifact(string ResultRef, string Content);
+public sealed record CoordinationArtifact(string ResultRef, string Content) {
+    /// <summary>Execution outcome attached by the authenticated result read, independently of the result text.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WorkState { get; init; }
+}

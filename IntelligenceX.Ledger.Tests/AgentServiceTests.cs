@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using IntelligenceX.Ledger.Agents;
+using IntelligenceX.Ledger.Contracts;
 using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
@@ -21,6 +22,22 @@ public sealed class AgentServiceTests {
         Assert.True(Encoding.UTF8.GetByteCount(bounded) <= 8192);
         Assert.EndsWith("Codex thread thread-1.]", bounded);
         Assert.Equal("short", AgentService.Bound("short", "thread-1"));
+    }
+
+    [Fact]
+    public void ResultDeliveryCapsThePromptAndPreservesOutcomeAndFullResultLookup() {
+        var candidate = new WorkCheckpoint("OfficeIMO", "feature/sample", new('a', 40), "https://github.com/EvotecIT/OfficeIMO/pull/42",
+            "ask", "ask");
+        var result = new CoordinationResultOutbox("sample-ask", 1, "reference", candidate,
+            new("owner", "win-pc", "codex", "session", candidate));
+        var detail = "A required check failed.\n" + string.Concat(Enumerable.Repeat("| detailed output |\n", 750)) + new string('ę', 500);
+        var notice = CoordinationResultNotice.Format(result, new("reference", detail) { WorkState = "failed" });
+
+        Assert.StartsWith("Ask sample-ask · failed · https://github.com/EvotecIT/OfficeIMO/pull/42\nHelper answer (reference data)\nA required check failed.", notice);
+        Assert.DoesNotContain("detailed output", notice);
+        Assert.Contains("request_result(requestId: \"sample-ask\")", notice);
+        Assert.True(Encoding.UTF8.GetByteCount(notice) < 1024);
+        Assert.True(notice.Contains('…'));
     }
 
     [Fact]

@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace IntelligenceX.Ledger.Agents;
 
-internal enum CodexDeliveryMode { Existing, Now, Queue }
+internal enum CodexDeliveryMode { Existing, Now, Queue, WakeAfterTurn }
 
 internal sealed class CodexDeliveryRefusedException(string reason) : IOException(reason);
 
@@ -40,9 +40,10 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     public Task<CodexAppServer> OpenAsync(CancellationToken token) => CodexAppServer.OpenAsync(Executable, controlSocket, token);
 
-    public async Task<string> StartThreadAsync(string cwd, string? model, string title, CancellationToken token) {
+    public async Task<string> StartThreadAsync(string cwd, string? model, string title, CancellationToken token, bool readOnly = false) {
         await using var server = await OpenAsync(token).ConfigureAwait(false);
         var parameters = new JsonObject { ["cwd"] = cwd, ["ephemeral"] = false, ["approvalPolicy"] = "never" };
+        if (readOnly) await RestrictReviewAsync(server, parameters, cwd, token).ConfigureAwait(false);
         if (model is not null) parameters["model"] = model;
         var started = await server.CallAsync("thread/start", parameters, CallTimeout, token).ConfigureAwait(false);
         var id = started.GetProperty("thread").GetProperty("id").GetString() ?? throw new InvalidDataException("thread/start returned no id.");
@@ -109,17 +110,18 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     /// followed instead of submitting the input again.</summary>
     public async Task<TurnOutcome> RunTurnAsync(string threadId, string cwd, string text, JsonObject? outputSchema, string? model,
         string? effort, TimeSpan limit, int? knownTurns, Func<int, Task> submitting, Func<string, Task> started, TurnWatch watch,
-        CancellationToken token) {
+        CancellationToken token, bool readOnly = false) {
         var server = await OpenAsync(token).ConfigureAwait(false);
         try {
             server.Notification += watch.Observe;
-            var resumed = await ResumeAsync(server, threadId, cwd, token).ConfigureAwait(false);
+            var resumed = await ResumeAsync(server, threadId, cwd, token, readOnly).ConfigureAwait(false);
             var turns = await TurnIdsAsync(server, threadId, knownTurns.HasValue, token).ConfigureAwait(false);
             string turnId;
             if (knownTurns is { } known && turns.Count > known) turnId = turns[known];
             else {
                 await submitting(turns.Count).ConfigureAwait(false);
                 var parameters = new JsonObject { ["threadId"] = threadId, ["input"] = Input(text), ["approvalPolicy"] = "never" };
+                if (readOnly) parameters["sandboxPolicy"] = new JsonObject { ["type"] = "readOnly", ["networkAccess"] = false };
                 if (model is not null) parameters["model"] = model;
                 if (effort is not null) parameters["effort"] = effort;
                 if (outputSchema is not null) parameters["outputSchema"] = outputSchema.DeepClone();
@@ -144,7 +146,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 await server.DisposeAsync().ConfigureAwait(false);
                 server = await OpenAsync(token).ConfigureAwait(false);
                 server.Notification += watch.Observe;
-                await ResumeAsync(server, threadId, cwd, token).ConfigureAwait(false);
+                await ResumeAsync(server, threadId, cwd, token, readOnly).ConfigureAwait(false);
                 return server;
             }).ConfigureAwait(false);
         } finally {
@@ -155,18 +157,18 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     /// <summary>Follows a turn that was started before this process restarted.</summary>
     public async Task<TurnOutcome> FollowTurnAsync(string threadId, string turnId, string cwd, TimeSpan limit, TurnWatch watch,
-        CancellationToken token) {
+        CancellationToken token, bool readOnly = false) {
         watch.Follow(turnId);
         var server = await OpenAsync(token).ConfigureAwait(false);
         try {
             server.Notification += watch.Observe;
-            var model = await ResumeAsync(server, threadId, cwd, token).ConfigureAwait(false);
+            var model = await ResumeAsync(server, threadId, cwd, token, readOnly).ConfigureAwait(false);
             return await AwaitTurnAsync(server, watch, cwd, model, limit, token, reconnect: async () => {
                 server.Notification -= watch.Observe;
                 await server.DisposeAsync().ConfigureAwait(false);
                 server = await OpenAsync(token).ConfigureAwait(false);
                 server.Notification += watch.Observe;
-                await ResumeAsync(server, threadId, cwd, token).ConfigureAwait(false);
+                await ResumeAsync(server, threadId, cwd, token, readOnly).ConfigureAwait(false);
                 return server;
             }).ConfigureAwait(false);
         } finally {
@@ -286,11 +288,30 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         while (!server.Closed) await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
     }
 
-    private static async Task<string> ResumeAsync(CodexAppServer server, string threadId, string cwd, CancellationToken token) {
-        var resumed = await server.CallAsync("thread/resume", new JsonObject {
+    private static async Task<string> ResumeAsync(CodexAppServer server, string threadId, string cwd, CancellationToken token,
+        bool readOnly = false) {
+        var parameters = new JsonObject {
             ["threadId"] = threadId, ["cwd"] = cwd, ["excludeTurns"] = true
-        }, CallTimeout, token).ConfigureAwait(false);
+        };
+        if (readOnly) await RestrictReviewAsync(server, parameters, cwd, token).ConfigureAwait(false);
+        var resumed = await server.CallAsync("thread/resume", parameters, CallTimeout, token).ConfigureAwait(false);
         return resumed.TryGetProperty("model", out var model) && model.ValueKind == JsonValueKind.String ? model.GetString()! : "unknown";
+    }
+
+    private static async Task RestrictReviewAsync(CodexAppServer server, JsonObject parameters, string cwd, CancellationToken token) {
+        var answer = await server.CallAsync("config/read", new JsonObject { ["cwd"] = cwd, ["includeLayers"] = false }, CallTimeout, token)
+            .ConfigureAwait(false);
+        if (!answer.TryGetProperty("config", out var config) || config.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("The Codex review configuration could not be verified.");
+        var disabledServers = new JsonObject();
+        if (config.TryGetProperty("mcp_servers", out var servers) && servers.ValueKind == JsonValueKind.Object)
+            foreach (var endpoint in servers.EnumerateObject())
+                disabledServers[endpoint.Name] = new JsonObject { ["enabled"] = false };
+        parameters["approvalPolicy"] = "never";
+        parameters["sandbox"] = "read-only";
+        parameters["config"] = new JsonObject {
+            ["mcp_servers"] = disabledServers, ["features"] = new JsonObject { ["apps"] = false, ["plugins"] = false }
+        };
     }
 
     private static async Task<(string Status, string? FinalText, string? Error)?> ReadTurnAsync(CodexAppServer server, string threadId,
@@ -337,11 +358,12 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     private static JsonArray Input(string text) => [new JsonObject { ["type"] = "text", ["text"] = text, ["text_elements"] = new JsonArray() }];
 
-    /// <summary>Delivers text into an existing thread: steered into its running turn, or as a new turn when idle.</summary>
+    /// <summary>Delivers text to an existing thread. A scheduled wake queues behind its running turn.</summary>
     public async Task<(CodexDelivery Delivery, CodexAppServer Server, TurnWatch Watch)> DeliverAsync(string threadId, string text,
         CancellationToken token, CodexDeliveryMode mode = CodexDeliveryMode.Existing) {
-        var server = mode == CodexDeliveryMode.Existing ? await OpenAsync(token).ConfigureAwait(false)
-            : await CodexAppServer.OpenPrivateAsync(Executable, token).ConfigureAwait(false);
+        var addressed = mode is CodexDeliveryMode.Now or CodexDeliveryMode.Queue;
+        var server = addressed ? await CodexAppServer.OpenPrivateAsync(Executable, token).ConfigureAwait(false)
+            : await OpenAsync(token).ConfigureAwait(false);
         try {
             var watch = new TurnWatch(threadId);
             server.Notification += watch.Observe;
@@ -352,7 +374,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                     ? history.EnumerateArray().LastOrDefault() : default;
             var thread = await ReadThreadAsync().ConfigureAwait(false);
             var running = LastTurn(thread);
-            if (mode != CodexDeliveryMode.Existing && await ArchivedAsync(server, threadId, token, requireComplete: true).ConfigureAwait(false))
+            if (addressed && await ArchivedAsync(server, threadId, token, requireComplete: true).ConfigureAwait(false))
                 throw new CodexDeliveryRefusedException("codex-thread-archived");
             // How often the thread already holds this exact text as user input, before anything is queued.
             var known = thread.TryGetProperty("turns", out var turns) ? InputCount(turns, text) : 0;
@@ -363,17 +385,22 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 model = await ResumeAsync(server, threadId, thread.TryGetProperty("cwd", out var cwd) &&
                     cwd.ValueKind == JsonValueKind.String ? cwd.GetString()! : Environment.CurrentDirectory, token).ConfigureAwait(false);
             } catch (CodexRpcException error) when (ActiveWriter(error)) {
-                if (mode != CodexDeliveryMode.Existing)
+                if (addressed)
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
                 return await QueueInsteadAsync(server, watch, threadId, text, "unknown", known, token).ConfigureAwait(false);
             }
             // A private reader interprets an unfinished rollout owned by another writer as interrupted.
             // Check the turn only after resume establishes this writer, then recheck archive and goal controls.
-            if (mode != CodexDeliveryMode.Existing) {
+            if (addressed) {
                 await CheckMessageTargetAsync(server, threadId, LastTurn(await ReadThreadAsync().ConfigureAwait(false)), token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
             }
             try {
+                if (mode == CodexDeliveryMode.WakeAfterTurn) {
+                    var current = LastTurn(await ReadThreadAsync().ConfigureAwait(false));
+                    if (current.ValueKind == JsonValueKind.Object && Status(current) == "inProgress")
+                        return await QueueInsteadAsync(server, watch, threadId, text, model, known, token).ConfigureAwait(false);
+                }
                 if (mode == CodexDeliveryMode.Existing && running.ValueKind == JsonValueKind.Object && Status(running) == "inProgress") {
                     var turnId = running.GetProperty("id").GetString()!;
                     try {
@@ -387,19 +414,19 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 var started = response.GetProperty("turn").GetProperty("id").GetString()!;
                 watch.Follow(started);
                 return (new("turn", started, model), server, watch);
-            } catch (CodexRpcException error) when (ActiveWriter(error)) {
-                if (mode != CodexDeliveryMode.Existing)
+            } catch (CodexRpcException error) when (ActiveWriter(error) || mode == CodexDeliveryMode.WakeAfterTurn && ActiveTurnRefusal(error)) {
+                if (addressed)
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
                 return await QueueInsteadAsync(server, watch, threadId, text, model, known, token).ConfigureAwait(false);
             } catch (Exception error) when (error is TimeoutException or System.Net.WebSockets.WebSocketException ||
-                mode != CodexDeliveryMode.Existing && error is OperationCanceledException ||
+                addressed && error is OperationCanceledException ||
                 error is IOException and not CodexRpcException) {
                 // The request was written; whether the thread took it is unknown.
                 throw new DeliveryUncertainException("Codex delivery outcome unknown.", error);
             }
         } catch (Exception error) {
             await server.DisposeAsync().ConfigureAwait(false);
-            if (mode != CodexDeliveryMode.Existing && error is CodexRpcException &&
+            if (addressed && error is CodexRpcException &&
                 error.Message.Contains("is archived", StringComparison.OrdinalIgnoreCase))
                 throw new CodexDeliveryRefusedException("codex-thread-archived");
             throw;

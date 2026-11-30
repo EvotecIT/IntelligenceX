@@ -23,7 +23,10 @@ public sealed partial class CoordinationEngine {
     /// and the target machine. An identical retry returns the existing work, live or <paramref name="archived"/>; any
     /// other reuse of the id is rejected.</summary>
     public CoordinationWork Ask(CoordinationAsk ask, CoordinationPrincipal caller, CoordinationArchiveEntry? archived = null,
-        string? previousResult = null) {
+        string? previousResult = null) => CreateAsk(ask, caller, archived, previousResult);
+
+    private CoordinationWork CreateAsk(CoordinationAsk ask, CoordinationPrincipal caller, CoordinationArchiveEntry? archived = null,
+        string? previousResult = null, string? watchedReviewUrl = null, string? watchedBase = null) {
         Require(caller.Role == "client" && Id(caller.MachineId) && caller.RequesterId is null, "ask-role-denied");
         Require(ask is not null && Id(ask.Id) && ask.Id.Length <= 120 && Text(ask.Task) && Id(ask.ReturnProvider) &&
             Id(ask.ReturnSessionId) && (ask.MachineId is null || Id(ask.MachineId)) && (ask.Provider is null || Id(ask.Provider)) &&
@@ -44,6 +47,7 @@ public sealed partial class CoordinationEngine {
                 (LocalAskMachine == caller.MachineId || archived?.Work == work && ArchivedImportMachine == caller.MachineId))) &&
             work.Request.Checkpoint.Project == ask.Project &&
             work.Request.Checkpoint.Branch == ask.Branch && work.Request.Checkpoint.Commit == ask.Commit &&
+            work.Request.Checkpoint.PullRequest == watchedReviewUrl &&
             (ask.Provider is null || work.Request.RequiredProvider == ask.Provider) &&
             (ask.Capability is null || work.Request.Capability == ask.Capability) &&
             // Model and effort the policy chose are recorded on the work, so a retry that left them out still matches.
@@ -107,10 +111,11 @@ public sealed partial class CoordinationEngine {
         // Everything is resolved now, including Codex's older global defaults, so a later policy edit never changes this ask.
         var model = ask.Model ?? choice?.Model ?? (provider == "codex" ? state.Policy.Ask.CodexModel : null);
         var effort = ask.Effort ?? choice?.Effort ?? (provider == "codex" ? state.Policy.Ask.CodexEffort : null);
-        var checkpoint = new WorkCheckpoint(ask.Project, ask.Branch, ask.Commit, null, AskOrigin, AskOrigin);
+        var checkpoint = new WorkCheckpoint(ask.Project, ask.Branch, ask.Commit, watchedReviewUrl, AskOrigin,
+            watchedBase is null ? AskOrigin : WatchedReviewSource.Reference(watchedBase));
         var goalId = "ask-" + ask.Id;
         var request = new CoordinationRequest(ask.Id, goalId, "help", capability, ask.MachineId, null, new(AgentSlots: 1),
-            checkpoint, [], 1, AskOrigin, provider, ReturnTo: new(returnWorker, caller.MachineId!, ask.ReturnProvider,
+            checkpoint, [], 1, AskOrigin, provider, ReadOnly: watchedReviewUrl is not null, ReturnTo: new(returnWorker, caller.MachineId!, ask.ReturnProvider,
                 ask.ReturnSessionId, checkpoint) { Address = ask.ReturnAddress }, TaskBrief: ask.Task,
             Helper: ask.Continues is null && model is null && effort is null && ask.Output is null && ask.Images is null ? null
                 : new(model, effort, ask.Output, ask.Continues, forkSession, ask.Images, carried, pullRequest));
