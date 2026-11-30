@@ -191,7 +191,7 @@ internal sealed class CodexAppServer : IAsyncDisposable {
                 var reader = _process.StandardOutput;
                 while (!_closing.IsCancellationRequested) {
                     var line = await reader.ReadLineAsync(_closing.Token).ConfigureAwait(false) ?? throw new IOException("Codex app server exited.");
-                    if (line.Length > MaximumMessageBytes) throw new InvalidDataException("Codex message exceeds its bound.");
+                    if (Encoding.UTF8.GetByteCount(line) > MaximumMessageBytes) throw new InvalidDataException("Codex message exceeds its bound.");
                     if (line.Length > 0) await DispatchAsync(Encoding.UTF8.GetBytes(line)).ConfigureAwait(false);
                 }
             }
