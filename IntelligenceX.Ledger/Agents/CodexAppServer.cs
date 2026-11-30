@@ -87,6 +87,7 @@ internal sealed class CodexAppServer : IAsyncDisposable {
         bool declineServerRequests = false) {
         var start = new ProcessStartInfo(codex) {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, // Codex writes UTF-8 JSONL even under a Windows OEM code page.
             UseShellExecute = false, CreateNoWindow = true
         };
         start.ArgumentList.Add("app-server");
