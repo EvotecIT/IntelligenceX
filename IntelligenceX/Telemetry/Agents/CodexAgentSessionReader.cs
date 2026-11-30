@@ -33,7 +33,8 @@ internal static class CodexAgentSessionReader {
                 };
                 var type = Text(entry, "type");
                 var payload = Object(entry, "payload");
-                if ((type == "response_item" || type == "event_msg" && Text(payload, "type") != "thread_name_updated") &&
+                var eventType = type == "event_msg" ? Text(payload, "type") : null;
+                if ((type == "response_item" || type == "event_msg" && eventType is not ("thread_name_updated" or "thread_settings_applied")) &&
                     timestamp.HasValue)
                     session = session with { LastTurnActivityAtUtc = Later(session.LastTurnActivityAtUtc, timestamp) };
                 if (type == "session_meta") {
@@ -63,7 +64,7 @@ internal static class CodexAgentSessionReader {
                         session = session with { WorkingDirectory = cwd, Repository = null, Branch = null };
                     }
                 } else if (type == "event_msg") {
-                    switch (Text(payload, "type")) {
+                    switch (eventType) {
                         case "task_started": case "turn_started":
                             active = true;
                             if (session.TurnId != (Text(payload, "turn_id") ?? Text(payload, "turnId")) || session.TurnOpen != true)

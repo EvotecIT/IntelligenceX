@@ -156,6 +156,35 @@ public sealed class AgentWorkEvidenceTests : IDisposable {
     }
 
     [Fact]
+    public void CodexSettingsUpdateDoesNotAdvanceTurnActivity() {
+        var lastToolCall = _now.AddMinutes(-66);
+        var settingsUpdate = _now.AddMinutes(-1);
+        var root = Root("codex");
+        var options = new AgentWorkOptions { Cache = new InMemoryRawArtifactStore() };
+        AgentSessionState Read() => Assert.Single(LocalAgentWorkStateService.ReadLocal(new[] { root }, _now, options: options).Sessions);
+
+        Directory.CreateDirectory(Path.GetDirectoryName(CodexLog)!);
+        File.WriteAllText(CodexLog, Meta + $$$$"""
+            {"timestamp":"{{{{lastToolCall:O}}}}","type":"event_msg","payload":{"type":"task_started","turn_id":"watch-turn"}}
+            {"timestamp":"{{{{lastToolCall:O}}}}","type":"response_item","payload":{"type":"custom_tool_call","call_id":"check-poll","name":"functions.exec"}}
+            {"timestamp":"{{{{settingsUpdate:O}}}}","type":"event_msg","payload":{"type":"thread_settings_applied","thread_id":"fake","thread_settings":{}}}
+            """ + "\n");
+
+        var waiting = Read();
+        Assert.True(waiting.TurnOpen);
+        Assert.Equal(settingsUpdate, waiting.LastActivityAtUtc);
+        Assert.Equal(lastToolCall, waiting.LastTurnActivityAtUtc);
+
+        File.AppendAllText(CodexLog, $$$"""
+            {"timestamp":"{{{_now:O}}}","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"check-poll","output":"Checks completed"}}
+            """ + "\n");
+
+        var resumed = Read();
+        Assert.Equal(waiting.TurnId, resumed.TurnId);
+        Assert.Equal(_now, resumed.LastTurnActivityAtUtc);
+    }
+
+    [Fact]
     public void Codex_AsyncAcknowledgementAndUnrelatedActivityDoNotAnswerQuestions() {
         Directory.CreateDirectory(Path.GetDirectoryName(CodexLog)!);
         File.WriteAllText(CodexLog, Meta + Event("task_started") + Call("one", "functions.request_user_input_async"));
