@@ -25,6 +25,11 @@ public sealed partial class LedgerReadClient {
         GetAsync("api/coordination/v1/wakes?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture) +
             (sessionId is null ? "" : "&sessionId=" + Uri.EscapeDataString(sessionId)), LedgerReadJson.Default.CoordinationWakePage, token);
 
+    /// <summary>Reads Codex queue receipts the owning host can confirm without resending.</summary>
+    public Task<CoordinationWakePage> QueuedCodexWakesAsync(long afterOrder = 0, CancellationToken token = default) =>
+        GetAsync("api/coordination/v1/wakes/codex/queued?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            LedgerReadJson.Default.CoordinationWakePage, token);
+
     /// <summary>Starts or records one wake delivery (host).</summary>
     public Task<CoordinationWake> WakeDeliveryAsync(string id, CoordinationWakeDeliveryCommand command, CancellationToken token = default) =>
         PostAsync("wakes/" + Uri.EscapeDataString(id) + "/delivery", command,

@@ -6,9 +6,8 @@ namespace IntelligenceX.Ledger.Contracts;
 public sealed record CoordinationWakeRequest(string Id, string Prompt, string SessionProvider, string SessionId,
     string? SessionAddress = null, string? Repo = null, int? Pr = null, double? AfterMinutes = null);
 
-/// <summary>One wake. State is waiting, due, delivered, uncertain or cancelled. Outcome says why it became due (the
-/// checks' result, the time, or that it expired waiting). Delivery is the host's send into the session, never repeated
-/// once sending, submitted or uncertain.</summary>
+/// <summary>One wake. State is waiting, due, queued, delivered, uncertain, cancelled or refused. Outcome says why
+/// it became due. A queued Codex wake awaits pickup from the native queue. Confirmation does not send it again.</summary>
 public sealed record CoordinationWake(string Id, string Owner, string MachineId, string Provider, string SessionId,
     string? Address, string Prompt, string? Repo, int? Pr, DateTimeOffset CreatedAtUtc, DateTimeOffset? DueAtUtc,
     DateTimeOffset ExpiresAtUtc, string State = "waiting", string? Outcome = null, CoordinationDelivery? Delivery = null,
@@ -21,5 +20,9 @@ public sealed record CoordinationWake(string Id, string Owner, string MachineId,
 /// <summary>Due wakes a host has to deliver, oldest first.</summary>
 public sealed record CoordinationWakePage(CoordinationWake[] Items, long? NextOrder);
 
-/// <summary>Starts (sending), holds or records (submitted, uncertain, not-submitted) one wake delivery.</summary>
-public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string Stage, string? EvidenceRef = null);
+/// <summary>Starts, holds, or records one wake delivery. An observed receipt confirms pickup of the same queue attempt.</summary>
+public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string Stage, string? EvidenceRef = null) {
+    /// <summary>The sending host's time at dispatch, for comparison with its own native turn timestamps.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? QueueSendStartedAtUtc { get; init; }
+}

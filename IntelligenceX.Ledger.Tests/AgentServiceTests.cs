@@ -309,6 +309,25 @@ public sealed class AgentServiceTests {
     }
 
     [Fact]
+    public void QueuedWakePickupRequiresTheExactUserInputInANewEnoughTurn() {
+        const string notice = "Wake notice-1: checks passed.";
+        using var rejected = JsonDocument.Parse("""
+            [
+              {"id":"old","startedAt":99,"items":[{"type":"userMessage","content":[{"type":"text","text":"Wake notice-1: checks passed."}]}]},
+              {"id":"echo","startedAt":101,"items":[{"type":"agentMessage","text":"Wake notice-1: checks passed."}]},
+              {"id":"quote","startedAt":102,"items":[{"type":"userMessage","content":[{"type":"text","text":"Quoted: Wake notice-1: checks passed."}]}]},
+              {"id":"undated","startedAt":null,"items":[{"type":"userMessage","content":[{"type":"text","text":"Wake notice-1: checks passed."}]}]}
+            ]
+            """);
+        using var exact = JsonDocument.Parse("""
+            [{"id":"pickup","startedAt":103,"items":[{"type":"userMessage","content":[{"type":"text","text":"Wake notice-1: checks passed."}]}]}]
+            """);
+        var since = DateTimeOffset.FromUnixTimeSeconds(100);
+        Assert.Null(CodexRunner.WakePickupTurn(rejected.RootElement, notice, since));
+        Assert.Equal("pickup", CodexRunner.WakePickupTurn(exact.RootElement, notice, since));
+    }
+
+    [Fact]
     public void AQueuedMessageCountsAsDeliveredOnlyWhenTheDaemonResumedTheThread() {
         // The exact output of codex 0.169 (app) and 0.162 (npm) on a machine without the local app-server daemon.
         const string parked = "Warning: message was queued, but could not resume thread 01a1f04c-2799-7f33-b8ee-8e45e5fc36f1: " +
