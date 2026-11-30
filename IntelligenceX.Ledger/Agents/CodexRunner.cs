@@ -338,6 +338,39 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                     string.Equals(value.GetString()?.Trim(), text.Trim(), StringComparison.Ordinal)))
             : 0);
 
+    /// <summary>Reads native history without resuming or taking ownership of the thread.</summary>
+    internal async Task<JsonElement> ReadTurnsAsync(string threadId, CancellationToken token) {
+        await using var server = await OpenAsync(token).ConfigureAwait(false);
+        var result = await server.CallAsync("thread/read",
+            new JsonObject { ["threadId"] = threadId, ["includeTurns"] = true }, CallTimeout, token).ConfigureAwait(false);
+        return result.TryGetProperty("thread", out var thread) && thread.TryGetProperty("id", out var id) &&
+            id.GetString() == threadId && thread.TryGetProperty("turns", out var turns) ? turns : default;
+    }
+
+    /// <summary>Returns the native turn that took the exact wake input after this delivery became eligible.</summary>
+    internal static string? WakePickupTurn(JsonElement turns, string text, DateTimeOffset since, bool usingWriterClock = false) {
+        if (turns.ValueKind != JsonValueKind.Array) return null;
+        // Legacy receipts lack a sender timestamp. Allow clock skew while keeping a boundary to reject old exact replays.
+        const long legacyClockSkewSeconds = 5 * 60;
+        var cutoff = since.ToUnixTimeSeconds() - (usingWriterClock ? legacyClockSkewSeconds : 0);
+        var expected = text.Trim();
+        foreach (var turn in turns.EnumerateArray()) {
+            if (!turn.TryGetProperty("startedAt", out var started) || started.ValueKind != JsonValueKind.Number ||
+                !started.TryGetInt64(out var when) || when < cutoff ||
+                !turn.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
+                !turn.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) continue;
+            foreach (var item in items.EnumerateArray()) {
+                if (!item.TryGetProperty("type", out var type) || type.GetString() != "userMessage" ||
+                    !item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array ||
+                    content.GetArrayLength() != 1 || !content[0].TryGetProperty("type", out var partType) ||
+                    partType.GetString() != "text" || !content[0].TryGetProperty("text", out var value) ||
+                    value.ValueKind != JsonValueKind.String) continue;
+                if (string.Equals(value.GetString()?.Trim(), expected, StringComparison.Ordinal)) return id.GetString();
+            }
+        }
+        return null;
+    }
+
     internal static string? FinalText(JsonElement turn) => turn.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array
         ? items.EnumerateArray().Where(item => item.TryGetProperty("type", out var type) && type.GetString() == "agentMessage")
             .Select(item => item.TryGetProperty("text", out var text) ? text.GetString() : null).LastOrDefault(text => !string.IsNullOrWhiteSpace(text))

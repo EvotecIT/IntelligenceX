@@ -17,6 +17,70 @@ public sealed class CoordinationWakeTests {
     private static CoordinationWakeRequest Ci(string id = "wake-1", int pr = 7) =>
         new(id, "CI finished: merge if green, otherwise fix it.", "codex", "Thread-A", Repo: "EvotecIT/Sample", Pr: pr);
 
+    [Theory]
+    [InlineData("queued", false, true)]
+    [InlineData("queued", true, true)]
+    [InlineData("queued", false, false)]
+    [InlineData("uncertain", false, false)]
+    public async Task TheOwningHostCanConfirmQueuePickupAfterRestartWithoutReopeningTheSend(string initialStage, bool receiptLate, bool hasHostTimestamp) {
+        var directory = LedgerTestPaths.NewDirectory("codex-queue-pickup");
+        var path = Path.Combine(directory, "coordination.sqlite");
+        const string id = "wake-1";
+        const string attempt = "attempt-1";
+        var agentSendTime = hasHostTimestamp ? Now.AddSeconds(-3) : (DateTimeOffset?)null;
+        var queueReceipt = new CoordinationWakeDeliveryCommand(attempt, initialStage, "codex-queued-not-resumed") {
+            QueueSendStartedAtUtc = agentSendTime
+        };
+        var pickup = new CoordinationWakeDeliveryCommand(attempt, "observed", "codex-turn-pickup-1");
+        try {
+            using (var store = new CoordinationStore(path, CreateState().Policy, [Sessions, PcHost, MacHost])) {
+                await store.InitializeAsync();
+                await store.ExecuteAsync((engine, _) => {
+                    engine.Wake(Ci(), Sessions);
+                    engine.ChecksFinished("EvotecIT/Sample", 7, "Passed", Now);
+                    return engine.RecordWakeDelivery(id, new(attempt, "sending"), PcHost);
+                }, Now);
+                if (!receiptLate)
+                    await store.ExecuteAsync((engine, _) => engine.RecordWakeDelivery(id, queueReceipt, PcHost), Now);
+            }
+            using var reopened = new CoordinationStore(path, CreateState().Policy, [Sessions, PcHost, MacHost]);
+            await reopened.InitializeAsync();
+            var readAt = Now.AddMinutes(CreateState().Policy.Ask.DeliveryUnconfirmedMinutes + 1);
+            if (receiptLate)
+                await reopened.ExecuteAsync((engine, _) => {
+                    engine.ApplyWakes();
+                    Assert.Equal("uncertain", engine.WakeStatus(id, Sessions).State);
+                    return engine.RecordWakeDelivery(id, queueReceipt, PcHost);
+                }, readAt);
+            await reopened.ExecuteAsync((engine, state) => {
+                var pending = Assert.Single(CoordinationEngine.WakesAwaitingCodexPickup(state, PcHost, 0).Items);
+                Assert.Equal("queued", pending.State);
+                Assert.Equal("queued", pending.Delivery!.Stage);
+                Assert.Equal(agentSendTime, pending.Delivery.AtUtc);
+                Assert.Equal("queued", engine.WakeStatus(id, Sessions).State);
+                Assert.Equal("uncertain", state.Wakes[id].State);
+                Assert.Equal("uncertain", state.Wakes[id].Delivery!.Stage);
+                Assert.Empty(engine.WakesToDeliver(PcHost, 0).Items);
+                Assert.Empty(CoordinationEngine.WakesAwaitingCodexPickup(state, MacHost, 0).Items);
+                Assert.Throws<CoordinationConflictException>(() =>
+                    engine.RecordWakeDelivery(id, new("second-send", "sending"), PcHost));
+                Assert.Throws<CoordinationConflictException>(() =>
+                    engine.RecordWakeDelivery(id, pickup with { AttemptId = "wrong-attempt" }, PcHost));
+                Assert.Throws<CoordinationConflictException>(() => engine.RecordWakeDelivery(id, pickup, MacHost));
+                return 0;
+            }, readAt);
+            await reopened.ExecuteAsync((engine, state) => {
+                var delivered = engine.RecordWakeDelivery(id, pickup, PcHost);
+                Assert.Equal("delivered", delivered.State);
+                Assert.Equal(pickup.EvidenceRef, delivered.Delivery!.EvidenceRef);
+                Assert.Equal(delivered, engine.RecordWakeDelivery(id, pickup, PcHost));
+                Assert.Empty(CoordinationEngine.WakesAwaitingCodexPickup(state, PcHost, 0).Items);
+                Assert.Empty(engine.WakesToDeliver(PcHost, 0).Items);
+                return 0;
+            }, readAt.AddMinutes(1));
+        } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
+    }
+
     [Fact]
     public async Task ArchivingByOrdinaryCommandKeepsTheTerminalReviewReceipt() {
         var directory = LedgerTestPaths.NewDirectory("pr-review-archive");

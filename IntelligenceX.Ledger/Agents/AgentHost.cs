@@ -377,6 +377,7 @@ internal sealed partial class AgentService {
         } catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Unauthorized) {
             // An older Ledger has no addressed-message feed. Continue serving its ordinary wakes and work.
         }
+        Start(ConfirmQueuedWakesKey, () => ConfirmQueuedWakesAsync(stop));
         CountHeld(held);
         // Deliveries in progress aren't in the feeds; their entries stay until the outcome is known.
         waiting.AddRange(_active.Values.Select(active => active.DeliveryId).OfType<string>());
