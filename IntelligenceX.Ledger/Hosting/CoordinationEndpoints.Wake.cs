@@ -68,7 +68,7 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
         var transitions = await store.PrWatchAsync(engine => engine.WatchedPullRequestTransitions(), DateTimeOffset.UtcNow, stop)
             .ConfigureAwait(false);
         var subscriptions = transitions.ToHashSet();
-        foreach (var (repo, pr) in watched.Concat(transitions).Distinct()) {
+        await CheckEachPullRequestAsync(watched.Concat(transitions).Distinct(), async (repo, pr) => {
             // A read covers only wakes that existed before it began: a fresh read is stamped after it collects, and a cached
             // one with when it was made, so the earlier of the two is the cutoff.
             var started = DateTimeOffset.UtcNow;
@@ -82,10 +82,21 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
                 if (merges?.EnabledFor(repo) == true && read.Verdict == "ready")
                     await MergeIfAuthorizedAsync(repo, pr, stop).ConfigureAwait(false);
             }
-            if (Outcome(read) is not { } outcome) continue;
+            if (Outcome(read) is not { } outcome) return;
             var cutoff = read.CheckedAtUtc < started ? read.CheckedAtUtc : started;
             await store.ExecuteAsync((engine, _) => engine.ChecksFinished(repo, pr, outcome, cutoff), DateTimeOffset.UtcNow, stop)
                 .ConfigureAwait(false);
+        }, stop).ConfigureAwait(false);
+    }
+
+    internal static async Task CheckEachPullRequestAsync(IEnumerable<(string Repo, int Pr)> pulls,
+        Func<string, int, Task> check, CancellationToken stop) {
+        foreach (var (repo, pr) in pulls) {
+            stop.ThrowIfCancellationRequested();
+            try { await check(repo, pr).ConfigureAwait(false); }
+            catch (Exception error) when (error is not OperationCanceledException || !stop.IsCancellationRequested) {
+                Console.Error.WriteLine($"wake-watch-pr-failed {repo}#{pr} {error.GetType().Name}");
+            }
         }
     }
 

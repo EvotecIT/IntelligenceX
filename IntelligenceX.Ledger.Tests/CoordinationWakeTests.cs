@@ -409,6 +409,29 @@ public sealed class CoordinationWakeTests {
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PullRequestTimeoutDoesNotSkipLaterWatchesButHostCancellationStopsThePass(bool stopping) {
+        using var stop = new CancellationTokenSource();
+        var visited = new List<int>();
+        var pass = WakeWatcher.CheckEachPullRequestAsync([("sample/repo", 7), ("sample/repo", 8)], (_, pr) => {
+            visited.Add(pr);
+            if (pr != 7) return Task.CompletedTask;
+            if (stopping) stop.Cancel();
+            stop.Token.ThrowIfCancellationRequested();
+            throw new OperationCanceledException("PR settlement deadline elapsed.");
+        }, stop.Token);
+
+        if (stopping) {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pass);
+            Assert.Equal([7], visited);
+        } else {
+            await pass;
+            Assert.Equal([7, 8], visited);
+        }
+    }
+
+    [Theory]
     [InlineData("open", "green", 0, true, null, "The checks on EvotecIT/Sample#7 on abcdef1 passed.")]
     [InlineData("open", "failing", 0, true, null, "The checks on EvotecIT/Sample#7 on abcdef1 finished with 1 failing; read the failures on GitHub.")]
     [InlineData("open", "failing", 2, true, null, null)]
