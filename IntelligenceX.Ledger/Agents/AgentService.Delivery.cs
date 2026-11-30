@@ -97,7 +97,8 @@ internal sealed partial class AgentService {
                 foreach (var wake in group) {
                     var receipt = wake.Delivery!;
                     var since = receipt.AtUtc ?? wake.DueAtUtc;
-                    if (since is null || CodexRunner.WakePickupTurn(turns, WakeText(wake), since.Value) is not { } turn) continue;
+                    if (since is null || CodexRunner.WakePickupTurn(turns, WakeText(wake), since.Value,
+                        usingWriterClock: receipt.AtUtc is null) is not { } turn) continue;
                     await _ledger.WakeDeliveryAsync(wake.Id, new(receipt.AttemptId, "observed", "codex-turn-" + turn), stop)
                         .ConfigureAwait(false);
                     Log("wake-pickup-confirmed", wake.Id + " " + turn);
@@ -159,21 +160,12 @@ internal sealed partial class AgentService {
 
     private Task SendReceiptAsync(PendingReceipt r, CancellationToken stop) => r.Kind switch {
         "result" => _ledger.ResultReceiptAsync(r.RequestId, new CoordinationDeliveryCommand(r.Generation, new CoordinationDeliveryReceipt(r.AttemptId, r.Stage, r.Evidence)), stop),
-        "wake" => SendWakeReceiptAsync(r, stop),
+        "wake" => _ledger.WakeDeliveryAsync(r.RequestId, new(r.AttemptId, r.Stage, r.Evidence) {
+            QueueSendStartedAtUtc = r.QueueSendStartedAtUtc
+        }, stop),
         "message" => _ledger.ThreadMessageDeliveryAsync(r.RequestId, new(r.AttemptId, r.Stage, r.Evidence), stop),
         _ => _ledger.QuestionDeliveryAsync(r.RequestId, r.Number, new("question", r.AttemptId, r.Stage, r.Evidence), stop)
     };
-
-    private async Task SendWakeReceiptAsync(PendingReceipt receipt, CancellationToken stop) {
-        try {
-            await _ledger.WakeDeliveryAsync(receipt.RequestId,
-                new(receipt.AttemptId, receipt.Stage, receipt.Evidence) { QueueSendStartedAtUtc = receipt.QueueSendStartedAtUtc }, stop)
-                .ConfigureAwait(false);
-        } catch (CoordinationCommandRejectedException error) when (receipt.Stage == "queued" && error.ErrorCode == "invalid-delivery-stage") {
-            await _ledger.WakeDeliveryAsync(receipt.RequestId, new(receipt.AttemptId, "uncertain", receipt.Evidence), stop)
-                .ConfigureAwait(false);
-        }
-    }
 
     /// <summary>Records receipts an earlier pass (or process) couldn't. A receipt the Ledger rejects (its delivery was never
     /// begun, or was already settled) is dropped.</summary>

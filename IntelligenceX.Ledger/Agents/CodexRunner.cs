@@ -348,9 +348,11 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     }
 
     /// <summary>Returns the native turn that took the exact wake input after this delivery became eligible.</summary>
-    internal static string? WakePickupTurn(JsonElement turns, string text, DateTimeOffset since) {
+    internal static string? WakePickupTurn(JsonElement turns, string text, DateTimeOffset since, bool usingWriterClock = false) {
         if (turns.ValueKind != JsonValueKind.Array) return null;
-        var cutoff = since.ToUnixTimeSeconds();
+        // Legacy receipts lack a sender timestamp. Allow clock skew while keeping a boundary to reject old exact replays.
+        const long legacyClockSkewSeconds = 5 * 60;
+        var cutoff = since.ToUnixTimeSeconds() - (usingWriterClock ? legacyClockSkewSeconds : 0);
         var expected = text.Trim();
         foreach (var turn in turns.EnumerateArray()) {
             if (!turn.TryGetProperty("startedAt", out var started) || started.ValueKind != JsonValueKind.Number ||

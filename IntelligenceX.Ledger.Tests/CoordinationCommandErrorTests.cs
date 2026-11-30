@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using Xunit;
 
@@ -69,7 +70,36 @@ public sealed class CoordinationCommandErrorTests {
         });
     }
 
-    private static async Task WithResponse(int status, string body, bool chunked, Func<LedgerReadClient, Task> run) {
+    [Theory]
+    [InlineData(400, "{}")]
+    [InlineData(409, "{\"error\":\"invalid-delivery-stage\"}")]
+    public async Task AnOlderWriterReceivesTheSameQueueReceiptInItsOwnFormat(int status, string errorBody) {
+        await WithResponses("wakes/wake-1/delivery", [
+            new(status, errorBody, Inspect: request => {
+                Assert.Equal("queued", request.GetProperty("stage").GetString());
+                Assert.Equal("attempt-1", request.GetProperty("attemptId").GetString());
+                Assert.True(request.TryGetProperty("queueSendStartedAtUtc", out _));
+            }),
+            new(200, "{\"id\":\"wake-1\",\"state\":\"uncertain\"}", Inspect: request => {
+                Assert.Equal("uncertain", request.GetProperty("stage").GetString());
+                Assert.Equal("attempt-1", request.GetProperty("attemptId").GetString());
+                Assert.Equal("codex-queued-for-holder", request.GetProperty("evidenceRef").GetString());
+                Assert.False(request.TryGetProperty("queueSendStartedAtUtc", out _));
+            })
+        ], async client => {
+            var receipt = await client.WakeDeliveryAsync("wake-1", new("attempt-1", "queued", "codex-queued-for-holder") {
+                QueueSendStartedAtUtc = DateTimeOffset.FromUnixTimeSeconds(123)
+            });
+            Assert.Equal("uncertain", receipt.State);
+        });
+    }
+
+    private sealed record HttpReply(int Status, string Body, bool Chunked = false, Action<JsonElement>? Inspect = null);
+
+    private static Task WithResponse(int status, string body, bool chunked, Func<LedgerReadClient, Task> run) =>
+        WithResponses("requests/request/accept", [new(status, body, chunked)], run);
+
+    private static async Task WithResponses(string route, HttpReply[] replies, Func<LedgerReadClient, Task> run) {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -86,22 +116,30 @@ public sealed class CoordinationCommandErrorTests {
         }
 
         async Task ServeAsync() {
-            using var connection = await listener.AcceptTcpClientAsync(deadline.Token);
-            await using var stream = connection.GetStream();
-            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
-            Assert.StartsWith("POST /api/coordination/v1/requests/request/accept HTTP/1.1", await reader.ReadLineAsync(deadline.Token));
-            var contentLength = 0;
-            while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 } header) {
-                if (header.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
-                    contentLength = int.Parse(header[15..], System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var reply in replies) {
+                using var connection = await listener.AcceptTcpClientAsync(deadline.Token);
+                await using var stream = connection.GetStream();
+                using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                Assert.StartsWith("POST /api/coordination/v1/" + route + " HTTP/1.1", await reader.ReadLineAsync(deadline.Token));
+                var contentLength = 0;
+                while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 } header) {
+                    if (header.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                        contentLength = int.Parse(header[15..], System.Globalization.CultureInfo.InvariantCulture);
+                }
+                var requestBody = new char[contentLength];
+                Assert.Equal(contentLength, await reader.ReadBlockAsync(requestBody.AsMemory(), deadline.Token));
+                if (reply.Inspect is not null) {
+                    using var document = JsonDocument.Parse(new string(requestBody));
+                    reply.Inspect(document.RootElement);
+                }
+                var payload = Encoding.UTF8.GetBytes(reply.Body);
+                var framing = reply.Chunked ? "Transfer-Encoding: chunked" : "Content-Length: " + payload.Length;
+                var wireBody = reply.Chunked
+                    ? payload.Length.ToString("X", System.Globalization.CultureInfo.InvariantCulture) + "\r\n" + reply.Body + "\r\n0\r\n\r\n"
+                    : reply.Body;
+                var response = $"HTTP/1.1 {reply.Status} Response\r\nContent-Type: application/json\r\n{framing}\r\nConnection: close\r\n\r\n{wireBody}";
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(response), deadline.Token);
             }
-            var requestBody = new char[contentLength];
-            Assert.Equal(contentLength, await reader.ReadBlockAsync(requestBody.AsMemory(), deadline.Token));
-            var payload = Encoding.UTF8.GetBytes(body);
-            var framing = chunked ? "Transfer-Encoding: chunked" : "Content-Length: " + payload.Length;
-            var wireBody = chunked ? payload.Length.ToString("X", System.Globalization.CultureInfo.InvariantCulture) + "\r\n" + body + "\r\n0\r\n\r\n" : body;
-            var response = $"HTTP/1.1 {status} Error\r\nContent-Type: application/json\r\n{framing}\r\nConnection: close\r\n\r\n{wireBody}";
-            await stream.WriteAsync(Encoding.UTF8.GetBytes(response), deadline.Token);
         }
     }
 }
