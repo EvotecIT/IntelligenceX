@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -10,10 +12,31 @@ namespace IntelligenceX.Telemetry.GitHub;
 
 public sealed partial class GitHubDashboardService {
     private const HttpStatusCode UnprocessableMergeRequest = (HttpStatusCode)422;
+    private const string MergeRevisionQuery = """
+        query($owner: String!, $repo: String!, $number: Int!) {
+          repository(owner: $owner, name: $repo) {
+            pullRequest(number: $number) { state isDraft headRefOid baseRefOid }
+          }
+        }
+        """;
 
     internal async Task<(string State, string? Commit)> MergePullRequestAtHeadAsync(string repository, int number, string expectedHead,
-        string method, CancellationToken token) {
+        string expectedBase, string method, CancellationToken token) {
         var (owner, name) = SplitRepositoryNameWithOwner(repository);
+        try {
+            using var document = await QueryGraphQlAsync(MergeRevisionQuery,
+                new Dictionary<string, object?> { ["owner"] = owner, ["repo"] = name, ["number"] = number }, token).ConfigureAwait(false);
+            var pull = ReadinessObject(ReadinessObject(ReadinessObject(document.RootElement, "data"), "repository"), "pullRequest");
+            var observedBase = ReadString(pull, "baseRefOid");
+            if (ReadString(pull, "state") != "OPEN" || ReadString(pull, "headRefOid") != expectedHead || observedBase.Length != 40 ||
+                !TryGetProperty(pull, "isDraft", out var draft) || draft.ValueKind != JsonValueKind.False)
+                return ("rejected", null);
+            if (observedBase != expectedBase) return ("base-changed", null);
+        } catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidOperationException or OperationCanceledException) {
+            return ("rejected", null); // No merge request was sent.
+        }
+
+        // GitHub applies the expected head at write time. It has no equivalent base precondition.
         var path = "/repos/" + Uri.EscapeDataString(owner) + "/" + Uri.EscapeDataString(name) + "/pulls/" + number + "/merge";
         using var request = new HttpRequestMessage(HttpMethod.Put, path) {
             Content = new StringContent(JsonSerializer.Serialize(new { sha = expectedHead, merge_method = method }), Encoding.UTF8, "application/json")

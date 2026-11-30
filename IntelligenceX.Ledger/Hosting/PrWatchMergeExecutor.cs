@@ -32,8 +32,8 @@ internal sealed class PrWatchMergeExecutor(PrWatchMergeSettings? settings, strin
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         using var github = new GitHubDashboardService(credential, new HttpClientHandler { AllowAutoRedirect = false });
         try {
-            return await github.MergePullRequestAtHeadAsync(command.Repo, command.Number, command.HeadCommit, settings!.Method, deadline.Token)
-                .ConfigureAwait(false);
+            return await github.MergePullRequestAtHeadAsync(command.Repo, command.Number, command.HeadCommit, command.BaseCommit,
+                settings!.Method, deadline.Token).ConfigureAwait(false);
         } catch (Exception error) when (error is HttpRequestException or IOException or JsonException or OperationCanceledException) {
             return ("uncertain", null);
         }

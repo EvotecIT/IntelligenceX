@@ -3,7 +3,7 @@ using static IntelligenceX.Ledger.Coordination.CoordinationValidation;
 
 namespace IntelligenceX.Ledger.Coordination;
 
-internal sealed record PrWatchMergeCommand(string Id, string Repo, int Number, string HeadCommit);
+internal sealed record PrWatchMergeCommand(string Id, string Repo, int Number, string HeadCommit, string BaseCommit);
 
 public sealed partial class CoordinationEngine {
     private static bool CommitSha(string? value) => value is { Length: 40 } && value.All(Uri.IsHexDigit);
@@ -12,7 +12,7 @@ public sealed partial class CoordinationEngine {
         read.UnresolvedThreads == 0 && read.Mergeable == "mergeable" && read.Verdict == "ready";
 
     private PrWatchMerge ObservedMerge(PrWatchMerge merge, PullRequestReadiness read) {
-        if (merge.State is "merged" or "rejected") return merge;
+        if (merge.State is "merged" or "rejected" or "base-changed") return merge;
         if (read.State == "merged" && merge.HeadCommit == read.HeadSha)
             return merge with { State = "merged", MergeCommit = read.MergeCommit };
         if (merge.State == "sending" && now - merge.StartedAtUtc > TimeSpan.FromMinutes(5))
@@ -52,12 +52,12 @@ public sealed partial class CoordinationEngine {
         var merge = new PrWatchMerge("sending", read.HeadSha!, read.BaseSha, now);
         state.PrWatches[entry.View.Id] = entry with { View = entry.View with { Merge = merge } };
         Note(entry.View.Id, "pr-merge-sending", entry.Owner, 0);
-        return new(entry.View.Id, entry.View.Repo, entry.View.Number, merge.HeadCommit);
+        return new(entry.View.Id, entry.View.Repo, entry.View.Number, merge.HeadCommit, read.BaseSha!);
     }
 
     internal bool FinishPullRequestMerge(PrWatchMergeCommand command, string outcome, string? mergeCommit) {
         if (!state.PrWatches.TryGetValue(command.Id, out var entry) || entry.View.Merge is not { State: "sending" } pending ||
-            pending.HeadCommit != command.HeadCommit) return false;
+            pending.HeadCommit != command.HeadCommit || pending.BaseCommit != command.BaseCommit) return false;
         var merge = pending with { State = outcome, MergeCommit = mergeCommit };
         state.PrWatches[command.Id] = entry with { View = entry.View with { Merge = merge } };
         Note(command.Id, "pr-merge-" + outcome, entry.Owner, 0);

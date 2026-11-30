@@ -145,8 +145,10 @@ public sealed class CoordinationWakeTests {
         Assert.Contains("review-thread", queued.Outcome);
     }
 
-    [Fact]
-    public void AutomatedMergeClaimsOnlyTheOperatorPinnedFreshHeadAndDoesNotReplayAnUncertainSend() {
+    [Theory]
+    [InlineData("uncertain")]
+    [InlineData("base-changed")]
+    public void AutomatedMergeClaimsOnlyTheOperatorPinnedFreshHeadAndDoesNotReplayTheAttempt(string outcome) {
         var state = CreateState();
         var op = Sessions with { Id = "operator", Role = "operator" };
         var engine = new CoordinationEngine(state, Now, [op]);
@@ -163,9 +165,13 @@ public sealed class CoordinationWakeTests {
         Assert.Null(engine.ClaimPullRequestMerge(current with { UnresolvedThreads = 1 }, Now));
         var merge = Assert.IsType<PrWatchMergeCommand>(engine.ClaimPullRequestMerge(current, Now));
         Assert.Equal(request.ExpectedHead, merge.HeadCommit);
-        Assert.True(engine.FinishPullRequestMerge(merge, "uncertain", null));
+        Assert.Equal(current.BaseSha, merge.BaseCommit);
+        Assert.False(engine.FinishPullRequestMerge(merge with { BaseCommit = new('c', 40) }, "merged", new('d', 40)));
+        Assert.True(engine.FinishPullRequestMerge(merge, outcome, null));
+        engine.ObservePullRequest(current, Now);
+        Assert.False(engine.HasMergeWatch(current.Repo, current.Pr));
         Assert.Null(engine.ClaimPullRequestMerge(current, Now));
-        Assert.Equal("uncertain", engine.PullRequestWatchStatus(request.Id, op).Merge?.State);
+        Assert.Equal(outcome, engine.PullRequestWatchStatus(request.Id, op).Merge?.State);
     }
 
     private static PullRequestReadiness ReadyPull() => new() {
