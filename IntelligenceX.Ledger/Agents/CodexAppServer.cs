@@ -87,6 +87,7 @@ internal sealed class CodexAppServer : IAsyncDisposable {
         bool declineServerRequests = false) {
         var start = new ProcessStartInfo(codex) {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, // Codex writes UTF-8 JSONL even under a Windows OEM code page.
             UseShellExecute = false, CreateNoWindow = true
         };
         start.ArgumentList.Add("app-server");
@@ -190,7 +191,7 @@ internal sealed class CodexAppServer : IAsyncDisposable {
                 var reader = _process.StandardOutput;
                 while (!_closing.IsCancellationRequested) {
                     var line = await reader.ReadLineAsync(_closing.Token).ConfigureAwait(false) ?? throw new IOException("Codex app server exited.");
-                    if (line.Length > MaximumMessageBytes) throw new InvalidDataException("Codex message exceeds its bound.");
+                    if (Encoding.UTF8.GetByteCount(line) > MaximumMessageBytes) throw new InvalidDataException("Codex message exceeds its bound.");
                     if (line.Length > 0) await DispatchAsync(Encoding.UTF8.GetBytes(line)).ConfigureAwait(false);
                 }
             }
