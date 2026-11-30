@@ -13,7 +13,6 @@ namespace IntelligenceX.Telemetry.Agents;
 
 // Cache only parser observations. Clock aging, title indexes, Desktop metadata, Git and PRs are reapplied each scan.
 internal sealed class AgentSessionScan {
-    private const string ParserVersion = "14";
     private readonly SourceRootRecord _root;
     private readonly Action<string> _report;
     private readonly IRawArtifactStore? _store;
@@ -37,6 +36,7 @@ internal sealed class AgentSessionScan {
     }
 
     private string Adapter => "agent-work/" + _root.ProviderId;
+    private string ParserVersion => _root.ProviderId == "codex" ? "15" : "14";
 
     internal AgentSessionState? Read(string path, DateTimeOffset? since, CancellationToken cancellationToken, bool persist = true) {
         AgentWorkMeasurement.Add("files-checked", 1);
