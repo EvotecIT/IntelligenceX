@@ -221,7 +221,7 @@ public sealed partial class CoordinationEngine {
             else {
                 var storedStage = command.Stage == "queued" ? "uncertain" : command.Stage;
                 return WakeDeliveryView(Close(wake with { Delivery = new(command.AttemptId, storedStage, caller.Id, command.EvidenceRef,
-                        command.Stage == "queued" ? command.QueueSendStartedAtUtc ?? current.AtUtc : null) },
+                        command.Stage == "queued" ? command.QueueSendStartedAtUtc : null) },
                     command.Stage == "submitted" ? "delivered" : storedStage, caller.Id));
             }
         }

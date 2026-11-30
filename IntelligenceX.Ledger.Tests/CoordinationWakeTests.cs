@@ -18,15 +18,16 @@ public sealed class CoordinationWakeTests {
         new(id, "CI finished: merge if green, otherwise fix it.", "codex", "Thread-A", Repo: "EvotecIT/Sample", Pr: pr);
 
     [Theory]
-    [InlineData("queued", false)]
-    [InlineData("queued", true)]
-    [InlineData("uncertain", false)]
-    public async Task TheOwningHostCanConfirmQueuePickupAfterRestartWithoutReopeningTheSend(string initialStage, bool receiptLate) {
+    [InlineData("queued", false, true)]
+    [InlineData("queued", true, true)]
+    [InlineData("queued", false, false)]
+    [InlineData("uncertain", false, false)]
+    public async Task TheOwningHostCanConfirmQueuePickupAfterRestartWithoutReopeningTheSend(string initialStage, bool receiptLate, bool hasHostTimestamp) {
         var directory = LedgerTestPaths.NewDirectory("codex-queue-pickup");
         var path = Path.Combine(directory, "coordination.sqlite");
         const string id = "wake-1";
         const string attempt = "attempt-1";
-        var agentSendTime = initialStage == "queued" ? Now.AddSeconds(-3) : (DateTimeOffset?)null;
+        var agentSendTime = hasHostTimestamp ? Now.AddSeconds(-3) : (DateTimeOffset?)null;
         var queueReceipt = new CoordinationWakeDeliveryCommand(attempt, initialStage, "codex-queued-not-resumed") {
             QueueSendStartedAtUtc = agentSendTime
         };
