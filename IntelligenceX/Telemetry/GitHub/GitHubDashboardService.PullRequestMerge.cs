@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -26,14 +27,18 @@ public sealed partial class GitHubDashboardService {
         try {
             using var document = await QueryGraphQlAsync(MergeRevisionQuery,
                 new Dictionary<string, object?> { ["owner"] = owner, ["repo"] = name, ["number"] = number }, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             var pull = ReadinessObject(ReadinessObject(ReadinessObject(document.RootElement, "data"), "repository"), "pullRequest");
+            var observedHead = ReadString(pull, "headRefOid");
             var observedBase = ReadString(pull, "baseRefOid");
-            if (ReadString(pull, "state") != "OPEN" || ReadString(pull, "headRefOid") != expectedHead || observedBase.Length != 40 ||
-                !TryGetProperty(pull, "isDraft", out var draft) || draft.ValueKind != JsonValueKind.False)
-                return ("rejected", null);
+            var state = ReadString(pull, "state");
+            if (!MergeCommitSha(observedHead) || !MergeCommitSha(observedBase) || state is not ("OPEN" or "CLOSED" or "MERGED") ||
+                !TryGetProperty(pull, "isDraft", out var draft) || draft.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return ("preflight-unavailable", null);
+            if (state != "OPEN" || draft.ValueKind == JsonValueKind.True || observedHead != expectedHead) return ("rejected", null);
             if (observedBase != expectedBase) return ("base-changed", null);
         } catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidOperationException or OperationCanceledException) {
-            return ("rejected", null); // No merge request was sent.
+            return ("preflight-unavailable", null);
         }
 
         // GitHub applies the expected head at write time. It has no equivalent base precondition.
@@ -53,4 +58,6 @@ public sealed partial class GitHubDashboardService {
         var commit = ReadString(body, "sha");
         return merged.ValueKind == JsonValueKind.True && commit.Length == 40 ? ("merged", commit) : ("uncertain", null);
     }
+
+    private static bool MergeCommitSha(string value) => value.Length == 40 && value.All(Uri.IsHexDigit);
 }

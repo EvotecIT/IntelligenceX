@@ -56,7 +56,7 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
     private static async Task LoopAsync(TimeSpan interval, Func<Task> pass, CancellationToken stop) {
         while (!stop.IsCancellationRequested) {
             try { await pass().ConfigureAwait(false); }
-            catch (Exception error) when (error is not OperationCanceledException) {
+            catch (Exception error) when (error is not OperationCanceledException || !stop.IsCancellationRequested) {
                 Console.Error.WriteLine("wake-watch-failed " + error.GetType().Name);
             }
             await Task.Delay(interval, stop).ConfigureAwait(false);
@@ -99,7 +99,9 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
             .ConfigureAwait(false);
         if (claim is null) return;
         var outcome = await merges.MergeAsync(claim, stop).ConfigureAwait(false);
-        await store.PrWatchAsync(engine => engine.FinishPullRequestMerge(claim, outcome.State, outcome.Commit), DateTimeOffset.UtcNow, stop)
+        // Persist whether the write was sent even when shutdown canceled the GitHub call.
+        using var settlement = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await store.PrWatchAsync(engine => engine.FinishPullRequestMerge(claim, outcome.State, outcome.Commit), DateTimeOffset.UtcNow, settlement.Token)
             .ConfigureAwait(false);
     }
 

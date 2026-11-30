@@ -43,13 +43,14 @@ internal sealed partial class AgentService {
     }
 
     internal static async Task<string?> FetchReviewMergeBaseAsync(string directory, string remote, string @base, string head, CancellationToken stop) {
+        var budget = TimeSpan.FromMinutes(2);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        deadline.CancelAfter(budget);
         try {
             foreach (var depth in new[] { "--depth=128", "--deepen=512" }) {
                 if (await ReporterWorkspaceCache.GitAsync(directory, ["fetch", "--no-tags", depth, "--no-auto-maintenance",
-                    remote, @base, head], deadline.Token, TimeSpan.FromMinutes(2)).ConfigureAwait(false) is null) return null;
-                var mergeBase = (await ReporterWorkspaceCache.GitAsync(directory, ["merge-base", @base, head], deadline.Token)
+                    remote, @base, head], deadline.Token, budget).ConfigureAwait(false) is null) return null;
+                var mergeBase = (await ReporterWorkspaceCache.GitAsync(directory, ["merge-base", @base, head], deadline.Token, budget)
                     .ConfigureAwait(false))?.Trim();
                 if (mergeBase is not null) return mergeBase;
             }

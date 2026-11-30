@@ -17,13 +17,16 @@ public sealed partial class CoordinationEngine {
             return merge with { State = "merged", MergeCommit = read.MergeCommit };
         if (merge.State == "sending" && now - merge.StartedAtUtc > TimeSpan.FromMinutes(5))
             return merge with { State = "uncertain" };
+        if (merge.State == "preflight-unavailable" && read.BaseSha != merge.BaseCommit)
+            return merge with { State = "base-changed" };
         if (merge.State is "waiting" or "head-changed")
             return merge with { State = read.HeadSha == merge.HeadCommit ? "waiting" : "head-changed" };
         return merge;
     }
 
     internal bool HasMergeWatch(string repo, int number) => state.PrWatches.Values.Any(entry =>
-        entry.View.State == "watching" && entry.Request.Action == "merge" && entry.View.Merge?.State is "waiting" or "head-changed" &&
+        entry.View.State == "watching" && entry.Request.Action == "merge" &&
+        entry.View.Merge?.State is "waiting" or "head-changed" or "preflight-unavailable" &&
         entry.View.Number == number && entry.View.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase));
 
     internal PrWatchReview? ReviewForMerge(PullRequestReadiness read) {
@@ -39,18 +42,20 @@ public sealed partial class CoordinationEngine {
         var matching = state.PrWatches.Values.Where(entry => entry.View.Repo.Equals(read.Repo, StringComparison.OrdinalIgnoreCase) &&
             entry.View.Number == read.Pr && entry.Request.ExpectedHead == read.HeadSha).ToArray();
         if (matching.Any(entry => entry.View.Merge?.State is "sending" or "uncertain" or "merged")) return null;
-        var entry = matching.FirstOrDefault(watch => watch.View.State == "watching" &&
-            watch.View.Merge?.State == "waiting" && watch.View.CreatedAtUtc <= startedAtUtc &&
+        var entry = matching.FirstOrDefault(watch => watch.View.State == "watching" && watch.View.CreatedAtUtc <= startedAtUtc &&
+            (watch.View.Merge?.State == "waiting" ||
+                watch.View.Merge is { State: "preflight-unavailable" } retry && retry.BaseCommit == read.BaseSha) &&
             configuredPrincipals?.Any(principal => principal.Id == watch.Owner && principal.Role == "operator" &&
                 principal.MachineId == watch.Machine) == true);
         if (entry is null || !state.Policy.Enabled) return null;
         var review = FindReview(entry.Request.Project, read.Repo, read.Pr, read.HeadSha!, read.BaseSha!);
+        if (entry.MergeReviewRef is { } previousApproval && review?.ResultRef != previousApproval) return null;
         if (review is not null && (review.State != "succeeded" || review.ResultRef is null || review.ResultRef != approvedReviewRef)) return null;
         if (review is null && state.PrWatches.Values.Any(watch => watch.Request.Action == "review" &&
             watch.View.State == "watching" && watch.Request.Project == entry.Request.Project && watch.View.Number == read.Pr &&
             watch.View.Repo.Equals(read.Repo, StringComparison.OrdinalIgnoreCase))) return null;
         var merge = new PrWatchMerge("sending", read.HeadSha!, read.BaseSha, now);
-        state.PrWatches[entry.View.Id] = entry with { View = entry.View with { Merge = merge } };
+        state.PrWatches[entry.View.Id] = entry with { View = entry.View with { Merge = merge }, MergeReviewRef = review?.ResultRef };
         Note(entry.View.Id, "pr-merge-sending", entry.Owner, 0);
         return new(entry.View.Id, entry.View.Repo, entry.View.Number, merge.HeadCommit, read.BaseSha!);
     }

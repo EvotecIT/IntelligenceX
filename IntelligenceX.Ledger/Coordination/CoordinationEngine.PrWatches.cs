@@ -5,7 +5,7 @@ namespace IntelligenceX.Ledger.Coordination;
 
 internal sealed record PrWatchEntry(CoordinationPrWatchRequest Request, string Owner, string Machine, CoordinationPrWatch View,
     PrWatchObservation? Previous = null, DateTimeOffset? ClosedAtUtc = null, PrWatchNotice[]? Pending = null,
-    string? OwnerNotificationId = null);
+    string? OwnerNotificationId = null, string? MergeReviewRef = null);
 
 internal sealed record PrWatchObservation(DateTimeOffset CheckedAtUtc, string Head, string Base, bool Ready, bool Conflicting,
     string[] UnresolvedThreads, string State);

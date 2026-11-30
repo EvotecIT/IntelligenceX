@@ -12,11 +12,12 @@ public sealed class AgentServiceTests {
     [Fact]
     public async Task WatchedReviewFindsTheMergeBaseBeyondTheShallowFetch() {
         var directory = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("review-source")).FullName;
+        var fixtureTimeout = TimeSpan.FromSeconds(30);
         try {
             var origin = Directory.CreateDirectory(Path.Combine(directory, "origin")).FullName;
             var cache = Directory.CreateDirectory(Path.Combine(directory, "cache")).FullName;
-            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(origin, ["init", "--bare"], default));
-            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(cache, ["init", "--bare"], default));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(origin, ["init", "--bare"], default, fixtureTimeout));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(cache, ["init", "--bare"], default, fixtureTimeout));
 
             var import = new ProcessStartInfo("git") { WorkingDirectory = origin, UseShellExecute = false, RedirectStandardInput = true };
             import.ArgumentList.Add("fast-import");
@@ -31,11 +32,16 @@ public sealed class AgentServiceTests {
             await git.WaitForExitAsync();
             Assert.Equal(0, git.ExitCode);
 
-            var head = (await ReporterWorkspaceCache.GitAsync(origin, ["rev-parse", "refs/heads/head"], default))!.Trim();
-            var baseline = (await ReporterWorkspaceCache.GitAsync(origin, ["rev-parse", "refs/heads/base"], default))!.Trim();
+            var head = (await ReporterWorkspaceCache.GitAsync(origin, ["rev-parse", "refs/heads/head"], default, fixtureTimeout))?.Trim();
+            var baseline = (await ReporterWorkspaceCache.GitAsync(origin, ["rev-parse", "refs/heads/base"], default, fixtureTimeout))?.Trim();
+            Assert.NotNull(head);
+            Assert.NotNull(baseline);
             var remote = new Uri(origin).AbsoluteUri;
-            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(cache, ["fetch", "--no-tags", "--depth=128", remote, baseline, head], default));
-            Assert.Null(await ReporterWorkspaceCache.GitAsync(cache, ["merge-base", baseline, head], default));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(cache, ["fetch", "--no-tags", "--depth=128", "--no-auto-maintenance",
+                remote, baseline, head], default, fixtureTimeout));
+            var shallowHistory = await ReporterWorkspaceCache.GitAsync(cache, ["rev-list", "--count", head], default, fixtureTimeout);
+            Assert.Equal("128", shallowHistory?.Trim());
+            Assert.Null(await ReporterWorkspaceCache.GitAsync(cache, ["merge-base", baseline, head], default, fixtureTimeout));
 
             Assert.Equal(baseline, await AgentService.FetchReviewMergeBaseAsync(cache, remote, baseline, head, default));
         } finally {

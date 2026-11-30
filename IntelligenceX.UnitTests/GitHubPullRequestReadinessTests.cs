@@ -12,38 +12,50 @@ public sealed class GitHubPullRequestReadinessTests {
     private const string Head = "1111111111111111111111111111111111111111";
     private const string OtherHead = "2222222222222222222222222222222222222222";
 
-    [Fact]
-    public async Task DirectMergeSendsTheApprovedShaAndTreatsAHeadConflictAsDefinitive() {
-        using var fixture = new MergeConflictHandler(OtherHead);
-        using var http = new HttpClient(fixture, disposeHandler: false) { BaseAddress = new Uri("https://api.github.com/") };
-        using var service = new GitHubDashboardService(http, disposeHttpClient: false);
-
-        var result = await service.MergePullRequestAtHeadAsync("Sample/Project", 42, Head, OtherHead, "squash", default);
-
-        Assert.Equal(("rejected", (string?)null), result);
-        Assert.Equal(Head, fixture.Body?["sha"]?.GetValue<string>());
-        Assert.Equal("squash", fixture.Body?["merge_method"]?.GetValue<string>());
-        Assert.Equal(1, fixture.Reads);
-    }
-
     [Theory]
-    [InlineData(Head, "base-changed")]
-    [InlineData(null, "rejected")]
-    public async Task DirectMergeSendsNoWriteWhenTheBaseMovedOrCannotBeVerified(string? observedBase, string state) {
-        using var fixture = new MergeConflictHandler(observedBase);
+    [InlineData(HttpStatusCode.Conflict, "rejected")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "uncertain")]
+    public async Task DirectMergeSendsTheApprovedShaAndDistinguishesDefinitiveAndUncertainWrites(HttpStatusCode status, string state) {
+        using var fixture = new MergeHandler(OtherHead, status);
         using var http = new HttpClient(fixture, disposeHandler: false) { BaseAddress = new Uri("https://api.github.com/") };
         using var service = new GitHubDashboardService(http, disposeHttpClient: false);
 
         var result = await service.MergePullRequestAtHeadAsync("Sample/Project", 42, Head, OtherHead, "squash", default);
 
         Assert.Equal((state, (string?)null), result);
+        Assert.Equal(Head, fixture.Body?["sha"]?.GetValue<string>());
+        Assert.Equal("squash", fixture.Body?["merge_method"]?.GetValue<string>());
         Assert.Equal(1, fixture.Reads);
-        Assert.Null(fixture.Body);
+        Assert.Equal(1, fixture.Writes);
     }
 
-    private sealed class MergeConflictHandler(string? observedBase) : HttpMessageHandler {
+    [Theory]
+    [InlineData(Head, "OPEN", false, "base-changed")]
+    [InlineData(null, "OPEN", false, "preflight-unavailable")]
+    [InlineData("", "OPEN", false, "preflight-unavailable")]
+    [InlineData("zzzzyyyyxxxxwwwwvvvvuuuuttttssssrrrrqqqq", "OPEN", false, "preflight-unavailable")]
+    [InlineData(OtherHead, "UNKNOWN", false, "preflight-unavailable")]
+    [InlineData(OtherHead, "OPEN", true, "preflight-unavailable")]
+    [InlineData(OtherHead, "CLOSED", false, "rejected")]
+    public async Task DirectMergeSendsNoWriteWhenTheCandidateChangedOrCannotBeVerified(string? observedBase, string prState,
+        bool cancelPreflight, string state) {
+        using var cancellation = new CancellationTokenSource();
+        using var fixture = new MergeHandler(observedBase, HttpStatusCode.Conflict, prState, cancelPreflight ? cancellation : null);
+        using var http = new HttpClient(fixture, disposeHandler: false) { BaseAddress = new Uri("https://api.github.com/") };
+        using var service = new GitHubDashboardService(http, disposeHttpClient: false);
+
+        var result = await service.MergePullRequestAtHeadAsync("Sample/Project", 42, Head, OtherHead, "squash", cancellation.Token);
+
+        Assert.Equal((state, (string?)null), result);
+        Assert.Equal(1, fixture.Reads);
+        Assert.Equal(0, fixture.Writes);
+    }
+
+    private sealed class MergeHandler(string? observedBase, HttpStatusCode mergeStatus, string prState = "OPEN",
+        CancellationTokenSource? cancelPreflight = null) : HttpMessageHandler {
         public JsonNode? Body { get; private set; }
         public int Reads { get; private set; }
+        public int Writes { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
             var path = request.RequestUri!.AbsolutePath;
             if (path == "/graphql") {
@@ -53,16 +65,18 @@ public sealed class GitHubPullRequestReadinessTests {
                 Assert.Equal("Sample", query?["variables"]?["owner"]?.GetValue<string>());
                 Assert.Equal("Project", query?["variables"]?["repo"]?.GetValue<string>());
                 Assert.Equal(42, query?["variables"]?["number"]?.GetValue<int>());
+                cancelPreflight?.Cancel();
                 if (observedBase is null) return new(HttpStatusCode.ServiceUnavailable);
-                var pullRequest = new { state = "OPEN", isDraft = false, headRefOid = Head, baseRefOid = observedBase };
+                var pullRequest = new { state = prState, isDraft = false, headRefOid = Head, baseRefOid = observedBase };
                 var response = JsonSerializer.Serialize(new { data = new { repository = new { pullRequest } } });
                 return new(HttpStatusCode.OK) { Content = new StringContent(response, Encoding.UTF8, "application/json") };
             }
             Assert.Equal(HttpMethod.Put, request.Method);
             Assert.Equal("/repos/Sample/Project/pulls/42/merge", path);
             Assert.Equal(1, Reads);
+            Writes++;
             Body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
-            return new(HttpStatusCode.Conflict);
+            return new(mergeStatus);
         }
     }
 

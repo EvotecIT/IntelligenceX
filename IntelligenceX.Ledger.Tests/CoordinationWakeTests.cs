@@ -148,6 +148,7 @@ public sealed class CoordinationWakeTests {
     [Theory]
     [InlineData("uncertain")]
     [InlineData("base-changed")]
+    [InlineData("rejected")]
     public void AutomatedMergeClaimsOnlyTheOperatorPinnedFreshHeadAndDoesNotReplayTheAttempt(string outcome) {
         var state = CreateState();
         var op = Sessions with { Id = "operator", Role = "operator" };
@@ -172,6 +173,65 @@ public sealed class CoordinationWakeTests {
         Assert.False(engine.HasMergeWatch(current.Repo, current.Pr));
         Assert.Null(engine.ClaimPullRequestMerge(current, Now));
         Assert.Equal(outcome, engine.PullRequestWatchStatus(request.Id, op).Merge?.State);
+    }
+
+    [Fact]
+    public async Task UnsentMergeRetriesOnlyTheSameApprovedCandidateAfterRestart() {
+        var directory = LedgerTestPaths.NewDirectory("merge-preflight-restart");
+        var path = Path.Combine(directory, "coordination.sqlite");
+        var policy = CreateState().Policy;
+        var op = Sessions with { Id = "operator", Role = "operator" };
+        var current = ReadyPull() with { HeadBranch = "feature/sample", HeadRepository = "EvotecIT/Sample" };
+        var review = new CoordinationPrWatchRequest("review-retry", "sample", current.Repo, current.Pr, "codex", "Thread-A", Action: "review");
+        var merge = review with { Id = "merge-retry", Action = "merge", ExpectedHead = current.HeadSha };
+        const string approval = "approved-review";
+        try {
+            string reviewRequestId;
+            using (var before = new CoordinationStore(path, policy, [Sessions, op])) {
+                await before.InitializeAsync();
+                reviewRequestId = await before.PrWatchAsync(engine => {
+                    engine.WatchPullRequest(review, Sessions);
+                    engine.WatchPullRequest(merge, op);
+                    engine.ObservePullRequest(current, Now);
+                    return Assert.IsType<PrWatchReview>(engine.PullRequestWatchStatus(review.Id, Sessions).Review).RequestId;
+                }, Now, default);
+                await before.ExecuteAsync((_, state) => state.Work[reviewRequestId] = state.Work[reviewRequestId] with {
+                    State = "succeeded", ResultRef = approval
+                }, Now);
+                await before.PrWatchAsync(engine => {
+                    var claim = Assert.IsType<PrWatchMergeCommand>(engine.ClaimPullRequestMerge(current, Now, approval));
+                    Assert.True(engine.FinishPullRequestMerge(claim, "preflight-unavailable", null));
+                    return true;
+                }, Now, default);
+            }
+
+            using var recovered = new CoordinationStore(path, policy, [Sessions, op]);
+            await recovered.InitializeAsync();
+            var at = Now.AddMinutes(1);
+            var fresh = current with { CheckedAtUtc = at };
+            await recovered.PrWatchAsync(engine => {
+                Assert.Equal("preflight-unavailable", engine.PullRequestWatchStatus(merge.Id, op).Merge?.State);
+                Assert.True(engine.HasMergeWatch(fresh.Repo, fresh.Pr));
+                Assert.Null(engine.ClaimPullRequestMerge(fresh with { HeadSha = new('d', 40) }, at, approval));
+                Assert.Null(engine.ClaimPullRequestMerge(fresh with { BaseSha = new('c', 40) }, at, approval));
+                Assert.Null(engine.ClaimPullRequestMerge(fresh, at));
+                return true;
+            }, at, default);
+            await recovered.ExecuteAsync((_, state) => state.Work[reviewRequestId] = state.Work[reviewRequestId] with {
+                ResultRef = "replacement-review"
+            }, at);
+            Assert.Null(await recovered.PrWatchAsync(engine => engine.ClaimPullRequestMerge(fresh, at, "replacement-review"), at, default));
+            await recovered.ExecuteAsync((_, state) => state.Work[reviewRequestId] = state.Work[reviewRequestId] with { ResultRef = approval }, at);
+            await recovered.PrWatchAsync(engine => {
+                var retry = Assert.IsType<PrWatchMergeCommand>(engine.ClaimPullRequestMerge(fresh, at, approval));
+                Assert.Equal((fresh.HeadSha, fresh.BaseSha), (retry.HeadCommit, retry.BaseCommit));
+                Assert.True(engine.FinishPullRequestMerge(retry, "preflight-unavailable", null));
+                engine.ObservePullRequest(fresh with { BaseSha = new('c', 40) }, at);
+                Assert.Equal("base-changed", engine.PullRequestWatchStatus(merge.Id, op).Merge?.State);
+                Assert.Null(engine.ClaimPullRequestMerge(fresh, at, approval));
+                return true;
+            }, at, default);
+        } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
     }
 
     private static PullRequestReadiness ReadyPull() => new() {
