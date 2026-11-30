@@ -1,12 +1,49 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using IntelligenceX.Ledger.Agents;
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Reporting;
 using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
 
 public sealed class AgentServiceTests {
+    [Fact]
+    public async Task WatchedReviewFindsTheMergeBaseBeyondTheShallowFetch() {
+        var directory = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("review-source")).FullName;
+        try {
+            var origin = Directory.CreateDirectory(Path.Combine(directory, "origin")).FullName;
+            var cache = Directory.CreateDirectory(Path.Combine(directory, "cache")).FullName;
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(origin, ["init", "--bare"], default));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(cache, ["init", "--bare"], default));
+
+            var import = new ProcessStartInfo("git") { WorkingDirectory = origin, UseShellExecute = false, RedirectStandardInput = true };
+            import.ArgumentList.Add("fast-import");
+            import.ArgumentList.Add("--quiet");
+            using var git = Process.Start(import)!;
+            git.StandardInput.NewLine = "\n";
+            for (var mark = 1; mark <= 130; mark++) {
+                await git.StandardInput.WriteAsync($"commit refs/heads/head\nmark :{mark}\ncommitter Synthetic <synthetic@example.test> 1700000000 +0000\ndata 1\nx\n\n");
+            }
+            await git.StandardInput.WriteAsync("reset refs/heads/base\nfrom :1\n\ndone\n");
+            git.StandardInput.Close();
+            await git.WaitForExitAsync();
+            Assert.Equal(0, git.ExitCode);
+
+            var head = (await ReporterWorkspaceCache.GitAsync(origin, ["rev-parse", "refs/heads/head"], default))!.Trim();
+            var baseline = (await ReporterWorkspaceCache.GitAsync(origin, ["rev-parse", "refs/heads/base"], default))!.Trim();
+            var remote = new Uri(origin).AbsoluteUri;
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(cache, ["fetch", "--no-tags", "--depth=128", remote, baseline, head], default));
+            Assert.Null(await ReporterWorkspaceCache.GitAsync(cache, ["merge-base", baseline, head], default));
+
+            Assert.Equal(baseline, await AgentService.FetchReviewMergeBaseAsync(cache, remote, baseline, head, default));
+        } finally {
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("{\"outcome\":\"question\",\"text\":\"Which branch?\"}", "question", "Which branch?")]
     [InlineData("{\"outcome\":\"result\",\"text\":\"All tests pass.\"}", "result", "All tests pass.")]
@@ -38,6 +75,18 @@ public sealed class AgentServiceTests {
         Assert.Contains("request_result(requestId: \"sample-ask\")", notice);
         Assert.True(Encoding.UTF8.GetByteCount(notice) < 1024);
         Assert.True(notice.Contains('…'));
+    }
+
+    [Fact]
+    public void ReviewNoticeNamesFailedChecksWithoutPresentingApproval() {
+        var candidate = new WorkCheckpoint("sample", "feature/sample", new('a', 40), null, "ask", "ask");
+        var result = new CoordinationResultOutbox("review-ask", 1, "reference", candidate, new("owner", "pc", "codex", "thread", candidate));
+        var notice = CoordinationResultNotice.Format(result, new("reference",
+            """{"verdict":"approve","pass":false,"failedChecks":["Windows","Ubuntu"],"summary":"Validation completed."}""") { WorkState = "succeeded" });
+
+        Assert.Contains("needs-attention", notice);
+        Assert.DoesNotContain(" · approve", notice);
+        Assert.Contains("Failed checks: Windows, Ubuntu", notice);
     }
 
     [Fact]

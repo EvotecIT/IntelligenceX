@@ -9,7 +9,7 @@ internal sealed partial class LedgerRuntime {
         var items = snapshot.Current.Where(item => item is {
             Kind: "session", Current: { Value: "stuck", ReasonCode: "no-progress", LastKnown: false },
             Session: { TurnOpen: true, Archived: not true, Repository: { Worktree: not null, Commit: not null } }
-        }).ToArray();
+        } && !string.IsNullOrWhiteSpace(item.Session!.Repository!.Repo)).ToArray();
         var repos = items.Select(item => RepositoryOverlapEvaluator.NormalizeRepo(item.Session!.Repository!.Repo)).Distinct().ToArray();
         var checkouts = (await _store.CheckoutsForReposAsync(repos, token)).ToLookup(row => CheckoutKey(row.Machine, row.Checkout.Repo, row.Checkout.Path));
         return items.SelectMany(item => {

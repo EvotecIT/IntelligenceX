@@ -105,9 +105,11 @@ Use `ix_ledger.pr_overview` for a repository check-in and `ix_ask.pr_watch` for 
 
 Scheduled Codex wakes enter the next turn when a chat is busy. An explicit addressed `message` has its own `now` and `queue` delivery modes.
 
-Use action `review` to schedule a sandboxed local Codex review when readiness is verified. Watches share a receipt for the exact head and base. `pr_watch_review` looks up that receipt from another authorized session. `request_result` retrieves content for an authorized recipient. Operators can set `notifyOwnerOnBaseChange` to also notify an unambiguous, currently observed Codex owner.
+Use action `review` to schedule a sandboxed local Codex review when readiness is verified. Watches share a receipt for the exact head and base. `pr_watch_review` looks up that receipt from another authorized session. `request_result` retrieves content for an authorized recipient. Operators can set `notifyOwnerOnBaseChange` on a notification watch to also notify an unambiguous, currently observed Codex owner.
 
 Direct merging is opt-in. Configure `pullRequestMerges.repositories` and `pullRequestMerges.method` in the service settings and provide a dedicated credential as `INTELLIGENCEX_LEDGER_MERGE_TOKEN` on the writer. Use a credential subject to the repository's ordinary branch rules. An enrolled operator on a machine can call `pr_watch_merge` with a full `expectedHead`. Ledger rechecks the head and base, honors any recorded review for that candidate, and GitHub enforces the head at the write. GitHub can advance the base between the read and write. An uncertain send stays visible for reconciliation. Use this route for repositories with direct merges enabled.
+
+A merge watch requires at least one observed check and satisfies GitHub's branch requirements. It waits for an approved exact-revision result when a review watch applies or a review is already recorded for that candidate. A merge watch on its own can proceed without a Ledger review. Register a review watch first when the workflow calls for one.
 
 Use `coordinationRepositoryProjects` to map a repository such as `EvotecIT/OfficeIMO` to a coordination ID such as `OfficeIMO` when the knowledge catalog uses a different ID. The mapping resolves the repository name before checking the caller's existing project authorization.
 

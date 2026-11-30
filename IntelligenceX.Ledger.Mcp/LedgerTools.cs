@@ -70,7 +70,7 @@ public sealed class LedgerTools(LedgerReadClient client) {
         client.CheckoutInventoryAsync(repo, cancellationToken);
 
     [McpServerTool(Name = "stalled_work", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read current stalled turns with fresh Git evidence of unpushed commits or uncommitted files.")]
+    [Description("Read up to 100 no-progress sessions with unpushed commits or uncommitted files. Requires an observed checkout at the session commit, scanned within 30 minutes. For all stuck sessions, use work_status with verdict=stuck.")]
     public Task<StalledWork[]> StalledWork(CancellationToken cancellationToken = default) => client.StalledWorkAsync(cancellationToken);
 
     [McpServerTool(Name = "project_context", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]

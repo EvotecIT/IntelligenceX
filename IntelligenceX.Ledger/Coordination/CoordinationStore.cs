@@ -120,10 +120,20 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
                     cancellationToken: ct) as string ?? "{}" : null;
                 if (watchState is not null)
                     state.PrWatches = JsonSerializer.Deserialize<Dictionary<string, PrWatchEntry>>(watchState, Json)!;
-                var reviewState = includePrWatches ? await tx.ExecuteScalarAsync("SELECT json FROM coordination_pr_reviews WHERE id=1",
-                    cancellationToken: ct) as string ?? "{}" : null;
-                if (reviewState is not null)
+                const string readReviewState = "SELECT json FROM coordination_pr_reviews WHERE id=1";
+                string? reviewState = null;
+                if (includePrWatches) {
+                    reviewState = await tx.ExecuteScalarAsync(readReviewState, cancellationToken: ct) as string ?? "{}";
                     state.PrReviews = JsonSerializer.Deserialize<Dictionary<string, PrWatchReview>>(reviewState, Json)!;
+                    // Recover receipts archived by a writer that did not update the review projection.
+                    foreach (var review in state.PrReviews.Values.Where(review => review.State is not ("succeeded" or "failed" or "cancelled") &&
+                        !state.Work.ContainsKey(review.RequestId)).ToArray()) {
+                        if (await tx.ExecuteScalarAsync("SELECT json FROM coordination_archive WHERE request=@request",
+                            new Dictionary<string, object?> { ["request"] = review.RequestId }, cancellationToken: ct) is string json &&
+                            JsonSerializer.Deserialize<CoordinationArchiveEntry>(json, Json) is { } previous)
+                            state.PrReviews[review.RequestId] = review with { State = previous.Work.State, ResultRef = previous.Work.ResultRef };
+                    }
+                }
                 if (state.ResultDeliveryAttempts is null) {
                     // Legacy projections retain only the latest attempt. The journal retains every send identity.
                     var sends = await tx.QueryAsListAsync("SELECT json FROM coordination_changes WHERE stage='result-sending' ORDER BY sequence",
@@ -184,6 +194,14 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
                 if (watchState is not null && JsonSerializer.Serialize(state.PrWatches, Json) is { } updatedWatches && updatedWatches != watchState)
                     await tx.ExecuteNonQueryAsync("INSERT OR REPLACE INTO coordination_pr_watches(id,json) VALUES(1,@json)",
                         new Dictionary<string, object?> { ["json"] = updatedWatches }, ct);
+                var archivedReviews = engine.Archived.Where(entry => WatchedReviewSource.BaseCommit(entry.Work.Request) is not null).ToArray();
+                if (archivedReviews.Length > 0 && reviewState is null) {
+                    reviewState = await tx.ExecuteScalarAsync(readReviewState, cancellationToken: ct) as string ?? "{}";
+                    state.PrReviews = JsonSerializer.Deserialize<Dictionary<string, PrWatchReview>>(reviewState, Json)!;
+                }
+                foreach (var entry in archivedReviews)
+                    if (state.PrReviews.TryGetValue(entry.RequestId, out var review))
+                        state.PrReviews[entry.RequestId] = review with { State = entry.Work.State, ResultRef = entry.Work.ResultRef };
                 if (reviewState is not null && JsonSerializer.Serialize(state.PrReviews, Json) is { } updatedReviews && updatedReviews != reviewState)
                     await tx.ExecuteNonQueryAsync("INSERT OR REPLACE INTO coordination_pr_reviews(id,json) VALUES(1,@json)",
                         new Dictionary<string, object?> { ["json"] = updatedReviews }, ct);

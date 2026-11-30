@@ -43,6 +43,15 @@ public sealed class PullRequestWorkflowViewsTests {
         Assert.Equal("needs-merge-proof", PullRequestReadinessService.ClassifyCheckout(match with {
             Checkout = checkout with { Commit = new string('b', 40) }
         }, rows, Now).State);
+        Assert.Equal("merged", PullRequestReadinessService.ClassifyCheckout(match with {
+            Checkout = checkout with { InDefaultBranch = true }
+        }, rows, Now).State);
+        Assert.Equal("unknown", PullRequestReadinessService.ClassifyCheckout(match with {
+            Checkout = checkout with { UnpushedCommits = null }
+        }, rows, Now).State);
+        Assert.Equal("local-work", PullRequestReadinessService.ClassifyCheckout(match with {
+            Checkout = checkout with { UnpushedCommits = null, Stashes = 1 }
+        }, rows, Now).State);
     }
 
     private static LedgerItem Session(string id, string machine, Guid sessionId) => new() {

@@ -190,7 +190,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         var (provider, session) = CurrentSession(sessionId, sessionProvider);
         return Command(client.WatchPullRequestAsync(new(id, project, repo, number, provider, session, sessionAddress, events, action,
                 NotifyOwnerOnBaseChange: notifyOwnerOnBaseChange), token),
-            id, "pr-watch", retried: true);
+            id, "pr_watch", retried: true);
     }
 
     [McpServerTool(Name = "pr_watch_merge", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true)]
@@ -199,7 +199,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {
         var (provider, session) = CurrentSession(sessionId, sessionProvider);
         return Command(client.WatchPullRequestAsync(new(id, project, repo, number, provider, session, sessionAddress,
-            Action: "merge", ExpectedHead: expectedHead), token), id, "pr-watch-merge", retried: true);
+            Action: "merge", ExpectedHead: expectedHead), token), id, "pr_watch_merge", retried: true);
     }
 
     [McpServerTool(Name = "pr_watch_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]

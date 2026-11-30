@@ -123,7 +123,8 @@ internal static partial class CheckoutScanner {
         int? ahead = null, behind = null;
         int tracked = 0, untracked = 0;
         var records = status.Split('\0', StringSplitOptions.RemoveEmptyEntries);
-        if (commit is not null && !records.Contains("# branch.oid " + commit, StringComparer.Ordinal))
+        var unborn = commit is null && records.Contains("# branch.oid (initial)", StringComparer.Ordinal);
+        if (!unborn && (commit is null || !records.Contains("# branch.oid " + commit, StringComparer.Ordinal)))
             return new(repo, path, "partial", primary, branch, commit);
         for (var i = 0; i < records.Length; i++) {
             var line = records[i];
@@ -136,10 +137,10 @@ internal static partial class CheckoutScanner {
             // A rename or copy record is followed by its original path as a separate record.
             else if (line.StartsWith("2 ", StringComparison.Ordinal)) { tracked++; i++; }
         }
-        int changed = 0;
+        var changed = tracked;
         var state = "observed";
         // Status counts files whose only change is line endings. Ask diff, which can ignore them, before reporting any.
-        if (tracked > 0) {
+        if (tracked > 0 && !unborn) {
             var names = await GitAsync(path, ["diff", "--no-ext-diff", "--name-only", "--ignore-cr-at-eol", "HEAD", "--"], token);
             if (names is null) { changed = tracked; state = "partial"; }
             else changed = names.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
@@ -172,7 +173,7 @@ internal static partial class CheckoutScanner {
                 if (path is not null && !bare) yield return new(Path.GetFullPath(path), commit, branch, prunable);
                 path = commit = branch = null; prunable = bare = false;
             } else if (raw.StartsWith("worktree ", StringComparison.Ordinal)) path = raw[9..];
-            else if (raw.StartsWith("HEAD ", StringComparison.Ordinal)) commit = raw[5..];
+            else if (raw.StartsWith("HEAD ", StringComparison.Ordinal)) commit = raw[5..].All(character => character == '0') ? null : raw[5..];
             else if (raw.StartsWith("branch refs/heads/", StringComparison.Ordinal)) branch = raw[18..];
             else if (raw.StartsWith("prunable", StringComparison.Ordinal)) prunable = true;
             else if (raw == "bare") bare = true;

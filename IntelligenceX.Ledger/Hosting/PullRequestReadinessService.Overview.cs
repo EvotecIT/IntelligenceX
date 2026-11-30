@@ -9,7 +9,7 @@ internal sealed partial class PullRequestReadinessService {
     private const int OverviewPageLimit = 5;
     private const int FailurePreviewLimit = 8;
     private readonly SemaphoreSlim _overviewGate = new(1, 1);
-    private readonly Dictionary<(string Repo, string? After), OverviewSnapshot> _overviews = [];
+    private readonly Dictionary<(string Repo, string? After), (OverviewSnapshot Snapshot, DateTimeOffset RetryAtUtc)> _overviews = [];
 
     private sealed record OverviewSnapshot(DateTimeOffset AsOfUtc, GitHubPullRequestOverviewPage Page, string? Coverage);
 
@@ -40,7 +40,7 @@ internal sealed partial class PullRequestReadinessService {
         try {
             var key = (repo, after);
             var now = DateTimeOffset.UtcNow;
-            if (_overviews.TryGetValue(key, out var previous) && now - previous.AsOfUtc < TimeSpan.FromSeconds(60)) return previous;
+            if (_overviews.TryGetValue(key, out var previous) && now < previous.RetryAtUtc) return previous.Snapshot;
             OverviewSnapshot result;
             try {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -58,16 +58,21 @@ internal sealed partial class PullRequestReadinessService {
                 }
                 result = new(DateTimeOffset.UtcNow, new(rows.Values.ToArray(), total, cursor), null);
             } catch (Exception error) when (error is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException) {
-                result = new(now, new([], 0, null), "github-read-unavailable");
+                result = OverviewReadFailure(previous.Snapshot, "github-read-unavailable");
             } catch (OperationCanceledException) when (!token.IsCancellationRequested) {
-                result = new(now, new([], 0, null), "github-read-timeout");
+                result = OverviewReadFailure(previous.Snapshot, "github-read-timeout");
             }
             if (_overviews.Count >= 16 && !_overviews.ContainsKey(key))
-                _overviews.Remove(_overviews.MinBy(pair => pair.Value.AsOfUtc).Key);
-            _overviews[key] = result;
+                _overviews.Remove(_overviews.MinBy(pair => pair.Value.RetryAtUtc).Key);
+            _overviews[key] = (result, DateTimeOffset.UtcNow.AddSeconds(result.Coverage is null ? 60 : 5));
             return result;
         } finally { _overviewGate.Release(); }
     }
+
+    private static OverviewSnapshot OverviewReadFailure(OverviewSnapshot? previous, string reason) =>
+        previous is not null && (previous.Coverage is null || previous.Coverage.StartsWith("stale:", StringComparison.Ordinal))
+            ? previous with { Coverage = "stale:" + reason }
+            : new(DateTimeOffset.UtcNow, new([], 0, null), reason);
 
     internal static PullRequestOverviewRow OverviewRow(GitHubPullRequestSummary row, PullRequestOwner[] owners) {
         var groups = row.Checks?.ToLookup(check => check.State);

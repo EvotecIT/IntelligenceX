@@ -258,8 +258,10 @@ internal sealed partial class AgentService {
         lock (_signInGate) creatable = new[] { "codex", "claude" }
             .Where(provider => _signIn.TryGetValue(provider, out var state) && state.Ready).ToArray();
         try {
-            var capabilities = _settings.Capabilities.Append(WatchedReviewSource.Capability).Distinct(StringComparer.Ordinal).Take(64).ToArray();
-            var ack = await _ledger.HostAsync(new CoordinationHost(_machineId, _bootId, DateTimeOffset.UtcNow, capabilities,
+            var capabilities = _settings.Capabilities.Where(capability => capability != WatchedReviewSource.Capability);
+            if (creatable.Contains("codex") && await ReviewGitAvailableAsync(stop).ConfigureAwait(false))
+                capabilities = capabilities.Append(WatchedReviewSource.Capability);
+            var ack = await _ledger.HostAsync(new CoordinationHost(_machineId, _bootId, DateTimeOffset.UtcNow, capabilities.Distinct(StringComparer.Ordinal).Take(64).ToArray(),
                 CreatableProviders: creatable) { ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null }, stop).ConfigureAwait(false);
             _renewsActiveGrants = ack.RenewsActiveGrants;
             if (ack.GrantSeconds is > 0) _grantSeconds = ack.GrantSeconds.Value;

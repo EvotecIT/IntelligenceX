@@ -89,7 +89,7 @@ public sealed partial class CoordinationEngine {
             read.UnresolvedThreadIds.Length != read.UnresolvedThreads || read.State is not ("open" or "closed" or "merged")) return 0;
         var head = read.HeadSha!;
         var @base = read.BaseSha!;
-        var ready = MergeReady(read);
+        var ready = WatchReady(read);
         var conflicting = read.State == "open" && (read.Mergeable == "conflicting" || read.MergeState == "dirty");
         var next = new PrWatchObservation(read.CheckedAtUtc, head, @base, ready, conflicting, read.UnresolvedThreadIds, read.State);
         var identities = state.PrWatches.Values.Where(entry => entry.View.State == "watching" &&

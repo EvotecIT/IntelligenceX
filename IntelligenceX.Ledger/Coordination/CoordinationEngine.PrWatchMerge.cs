@@ -7,8 +7,8 @@ internal sealed record PrWatchMergeCommand(string Id, string Repo, int Number, s
 
 public sealed partial class CoordinationEngine {
     private static bool CommitSha(string? value) => value is { Length: 40 } && value.All(Uri.IsHexDigit);
-    private static bool MergeReady(PullRequestReadiness read) =>
-        read.State == "open" && read.Draft != true && read.Checks == "green" && read.CheckCount > 0 &&
+    private static bool WatchReady(PullRequestReadiness read) =>
+        read.State == "open" && read.Draft != true && read.Checks == "green" &&
         read.UnresolvedThreads == 0 && read.Mergeable == "mergeable" && read.Verdict == "ready";
 
     private PrWatchMerge ObservedMerge(PrWatchMerge merge, PullRequestReadiness read) {
@@ -33,7 +33,7 @@ public sealed partial class CoordinationEngine {
     }
 
     internal PrWatchMergeCommand? ClaimPullRequestMerge(PullRequestReadiness read, DateTimeOffset startedAtUtc, string? approvedReviewRef = null) {
-        if (!MergeReady(read) || !read.RecheckedAfterObservedHead || read.ChecksHeadSha is not null || read.MergeState != "clean" ||
+        if (!WatchReady(read) || read.CheckCount <= 0 || !read.RecheckedAfterObservedHead || read.ChecksHeadSha is not null || read.MergeState != "clean" ||
             read.Reasons.Contains("base-changed-during-read") || !CommitSha(read.HeadSha) || !CommitSha(read.BaseSha) ||
             now - read.CheckedAtUtc > TimeSpan.FromSeconds(15)) return null;
         var matching = state.PrWatches.Values.Where(entry => entry.View.Repo.Equals(read.Repo, StringComparison.OrdinalIgnoreCase) &&

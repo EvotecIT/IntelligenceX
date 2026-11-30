@@ -18,6 +18,43 @@ public sealed class CoordinationWakeTests {
         new(id, "CI finished: merge if green, otherwise fix it.", "codex", "Thread-A", Repo: "EvotecIT/Sample", Pr: pr);
 
     [Fact]
+    public async Task ArchivingByOrdinaryCommandKeepsTheTerminalReviewReceipt() {
+        var directory = LedgerTestPaths.NewDirectory("pr-review-archive");
+        var path = Path.Combine(directory, "coordination.sqlite");
+        var old = Now.AddYears(-1);
+        var observed = ReadyPull() with { CheckedAtUtc = old, HeadBranch = "feature/sample", HeadRepository = "EvotecIT/Sample" };
+        try {
+            using var store = new CoordinationStore(path, CreateState().Policy, [Sessions]);
+            await store.InitializeAsync();
+            await store.PrWatchAsync(engine => engine.WatchPullRequest(new("archival-watch", "sample", observed.Repo, observed.Pr,
+                "codex", "Thread-A", Action: "review"), Sessions), old, default);
+            await store.PrWatchAsync(engine => engine.ObservePullRequest(observed, old), old, default);
+            var archivedId = await store.ExecuteAsync((engine, state) => {
+                var work = Assert.Single(state.Work).Value;
+                state.Work[work.Request.Id] = work with { State = "succeeded", ResultRef = "published-result",
+                    Stages = new() { ["accepted"] = old } };
+                engine.Schedule();
+                return Assert.Single(engine.Archived).RequestId;
+            }, Now);
+
+            var receipt = await store.PrWatchAsync(engine => engine.PullRequestReviewStatus("sample", observed.Repo, observed.Pr,
+                observed.HeadSha!, observed.BaseSha!, Sessions), Now, default);
+            Assert.Equal((archivedId, "succeeded", "published-result"), (receipt?.RequestId, receipt?.State, receipt?.ResultRef));
+        } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
+    }
+
+    [Fact]
+    public void TimedWakeWithPrNoticePrefixDoesNotExpireAsAServiceNotice() {
+        var state = CreateState();
+        new CoordinationEngine(state, Now).Wake(new("pr-note-reminder", "A timed reminder.", "codex", "Thread-A", AfterMinutes: 1), Sessions);
+        var due = new CoordinationEngine(state, Now.AddMinutes(1));
+        due.ApplyWakes();
+        var later = new CoordinationEngine(state, Now.AddMinutes(2));
+        later.ApplyWakes();
+        Assert.Equal("pr-note-reminder", Assert.Single(later.WakesToDeliver(PcHost, 0).Items).Id);
+    }
+
+    [Fact]
     public async Task PullRequestWatchPersistsTransitionsAndDetectsNewThreadWithUnchangedCount() {
         var directory = LedgerTestPaths.NewDirectory("pr-watch-restart");
         var path = Path.Combine(directory, "coordination.sqlite");
@@ -63,11 +100,14 @@ public sealed class CoordinationWakeTests {
         var watch = new CoordinationPrWatchRequest("review-one", "sample", "EvotecIT/Sample", 7, "codex", "Thread-A", Action: "review");
         engine.WatchPullRequest(watch, Sessions);
         engine.WatchPullRequest(watch with { Id = "review-two", SessionId = "Thread-B" }, reader);
-        var observed = ReadyPull() with { HeadBranch = "feature/sample", HeadRepository = "EvotecIT/Sample" };
+        var observed = ReadyPull() with { HeadBranch = "feature/sample", HeadRepository = "EvotecIT/Sample", CheckCount = 0 };
         engine.WatchPullRequest(watch with { Id = "merge-awaiting-review", Action = "merge", ExpectedHead = observed.HeadSha }, op);
 
         engine.ObservePullRequest(observed, Now);
 
+        var notices = engine.WakesToDeliver(PcHost, 0).Items;
+        Assert.NotEmpty(notices);
+        Assert.All(notices, wake => Assert.Contains("ready", wake.Outcome));
         var work = Assert.Single(state.Work).Value;
         Assert.True(work.Request.ReadOnly);
         Assert.Equal("review", work.Request.Helper?.Output);
@@ -116,6 +156,7 @@ public sealed class CoordinationWakeTests {
         engine.WatchPullRequest(request, op);
 
         var current = ReadyPull();
+        Assert.Null(engine.ClaimPullRequestMerge(current with { CheckCount = 0 }, Now));
         Assert.Null(engine.ClaimPullRequestMerge(current with { HeadSha = new('c', 40) }, Now));
         Assert.Null(engine.ClaimPullRequestMerge(current with { ChecksHeadSha = new('c', 40) }, Now));
         Assert.Null(engine.ClaimPullRequestMerge(current with { CheckedAtUtc = Now.AddSeconds(-30) }, Now));
