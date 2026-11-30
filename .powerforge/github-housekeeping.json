@@ -1,20 +1,20 @@
 {
-  "$schema": "https://raw.githubusercontent.com/EvotecIT/PSPublishModule/06fbc3f015c2da91bb1b49e1a1323c21aced7cdf/Schemas/github.housekeeping.schema.json",
-  "repository": "EvotecIT/IntelligenceX",
-  "tokenEnvName": "GITHUB_TOKEN",
-  "artifacts": {
-    "enabled": true,
-    "keepLatestPerName": 10,
-    "maxAgeDays": 7,
-    "maxDelete": 200
+  "$schema": "https://raw.githubusercontent.com/EvotecIT/PSPublishModule/34edcdbb84469b623bb225cc16835106886da170/Schemas/github.housekeeping.schema.json",
+  "Repository": "EvotecIT/IntelligenceX",
+  "TokenEnvName": "GITHUB_TOKEN",
+  "Artifacts": {
+    "Enabled": true,
+    "KeepLatestPerName": 3,
+    "MaxAgeDays": 3,
+    "MaxDelete": 800
   },
-  "caches": {
-    "enabled": true,
-    "keepLatestPerKey": 3,
-    "maxAgeDays": 14,
-    "maxDelete": 200
+  "Caches": {
+    "Enabled": true,
+    "KeepLatestPerKey": 3,
+    "MaxAgeDays": 14,
+    "MaxDelete": 200
   },
-  "runner": {
-    "enabled": false
+  "Runner": {
+    "Enabled": false
   }
 }
