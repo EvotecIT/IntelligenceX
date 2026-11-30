@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -16,7 +15,7 @@ public sealed partial class GitHubDashboardService {
     private const string MergeRevisionQuery = """
         query($owner: String!, $repo: String!, $number: Int!) {
           repository(owner: $owner, name: $repo) {
-            pullRequest(number: $number) { state isDraft headRefOid baseRefOid }
+            pullRequest(number: $number) { state isDraft headRefOid baseRef { target { oid } } }
           }
         }
         """;
@@ -30,12 +29,13 @@ public sealed partial class GitHubDashboardService {
             token.ThrowIfCancellationRequested();
             var pull = ReadinessObject(ReadinessObject(ReadinessObject(document.RootElement, "data"), "repository"), "pullRequest");
             var observedHead = ReadString(pull, "headRefOid");
-            var observedBase = ReadString(pull, "baseRefOid");
+            var observedBase = ReadPullRequestBaseTip(pull);
             var state = ReadString(pull, "state");
-            if (!MergeCommitSha(observedHead) || !MergeCommitSha(observedBase) || state is not ("OPEN" or "CLOSED" or "MERGED") ||
+            if (!IsPullRequestCommitSha(observedHead) || state is not ("OPEN" or "CLOSED" or "MERGED") ||
                 !TryGetProperty(pull, "isDraft", out var draft) || draft.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 return ("preflight-unavailable", null);
             if (state != "OPEN" || draft.ValueKind == JsonValueKind.True || observedHead != expectedHead) return ("rejected", null);
+            if (observedBase.Length == 0) return ("preflight-unavailable", null);
             if (observedBase != expectedBase) return ("base-changed", null);
         } catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidOperationException or OperationCanceledException) {
             return ("preflight-unavailable", null);
@@ -58,6 +58,4 @@ public sealed partial class GitHubDashboardService {
         var commit = ReadString(body, "sha");
         return merged.ValueKind == JsonValueKind.True && commit.Length == 40 ? ("merged", commit) : ("uncertain", null);
     }
-
-    private static bool MergeCommitSha(string value) => value.Length == 40 && value.All(Uri.IsHexDigit);
 }

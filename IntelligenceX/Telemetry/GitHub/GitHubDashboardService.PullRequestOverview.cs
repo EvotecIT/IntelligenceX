@@ -25,7 +25,8 @@ public sealed partial class GitHubDashboardService {
             pullRequests(first: 20, after: $after, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}) {
               totalCount pageInfo { hasNextPage endCursor }
               nodes {
-                number url baseRefName baseRefOid headRefOid isDraft mergeable mergeStateStatus
+                number url baseRefName headRefOid isDraft mergeable mergeStateStatus
+                baseRef { target { oid } }
                 reviewThreads(first: 100) { pageInfo { hasNextPage } nodes {
         """ + OverviewThreads + """
                 } }
@@ -82,7 +83,7 @@ public sealed partial class GitHubDashboardService {
             }
         }
 
-        return new(number, ReadString(pr, "url"), ReadString(pr, "baseRefName"), ReadString(pr, "baseRefOid"), head,
+        return new(number, ReadString(pr, "url"), ReadString(pr, "baseRefName"), ReadPullRequestBaseTip(pr), head,
             pr.GetProperty("isDraft").GetBoolean(), ReadString(pr, "mergeable"), ReadString(pr, "mergeStateStatus"), checks, unresolved);
     }
 

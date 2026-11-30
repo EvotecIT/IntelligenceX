@@ -24,7 +24,7 @@ public sealed partial class GitHubDashboardService {
               headRepository { nameWithOwner }
               mergeCommit { oid }
               commits(last: 1) { nodes { commit { oid committedDate } } }
-              baseRef { branchProtectionRule {
+              baseRef { target { oid } branchProtectionRule {
                 requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews
                 requireLastPushApproval dismissesStaleReviews requiresConversationResolution
                 requiresStatusChecks requiresStrictStatusChecks requiredStatusCheckContexts
@@ -119,9 +119,12 @@ public sealed partial class GitHubDashboardService {
         var headChanged = head != observedHead || checkPage.HeadChanged || threadsTask.Result.HeadChanged ||
             reviewsTask.Result.HeadChanged || requestsTask.Result.HeadChanged || eyesTask.Result.HeadChanged;
         if (headChanged) waiting.Add("head-changed-during-read");
-        var baseSha = ReadString(final, "baseRefOid");
-        var baseChanged = ReadString(initial, "baseRefOid") != baseSha;
+        var initialBase = ReadPullRequestBaseTip(initial);
+        var liveBase = ReadPullRequestBaseTip(final);
+        var baseChanged = state == "OPEN" && initialBase != liveBase;
         if (baseChanged) waiting.Add("base-changed-during-read");
+        if (state == "OPEN" && (initialBase.Length == 0 || liveBase.Length == 0)) waiting.Add("base-tip-unavailable");
+        var baseSha = liveBase.Length == 0 && (state is "CLOSED" or "MERGED") ? ReadString(final, "baseRefOid") : liveBase;
         var committed = initial.GetProperty("commits").GetProperty("nodes").EnumerateArray()
             .Select(node => node.GetProperty("commit")).FirstOrDefault(commit => ReadString(commit, "oid") == head);
         return new GitHubPullRequestReadiness {
@@ -143,6 +146,14 @@ public sealed partial class GitHubDashboardService {
             EvidenceGaps = new[] { "push-timestamp-unavailable", "classic-branch-protection-only", "eyes-on-pull-request-only" }
         };
     }
+
+    // GitHub can retain the PR's recorded base OID after the target branch has advanced.
+    private static string ReadPullRequestBaseTip(JsonElement pull) {
+        var oid = TryGetProperty(pull, "baseRef", out var branch) ? ReadStringFromNested(branch, "target", "oid") : string.Empty;
+        return IsPullRequestCommitSha(oid) ? oid : string.Empty;
+    }
+
+    private static bool IsPullRequestCommitSha(string value) => value.Length == 40 && value.All(Uri.IsHexDigit);
 
     private async Task<JsonElement> ReadReadinessMetadataAsync(string owner, string repo, int number, CancellationToken token) {
         using var document = await QueryGraphQlAsync(ReadinessMetadataQuery,

@@ -109,7 +109,7 @@ Use action `review` to schedule a sandboxed local Codex review when readiness is
 
 Direct merging is opt-in. Configure `pullRequestMerges.repositories` and `pullRequestMerges.method` in the service settings and provide a dedicated credential as `INTELLIGENCEX_LEDGER_MERGE_TOKEN` on the writer. Use a credential subject to the repository's ordinary branch rules. An enrolled operator on a machine can call `pr_watch_merge` with a full `expectedHead`. Ledger rechecks the head and base immediately before it sends the merge request. If the base moved, Ledger skips the write and records `base-changed`. If the final read is unavailable, Ledger records `preflight-unavailable` and tries again only with the same head and base and any previously required approval. An uncertain send stays visible for reconciliation.
 
-GitHub enforces the expected head when it accepts the merge. The base can still move after Ledger's last read. Keep direct merges disabled and use notification or review watches for repositories that require an atomic base check.
+Ledger reads the live target branch tip for the overview, watch events, reviews, and final merge check. GitHub enforces the expected head when it accepts the merge. The base can still move after Ledger's last read. Keep direct merges disabled and use notification or review watches for repositories that require an atomic base check.
 
 A merge watch requires at least one observed check and satisfies GitHub's branch requirements. It waits for an approved exact-revision result when a review watch applies or a review is already recorded for that candidate. A merge watch on its own can proceed without a Ledger review. Register a review watch first when the workflow calls for one.
 
