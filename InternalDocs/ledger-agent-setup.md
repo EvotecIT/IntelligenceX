@@ -99,6 +99,22 @@ arguments if the original response was lost. `message_reply` uses the original m
 reply to the sender. Claude targets return `native-delivery-unavailable` until there is a qualified route that
 preserves Claude's inbound approvals.
 
+## Watch pull requests
+
+Use `ix_ledger.pr_overview` for a repository check-in and `ix_ask.pr_watch` for work that should continue after GitHub changes. Register a stable watch ID with the enrolled project, repository and PR number. The default action notifies the requesting chat when a PR becomes ready or conflicting, develops a new unresolved review thread, moves to a new base commit or closes. Supply `events` to subscribe to a subset. Use `pr_watch_status` and `pr_watch_cancel` to inspect or cancel it.
+
+Scheduled Codex wakes enter the next turn when a chat is busy. An explicit addressed `message` has its own `now` and `queue` delivery modes.
+
+Use action `review` to schedule a sandboxed local Codex review when readiness is verified. Watches share a receipt for the exact head and base. A forked PR head cannot produce a receipt. Use `pr_watch_status` to see the `review-source-unavailable` hold. `pr_watch_review` looks up a receipt from another authorized session. `request_result` retrieves content for an authorized recipient. Operators can set `notifyOwnerOnBaseChange` on a notification watch to also notify an unambiguous, currently observed Codex owner.
+
+Direct merging is opt-in. Configure `pullRequestMerges.repositories` and `pullRequestMerges.method` in the service settings and provide a dedicated credential as `INTELLIGENCEX_LEDGER_MERGE_TOKEN` on the writer. Use a credential subject to the repository's ordinary branch rules. An enrolled operator on a machine can call `pr_watch_merge` with a full `expectedHead`. Ledger rechecks the head and base immediately before it sends the merge request. If the base moved, Ledger skips the write and records `base-changed`. If the final read is unavailable, Ledger records `preflight-unavailable` and tries again only with the same head and base and any previously required approval. An uncertain send stays visible for reconciliation.
+
+Ledger reads the live target branch tip for the overview, watch events, reviews, and final merge check. GitHub enforces the expected head when it accepts the merge. The base can still move after Ledger's last read. Keep direct merges disabled and use notification or review watches for repositories that require an atomic base check.
+
+A merge watch requires at least one observed check and satisfies GitHub's branch requirements. It waits for an approved exact-revision result when a review watch applies or a review is already recorded for that candidate. A merge watch on its own can proceed without a Ledger review. Register a review watch first when the workflow calls for one.
+
+Use `coordinationRepositoryProjects` to map a repository such as `EvotecIT/OfficeIMO` to a coordination ID such as `OfficeIMO` when the knowledge catalog uses a different ID. The mapping resolves the repository name before checking the caller's existing project authorization.
+
 ## Observe cleanup after archiving a Codex chat
 
 At the end of a task in a manually started Codex chat, register its exact chat ID and its linked checkout, any

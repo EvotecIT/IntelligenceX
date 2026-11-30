@@ -6,12 +6,12 @@ using IntelligenceX.Telemetry.GitHub;
 namespace IntelligenceX.Ledger.Hosting;
 
 /// <summary>Bounded 60-second GitHub cache, joined with the reporter's existing checkout evidence.</summary>
-internal sealed class PullRequestReadinessService(LedgerStore store, GitHubUsageMeter? usage = null) {
+internal sealed partial class PullRequestReadinessService(LedgerStore store, GitHubUsageMeter? usage = null) {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, Entry> _cache = new(StringComparer.Ordinal);
     private sealed record Entry(PullRequestReadiness Value);
 
-    internal async Task<PullRequestReadiness> ReadAsync(string repo, int pr, CancellationToken token) {
+    internal async Task<PullRequestReadiness> ReadAsync(string repo, int pr, CancellationToken token, bool forceRefresh = false) {
         repo = RepositoryOverlapEvaluator.NormalizeRepo(repo);
         if (pr <= 0) throw new ArgumentException("A positive pull request number is required.");
         var key = repo + "#" + pr;
@@ -19,17 +19,12 @@ internal sealed class PullRequestReadinessService(LedgerStore store, GitHubUsage
         try {
             var now = DateTimeOffset.UtcNow;
             _cache.TryGetValue(key, out var previous);
-            if (previous is not null && now - previous.Value.CheckedAtUtc < TimeSpan.FromSeconds(60)) return previous.Value;
+            if (!forceRefresh && previous is not null && now - previous.Value.CheckedAtUtc < TimeSpan.FromSeconds(60)) return previous.Value;
             PullRequestReadiness value;
             try {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(12));
-                // Readiness only reads the repository, which a configured GitHub App can do on its own budget.
-                var credentials = await GitHubCredentialResolver.ResolveRepositoryAccessAsync(deadline.Token);
-                if (!credentials.HasToken) throw new InvalidOperationException("GitHub credentials unavailable.");
-                var network = credentials.WrapHandler(new HttpClientHandler());
-                using var github = new GitHubDashboardService(credentials.Token!,
-                    usage is null ? network : new GitHubUsageHandler(usage, "ledger-readiness", network));
+                using var github = await OpenGitHubAsync(deadline.Token);
                 var report = await github.FetchPullRequestReadinessAsync(repo, pr, deadline.Token);
                 var rechecked = report.HeadSha == report.ObservedHeadSha && !report.Reasons.Contains("head-changed-during-read");
                 var checkouts = await store.PullRequestCheckoutsAsync(repo, pr, report.HeadSha, report.HeadBranch, deadline.Token);
@@ -37,6 +32,10 @@ internal sealed class PullRequestReadinessService(LedgerStore store, GitHubUsage
                 var protection = report.BranchProtection;
                 value = new() {
                     Repo = report.Repository, Pr = pr, HeadSha = report.ObservedHeadSha,
+                    HeadBranch = report.HeadBranch, HeadRepository = report.HeadRepository,
+                    MergeCommit = report.MergeCommit,
+                    BaseSha = report.BaseSha, BaseBranch = report.BaseBranch,
+                    PullRequestUrl = report.PullRequestUrl,
                     ChecksHeadSha = report.HeadSha == report.ObservedHeadSha ? null : report.HeadSha, State = report.State.ToLowerInvariant(),
                     Checks = report.ChecksState.ToString().ToLowerInvariant(),
                     FailingChecks = report.Checks.Where(check => check.State == GitHubReadinessCheckState.Failing).Select(check => check.Name).Take(10).ToArray(),
@@ -45,6 +44,7 @@ internal sealed class PullRequestReadinessService(LedgerStore store, GitHubUsage
                     PendingCheckCount = report.Checks.Count(check => check.State is GitHubReadinessCheckState.Pending or GitHubReadinessCheckState.Unknown),
                     CheckCount = report.Checks.Count,
                     UnresolvedThreads = report.UnresolvedThreadCount,
+                    UnresolvedThreadIds = report.UnresolvedThreadIds,
                     Threads = report.UnresolvedThreads.Select(thread => new PullRequestThread(thread.Path, thread.Text)).ToArray(),
                     ReviewerPending = report.PendingReviewers.Count > 0,
                     PendingReviewers = report.PendingReviewers.Take(5).Select(reviewer => reviewer.Actor).ToArray(),
@@ -76,4 +76,13 @@ internal sealed class PullRequestReadinessService(LedgerStore store, GitHubUsage
 
     private static PullRequestReadiness Unavailable(string repo, int pr, DateTimeOffset now, string reason) =>
         new() { Repo = repo, Pr = pr, CheckedAtUtc = now, Reasons = [reason], Coverage = ["github:unavailable"] };
+
+    private async Task<GitHubDashboardService> OpenGitHubAsync(CancellationToken token) {
+        // A configured GitHub App keeps these read-only requests on its own budget.
+        var credentials = await GitHubCredentialResolver.ResolveRepositoryAccessAsync(token);
+        if (!credentials.HasToken) throw new InvalidOperationException("GitHub credentials unavailable.");
+        var network = credentials.WrapHandler(new HttpClientHandler());
+        return new GitHubDashboardService(credentials.Token!,
+            usage is null ? network : new GitHubUsageHandler(usage, "ledger-readiness", network));
+    }
 }

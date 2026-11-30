@@ -18,10 +18,14 @@ public sealed record LedgerSettings {
     public RuleSettings Rules { get; init; } = new();
     public string? ProjectEvidenceReporterId { get; init; }
     public string? ProjectCatalogPath { get; init; }
+    /// <summary>Repository-to-coordination aliases when the knowledge catalog uses a different project identifier.</summary>
+    public Dictionary<string, string> CoordinationRepositoryProjects { get; init; } = [];
     /// <summary>Optional separate local enrollment for authenticated command principals and initial capacity policy.</summary>
     public string? CoordinationConfigPath { get; init; }
     /// <summary>Optional project catalog: GitHub owners, task labels and the board the task verdicts read.</summary>
     public Catalog.WorkCatalogSettings? WorkCatalog { get; init; }
+    /// <summary>Explicit allowlist for automated direct PR merges. The service also needs a separate merge token.</summary>
+    public PrWatchMergeSettings? PullRequestMerges { get; init; }
 
     public static LedgerSettings Load(string file) {
         var settings = JsonSerializer.Deserialize<LedgerSettings>(File.ReadAllText(file), LedgerJson.Options)
@@ -33,6 +37,13 @@ public sealed record LedgerSettings {
             settings.Port is < 1024 or > 65535 || settings.ExpectedReporters.Count == 0)
             throw new InvalidDataException("Invalid ledger settings.");
         settings.WorkCatalog?.Validate();
+        settings.PullRequestMerges?.Validate();
+        if (settings.CoordinationRepositoryProjects is not { Count: <= 128 } ||
+            settings.CoordinationRepositoryProjects.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != settings.CoordinationRepositoryProjects.Count ||
+            settings.CoordinationRepositoryProjects.Any(pair => pair.Key.Split('/') is not [var owner, var name] ||
+                !Catalog.WorkCatalogSettings.ValidName(owner) || !Catalog.WorkCatalogSettings.ValidName(name) ||
+                !Coordination.CoordinationValidation.Id(pair.Value)))
+            throw new InvalidDataException("Invalid coordination repository aliases.");
         var reporters = settings.ExpectedReporters.Values.SelectMany(x => x).ToArray();
         if (settings.ExpectedReporters.Values.Any(x => x.Length == 0) || reporters.Distinct(StringComparer.Ordinal).Count() != reporters.Length)
             throw new InvalidDataException("Expected reporter IDs must be globally unique and nonempty.");

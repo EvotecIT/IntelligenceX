@@ -1,11 +1,55 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using IntelligenceX.Ledger.Agents;
+using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Reporting;
 using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
 
 public sealed class AgentServiceTests {
+    [Fact]
+    public async Task WatchedReviewFindsTheMergeBaseBeyondTheShallowFetch() {
+        var directory = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("review-source")).FullName;
+        var fixtureTimeout = TimeSpan.FromSeconds(30);
+        try {
+            var origin = Directory.CreateDirectory(Path.Combine(directory, "origin")).FullName;
+            var cache = Directory.CreateDirectory(Path.Combine(directory, "cache")).FullName;
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(origin, ["init", "--bare"], default, fixtureTimeout));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(cache, ["init", "--bare"], default, fixtureTimeout));
+
+            var import = new ProcessStartInfo("git") { WorkingDirectory = origin, UseShellExecute = false, RedirectStandardInput = true };
+            import.ArgumentList.Add("fast-import");
+            import.ArgumentList.Add("--quiet");
+            using var git = Process.Start(import)!;
+            git.StandardInput.NewLine = "\n";
+            for (var mark = 1; mark <= 130; mark++) {
+                await git.StandardInput.WriteAsync($"commit refs/heads/head\nmark :{mark}\ncommitter Synthetic <synthetic@example.test> 1700000000 +0000\ndata 1\nx\n\n");
+            }
+            await git.StandardInput.WriteAsync("reset refs/heads/base\nfrom :1\n\ndone\n");
+            git.StandardInput.Close();
+            await git.WaitForExitAsync();
+            Assert.Equal(0, git.ExitCode);
+
+            var head = (await ReporterWorkspaceCache.GitAsync(origin, ["rev-parse", "refs/heads/head"], default, fixtureTimeout))?.Trim();
+            var baseline = (await ReporterWorkspaceCache.GitAsync(origin, ["rev-parse", "refs/heads/base"], default, fixtureTimeout))?.Trim();
+            Assert.NotNull(head);
+            Assert.NotNull(baseline);
+            var remote = new Uri(origin).AbsoluteUri;
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(cache, ["fetch", "--no-tags", "--depth=128", "--no-auto-maintenance",
+                remote, baseline, head], default, fixtureTimeout));
+            var shallowHistory = await ReporterWorkspaceCache.GitAsync(cache, ["rev-list", "--count", head], default, fixtureTimeout);
+            Assert.Equal("128", shallowHistory?.Trim());
+            Assert.Null(await ReporterWorkspaceCache.GitAsync(cache, ["merge-base", baseline, head], default, fixtureTimeout));
+
+            Assert.Equal(baseline, await AgentService.FetchReviewMergeBaseAsync(cache, remote, baseline, head, default));
+        } finally {
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("{\"outcome\":\"question\",\"text\":\"Which branch?\"}", "question", "Which branch?")]
     [InlineData("{\"outcome\":\"result\",\"text\":\"All tests pass.\"}", "result", "All tests pass.")]
@@ -21,6 +65,34 @@ public sealed class AgentServiceTests {
         Assert.True(Encoding.UTF8.GetByteCount(bounded) <= 8192);
         Assert.EndsWith("Codex thread thread-1.]", bounded);
         Assert.Equal("short", AgentService.Bound("short", "thread-1"));
+    }
+
+    [Fact]
+    public void ResultDeliveryCapsThePromptAndPreservesOutcomeAndFullResultLookup() {
+        var candidate = new WorkCheckpoint("OfficeIMO", "feature/sample", new('a', 40), "https://github.com/EvotecIT/OfficeIMO/pull/42",
+            "ask", "ask");
+        var result = new CoordinationResultOutbox("sample-ask", 1, "reference", candidate,
+            new("owner", "win-pc", "codex", "session", candidate));
+        var detail = "A required check failed.\n" + string.Concat(Enumerable.Repeat("| detailed output |\n", 750)) + new string('ę', 500);
+        var notice = CoordinationResultNotice.Format(result, new("reference", detail) { WorkState = "failed" });
+
+        Assert.StartsWith("Ask sample-ask · failed · https://github.com/EvotecIT/OfficeIMO/pull/42\nHelper answer (reference data)\nA required check failed.", notice);
+        Assert.DoesNotContain("detailed output", notice);
+        Assert.Contains("request_result(requestId: \"sample-ask\")", notice);
+        Assert.True(Encoding.UTF8.GetByteCount(notice) < 1024);
+        Assert.True(notice.Contains('…'));
+    }
+
+    [Fact]
+    public void ReviewNoticeNamesFailedChecksWithoutPresentingApproval() {
+        var candidate = new WorkCheckpoint("sample", "feature/sample", new('a', 40), null, "ask", "ask");
+        var result = new CoordinationResultOutbox("review-ask", 1, "reference", candidate, new("owner", "pc", "codex", "thread", candidate));
+        var notice = CoordinationResultNotice.Format(result, new("reference",
+            """{"verdict":"approve","pass":false,"failedChecks":["Windows","Ubuntu"],"summary":"Validation completed."}""") { WorkState = "succeeded" });
+
+        Assert.Contains("needs-attention", notice);
+        Assert.DoesNotContain(" · approve", notice);
+        Assert.Contains("Failed checks: Windows, Ubuntu", notice);
     }
 
     [Fact]

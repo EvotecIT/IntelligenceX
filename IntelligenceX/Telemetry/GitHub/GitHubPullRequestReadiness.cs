@@ -81,6 +81,17 @@ public sealed record GitHubReadinessBranchProtection {
 /// <remarks>Reviews identify their commit explicitly. Push-time availability is reported in EvidenceGaps.
 /// Ready is an observation, with GitHub's aggregate merge state covering additional server-side gates.</remarks>
 public sealed record GitHubPullRequestReadiness {
+    /// <summary>The observed current target commit, when GitHub supplies it.</summary>
+    public string? BaseSha { get; init; }
+    /// <summary>The observed target branch, when GitHub supplies it.</summary>
+    public string? BaseBranch { get; init; }
+    /// <summary>GitHub's canonical link for the requested pull request.</summary>
+    public string? PullRequestUrl { get; init; }
+    /// <summary>Repository containing the observed source branch.</summary>
+    public string? HeadRepository { get; init; }
+    /// <summary>The resulting commit when GitHub reports a merged pull request.</summary>
+    public string? MergeCommit { get; init; }
+    internal string[] UnresolvedThreadIds { get; init; } = Array.Empty<string>();
     /// <summary>Repository in owner/name form.</summary>
     public string Repository { get; init; } = string.Empty;
     /// <summary>Pull request number.</summary>

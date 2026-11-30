@@ -27,7 +27,7 @@ public sealed partial class LedgerStore {
     internal static bool ValidCheckout(CheckoutObservation? checkout) => checkout is not null &&
         Text(checkout.Repo, 256) && Text(checkout.Path, 1024) && CheckoutStates.Contains(checkout.State) &&
         Optional(checkout.Branch, 256) && Optional(checkout.Commit, 64) && Optional(checkout.Upstream, 256) &&
-        new[] { checkout.Ahead, checkout.Behind, checkout.ChangedFiles, checkout.UntrackedFiles, checkout.Stashes }.All(n => n is null or >= 0) &&
+        new[] { checkout.Ahead, checkout.Behind, checkout.ChangedFiles, checkout.UntrackedFiles, checkout.Stashes, checkout.UnpushedCommits }.All(n => n is null or >= 0) &&
         (checkout.UnpushedBranches is null || checkout.UnpushedBranches.Length <= CheckoutScanner.MaximumUnpushed &&
             checkout.UnpushedBranches.All(branch => Text(branch, 256)));
 
@@ -105,5 +105,15 @@ public sealed partial class LedgerStore {
         return (unique.OrderBy(c => c.Machine, StringComparer.Ordinal).ThenByDescending(c => c.Checkout.Primary)
             .ThenBy(c => c.Checkout.Path, StringComparer.Ordinal).ToArray(),
             machines.OrderBy(scan => scan.Machine, StringComparer.Ordinal).ToArray());
+    }
+
+    internal async Task<RepositoryCheckout[]> CheckoutsForReposAsync(string[] repos, CancellationToken token) {
+        if (repos.Length == 0) return [];
+        await using var db = await _database.OpenSessionAsync(path, token);
+        var rows = await db.QueryAsListAsync("""
+            SELECT json FROM checkouts WHERE repo IN (SELECT value FROM json_each(@repos))
+            """, row => Read<RepositoryCheckout>(row.GetString(0)),
+            new Dictionary<string, object?> { ["repos"] = Json(repos) }, cancellationToken: token);
+        return rows.GroupBy(row => (row.Machine, row.Checkout.Path)).Select(group => group.MaxBy(row => row.ObservedAtUtc)!).ToArray();
     }
 }

@@ -11,13 +11,20 @@ public sealed partial class GitHubDashboardService {
     private const int ReadinessPageLimit = 100;
     private const int ReadinessThreadPreviewLimit = 5;
     private const int ReadinessThreadTextLimit = 240;
+    private const string ReadinessChecks = """
+        __typename
+        ... on CheckRun { name status conclusion isRequired(pullRequestNumber: $number) }
+        ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
+        """;
     private const string ReadinessMetadataQuery = """
         query($owner: String!, $repo: String!, $number: Int!) {
           repository(owner: $owner, name: $repo) {
             pullRequest(number: $number) {
-              headRefOid headRefName state isDraft mergeable mergeStateStatus reviewDecision
+              url headRefOid headRefName baseRefOid baseRefName state isDraft mergeable mergeStateStatus reviewDecision
+              headRepository { nameWithOwner }
+              mergeCommit { oid }
               commits(last: 1) { nodes { commit { oid committedDate } } }
-              baseRef { branchProtectionRule {
+              baseRef { target { oid } branchProtectionRule {
                 requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews
                 requireLastPushApproval dismissesStaleReviews requiresConversationResolution
                 requiresStatusChecks requiresStrictStatusChecks requiredStatusCheckContexts
@@ -45,13 +52,9 @@ public sealed partial class GitHubDashboardService {
         var head = ReadString(initial, "headRefOid");
         if (string.IsNullOrWhiteSpace(head)) throw new InvalidOperationException("GitHub readiness head is unavailable.");
 
-        var checksTask = ReadReadinessPagesAsync(owner, name, number, head, "contexts", """
-            __typename
-            ... on CheckRun { name status conclusion isRequired(pullRequestNumber: $number) }
-            ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
-            """, token);
+        var checksTask = ReadReadinessPagesAsync(owner, name, number, head, "contexts", ReadinessChecks, token);
         var threadsTask = ReadReadinessPagesAsync(owner, name, number, head, "reviewThreads", """
-            isResolved isOutdated path comments(first: 1) { nodes { bodyText } }
+            id isResolved isOutdated path comments(first: 1) { nodes { bodyText } }
             """, token);
         var reviewsTask = ReadReadinessPagesAsync(owner, name, number, head, "reviews", """
             id author { login } state submittedAt createdAt commit { oid }
@@ -116,22 +119,41 @@ public sealed partial class GitHubDashboardService {
         var headChanged = head != observedHead || checkPage.HeadChanged || threadsTask.Result.HeadChanged ||
             reviewsTask.Result.HeadChanged || requestsTask.Result.HeadChanged || eyesTask.Result.HeadChanged;
         if (headChanged) waiting.Add("head-changed-during-read");
+        var initialBase = ReadPullRequestBaseTip(initial);
+        var liveBase = ReadPullRequestBaseTip(final);
+        var baseChanged = state == "OPEN" && initialBase != liveBase;
+        if (baseChanged) waiting.Add("base-changed-during-read");
+        if (state == "OPEN" && (initialBase.Length == 0 || liveBase.Length == 0)) waiting.Add("base-tip-unavailable");
+        var baseSha = liveBase.Length == 0 && (state is "CLOSED" or "MERGED") ? ReadString(final, "baseRefOid") : liveBase;
         var committed = initial.GetProperty("commits").GetProperty("nodes").EnumerateArray()
             .Select(node => node.GetProperty("commit")).FirstOrDefault(commit => ReadString(commit, "oid") == head);
         return new GitHubPullRequestReadiness {
             Repository = owner + "/" + name, Number = number, HeadSha = head, HeadBranch = ReadString(initial, "headRefName"), ObservedHeadSha = observedHead,
+            BaseSha = NormalizeOptional(baseSha), BaseBranch = NormalizeOptional(ReadString(final, "baseRefName")),
+            PullRequestUrl = NormalizeOptional(ReadString(final, "url")),
+            HeadRepository = NormalizeOptional(ReadStringFromNested(final, "headRepository", "nameWithOwner")),
+            MergeCommit = NormalizeOptional(ReadStringFromNested(final, "mergeCommit", "oid")),
             ObservedAtUtc = DateTimeOffset.UtcNow, HeadCommittedAtUtc = TryParseTimestamp(ReadString(committed, "committedDate")),
             State = state, IsDraft = draft, Mergeable = mergeable, MergeStateStatus = mergeState, ReviewDecision = decision,
             BranchProtection = protection, ChecksState = checksState, Checks = checks.ToArray(),
             UnresolvedThreadCount = unresolved.Length,
+            UnresolvedThreadIds = ReadUnresolvedIds(unresolved),
             UnresolvedThreads = unresolved.Take(ReadinessThreadPreviewLimit).Select(ParseReadinessThread).ToArray(),
             Reviews = reviews, PendingReviewers = pending,
-            Verdict = headChanged ? GitHubReadinessVerdict.Waiting : blockers.Count > 0 ? GitHubReadinessVerdict.Blocked
+            Verdict = headChanged || baseChanged ? GitHubReadinessVerdict.Waiting : blockers.Count > 0 ? GitHubReadinessVerdict.Blocked
                 : waiting.Count > 0 ? GitHubReadinessVerdict.Waiting : GitHubReadinessVerdict.Ready,
             Reasons = blockers.Concat(waiting).ToArray(),
             EvidenceGaps = new[] { "push-timestamp-unavailable", "classic-branch-protection-only", "eyes-on-pull-request-only" }
         };
     }
+
+    // GitHub can retain the PR's recorded base OID after the target branch has advanced.
+    private static string ReadPullRequestBaseTip(JsonElement pull) {
+        var oid = TryGetProperty(pull, "baseRef", out var branch) ? ReadStringFromNested(branch, "target", "oid") : string.Empty;
+        return IsPullRequestCommitSha(oid) ? oid : string.Empty;
+    }
+
+    private static bool IsPullRequestCommitSha(string value) => value.Length == 40 && value.All(Uri.IsHexDigit);
 
     private async Task<JsonElement> ReadReadinessMetadataAsync(string owner, string repo, int number, CancellationToken token) {
         using var document = await QueryGraphQlAsync(ReadinessMetadataQuery,

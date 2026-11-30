@@ -15,6 +15,28 @@ public sealed class CoordinationHttpTests {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task RepositoryAliasResolvesToTheConfiguredProjectWithoutExtendingClientScope() {
+        var allowedToken = new string('a', 32);
+        var deniedToken = new string('b', 32);
+        await WithService(new() {
+            InitialPolicy = new(1, [new("synthetic-machine", 1, 1, 4, 4096, ["test"])]),
+            Principals = [new("allowed", "client", allowedToken, ["OfficeIMO"]),
+                new("unrelated", "client", deniedToken, ["officeimo-excel"])]
+        }, async (endpoint, _, token) => {
+            using var allow = Client(endpoint, allowedToken);
+            using var deny = Client(endpoint, deniedToken);
+            await allow.CoordinationStatusAsync("evotecit/officeimo", token);
+            var otherOrg = await Assert.ThrowsAsync<HttpRequestException>(() => allow.CoordinationStatusAsync("AnotherOrg/OfficeIMO", token));
+            var otherProject = await Assert.ThrowsAsync<HttpRequestException>(() => deny.CoordinationStatusAsync("EvotecIT/OfficeIMO", token));
+            Assert.Equal(HttpStatusCode.Conflict, otherOrg.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, otherProject.StatusCode);
+        }, prepare: settings => {
+            var configured = settings with { CoordinationRepositoryProjects = new() { ["EvotecIT/OfficeIMO"] = "OfficeIMO" } };
+            File.WriteAllText(Path.Combine(settings.DataDirectory, "settings.json"), JsonSerializer.Serialize(configured, Json));
+        });
+    }
+
+    [Fact]
     public async Task CancellationRoundTripsThroughRealHttpAndTypedClientWithExplicitGeneration() {
         var clientToken = new string('c', 32);
         await WithService(new() {
@@ -158,6 +180,7 @@ public sealed class CoordinationHttpTests {
             Assert.Equal(artifact.ResultRef, Assert.Single((await source.ResultsAsync(token)).Items).ResultRef);
             Assert.Equal(artifact, await requester.ResultContentAsync("help", token));
             Assert.Equal(artifact, await source.ResultContentAsync("help", token));
+            Assert.Equal(artifact with { WorkState = "succeeded" }, await source.DeliveryResultContentAsync("help", token));
             await Assert.ThrowsAsync<HttpRequestException>(() => other.ResultContentAsync("help", token));
             Assert.Empty((await source.AssignedAsync(token)).Items);
             Assert.Empty((await other.ResultsAsync(token)).Items);

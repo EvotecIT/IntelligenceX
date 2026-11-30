@@ -21,7 +21,7 @@ internal static partial class CoordinationEndpoints {
                 CoordinationValidation.Require(work.ResultRef is null || work.ResultRef == artifact.ResultRef, "result-content-identity-conflict");
                 return artifact;
             }, DateTimeOffset.UtcNow, ct)));
-        app.MapGet(Prefix + "/requests/{id}/result/content", async (string id, HttpContext http, CancellationToken ct) => {
+        app.MapGet(Prefix + "/requests/{id}/result/content", async (string id, bool? delivery, HttpContext http, CancellationToken ct) => {
             var live = await store.ExecuteAsync((_, state) => state.Work.TryGetValue(id, out var work) &&
                 state.ResultOutbox.TryGetValue(id, out var result) ? (work, result) : ((CoordinationWork, CoordinationResultOutbox)?)null,
                 DateTimeOffset.UtcNow, ct);
@@ -29,7 +29,7 @@ internal static partial class CoordinationEndpoints {
             if (live is null && await store.ArchivedAsync(id, ct) is { Result: { } archivedResult } entry) live = (entry.Work, archivedResult);
             if (live is not ({ ResultRef: not null } work, var outbox) || !ResultVisible(outbox, work, Caller(http))) return Results.NotFound();
             var artifact = artifacts.ReadForAssignment(id, work.Generation, work.GrantId!, work.ResultRef);
-            return artifact is null ? Results.NotFound() : Results.Ok(artifact);
+            return artifact is null ? Results.NotFound() : Results.Ok(delivery == true ? artifact with { WorkState = work.State } : artifact);
         });
     }
 

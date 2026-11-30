@@ -59,6 +59,20 @@ public sealed class LedgerTools(LedgerReadClient client) {
     public Task<PullRequestReadiness> PullRequestReadiness(string repo, int pr, CancellationToken cancellationToken = default) =>
         client.PullRequestReadinessAsync(repo, pr, cancellationToken);
 
+    [McpServerTool(Name = "pr_overview", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description("Read one compact row per open PR in an owner/repo. Includes observed checks, failing names, unresolved threads, mergeability, base and head commits, and qualified Ledger owners. Follow nextCursor only for more than 100 PRs. Use pr_ready for an exact merge decision.")]
+    public Task<PullRequestOverview> PullRequestOverview(string repo, string? after = null, CancellationToken cancellationToken = default) =>
+        client.PullRequestOverviewAsync(repo, after, cancellationToken);
+
+    [McpServerTool(Name = "checkout_inventory", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description("Classify a repository's worktrees across scanned machines using local Git evidence and exact open PR heads. Returns merged, covered-by-open-pr, local-work, needs-merge-proof, or unknown. A classification does not approve deletion.")]
+    public Task<CheckoutInventory> CheckoutInventory(string repo, CancellationToken cancellationToken = default) =>
+        client.CheckoutInventoryAsync(repo, cancellationToken);
+
+    [McpServerTool(Name = "stalled_work", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Read up to 100 no-progress sessions with unpushed commits or uncommitted files. Requires an observed checkout at the session commit, scanned within 30 minutes. For all stuck sessions, use work_status with verdict=stuck.")]
+    public Task<StalledWork[]> StalledWork(CancellationToken cancellationToken = default) => client.StalledWorkAsync(cancellationToken);
+
     [McpServerTool(Name = "project_context", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read project responsibility/dependency evidence and optional maintained knowledge. Omit project for compact discovery. Shows up to three claims by default; request a larger maxResponsibilities when needed. Coverage identifies omitted facts.")]
     public async Task<ProjectDirectoryView> ProjectContext(

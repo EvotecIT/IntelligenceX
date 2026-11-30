@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using IntelligenceX.Telemetry.GitHub;
 using Xunit;
@@ -10,6 +11,160 @@ namespace IntelligenceX.UnitTests;
 public sealed class GitHubPullRequestReadinessTests {
     private const string Head = "1111111111111111111111111111111111111111";
     private const string OtherHead = "2222222222222222222222222222222222222222";
+
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict, "rejected")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "uncertain")]
+    public async Task DirectMergeSendsTheApprovedShaAndDistinguishesDefinitiveAndUncertainWrites(HttpStatusCode status, string state) {
+        using var fixture = new MergeHandler(OtherHead, status);
+        using var http = new HttpClient(fixture, disposeHandler: false) { BaseAddress = new Uri("https://api.github.com/") };
+        using var service = new GitHubDashboardService(http, disposeHttpClient: false);
+
+        var result = await service.MergePullRequestAtHeadAsync("Sample/Project", 42, Head, OtherHead, "squash", default);
+
+        Assert.Equal((state, (string?)null), result);
+        Assert.Equal(Head, fixture.Body?["sha"]?.GetValue<string>());
+        Assert.Equal("squash", fixture.Body?["merge_method"]?.GetValue<string>());
+        Assert.Equal(1, fixture.Reads);
+        Assert.Equal(1, fixture.Writes);
+    }
+
+    [Theory]
+    [InlineData(Head, "OPEN", false, "base-changed")]
+    [InlineData(null, "OPEN", false, "preflight-unavailable")]
+    [InlineData("", "OPEN", false, "preflight-unavailable")]
+    [InlineData("zzzzyyyyxxxxwwwwvvvvuuuuttttssssrrrrqqqq", "OPEN", false, "preflight-unavailable")]
+    [InlineData(OtherHead, "UNKNOWN", false, "preflight-unavailable")]
+    [InlineData(OtherHead, "OPEN", true, "preflight-unavailable")]
+    [InlineData(OtherHead, "CLOSED", false, "rejected")]
+    public async Task DirectMergeSendsNoWriteWhenTheCandidateChangedOrCannotBeVerified(string? observedBase, string prState,
+        bool cancelPreflight, string state) {
+        using var cancellation = new CancellationTokenSource();
+        using var fixture = new MergeHandler(observedBase, HttpStatusCode.Conflict, prState, cancelPreflight ? cancellation : null);
+        using var http = new HttpClient(fixture, disposeHandler: false) { BaseAddress = new Uri("https://api.github.com/") };
+        using var service = new GitHubDashboardService(http, disposeHttpClient: false);
+
+        var result = await service.MergePullRequestAtHeadAsync("Sample/Project", 42, Head, OtherHead, "squash", cancellation.Token);
+
+        Assert.Equal((state, (string?)null), result);
+        Assert.Equal(1, fixture.Reads);
+        Assert.Equal(0, fixture.Writes);
+    }
+
+    private sealed class MergeHandler(string? observedBase, HttpStatusCode mergeStatus, string prState = "OPEN",
+        CancellationTokenSource? cancelPreflight = null) : HttpMessageHandler {
+        public JsonNode? Body { get; private set; }
+        public int Reads { get; private set; }
+        public int Writes { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/graphql") {
+                Assert.Equal(HttpMethod.Post, request.Method);
+                Reads++;
+                var query = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+                Assert.Contains("baseRef { target { oid }", query!["query"]!.GetValue<string>());
+                Assert.Equal("Sample", query?["variables"]?["owner"]?.GetValue<string>());
+                Assert.Equal("Project", query?["variables"]?["repo"]?.GetValue<string>());
+                Assert.Equal(42, query?["variables"]?["number"]?.GetValue<int>());
+                cancelPreflight?.Cancel();
+                if (observedBase is null) return new(HttpStatusCode.ServiceUnavailable);
+                var baseRef = observedBase.Length == 0 ? null : new { target = new { oid = observedBase } };
+                var pullRequest = new { state = prState, isDraft = false, headRefOid = Head, baseRefOid = OtherHead, baseRef };
+                var response = JsonSerializer.Serialize(new { data = new { repository = new { pullRequest } } });
+                return new(HttpStatusCode.OK) { Content = new StringContent(response, Encoding.UTF8, "application/json") };
+            }
+            Assert.Equal(HttpMethod.Put, request.Method);
+            Assert.Equal("/repos/Sample/Project/pulls/42/merge", path);
+            Assert.Equal(1, Reads);
+            Writes++;
+            Body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            return new(mergeStatus);
+        }
+    }
+
+    [Fact]
+    public async Task Overview_ReadsSeveralPullRequestsTogetherAndCompletesOverflowingConnections() {
+        using var fixture = new Fixture();
+        fixture.Overview = JsonNode.Parse("""
+            {"totalCount":2,"pageInfo":{"hasNextPage":false},"nodes":[
+              {"number":42,"url":"https://github.com/Sample/Project/pull/42","baseRefName":"master",
+               "baseRefOid":"1111111111111111111111111111111111111111","headRefOid":"1111111111111111111111111111111111111111",
+               "baseRef":{"target":{"oid":"2222222222222222222222222222222222222222"}},
+               "isDraft":false,"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY",
+               "reviewThreads":{"pageInfo":{"hasNextPage":true},"nodes":[{"id":"thread-first","isResolved":true}]},
+               "commits":{"nodes":[{"commit":{"oid":"1111111111111111111111111111111111111111","statusCheckRollup":{
+                 "contexts":{"pageInfo":{"hasNextPage":true},"nodes":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"}]}
+               }}}]}},
+              {"number":41,"url":"https://github.com/Sample/Project/pull/41","baseRefName":"master",
+               "baseRefOid":"2222222222222222222222222222222222222222","headRefOid":"2222222222222222222222222222222222222222",
+               "baseRef":null,
+               "isDraft":true,"mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN",
+               "reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]},
+               "commits":{"nodes":[{"commit":{"oid":"1111111111111111111111111111111111111111","statusCheckRollup":null}}]}}
+            ]}
+            """);
+        fixture.Page("reviewThreads", null, "threads-2", JsonNode.Parse("""{"id":"thread-first","isResolved":true}""")!);
+        fixture.Page("reviewThreads", "threads-2", null, JsonNode.Parse("""{"id":"thread-later","isResolved":false}""")!);
+        fixture.Page("contexts", null, "checks-2", Check("build", "SUCCESS"));
+        fixture.Page("contexts", "checks-2", null, Check("test", "FAILURE"));
+
+        var result = await fixture.Service.FetchOpenPullRequestOverviewAsync("Sample/Project", null, default);
+
+        Assert.Equal(2, result.Total);
+        Assert.Null(result.NextCursor);
+        Assert.Collection(result.Rows, first => {
+            Assert.Equal(42, first.Number);
+            Assert.Equal(OtherHead, first.BaseSha);
+            Assert.Equal(Head, first.HeadSha);
+            Assert.Equal("CONFLICTING", first.Mergeable);
+            Assert.Equal("thread-later", Assert.Single(first.UnresolvedThreadIds!));
+            Assert.Equal(2, first.Checks!.Length);
+            var failed = first.Checks[1];
+            Assert.Equal("test", failed.Name);
+            Assert.Equal(GitHubReadinessCheckState.Failing, failed.State);
+        }, second => {
+            Assert.Equal(41, second.Number);
+            Assert.True(second.Draft);
+            Assert.Empty(second.BaseSha);
+            Assert.Null(second.Checks);
+        });
+        Assert.Equal(1, fixture.Reads.Count(read => read.Field == "overview"));
+    }
+
+    [Fact]
+    public async Task ReadinessWaitsWhenTheLiveBaseMovesWhileThePullRequestSnapshotStaysFixed() {
+        using var fixture = new Fixture { FinalBase = Head };
+
+        var report = await fixture.Service.FetchPullRequestReadinessAsync("Sample/Project", 42);
+
+        Assert.Equal(Head, report.BaseSha);
+        Assert.Equal(GitHubReadinessVerdict.Waiting, report.Verdict);
+        Assert.Contains("base-changed-during-read", report.Reasons);
+    }
+
+    [Fact]
+    public async Task ReadinessWaitsWhenAnOpenPullHasOnlyTheStoredBaseSnapshot() {
+        using var fixture = new Fixture();
+        fixture.Metadata["baseRef"] = null;
+
+        var report = await fixture.Service.FetchPullRequestReadinessAsync("Sample/Project", 42);
+
+        Assert.Null(report.BaseSha);
+        Assert.Equal(GitHubReadinessVerdict.Waiting, report.Verdict);
+        Assert.Contains("base-tip-unavailable", report.Reasons);
+    }
+
+    [Fact]
+    public async Task ReadinessKeepsTheClosureWhenTheBaseRefDisappearsDuringTheRead() {
+        using var fixture = new Fixture { CloseOnFinalRead = true };
+
+        var report = await fixture.Service.FetchPullRequestReadinessAsync("Sample/Project", 42);
+
+        Assert.Equal("MERGED", report.State);
+        Assert.Equal(OtherHead, report.BaseSha);
+        Assert.Equal(GitHubReadinessVerdict.Blocked, report.Verdict);
+        Assert.DoesNotContain("base-changed-during-read", report.Reasons);
+    }
 
     [Fact]
     public async Task Readiness_PaginatesEveryConnectionAndCountsAllUnresolvedThreads() {
@@ -302,14 +457,18 @@ public sealed class GitHubPullRequestReadinessTests {
         public GitHubDashboardService Service { get; }
         public ConcurrentQueue<(string Field, JsonNode Variables)> Reads { get; } = new();
         public string? FinalHead { get; set; }
+        public string? FinalBase { get; set; }
+        public bool CloseOnFinalRead { get; set; }
         public string? ConnectionHead { get; set; }
         public string? Failure { get; set; }
         public bool NoRollup { get; set; }
+        public JsonNode? Overview { get; set; }
         public JsonNode Metadata { get; } = JsonNode.Parse("""
             {"headRefOid":"1111111111111111111111111111111111111111","headRefName":"feature/sample","state":"OPEN","isDraft":false,
              "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null,
              "commits":{"nodes":[{"commit":{"oid":"1111111111111111111111111111111111111111","committedDate":"2026-01-01T09:00:00Z"}}]},
-             "baseRef":{"branchProtectionRule":null}}
+             "baseRefOid":"2222222222222222222222222222222222222222",
+             "baseRef":{"branchProtectionRule":null,"target":{"oid":"2222222222222222222222222222222222222222"}}}
             """)!;
 
         public Fixture() {
@@ -329,11 +488,26 @@ public sealed class GitHubPullRequestReadinessTests {
             var variables = body["variables"]!;
             Assert.Equal("Sample", variables["owner"]!.GetValue<string>());
             Assert.Equal("Project", variables["repo"]!.GetValue<string>());
+            if (query.Contains("states: OPEN", StringComparison.Ordinal)) {
+                Assert.Contains("baseRef { target { oid }", query);
+                Reads.Enqueue(("overview", variables.DeepClone()));
+                return Response(new JsonObject { ["data"] = new JsonObject {
+                    ["repository"] = new JsonObject { ["pullRequests"] = Overview!.DeepClone() }
+                } });
+            }
             Assert.Equal(42, variables["number"]!.GetValue<int>());
             JsonNode result;
             if (query.Contains("commits(last: 1)", StringComparison.Ordinal)) {
+                Assert.Contains("baseRef { target { oid }", query);
                 result = Metadata.DeepClone();
-                if (++_metadataReads > 1 && FinalHead is not null) result["headRefOid"] = FinalHead;
+                if (++_metadataReads > 1) {
+                    if (FinalHead is not null) result["headRefOid"] = FinalHead;
+                    if (FinalBase is not null) result["baseRef"]!["target"]!["oid"] = FinalBase;
+                    if (CloseOnFinalRead) {
+                        result["state"] = "MERGED";
+                        result["baseRef"] = null;
+                    }
+                }
                 result = new JsonObject { ["pullRequest"] = result };
             } else {
                 var field = new[] { "contexts", "reviewThreads", "reviews", "reviewRequests", "reactions" }
@@ -343,6 +517,7 @@ public sealed class GitHubPullRequestReadinessTests {
                 var page = _pages.TryGetValue((field, after), out var configured) ? configured.DeepClone()
                     : new JsonObject { ["nodes"] = new JsonArray(), ["pageInfo"] = new JsonObject { ["hasNextPage"] = false, ["endCursor"] = null } };
                 if (field == "reactions") Assert.Contains("content: EYES", query);
+                if (field == "contexts") Assert.Contains("isRequired(pullRequestNumber: $number)", query);
                 result = field == "contexts"
                     ? new JsonObject { ["object"] = new JsonObject { ["oid"] = Head, ["statusCheckRollup"] = new JsonObject { ["state"] = "SUCCESS", [field] = page } } }
                     : new JsonObject { ["pullRequest"] = new JsonObject { ["headRefOid"] = ConnectionHead ?? Head, [field] = page } };

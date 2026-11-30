@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Coordination;
 
 namespace IntelligenceX.Ledger.Agents;
 
@@ -127,7 +128,7 @@ internal sealed partial class AgentService {
         return checkpoint.Commit.All(c => c == '0') ? branch + ", latest commit" : branch + ", commit " + checkpoint.Commit;
     }
 
-    internal static string HelperPrompt(CoordinationWork work, string workspace) {
+    internal static string HelperPrompt(CoordinationWork work, string workspace, WatchedReviewGitSource? watchedSource = null) {
         var r = work.Request;
         var from = r.ReturnTo is { } back ? back.Provider + " session " + back.SessionId + " on " + back.MachineId : "another session";
         var prompt = new StringBuilder();
@@ -136,11 +137,18 @@ internal sealed partial class AgentService {
                 "This run has its own working directory, separate from the earlier one.").AppendLine();
         prompt.Append("You are a helper for ").Append(from).AppendLine(", working through the IntelligenceX Ledger.")
             .AppendLine().AppendLine("Task:").AppendLine(r.TaskBrief ?? "(no task text)").AppendLine()
-            .Append("The work is in the ").Append(r.Checkpoint.Project).Append(" repository (").Append(Where(r.Checkpoint)).AppendLine(").")
-            .Append("Your working directory ").Append(workspace).AppendLine(" holds only the Ledger's marker file. To work on the code, " +
+            .Append("The work is in the ").Append(r.Checkpoint.Project).Append(" repository (").Append(Where(r.Checkpoint)).AppendLine(").");
+        if (WatchedReviewSource.BaseCommit(r) is null)
+            prompt.Append("Your working directory ").Append(workspace).AppendLine(" holds only the Ledger's marker file. To work on the code, " +
                 "clone the repository into a subfolder of it and check out that branch or commit. Anything you leave there is kept for " +
                 "review, so remove clones and scratch you don't need.");
-        if (IsReview(work))
+        else if (watchedSource is not null)
+            prompt.Append("The verified read-only Git source is ").AppendLine(watchedSource.Directory)
+                .Append("Use git -C with this bare repository and diff ").Append(watchedSource.MergeBase).Append(' ').Append(r.Checkpoint.Commit)
+                .AppendLine(". Use git show with the same head for surrounding source. Report the checks you could perform in read-only mode.");
+        else
+            prompt.AppendLine("The host could not prepare both exact Git revisions. Report needs-attention with the missing source as the blocker.");
+        if (IsReview(work) && WatchedReviewSource.BaseCommit(r) is null)
             prompt.Append("Review exactly commit ").Append(r.Checkpoint.Commit).AppendLine(": check it out by that SHA (not the branch, " +
                 "which may have moved) and confirm HEAD is that commit before you start. If it can't be fetched or HEAD differs, give " +
                 "review.verdict \"needs-attention\" with a finding that says so, and don't review anything else.");
@@ -419,7 +427,8 @@ internal sealed partial class AgentService {
                 var title = "Ledger " + id + ": " + (task.Length > 60 ? task[..60] : task).ReplaceLineEndings(" ");
                 var thread = work.Request.Helper?.ForkSessionId is { } source
                     ? await _codex.ForkThreadAsync(source, record.Workspace, Model(work), title, stop).ConfigureAwait(false)
-                    : await _codex.StartThreadAsync(record.Workspace, Model(work), title, stop).ConfigureAwait(false);
+                    : await _codex.StartThreadAsync(record.Workspace, Model(work), title, stop,
+                        readOnly: WatchedReviewSource.BaseCommit(work.Request) is not null).ConfigureAwait(false);
                 record = record with { ThreadId = thread };
                 record.Save(_settings.StateDirectory);
             }
@@ -442,7 +451,8 @@ internal sealed partial class AgentService {
                 if (record.ResultRef is null) await FetchImagesAsync(work, record.Workspace, stop).ConfigureAwait(false);
                 if (record.ResultRef is null) record = claude
                     ? await ConverseClaudeAsync(work, record, receipt, stop).ConfigureAwait(false)
-                    : await ConverseAsync(work, record, receipt, stop).ConfigureAwait(false);
+                    : await ConverseAsync(work, record, receipt, stop,
+                        await PrepareWatchedReviewSourceAsync(work, stop).ConfigureAwait(false)).ConfigureAwait(false);
                 if (record.Phase == "done") return;
                 await _ledger.ReceiptAsync(id, "terminal", receipt with {
                     ResultRef = record.ResultRef, Succeeded = record.Phase == "succeeded", ExclusionVerified = true
@@ -461,8 +471,10 @@ internal sealed partial class AgentService {
 
     /// <summary>Runs helper turns until a result: raises questions, waits for their answers (plain reads), feeds each
     /// answer back as the next turn, and resumes a failed turn as often as policy allows.</summary>
-    private async Task<RunRecord> ConverseAsync(CoordinationWork work, RunRecord record, ExecutionReceipt receipt, CancellationToken stop) {
+    private async Task<RunRecord> ConverseAsync(CoordinationWork work, RunRecord record, ExecutionReceipt receipt, CancellationToken stop,
+        WatchedReviewGitSource? watchedSource = null) {
         var id = work.Request.Id;
+        var readOnly = WatchedReviewSource.BaseCommit(work.Request) is not null;
         var threadId = record.ThreadId!;
         var limit = TimeSpan.FromMinutes(_policy.TurnMinutes);
         var tokensFile = RunRecord.TokensFile(_settings.StateDirectory, id, work.Generation);
@@ -499,7 +511,7 @@ internal sealed partial class AgentService {
             TurnOutcome outcome;
             if (record.TurnId is { } running) {
                 await AnswerSubmittedAsync(running).ConfigureAwait(false);
-                outcome = await _codex.FollowTurnAsync(threadId, running, record.Workspace, limit, watch, stop).ConfigureAwait(false);
+                outcome = await _codex.FollowTurnAsync(threadId, running, record.Workspace, limit, watch, stop, readOnly).ConfigureAwait(false);
             } else if (record.Phase == "question") {
                 if (record.AnswerAttempt is null) {
                     var question = await WaitForAnswerAsync(id, record.QuestionNumber!.Value, stop).ConfigureAwait(false);
@@ -512,7 +524,7 @@ internal sealed partial class AgentService {
                 await _ledger.QuestionDeliveryAsync(id, record.QuestionNumber!.Value, new("answer", record.AnswerAttempt!, "sending"), stop).ConfigureAwait(false);
                 try {
                     outcome = await _codex.RunTurnAsync(threadId, record.Workspace, record.AnswerPrompt!, OutputSchema(work), Model(work),
-                        Effort(work), limit, record.KnownTurns, Submitting, Started, watch, stop).ConfigureAwait(false);
+                        Effort(work), limit, record.KnownTurns, Submitting, Started, watch, stop, readOnly).ConfigureAwait(false);
                 } catch (Exception error) when (record.KnownTurns is null && record.TurnId is null && record.AnswerAttempt is { } attempt &&
                     error is IOException or TimeoutException or InvalidOperationException or System.ComponentModel.Win32Exception or
                         System.Net.WebSockets.WebSocketException) {
@@ -525,9 +537,9 @@ internal sealed partial class AgentService {
             } else {
                 if (record.LimitRetryAtUtc is { } retry && retry > DateTimeOffset.UtcNow)
                     await Task.Delay(retry - DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
-                var prompt = record.Resumes > 0 || record.LimitWaits > 0 ? ResumePrompt : HelperPrompt(work, record.Workspace);
+                var prompt = record.Resumes > 0 || record.LimitWaits > 0 ? ResumePrompt : HelperPrompt(work, record.Workspace, watchedSource);
                 outcome = await _codex.RunTurnAsync(threadId, record.Workspace, prompt, OutputSchema(work), Model(work),
-                    Effort(work), limit, record.KnownTurns, Submitting, Started, watch, stop).ConfigureAwait(false);
+                    Effort(work), limit, record.KnownTurns, Submitting, Started, watch, stop, readOnly).ConfigureAwait(false);
             }
             if (outcome.Status == "rejected") {
                 // Nothing reached the thread, so the same input (task, resume prompt or answer) is sent again unchanged, a
@@ -558,6 +570,9 @@ internal sealed partial class AgentService {
                 continue;
             }
             if (outcome.Status == "completed") Observe("codex", true, "turn");
+            if (outcome.Status == "completed" && readOnly && watchedSource is null)
+                return await PublishAsync(work, record, ReviewWithoutVerdict("The host could not verify both requested Git commits.", threadId),
+                    succeeded: false, stop).ConfigureAwait(false);
             var (kind, text) = ParseAnswer(outcome.FinalText);
             if (kind == "question" && (string.IsNullOrWhiteSpace(text) || System.Text.Encoding.UTF8.GetByteCount(text) > MaximumResultBytes)) kind = "none";
             if (outcome.Status == "completed" && kind == "question") {

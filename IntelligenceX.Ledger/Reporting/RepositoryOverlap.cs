@@ -36,7 +36,7 @@ internal static class RepositoryOverlapEvaluator {
         .OrderByDescending(worktree => worktree.Sessions.Any(session => session.Live))
         .ThenBy(worktree => worktree.Machine, StringComparer.Ordinal).ThenBy(worktree => worktree.Worktree, StringComparer.Ordinal).ToArray();
 
-    private static string? WorktreeKey(string? path) {
+    internal static string? WorktreeKey(string? path) {
         if (string.IsNullOrWhiteSpace(path)) return null;
         var normalized = path.Replace('\\', '/').TrimEnd('/');
         return normalized.StartsWith("//", StringComparison.Ordinal) || normalized.Length > 1 && normalized[1] == ':'

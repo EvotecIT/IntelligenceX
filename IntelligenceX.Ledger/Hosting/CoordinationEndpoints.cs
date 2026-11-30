@@ -27,7 +27,7 @@ internal static partial class CoordinationEndpoints {
     }
 
     internal static CoordinationPrincipal Caller(HttpContext context) => (CoordinationPrincipal)context.Items[typeof(CoordinationPrincipal)]!;
-    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/messages", "/images", "/imports" }
+    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/pr-watches", "/messages", "/images", "/imports" }
         .Any(suffix => path.StartsWithSegments(Prefix + suffix));
 
     internal static async Task<bool> AuthenticateAsync(HttpContext context, string bearer, CoordinationConfiguration config,
@@ -55,7 +55,8 @@ internal static partial class CoordinationEndpoints {
     };
 
     internal static void Map(WebApplication app, CoordinationStore store, string dataDirectory,
-        Func<SessionLink, CancellationToken, Task>? bound = null, Func<string, CancellationToken, Task<string?>>? loadHold = null) {
+        Func<SessionLink, CancellationToken, Task>? bound = null, Func<string, CancellationToken, Task<string?>>? loadHold = null,
+        Context.ProjectContextService? projects = null, PrWatchMergeExecutor? merges = null) {
         var artifacts = new CoordinationArtifactStore(Path.Combine(dataDirectory, "coordination-results"));
         store.Archived = artifacts.ArchiveEntries;
         MapArtifacts(app, store, artifacts);
@@ -66,6 +67,7 @@ internal static partial class CoordinationEndpoints {
         MapAsk(app, store, artifacts, images);
         MapImports(app, store, artifacts);
         MapWakes(app, store);
+        MapPrWatches(app, store, projects, merges);
         MapThreadMessages(app, store);
         app.MapGet(Prefix + "/workers/{provider}/{sessionId}", async (string provider, string sessionId,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((e, _) =>
@@ -142,14 +144,17 @@ internal static partial class CoordinationEndpoints {
             CoordinationValidation.Require(Caller(http).Role == "operator", "policy-role-denied");
             return Results.Ok(await store.ExecuteAsync((_, s) => s.Policy, DateTimeOffset.UtcNow, ct));
         });
-        app.MapGet(Prefix + "/summary", async (string? project, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.ExecuteAsync((e, s) => {
+        app.MapGet(Prefix + "/summary", async (string? project, HttpContext http, CancellationToken ct) => {
+            if (projects is not null && project?.Contains('/') == true)
+                project = await projects.ProjectForRepositoryAsync(project, ct) ?? project;
+            return Results.Ok(await store.ExecuteAsync((e, s) => {
                 var p = Caller(http);
                 CoordinationValidation.Require(p.Role == "operator" || project is not null &&
                     (p.Projects.Contains(project) || p.RequesterId is not null &&
                         s.Work.Values.Any(w => w.Requester == p.Id && w.Request.Checkpoint.Project == project)), "project-required-or-denied");
                 return e.Summary(project, include: work => Visible(work, p));
-            }, DateTimeOffset.UtcNow, ct)));
+            }, DateTimeOffset.UtcNow, ct));
+        });
         app.MapGet(Prefix + "/changes", async (long? after, HttpContext http, CancellationToken ct) => {
             var changes = await store.ChangesAsync(Math.Max(after ?? 0, 0), 100, ct);
             var p = Caller(http);

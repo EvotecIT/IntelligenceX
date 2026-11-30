@@ -5,6 +5,12 @@ public sealed record PullRequestReadiness {
     public required string Repo { get; init; }
     public required int Pr { get; init; }
     public string? HeadSha { get; init; }
+    public string? HeadBranch { get; init; }
+    public string? HeadRepository { get; init; }
+    public string? MergeCommit { get; init; }
+    public string? BaseSha { get; init; }
+    public string? BaseBranch { get; init; }
+    public string? PullRequestUrl { get; init; }
     public string? ChecksHeadSha { get; init; }
     public string State { get; init; } = "unknown";
     public string Checks { get; init; } = "unknown";
@@ -16,6 +22,8 @@ public sealed record PullRequestReadiness {
     /// check that hasn't reported yet. Zero means GitHub has reported none and none are required.</summary>
     public int CheckCount { get; init; }
     public int UnresolvedThreads { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string[] UnresolvedThreadIds { get; init; } = [];
     public PullRequestThread[] Threads { get; init; } = [];
     public bool ReviewerPending { get; init; }
     public string[] PendingReviewers { get; init; } = [];

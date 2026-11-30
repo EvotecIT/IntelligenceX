@@ -36,11 +36,16 @@ internal sealed partial class LedgerRuntime {
     internal async Task<LedgerWorkView> WorkAsync(ProjectContextService context, DateTimeOffset now, CancellationToken token,
         string? verdict = null, int limit = 200, bool includeOpen = false) {
         var labels = await context.LabelsAsync(token);
+        var (snapshot, refreshing) = await ReadWorkSnapshotAsync(now, token);
+        return View(snapshot, labels, verdict, limit, includeOpen, servedWhileRefreshing: refreshing);
+    }
+
+    private async Task<(WorkSnapshot Snapshot, bool Refreshing)> ReadWorkSnapshotAsync(DateTimeOffset now, CancellationToken token) {
         WorkSnapshot snapshot;
         var refreshing = !await _workGate.WaitAsync(0, token);
         if (refreshing && Volatile.Read(ref _workSnapshot) is { } previous &&
             Environment.TickCount64 - previous.BuiltAtTicks < (long)ServeWhileRefreshing.TotalMilliseconds)
-            return View(previous, labels, verdict, limit, includeOpen, servedWhileRefreshing: true);
+            return (previous, true);
         if (refreshing) await _workGate.WaitAsync(token);
         try {
             var revision = Interlocked.Read(ref _workRevision);
@@ -50,7 +55,7 @@ internal sealed partial class LedgerRuntime {
                 Volatile.Write(ref _workSnapshot, snapshot);
             }
         } finally { _workGate.Release(); }
-        return View(snapshot, labels, verdict, limit, includeOpen, servedWhileRefreshing: false);
+        return (snapshot, false);
     }
 
     private async Task<WorkSnapshot> RefreshWorkAsync(DateTimeOffset now, long revision, CancellationToken token) {

@@ -27,6 +27,10 @@ public sealed partial class LedgerReadClient {
     public Task<CoordinationArtifact> ResultContentAsync(string id, CancellationToken token = default) =>
         GetAsync(RequestRoute(id) + "/result/content", LedgerReadJson.Default.CoordinationArtifact, token);
 
+    /// <summary>Reads result content with its verified work state for a receiving chat's notice.</summary>
+    public Task<CoordinationArtifact> DeliveryResultContentAsync(string id, CancellationToken token = default) =>
+        GetAsync(RequestRoute(id) + "/result/content?delivery=true", LedgerReadJson.Default.CoordinationArtifact, token);
+
     /// <summary>Reads bounded result intents visible to this requester or the enrolled destination host.</summary>
     public Task<CoordinationResultPage> ResultsAsync(CancellationToken token = default, long afterOrder = 0) =>
         ResultsAsync(afterOrder, null, null, token);

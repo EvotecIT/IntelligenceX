@@ -110,6 +110,10 @@ public sealed partial class CoordinationEngine {
                     Minutes(wake.ExpiresAtUtc - wake.CreatedAtUtc) + "; this wake expired.");
             else if (wake.State == "due" && wake.Delivery is { Stage: "sending", AtUtc: { } since } && now - since > unconfirmed)
                 Close(wake with { Delivery = wake.Delivery with { Stage = "uncertain", EvidenceRef = "delivery-unconfirmed" } }, "uncertain", "service");
+            else if (wake.State == "due" && wake.AfterMinutes is null && wake.Repo is null &&
+                wake.Id.StartsWith("pr-note-", StringComparison.Ordinal) && wake.ExpiresAtUtc <= now &&
+                wake.Delivery is null or { Stage: "held" })
+                Close(wake with { Outcome = "pr-notice-expired" }, "refused", "service");
             else if (wake.Message is not null && wake.State == "due" && wake.Delivery is null or { Stage: "held" }) {
                 var reason = !MessageMachineEnabled(wake.MachineId) ? "target-machine-unavailable"
                     : wake.ExpiresAtUtc <= now ? "target-did-not-accept-before-deadline" : null;

@@ -12,6 +12,24 @@ public sealed class CheckoutCensusTests : IDisposable {
     private const string Repo = "synthetic/repository";
 
     [Fact]
+    public async Task UnbornCheckoutKeepsStagedAndUntrackedFilesInTheCensus() {
+        var root = Path.Combine(_directory, "repositories");
+        var main = Path.Combine(root, "repository");
+        Directory.CreateDirectory(main);
+        await GitAsync(main, "init", "-b", "main");
+        await GitAsync(main, "remote", "add", "origin", "https://github.com/Synthetic/Repository.git");
+        await File.WriteAllTextAsync(Path.Combine(main, "staged.txt"), "staged");
+        await File.WriteAllTextAsync(Path.Combine(main, "untracked.txt"), "untracked");
+        await GitAsync(main, "add", "staged.txt");
+
+        var row = Assert.Single((await CheckoutScanner.ScanAsync([root], Now, CancellationToken.None)).Checkouts);
+
+        Assert.Equal(("observed", 1, 1), (row.State, row.ChangedFiles, row.UntrackedFiles));
+        Assert.Null(row.Commit);
+        Assert.Null(row.UnpushedCommits);
+    }
+
+    [Fact]
     public async Task ScanFindsWorktreesUnpushedBranchesAndStashesButNotLineEndingNoise() {
         var root = Path.Combine(_directory, "repositories");
         var origin = Path.Combine(_directory, "origin.git");

@@ -92,12 +92,15 @@ internal static partial class CheckoutScanner {
         var stash = await GitAsync(main, ["stash", "list", "--format=%gd"], token);
         var unpushed = log is null ? null : Unpushed(log);
         var stashes = stash?.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
+        var defaultHead = (await GitAsync(main, ["rev-parse", "--verify", "refs/remotes/origin/HEAD^{commit}"], token))?.Trim();
+        var hasRemoteRefs = defaultHead is not null ||
+            !string.IsNullOrWhiteSpace(await GitAsync(main, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/"], token));
         var result = new List<CheckoutObservation>();
         foreach (var (entry, index) in Worktrees(list).Select((entry, index) => (entry, index))) {
             var primary = index == 0;
             var observation = entry.Prunable || !Directory.Exists(entry.Path)
                 ? new CheckoutObservation(repo, entry.Path, "missing", primary, entry.Branch, entry.Commit)
-                : await CheckoutAsync(repo, entry.Path, primary, entry.Branch, entry.Commit, token);
+                : await CheckoutAsync(repo, entry.Path, primary, entry.Branch, entry.Commit, defaultHead, hasRemoteRefs, token);
             if (primary) observation = RepositoryFacts(observation, unpushed, stashes);
             result.Add(observation);
         }
@@ -112,13 +115,17 @@ internal static partial class CheckoutScanner {
         State = row.State == "observed" && (unpushed is null || stashes is null) ? "partial" : row.State
     };
 
-    private static async Task<CheckoutObservation> CheckoutAsync(string repo, string path, bool primary, string? branch, string? commit, CancellationToken token) {
+    private static async Task<CheckoutObservation> CheckoutAsync(string repo, string path, bool primary, string? branch, string? commit,
+        string? defaultHead, bool hasRemoteRefs, CancellationToken token) {
         var status = await GitAsync(path, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], token);
         if (status is null) return new(repo, path, "git-unavailable", primary, branch, commit);
         string? upstream = null;
         int? ahead = null, behind = null;
         int tracked = 0, untracked = 0;
         var records = status.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        var unborn = commit is null && records.Contains("# branch.oid (initial)", StringComparer.Ordinal);
+        if (!unborn && (commit is null || !records.Contains("# branch.oid " + commit, StringComparer.Ordinal)))
+            return new(repo, path, "partial", primary, branch, commit);
         for (var i = 0; i < records.Length; i++) {
             var line = records[i];
             if (line.StartsWith("# branch.upstream ", StringComparison.Ordinal)) upstream = line[18..];
@@ -130,15 +137,30 @@ internal static partial class CheckoutScanner {
             // A rename or copy record is followed by its original path as a separate record.
             else if (line.StartsWith("2 ", StringComparison.Ordinal)) { tracked++; i++; }
         }
-        int changed = 0;
+        var changed = tracked;
         var state = "observed";
         // Status counts files whose only change is line endings. Ask diff, which can ignore them, before reporting any.
-        if (tracked > 0) {
+        if (tracked > 0 && !unborn) {
             var names = await GitAsync(path, ["diff", "--no-ext-diff", "--name-only", "--ignore-cr-at-eol", "HEAD", "--"], token);
             if (names is null) { changed = tracked; state = "partial"; }
             else changed = names.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
         }
-        return new(repo, path, state, primary, branch, commit, upstream, ahead, behind, changed, untracked);
+        int? unpushed = null;
+        if (commit is not null && hasRemoteRefs) {
+            var count = await GitAsync(path, ["rev-list", "--count", commit, "--not", "--remotes"], token);
+            if (int.TryParse(count?.Trim(), out var value) && value >= 0) unpushed = value;
+        }
+        bool? inDefault = null;
+        if (commit is not null && defaultHead is not null) {
+            if (commit == defaultHead) inDefault = true;
+            else {
+                var unique = await GitAsync(path, ["rev-list", "--count", defaultHead + ".." + commit], token);
+                if (int.TryParse(unique?.Trim(), out var count)) inDefault = count == 0;
+            }
+        }
+        return new CheckoutObservation(repo, path, state, primary, branch, commit, upstream, ahead, behind, changed, untracked) {
+            UnpushedCommits = unpushed, InDefaultBranch = inDefault
+        };
     }
     internal sealed record WorktreeEntry(string Path, string? Commit, string? Branch, bool Prunable);
 
@@ -151,7 +173,7 @@ internal static partial class CheckoutScanner {
                 if (path is not null && !bare) yield return new(Path.GetFullPath(path), commit, branch, prunable);
                 path = commit = branch = null; prunable = bare = false;
             } else if (raw.StartsWith("worktree ", StringComparison.Ordinal)) path = raw[9..];
-            else if (raw.StartsWith("HEAD ", StringComparison.Ordinal)) commit = raw[5..];
+            else if (raw.StartsWith("HEAD ", StringComparison.Ordinal)) commit = raw[5..].All(character => character == '0') ? null : raw[5..];
             else if (raw.StartsWith("branch refs/heads/", StringComparison.Ordinal)) branch = raw[18..];
             else if (raw.StartsWith("prunable", StringComparison.Ordinal)) prunable = true;
             else if (raw == "bare") bare = true;
