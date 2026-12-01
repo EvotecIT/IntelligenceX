@@ -621,16 +621,14 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             await Task.WhenAll(process.StandardOutput.ReadToEndAsync(deadline.Token), stderr,
                 process.WaitForExitAsync(deadline.Token)).ConfigureAwait(false);
             return (process.ExitCode, await stderr.ConfigureAwait(false));
-        } catch (OperationCanceledException error2) {
-            // A queue that outlives its wait (or the service) is ended, so it can't hand the message over later.
-            AgentService.Stop(process);
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            if (token.IsCancellationRequested) throw;
-            throw new DeliveryUncertainException("codex queue did not finish within a minute.", error2);
-        } catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) {
-            // After launch the CLI may already have written the input, even if
-            // our acknowledgement read failed. Never retry that submission.
-            AgentService.Stop(process);
+        } catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) {
+            // A launched CLI might have accepted input before its acknowledgement failed.
+            // A race or refusal while stopping the owned child cannot make the send safe to retry.
+            try { AgentService.Stop(process); }
+            catch (Exception stopError) when (stopError is System.ComponentModel.Win32Exception or AggregateException or NotSupportedException) {
+                AgentService.Log("codex-queue-stop-unavailable", stopError.GetType().Name);
+            }
+            if (error is OperationCanceledException && token.IsCancellationRequested) throw;
             throw new DeliveryUncertainException("codex queue acknowledgement was unreadable.", error);
         }
     }
