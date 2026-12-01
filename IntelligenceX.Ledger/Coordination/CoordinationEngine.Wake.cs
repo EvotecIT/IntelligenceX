@@ -159,6 +159,27 @@ public sealed partial class CoordinationEngine {
             w.Delivery?.Host == caller.Id && QueuedCodexWake(w)).Select(WakeDeliveryView));
     }
 
+    internal static CodexArchiveGuard CodexArchiveGuardFor(CoordinationState state, CoordinationPrincipal caller, Guid threadId) {
+        Require(caller is { Role: "host", MachineId.Length: > 0 } && threadId != Guid.Empty, "wakes-role-denied");
+        bool Target(string machine, string provider, string session) => machine == caller.MachineId && provider == "codex" &&
+            Guid.TryParse(session, out var exact) && exact == threadId;
+        bool ReturnTo(CoordinationReturnBinding? binding) =>
+            binding is not null && Target(binding.MachineId, binding.Provider, binding.SessionId);
+        return new(state.Wakes.Values.Concat(state.ThreadMessages.Values).Any(wake =>
+                wake.State is "waiting" or "due" or "queued" or "uncertain" && Target(wake.MachineId, wake.Provider, wake.SessionId)) ||
+            state.PrWatches.Values.Any(entry =>
+                (entry.View.State == "watching" || entry.Pending is { Length: > 0 }) &&
+                    Target(entry.Machine, entry.Request.SessionProvider, entry.Request.SessionId) ||
+                entry.Request.NotifyOwnerOnBaseChange && entry.Pending?.Any(notice => notice.Events.Contains("base-changed") &&
+                    notice.BaseOwner is { SessionId: not null } owner && Target(owner.Machine, owner.Provider, owner.SessionId)) == true) ||
+            state.Work.Values.Any(work => !Terminal.Contains(work.State) && ReturnTo(work.Request.ReturnTo)) ||
+            state.Questions.Values.Any(question => question.Kind != "question" && question.Delivery?.Stage != "submitted" &&
+                state.Work.TryGetValue(question.RequestId, out var work) && ReturnTo(work.Request.ReturnTo)) ||
+            state.ResultOutbox.Values.Any(result => result.ConsumedAtUtc is null && ReturnTo(result.ReturnTo)) ||
+            state.Bindings.Values.Any(binding => Target(binding.MachineId, binding.Provider, binding.SessionId) &&
+                state.Work.TryGetValue(binding.RequestId, out var work) && Occupied.Contains(work.State)));
+    }
+
     private static CoordinationWakePage WakePage(IEnumerable<CoordinationWake> wakes) {
         var items = wakes.OrderBy(w => w.Order).Take(17).ToArray();
         return new(items.Take(16).ToArray(), items.Length > 16 ? items[15].Order : null);

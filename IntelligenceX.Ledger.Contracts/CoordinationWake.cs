@@ -26,3 +26,6 @@ public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string St
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? QueueSendStartedAtUtc { get; init; }
 }
+
+/// <summary>Whether this host still has Ledger work for an exact Codex chat.</summary>
+public sealed record CodexArchiveGuard([property: System.Text.Json.Serialization.JsonRequired] bool Pending);

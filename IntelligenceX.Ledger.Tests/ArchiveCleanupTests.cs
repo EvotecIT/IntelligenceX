@@ -2,6 +2,7 @@ using System.Text.Json;
 using DBAClientX;
 using IntelligenceX.Codex;
 using IntelligenceX.Ledger.Agents;
+using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Reporting;
 using IntelligenceX.Telemetry.Agents;
 using IntelligenceX.Telemetry.Usage;
@@ -314,6 +315,80 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Null(store.Read(id).Registration);
     }
 
+    [Fact]
+    public async Task DeferredArchiveRetainsWriterHoldAndUncertainAttemptAcrossRestarts() {
+        var local = NewChat() with { WorkingDirectory = CreateDirectory("non-repository") };
+        var id = Guid.Parse(local.Id);
+        var store = new DeferredArchiveStore(Settings());
+        var job = await store.EnqueueAsync(id, local, "completed-turn", null, [], CancellationToken.None);
+
+        await store.SweepAsync((_, beforeSend, _) => {
+            beforeSend();
+            return Task.FromResult("waiting-for-writer");
+        }, ReadyAt, CancellationToken.None);
+        var restored = new DeferredArchiveStore(Settings());
+        var held = await restored.EnqueueAsync(id, local, "completed-turn", null, [], CancellationToken.None);
+        Assert.Equal(job.RequestId, held.RequestId);
+        Assert.Equal("waiting-for-writer", held.State);
+        await restored.SweepAsync((_, beforeSend, _) => {
+            beforeSend();
+            throw new IOException("Connection lost after request");
+        }, ReadyAt.AddMinutes(1), CancellationToken.None);
+
+        var restarted = new DeferredArchiveStore(Settings());
+        Assert.Throws<InvalidDataException>(() => restarted.Cancel(id, job.RequestId));
+        await restarted.SweepAsync((pending, _, _) => {
+            Assert.True(pending.MayHaveSent);
+            Assert.Equal("archive-unconfirmed", pending.State);
+            Assert.Equal(job.RequestId, pending.RequestId);
+            return Task.FromResult("archived");
+        }, ReadyAt.AddMinutes(2), CancellationToken.None);
+        var receipt = JsonSerializer.SerializeToElement(restarted.Status(id), LedgerJson.Options).GetProperty("request");
+        Assert.Equal("archived", receipt.GetProperty("state").GetString());
+        Assert.Equal(job.RequestId, receipt.GetProperty("requestId").GetGuid());
+        Assert.Equal(JsonValueKind.String, receipt.GetProperty("archivedAtUtc").ValueKind);
+    }
+
+    [Fact]
+    public async Task DeferredArchiveCancellationIsBoundToOneRegistration() {
+        var local = NewChat() with { WorkingDirectory = CreateDirectory("non-repository") };
+        var id = Guid.Parse(local.Id);
+        var store = new DeferredArchiveStore(Settings());
+        var cancelled = await store.EnqueueAsync(id, local, "completed-first", null, [], CancellationToken.None);
+        Assert.Equal("cancelled", store.Cancel(id, cancelled.RequestId).State);
+
+        var calls = 0;
+        await store.SweepAsync((_, _, _) => {
+            calls++;
+            return Task.FromResult("archived");
+        }, ReadyAt, CancellationToken.None);
+        Assert.Equal(0, calls);
+        var next = await store.EnqueueAsync(id, local, "completed-next", null, [], CancellationToken.None);
+        Assert.NotEqual(cancelled.RequestId, next.RequestId);
+        Assert.Throws<InvalidDataException>(() => store.Cancel(id, cancelled.RequestId));
+        Assert.Equal("cancelled", store.Cancel(id, next.RequestId).State);
+    }
+
+    [Fact]
+    public async Task ArchiveGuardPreservesLocalWakeAndScheduledInputForTheExactChat() {
+        var id = Guid.NewGuid();
+        var home = CreateDirectory("codex-home");
+        var automation = Directory.CreateDirectory(Path.Combine(home, "automations", "fixture")).FullName;
+        var target = Path.Combine(automation, "automation.toml");
+        File.WriteAllText(target, "target_thread_id = \"" + id.ToString("D") + "\"");
+        Assert.Equal("waiting-for-automation", await CodexArchiveLocalWork.HoldAsync(home, id, CancellationToken.None));
+        Assert.Null(await CodexArchiveLocalWork.HoldAsync(home, Guid.NewGuid(), CancellationToken.None));
+        File.Delete(target);
+
+        var queue = Directory.CreateDirectory(Path.Combine(home, "codex-bridge", "wakes")).FullName;
+        void Record(string state) => File.WriteAllText(Path.Combine(queue, "queue.json"),
+            JsonSerializer.Serialize(new { version = 1, requests = new[] { new { threadId = id, state } } }));
+        Record("pending");
+        Assert.Equal("waiting-for-local-wake", await CodexArchiveLocalWork.HoldAsync(home, id, CancellationToken.None));
+        Record("delivered");
+        Assert.Null(await CodexArchiveLocalWork.HoldAsync(home, id, CancellationToken.None));
+    }
+
     private AgentSessionState NewChat() {
         var worktree = CreateDirectory("worktree");
         File.WriteAllText(Path.Combine(worktree, ".git"), "gitdir: fixture");
@@ -325,10 +400,12 @@ public sealed class ArchiveCleanupTests : IDisposable {
 
     private string CreateDirectory(string name) => Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
 
-    private ArchiveCleanupStore NewStore(Action<string, string>? writeReceipt = null) => new(new() {
+    private ReporterSettings Settings() => new() {
         Endpoint = "http://127.0.0.1:1", Token = new('t', 32), MachineId = "fixture", ReporterId = "reporter",
         SpoolDirectory = Path.Combine(_root, "spool")
-    }, writeReceipt);
+    };
+
+    private ArchiveCleanupStore NewStore(Action<string, string>? writeReceipt = null) => new(Settings(), writeReceipt);
 
     private void Capture(ArchiveCleanupStore store, AgentSessionState session, DateTimeOffset now) {
         _archives.Observe([session], now);

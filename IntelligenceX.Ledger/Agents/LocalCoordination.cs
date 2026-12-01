@@ -46,6 +46,21 @@ internal sealed class LocalCoordination : IAsyncDisposable {
     internal string Endpoint { get; }
     internal string HostToken { get; }
 
+    internal static async Task<bool> HasPendingCodexArchiveWorkAsync(AgentSettings settings, Guid threadId, CancellationToken token) {
+        var folder = Folder(settings);
+        if (!Directory.Exists(folder)) return false;
+        // A stopped or disabled loopback store can still contain previously accepted work.
+        var principals = Path.Combine(folder, "principals.json");
+        if (!File.Exists(principals)) return !File.Exists(Path.Combine(folder, "coordination.sqlite"))
+            ? false : throw new IOException("Local coordination principals are unavailable.");
+        if (settings.LocalCoordinationPort <= 0 ||
+            JsonSerializer.Deserialize<LocalTokens>(File.ReadAllText(principals), Json) is not { Host.Length: >= 32 } credentials)
+            throw new IOException("Local coordination is unavailable.");
+        using var ledger = LedgerReadClient.ForCoordination(new CoordinationClientSettings(
+            $"http://127.0.0.1:{settings.LocalCoordinationPort}/", credentials.Host));
+        return (await ledger.CodexArchiveGuardAsync(threadId, token).ConfigureAwait(false)).Pending;
+    }
+
     internal static string Folder(AgentSettings settings) => Path.Combine(settings.StateDirectory, "local-coordination");
     private static string PolicyFile(AgentSettings settings) => Path.Combine(Folder(settings), "policy.json");
     private static string BootstrapClosedFile(AgentSettings settings) => Path.Combine(Folder(settings), "bootstrap-closed");
