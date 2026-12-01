@@ -120,25 +120,27 @@ queue receipt, or evidence that the wake entered a turn. A turn start is
 independent of completion. Use session status for the current turn state.
 
 On macOS, the sign-in agent can start a previously configured local-only
-Codex daemon when a due wake needs it. The agent uses Codex's own idempotent
-`app-server daemon start`, with the owner's private local state and an
-installed managed package. Initial daemon setup remains an operator action.
+Codex daemon when a due wake needs it. The agent starts it with Codex's own
+idempotent `app-server daemon start` only from a local graphical security
+session. Initial daemon setup remains an operator action.
 If the chat has a writer and the agent cannot use the background connection,
 it keeps the unsent wake in Ledger and retries. A wake already accepted by
 Codex is observed without sending it again.
 
-When helpers need credentials from the macOS login keychain, start the managed
-daemon from the signed-in user's Aqua session. A start from SSH can leave the
-shared daemon in a Background security session, even when the Ledger
-LaunchAgent is in Aqua. Helper commands inherit the daemon's session.
+Use Ledger to wake a chat unattended on a Mac. For manual daemon setup or
+startup, run the configured Codex CLI from the signed-in user's graphical
+Terminal. A start from SSH puts the shared daemon in a Background security
+session. Helper commands inherit that session and may lose access to the
+login keychain, even when the Ledger LaunchAgent is in Aqua.
 
 If GitHub CLI works in Terminal but a helper gets HTTP 401, run
-`launchctl managername` in the helper. If it reports `Background`, wait for
-turns on the shared daemon to finish. From the signed-in user's graphical
-Terminal, confirm `launchctl managername` returns `Aqua` and run
-`codex app-server daemon restart` using the configured Codex CLI. Verify
-`gh api /user --jq .login` from a fresh helper. This uses the existing keychain
-login.
+`launchctl managername` in the helper. Check which daemon the helper uses and
+wait for every active turn on it to finish before restarting. In graphical
+Terminal, confirm `launchctl managername` returns `Aqua`, then run
+`codex app-server daemon restart` with that daemon's Codex CLI and
+`CODEX_HOME`. Use the home that owns `CodexControlSocket` if configured.
+Otherwise use the agent's `CODEX_HOME` or its default `~/.codex`. Verify
+`gh api /user --jq .login` from a fresh helper.
 
 Scheduled Codex wakes enter the next turn when a chat is busy. An explicit addressed `message` has its own `now` and `queue` delivery modes.
 
