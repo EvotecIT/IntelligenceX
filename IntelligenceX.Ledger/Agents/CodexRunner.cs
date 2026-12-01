@@ -430,12 +430,14 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 await CheckMessageTargetAsync(server, threadId, LastTurn(await ReadThreadAsync().ConfigureAwait(false)), token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
             }
+            if (mode == CodexDeliveryMode.WakeAfterTurn) {
+                // No turn/start has been sent yet. A failed read or a proven
+                // queue refusal must remain eligible for a later attempt.
+                var current = LastTurn(await ReadThreadAsync().ConfigureAwait(false));
+                if (current.ValueKind == JsonValueKind.Object && Status(current) == "inProgress")
+                    return await QueueInsteadAsync(server, watch, threadId, text, model, known, mode, token).ConfigureAwait(false);
+            }
             try {
-                if (mode == CodexDeliveryMode.WakeAfterTurn) {
-                    var current = LastTurn(await ReadThreadAsync().ConfigureAwait(false));
-                    if (current.ValueKind == JsonValueKind.Object && Status(current) == "inProgress")
-                        return await QueueInsteadAsync(server, watch, threadId, text, model, known, mode, token).ConfigureAwait(false);
-                }
                 if (mode == CodexDeliveryMode.Existing && running.ValueKind == JsonValueKind.Object && Status(running) == "inProgress") {
                     var turnId = running.GetProperty("id").GetString()!;
                     try {
