@@ -44,7 +44,7 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         var cwd = job.Target.WorkingDirectory;
         await using var native = await CodexAppServer.OpenPrivateAsync(executable, token).ConfigureAwait(false);
         attempt.ReportProgress();
-        if (await ArchiveListedAsync(native, threadId, cwd, attempt).ConfigureAwait(false)) return "archived";
+        if (await ArchiveListedAsync(native.CallAsync, threadId, cwd, attempt).ConfigureAwait(false)) return "archived";
         if (job.MayHaveSent) return "archive-unconfirmed";
         if (!await MatchesChatAsync(native, threadId, cwd, token).ConfigureAwait(false)) return "checkpoint-changed";
         var target = Target(threadId);
@@ -93,7 +93,7 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         } catch (CodexRpcException error) when (error.Message.Contains("active writer", StringComparison.OrdinalIgnoreCase)) {
             return "waiting-for-writer";
         }
-        return await ArchiveListedAsync(native, threadId, cwd, attempt).ConfigureAwait(false) ? "archived" : "archive-unconfirmed";
+        return await ArchiveListedAsync(native.CallAsync, threadId, cwd, attempt).ConfigureAwait(false) ? "archived" : "archive-unconfirmed";
     }
 
     private static JsonObject Target(Guid threadId) => new() { ["threadId"] = threadId.ToString("D") };
@@ -134,9 +134,11 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         return ArchiveCleanupStore.Contains(checkout, path);
     }
 
-    private static Task<bool> ArchiveListedAsync(CodexAppServer native, Guid id, string cwd, DeferredArchiveAttempt attempt) =>
-        FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = true, ["cwd"] = OperatingSystem.IsWindows()
-                ? new JsonArray(cwd, @"\\?\" + cwd) : JsonValue.Create(cwd) },
+    internal static Task<bool> ArchiveListedAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
+        Guid id, string cwd, DeferredArchiveAttempt attempt) =>
+        // The registered chat is already indexed. An exact native lookup avoids scanning archived rollout files.
+        FindThreadAsync(request, new JsonObject { ["archived"] = true, ["includedThreadIds"] = new JsonArray(id.ToString("D")) },
             thread => Guid.TryParse(Field(thread, "id"), out var observed) && observed == id &&
                 ArchiveCheckout.SamePath(Field(thread, "cwd"), cwd), attempt.Token, attempt.ReportProgress);
 
@@ -147,6 +149,8 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
         JsonObject filter, Func<JsonElement, bool> matches, CancellationToken token, Action? historyProgress = null) {
         filter["limit"] = 100;
+        // A private server defaults to its configured provider. The owning chat and other checkout users can use different ones.
+        filter["modelProviders"] = new JsonArray();
         filter["sourceKinds"] = new JsonArray("cli", "exec", "appServer", "vscode", "subAgent", "subAgentReview",
             "subAgentCompact", "subAgentThreadSpawn", "subAgentOther", "unknown");
         var cursors = new HashSet<string>(StringComparer.Ordinal);

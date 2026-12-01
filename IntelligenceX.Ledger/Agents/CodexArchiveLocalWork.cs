@@ -27,7 +27,10 @@ internal static class CodexArchiveLocalWork {
         if (wakeDirectory != "directory-present") return "local-wake-status-unavailable";
         var json = await ReadAsync(Path.Combine(queue, "queue.json"), 8 * 1024 * 1024, token).ConfigureAwait(false);
         if (json is null) return null;
-        using var document = JsonDocument.Parse(json);
+        JsonDocument parsed;
+        try { parsed = JsonDocument.Parse(json); }
+        catch (JsonException) { return "local-wake-status-unavailable"; }
+        using var document = parsed;
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("version", out var version) ||
             version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var schema) || schema != 1 ||
