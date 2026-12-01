@@ -616,18 +616,23 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException("codex queue did not start.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
-        var error = process.StandardError.ReadToEndAsync(deadline.Token);
         try {
-            await process.StandardOutput.ReadToEndAsync(deadline.Token).ConfigureAwait(false);
-            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+            var stderr = process.StandardError.ReadToEndAsync(deadline.Token);
+            await Task.WhenAll(process.StandardOutput.ReadToEndAsync(deadline.Token), stderr,
+                process.WaitForExitAsync(deadline.Token)).ConfigureAwait(false);
+            return (process.ExitCode, await stderr.ConfigureAwait(false));
         } catch (OperationCanceledException error2) {
             // A queue that outlives its wait (or the service) is ended, so it can't hand the message over later.
             AgentService.Stop(process);
             await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
             if (token.IsCancellationRequested) throw;
             throw new DeliveryUncertainException("codex queue did not finish within a minute.", error2);
+        } catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) {
+            // After launch the CLI may already have written the input, even if
+            // our acknowledgement read failed. Never retry that submission.
+            AgentService.Stop(process);
+            throw new DeliveryUncertainException("codex queue acknowledgement was unreadable.", error);
         }
-        return (process.ExitCode, await error.ConfigureAwait(false));
     }
 
     /// <summary>Archives the thread. One that is already archived (for example by a pass interrupted before it recorded

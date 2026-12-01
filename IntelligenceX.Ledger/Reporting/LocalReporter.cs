@@ -280,7 +280,7 @@ public static class LocalReporter {
                 var queueRows = await CodexQueueReader.ReadAsync(ids, stop.Token);
                 if (queueRows.Count > 0) {
                     try {
-                        using var reply = await client.PostAsJsonAsync("/api/ledger/v1/codex-queues",
+                        using var reply = await client.PostAsJsonAsync("api/ledger/v1/codex-queues",
                             new CodexQueueReport(settings.MachineId, settings.ReporterId, queueRows), LedgerJson.Options, stop.Token);
                         if (!reply.IsSuccessStatusCode && reply.StatusCode != System.Net.HttpStatusCode.NotFound)
                             Console.Error.WriteLine("ledger-codex-queues-not-admitted:" + (int)reply.StatusCode);
