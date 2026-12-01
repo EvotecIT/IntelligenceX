@@ -1,10 +1,15 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace IntelligenceX.Ledger.Agents;
 
 /// <summary>Recovers an already enrolled, local-only Codex daemon when a Mac wake needs it.</summary>
 internal static class CodexLocalDaemon {
+    private const uint CallerSecuritySession = uint.MaxValue;
+    private const uint SessionHasGraphicAccess = 0x0010;
+    private const uint SessionIsRemote = 0x1000;
+
     internal static async Task TryStartAsync(string executable, CancellationToken token) {
         var socket = CodexAppServer.DefaultControlSocket();
         if (CodexAppServer.TryLive(socket, out _)) return;
@@ -20,12 +25,25 @@ internal static class CodexLocalDaemon {
             using var settings = JsonDocument.Parse(await File.ReadAllTextAsync(settingsPath, token).ConfigureAwait(false));
             if (!settings.RootElement.TryGetProperty("remoteControlEnabled", out var remote) || remote.ValueKind != JsonValueKind.False) return;
             if (!HasInstalledPackage(home)) return;
+            // The daemon outlives this process and its helpers inherit our security session.
+            if (!HasLocalGraphicalSession()) {
+                AgentService.Log("codex-background-start-unavailable", "requires-local-graphical-session");
+                return;
+            }
             await StartAsync(executable, token).ConfigureAwait(false);
         } catch (Exception error) when (!token.IsCancellationRequested && error is IOException or UnauthorizedAccessException or
             JsonException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) {
             AgentService.Log("codex-background-start-unavailable", error.GetType().Name);
         }
     }
+
+    private static bool HasLocalGraphicalSession() =>
+        OperatingSystem.IsMacOS() &&
+        SessionGetInfo(CallerSecuritySession, out _, out var attributes) == 0 &&
+        (attributes & (SessionHasGraphicAccess | SessionIsRemote)) == SessionHasGraphicAccess;
+
+    [DllImport("/System/Library/Frameworks/Security.framework/Security")]
+    private static extern int SessionGetInfo(uint session, out uint sessionId, out uint attributes);
 
     private static bool IsPrivateDirectory(string path) {
         var directory = new DirectoryInfo(path);
