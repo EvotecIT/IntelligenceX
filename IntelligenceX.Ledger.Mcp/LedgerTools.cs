@@ -9,7 +9,7 @@ namespace IntelligenceX.Ledger.Mcp;
 [McpServerToolType]
 public sealed class LedgerTools(LedgerReadClient client) {
     [McpServerTool(Name = "session_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read one compact session status by provider session/thread ID or unique title fragment. Includes real title, turn state, last activity, question, usage limit, archive, repository, reservations and origin. Ambiguous titles return explicit matches.")]
+    [Description("Read one compact session status by provider session/thread ID or unique title fragment. Includes real title, turn state, native Codex queue when observed, last activity, question, usage limit, archive, repository, reservations and origin. Ambiguous titles return explicit matches.")]
     public Task<SessionStatus> SessionStatus(string id, CancellationToken cancellationToken = default) => client.SessionStatusAsync(id, cancellationToken);
 
     [McpServerTool(Name = "session_tree", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]

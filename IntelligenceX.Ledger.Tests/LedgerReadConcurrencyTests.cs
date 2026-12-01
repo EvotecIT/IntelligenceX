@@ -53,6 +53,29 @@ public sealed class LedgerReadConcurrencyTests : IDisposable {
     }
 
     [Fact]
+    public async Task SessionStatusShowsOnlyTheOwningHostsNewestQueueAndExpiresItsCount() {
+        using var store = new LedgerStore(Path.Combine(_directory, "ledger.sqlite"), new(new()));
+        await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        await store.IngestAsync([Session(now, 1, turnOpen: true) with { Provider = "codex" }], now);
+        var exact = SessionId.ToString("D");
+        Assert.Null((await store.SessionStatusAsync(exact, now)).NativeQueue);
+
+        var known = new CodexQueueStatus("known", 2, true, now);
+        await store.RecordCodexQueuesAsync(new("synthetic-machine", "synthetic-reporter", new() { [SessionId] = known }), now, default);
+        await store.RecordCodexQueuesAsync(new("other-machine", "other-reporter", new() {
+            [SessionId] = new("known", 0, true, now.AddSeconds(1))
+        }), now.AddSeconds(1), default);
+        await store.RecordCodexQueuesAsync(new("synthetic-machine", "synthetic-reporter", new() {
+            [SessionId] = new("known", 0, true, now.AddSeconds(-1))
+        }), now.AddSeconds(1), default);
+
+        Assert.Equal(known, (await store.SessionStatusAsync(exact, now.AddSeconds(2))).NativeQueue);
+        Assert.Equal(known with { State = "stale", Pending = null, Complete = false },
+            (await store.SessionStatusAsync(exact, now.AddMinutes(6))).NativeQueue);
+    }
+
+    [Fact]
     public async Task EvaluationKeepsEvidenceIngestedWhileItWasComputing() {
         using var store = new LedgerStore(Path.Combine(_directory, "ledger.sqlite"), new(new()));
         await store.InitializeAsync();

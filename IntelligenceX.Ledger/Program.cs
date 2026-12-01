@@ -59,11 +59,14 @@ public static class Program {
         if (args.Length == 4 && args[0] == "notify" && args[1] == "--config")
             return await LocalReporter.RunNotifyChainAsync(args[2], args[3]);
         if (args.Length > 0 && args[0] == "archive-cleanup") return await ArchiveCleanupCommand.RunAsync(args);
+        if (args is ["codex-queue", "--thread", var thread] && Guid.TryParseExact(thread, "D", out var threadId))
+            return await Agents.CodexQueueReader.PrintAsync(threadId);
         if (LeaseApprovalCommand.Matches(args)) return await LeaseApprovalCommand.RunAsync(args);
         if (args.Length != 3 || args[1] != "--config" || args[0] is not ("serve" or "report" or "hook")) {
             Console.Error.WriteLine("Usage: IntelligenceX.Ledger serve|report|hook --config <local-json-file>\n" +
                 "       IntelligenceX.Ledger agent|agent-check|inbox --config <agent-json-file>\n" +
                 "       IntelligenceX.Ledger auth-check --config <reporter-json-file>\n" +
+                "       IntelligenceX.Ledger codex-queue --thread <chat-uuid>\n" +
                 "       IntelligenceX.Ledger agent-install --reporter <reporter-json-file> --version <installed-version> [--apply]\n" +
                 "       IntelligenceX.Ledger agent-enroll --service <service-json-file> --machine <id> --out <folder> [--local] [--apply]\n" +
                 "       IntelligenceX.Ledger backup --config <local-json-file> --out <new-backup-path>\n" +
@@ -147,6 +150,12 @@ public static class Program {
         });
         const string prefix = "/api/ledger/v1";
         ProjectContextEndpoints.Map(app, contextService, runtime);
+        app.MapPost(prefix + "/codex-queues", async (CodexQueueReport report, CancellationToken ct) => {
+            var now = DateTimeOffset.UtcNow;
+            if (!report.Valid(settings, now)) return Results.BadRequest();
+            await store.RecordCodexQueuesAsync(report, now, ct);
+            return Results.NoContent();
+        });
         app.MapGet(prefix + "/pr-ready", async (string repo, int pr, CancellationToken ct) =>
             Results.Ok(await readiness.ReadAsync(repo, pr, ct)));
         app.MapGet(prefix + "/pr-overview", async (string repo, string? after, CancellationToken ct) =>

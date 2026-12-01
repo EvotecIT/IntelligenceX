@@ -10,6 +10,9 @@ public sealed partial class CoordinationEngine {
     private static readonly Regex RepoName = new("^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$", RegexOptions.CultureInvariant);
     private static bool WakeClosed(CoordinationWake wake) => wake.State is "delivered" or "uncertain" or "cancelled" or "refused";
 
+    private static bool CodexBackgroundHold(string? evidence) =>
+        evidence is "codex-background-connection-unavailable" or "codex-background-resume-unavailable";
+
     private static bool CodexQueueEvidence(string? evidence) =>
         evidence is "codex-queued-resumed" or "codex-queued-for-holder" or "codex-queued-not-resumed";
 
@@ -205,6 +208,8 @@ public sealed partial class CoordinationEngine {
                 wake.Message is not null && command.Stage == "refused") && command.EvidenceRef is not null, "invalid-delivery-stage");
             if (current is not null && current.AttemptId == command.AttemptId && current.Stage == command.Stage)
                 return WakeDeliveryView(wake);
+            if (command.Stage == "not-submitted" && current is { Stage: "held" } && current.AttemptId == command.AttemptId &&
+                current.Host == caller.Id && current.EvidenceRef == command.EvidenceRef) return wake;
             if (command.Stage == "queued" && current is not null && current.AttemptId == command.AttemptId &&
                 current.Host == caller.Id && current.EvidenceRef == command.EvidenceRef && QueuedCodexWake(wake))
                 return WakeDeliveryView(wake);
@@ -215,7 +220,7 @@ public sealed partial class CoordinationEngine {
                     current is { Stage: "uncertain", EvidenceRef: "delivery-unconfirmed" }),
                 "delivery-attempt-conflict");
             if (command.Stage == "not-submitted") {
-                wake = wake with { Delivery = wake.Message?.Mode == "queue"
+                wake = wake with { Delivery = wake.Message?.Mode == "queue" || wake.Message is null && wake.Provider == "codex" && CodexBackgroundHold(command.EvidenceRef)
                     ? new(command.AttemptId, "held", caller.Id, command.EvidenceRef) : null };
             }
             else {
