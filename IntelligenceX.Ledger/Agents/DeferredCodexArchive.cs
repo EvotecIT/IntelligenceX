@@ -37,12 +37,14 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             ? id : throw new InvalidDataException("The latest native turn must be completed before registering an archive.");
     }
 
-    internal async Task<string> ProcessAsync(DeferredArchiveRequest job, Action recordSending, CancellationToken token) {
+    internal async Task<string> ProcessAsync(DeferredArchiveRequest job, DeferredArchiveAttempt attempt) {
+        var token = attempt.Token;
         if (job.Target.SourceRootId != NativeSourceRoot()) return "native-source-unavailable";
         var threadId = job.Target.ThreadId;
         var cwd = job.Target.WorkingDirectory;
         await using var native = await CodexAppServer.OpenPrivateAsync(executable, token).ConfigureAwait(false);
-        if (await ArchiveListedAsync(native, threadId, cwd, token).ConfigureAwait(false)) return "archived";
+        attempt.ReportProgress();
+        if (await ArchiveListedAsync(native, threadId, cwd, attempt).ConfigureAwait(false)) return "archived";
         if (job.MayHaveSent) return "archive-unconfirmed";
         if (!await MatchesChatAsync(native, threadId, cwd, token).ConfigureAwait(false)) return "checkpoint-changed";
         var target = Target(threadId);
@@ -50,26 +52,31 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         if (Field(turn, "id") is not { Length: > 0 } first) return "native-status-unavailable";
         if (first != job.TurnId) return "checkpoint-changed";
         if (!IsCompleted(turn)) return "waiting-for-turn";
+        attempt.ReportProgress();
         if (ArchiveCleanupStore.PathState(cwd) != "directory-present") return "checkout-status-unavailable";
         if (await ArchiveCheckout.CaptureAsync(cwd, token).ConfigureAwait(false) != job.Checkout) return "checkpoint-changed";
-        if (job.Checkout is { } checkout && await checkout.HoldAsync(token).ConfigureAwait(false) is { } hold) return hold;
+        if (job.Checkout is { } checkout && await checkout.HoldAsync(attempt).ConfigureAwait(false) is { } hold) return hold;
+        attempt.ReportProgress();
 
-        if (await HasOtherChatAsync(native, new JsonObject { ["ancestorThreadId"] = threadId.ToString("D") }, token).ConfigureAwait(false))
+        if (await HasOtherChatAsync(native, new JsonObject { ["ancestorThreadId"] = threadId.ToString("D") }, attempt).ConfigureAwait(false))
             return "waiting-for-descendants";
-        if (await HasOtherChatAsync(native, new JsonObject { ["attachedToThreadId"] = threadId.ToString("D") }, token).ConfigureAwait(false))
+        if (await HasOtherChatAsync(native, new JsonObject { ["attachedToThreadId"] = threadId.ToString("D") }, attempt).ConfigureAwait(false))
             return "waiting-for-descendants";
         if (job.Target.Worktree is { } worktree && await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false },
-                thread => UsesCheckout(thread, threadId, worktree), token).ConfigureAwait(false))
+                thread => UsesCheckout(thread, threadId, worktree), token, attempt.ReportProgress).ConfigureAwait(false))
             return "waiting-for-worktree";
         var goal = await native.CallAsync("thread/goal/get", target, CallTimeout, token).ConfigureAwait(false);
         if (!goal.TryGetProperty("goal", out var currentGoal)) return "native-status-unavailable";
         if (currentGoal.ValueKind != JsonValueKind.Null && Field(currentGoal, "status") != "complete") return "waiting-for-goal";
+        attempt.ReportProgress();
         if (await CodexArchiveLocalWork.HoldAsync(CodexAuthStore.ResolveCodexHome(), threadId, token).ConfigureAwait(false) is { } localHold)
             return localHold;
+        attempt.ReportProgress();
         if (await pendingLedgerWork(threadId, token).ConfigureAwait(false)) return "waiting-for-ledger";
         var queue = await CodexQueueReader.ReadOneAsync(native.CallAsync, threadId, token).ConfigureAwait(false);
         if (queue.Pending > 0) return "waiting-for-queue";
         if (queue is not { State: "known", Complete: true, Pending: 0 }) return "native-status-unavailable";
+        attempt.ReportProgress();
         if (!await MatchesChatAsync(native, threadId, cwd, token).ConfigureAwait(false)) return "checkpoint-changed";
         if (await ArchiveCheckout.CaptureAsync(cwd, token).ConfigureAwait(false) != job.Checkout) return "checkpoint-changed";
         if (job.Checkout is { } checkedOut && await checkedOut.LocalChangesHoldAsync(token).ConfigureAwait(false) is { } localChanges)
@@ -79,13 +86,14 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
 
         // The archive RPC has no conditional turn or queue parameter. Use the private native server so
         // an existing writer can refuse the operation, and persist the attempt before sending it.
-        recordSending();
+        token.ThrowIfCancellationRequested();
+        attempt.RecordSending();
         try {
             await native.CallAsync("thread/archive", target, CallTimeout, token).ConfigureAwait(false);
         } catch (CodexRpcException error) when (error.Message.Contains("active writer", StringComparison.OrdinalIgnoreCase)) {
             return "waiting-for-writer";
         }
-        return await ArchiveListedAsync(native, threadId, cwd, token).ConfigureAwait(false) ? "archived" : "archive-unconfirmed";
+        return await ArchiveListedAsync(native, threadId, cwd, attempt).ConfigureAwait(false) ? "archived" : "archive-unconfirmed";
     }
 
     private static JsonObject Target(Guid threadId) => new() { ["threadId"] = threadId.ToString("D") };
@@ -126,35 +134,40 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         return ArchiveCleanupStore.Contains(checkout, path);
     }
 
-    private static Task<bool> ArchiveListedAsync(CodexAppServer native, Guid id, string cwd, CancellationToken token) =>
+    private static Task<bool> ArchiveListedAsync(CodexAppServer native, Guid id, string cwd, DeferredArchiveAttempt attempt) =>
         FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = true, ["cwd"] = OperatingSystem.IsWindows()
                 ? new JsonArray(cwd, @"\\?\" + cwd) : JsonValue.Create(cwd) },
             thread => Guid.TryParse(Field(thread, "id"), out var observed) && observed == id &&
-                ArchiveCheckout.SamePath(Field(thread, "cwd"), cwd), token);
+                ArchiveCheckout.SamePath(Field(thread, "cwd"), cwd), attempt.Token, attempt.ReportProgress);
 
-    private static Task<bool> HasOtherChatAsync(CodexAppServer native, JsonObject filter, CancellationToken token) =>
-        FindThreadAsync(native.CallAsync, filter, _ => true, token);
+    private static Task<bool> HasOtherChatAsync(CodexAppServer native, JsonObject filter, DeferredArchiveAttempt attempt) =>
+        FindThreadAsync(native.CallAsync, filter, _ => true, attempt.Token, attempt.ReportProgress);
 
     internal static async Task<bool> FindThreadAsync(
         Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
-        JsonObject filter, Func<JsonElement, bool> matches, CancellationToken token) {
+        JsonObject filter, Func<JsonElement, bool> matches, CancellationToken token, Action? historyProgress = null) {
         filter["limit"] = 100;
         filter["sourceKinds"] = new JsonArray("cli", "exec", "appServer", "vscode", "subAgent", "subAgentReview",
             "subAgentCompact", "subAgentThreadSpawn", "subAgentOther", "unknown");
         var cursors = new HashSet<string>(StringComparer.Ordinal);
         string? cursor = null;
-        // The archive attempt owns the overall deadline; a fixed page count can miss older checkout users.
+        // Keep the same live scan while Codex returns valid continuation pages. Never reuse a cursor on a retry.
         while (true) {
             token.ThrowIfCancellationRequested();
             filter["cursor"] = cursor;
             var result = await request("thread/list", filter, CallTimeout, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             if (!result.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array ||
                 !result.TryGetProperty("nextCursor", out var next))
                 throw new InvalidDataException("Codex archive status is unavailable.");
-            if (data.EnumerateArray().Any(matches)) return true;
-            if (next.ValueKind == JsonValueKind.Null) return false;
+            var found = data.EnumerateArray().Any(matches);
+            if (found || next.ValueKind == JsonValueKind.Null) {
+                historyProgress?.Invoke();
+                return found;
+            }
             if (next.ValueKind != JsonValueKind.String || next.GetString() is not { Length: > 0 } key || !cursors.Add(key)) break;
             cursor = key;
+            historyProgress?.Invoke();
         }
         throw new InvalidDataException("Codex archive history could not be fully checked.");
     }

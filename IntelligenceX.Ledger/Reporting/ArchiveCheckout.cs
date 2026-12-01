@@ -35,8 +35,10 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         return status switch { null => "checkout-status-unavailable", "" => null, _ => "checkout-has-local-changes" };
     }
 
-    internal async Task<string?> HoldAsync(CancellationToken token) {
+    internal async Task<string?> HoldAsync(DeferredArchiveAttempt attempt) {
+        var token = attempt.Token;
         if (await LocalChangesHoldAsync(token).ConfigureAwait(false) is { } hold) return hold;
+        attempt.ReportProgress();
         var tracked = await ReporterWorkspaceCache.GitAsync(Root,
             ["for-each-ref", "--contains", Head, "--format=%(refname)", "refs/remotes/origin/"], token, GitTimeout).ConfigureAwait(false);
         const string prefix = "refs/remotes/origin/";
@@ -44,14 +46,19 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
             .Where(name => name.StartsWith(prefix, StringComparison.Ordinal) && name != prefix + "HEAD")
             .Select(name => "refs/heads/" + name[prefix.Length..]).Take(24).ToArray();
         if (refs.Length == 0) return "checkout-publication-unconfirmed";
+        attempt.ReportProgress();
         var published = await ReporterWorkspaceCache.GitAsync(Root,
             ["-c", "credential.interactive=never", "-c", "core.sshCommand=ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
                 "ls-remote", "--refs", "origin", .. refs], token, GitTimeout, nonInteractive: true).ConfigureAwait(false);
-        foreach (var line in (published ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
+        if (published is null) return "checkout-publication-unconfirmed";
+        attempt.ReportProgress();
+        foreach (var line in published.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
             var columns = line.Split('\t');
             if (columns.Length != 2 || !refs.Contains(columns[1], StringComparer.Ordinal) || !Commit(columns[0])) continue;
             if (await ReporterWorkspaceCache.GitAsync(Root, ["merge-base", "--is-ancestor", Head, columns[0]], token, GitTimeout).ConfigureAwait(false) is not null)
                 return null;
+            // Each candidate is checked once and the ref list is bounded.
+            attempt.ReportProgress();
         }
         return "checkout-publication-unconfirmed";
     }

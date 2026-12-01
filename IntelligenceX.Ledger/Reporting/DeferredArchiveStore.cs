@@ -11,8 +11,11 @@ internal sealed record DeferredArchiveRequest(Guid RequestId, ArchiveCleanupRegi
     internal bool MayHaveSent => State is "submitting" or "archive-unconfirmed";
 }
 
+internal readonly record struct DeferredArchiveAttempt(CancellationToken Token, Action RecordSending, Action ReportProgress);
+
 /// <summary>One opt-in archive request per native chat on the machine that owns it.</summary>
-internal sealed class DeferredArchiveStore(ReporterSettings settings) {
+internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvider? clock = null) {
+    private static readonly TimeSpan AttemptIdleTimeout = TimeSpan.FromSeconds(60);
     private readonly string _directory = Path.Combine(Path.GetFullPath(settings.SpoolDirectory), "deferred-archives");
 
     private string JobPath(Guid thread) => Path.Combine(_directory, thread.ToString("D") + ".json");
@@ -74,7 +77,7 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings) {
         return new { request = job, worktree, gitRegistration, scratch };
     }
 
-    internal async Task SweepAsync(Func<DeferredArchiveRequest, Action, CancellationToken, Task<string>> process,
+    internal async Task SweepAsync(Func<DeferredArchiveRequest, DeferredArchiveAttempt, Task<string>> process,
         DateTimeOffset now, CancellationToken token) {
         if (!Directory.Exists(_directory)) return;
         var ready = new List<(Guid Thread, Guid Request, DateTimeOffset At)>();
@@ -92,15 +95,16 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings) {
                 using var locked = Lock(next.Thread);
                 if (Read(next.Thread) is not { Pending: true } job || job.RequestId != next.Request ||
                     job.Target.ThreadId != next.Thread || job.Target.Machine != settings.MachineId || job.RetryAtUtc > now) continue;
-                using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
-                budget.CancelAfter(TimeSpan.FromSeconds(60));
+                using var idle = new CancellationTokenSource(AttemptIdleTimeout, clock ?? TimeProvider.System);
+                using var attemptStop = CancellationTokenSource.CreateLinkedTokenSource(token, idle.Token);
                 var mayHaveSent = job.MayHaveSent;
                 string state;
                 try {
-                    state = await process(job, () => {
+                    var attempt = new DeferredArchiveAttempt(attemptStop.Token, () => {
                         Save(job with { State = "submitting" });
                         mayHaveSent = true;
-                    }, budget.Token).ConfigureAwait(false);
+                    }, () => idle.CancelAfter(AttemptIdleTimeout));
+                    state = await process(job, attempt).ConfigureAwait(false);
                 } catch (Exception error) when (!token.IsCancellationRequested && error is IOException or TimeoutException or HttpRequestException or
                     OperationCanceledException or JsonException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Net.WebSockets.WebSocketException) {
                     state = mayHaveSent ? "archive-unconfirmed" : "archive-check-unavailable";
