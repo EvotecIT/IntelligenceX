@@ -70,7 +70,9 @@ public sealed class LedgerReadConcurrencyTests : IDisposable {
             [SessionId] = new("known", 0, true, now.AddSeconds(-1))
         }), now.AddSeconds(1), default);
 
-        Assert.Equal(known, (await store.SessionStatusAsync(exact, now.AddSeconds(2))).NativeQueue);
+        var offline = await store.SessionStatusAsync(exact, now.AddSeconds(2), silentMachines: ["synthetic-machine"]);
+        Assert.True(offline.LastKnown);
+        Assert.Equal(known, offline.NativeQueue);
         Assert.Equal(known with { State = "stale", Pending = null, Complete = false },
             (await store.SessionStatusAsync(exact, now.AddMinutes(6))).NativeQueue);
     }

@@ -31,11 +31,11 @@ public sealed partial class LedgerStore {
     }
 
     private static async Task<CodexQueueStatus?> ReadCodexQueueAsync(SQLiteAsyncSession db, string machine, Guid thread,
-        DateTimeOffset now, bool lastKnown, CancellationToken token) {
+        DateTimeOffset now, CancellationToken token) {
         if (await db.ExecuteScalarAsync("SELECT json FROM codex_queues WHERE machine=@machine AND thread=@thread",
             new Dictionary<string, object?> { ["machine"] = machine, ["thread"] = thread.ToString("D") }, token) is not string json) return null;
         var queue = Read<CodexQueueStatus>(json);
-        return lastKnown || now - queue.ObservedAtUtc > TimeSpan.FromMinutes(5)
+        return now - queue.ObservedAtUtc > TimeSpan.FromMinutes(5)
             ? queue with { State = "stale", Pending = null, Complete = false } : queue;
     }
 }
