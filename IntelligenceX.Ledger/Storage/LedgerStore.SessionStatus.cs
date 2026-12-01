@@ -52,6 +52,8 @@ public sealed partial class LedgerStore {
             Verdict = verdict.Value, Reason = verdict.ReasonCode, LastKnown = verdict.LastKnown, TurnOpen = fact.TurnOpen,
             TurnOpenSinceUtc = fact.TurnOpen == true ? fact.TurnStartedAtUtc : null, LastActivityAtUtc = fact.LastActivityAtUtc,
             QuestionWaiting = question, UsageLimited = fact.UsageLimit, Archived = fact.Archived,
+            NativeQueue = item.Provider == "codex" && fact.SourceSessionId is { } thread
+                ? await ReadCodexQueueAsync(db, item.MachineId, thread, now, token) : null,
             Repo = fact.Repository?.Repo, Branch = fact.Repository?.Branch, PullRequests = fact.Repository?.PullRequests ?? [],
             Leases = leases.ToArray(), TotalLeases = leases.Count, Origin = fact.Origin, OriginEvidence = fact.OriginEvidence,
             FreshAdvice = FreshAdvice(fact, policy, now), Takeovers = takeovers.Count == 0 ? null :

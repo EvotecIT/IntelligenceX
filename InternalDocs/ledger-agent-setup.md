@@ -103,6 +103,30 @@ preserves Claude's inbound approvals.
 
 Use `ix_ledger.pr_overview` for a repository check-in and `ix_ask.pr_watch` for work that should continue after GitHub changes. Register a stable watch ID with the enrolled project, repository and PR number. The default action notifies the requesting chat when a PR becomes ready or conflicting, develops a new unresolved review thread, moves to a new base commit or closes. Supply `events` to subscribe to a subset. Use `pr_watch_status` and `pr_watch_cancel` to inspect or cancel it.
 
+### Inspect Codex input and wake status
+
+Use `ix_ledger.session_status` with the exact chat ID. Recent Codex chats can
+include a `nativeQueue` observation from their owning machine. A complete zero
+means the native queue was empty when sampled. An incomplete count is a lower
+bound. An absent, unavailable, unsupported, or stale observation has no count.
+For an on-demand check on the owning machine, run:
+
+```text
+IntelligenceX.Ledger codex-queue --thread <chat-uuid>
+```
+
+Use `ix_ask.wake_status` with the original wake ID to inspect a hold, native
+queue receipt, or evidence that the wake entered a turn. A turn start is
+independent of completion. Use session status for the current turn state.
+
+On macOS, the sign-in agent can start a previously configured local-only
+Codex daemon when a due wake needs it. The agent uses Codex's own idempotent
+`app-server daemon start`, with the owner's private local state and an
+installed managed package. Initial daemon setup remains an operator action.
+If the chat has a writer and the agent cannot use the background connection,
+it keeps the unsent wake in Ledger and retries. A wake already accepted by
+Codex is observed without sending it again.
+
 Scheduled Codex wakes enter the next turn when a chat is busy. An explicit addressed `message` has its own `now` and `queue` delivery modes.
 
 Use action `review` to schedule a sandboxed local Codex review when readiness is verified. Watches share a receipt for the exact head and base. A forked PR head cannot produce a receipt. Use `pr_watch_status` to see the `review-source-unavailable` hold. `pr_watch_review` looks up a receipt from another authorized session. `request_result` retrieves content for an authorized recipient. Operators can set `notifyOwnerOnBaseChange` on a notification watch to also notify an unambiguous, currently observed Codex owner.

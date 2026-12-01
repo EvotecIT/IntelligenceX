@@ -394,6 +394,8 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     /// <summary>Delivers text to an existing thread. A scheduled wake queues behind its running turn.</summary>
     public async Task<(CodexDelivery Delivery, CodexAppServer Server, TurnWatch Watch)> DeliverAsync(string threadId, string text,
         CancellationToken token, CodexDeliveryMode mode = CodexDeliveryMode.Existing) {
+        if (mode == CodexDeliveryMode.WakeAfterTurn && OperatingSystem.IsMacOS() && controlSocket is null)
+            await CodexLocalDaemon.TryStartAsync(Executable, token).ConfigureAwait(false);
         var addressed = mode is CodexDeliveryMode.Now or CodexDeliveryMode.Queue;
         var server = addressed ? await CodexAppServer.OpenPrivateAsync(Executable, token).ConfigureAwait(false)
             : await OpenAsync(token).ConfigureAwait(false);
@@ -420,7 +422,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             } catch (CodexRpcException error) when (ActiveWriter(error)) {
                 if (addressed)
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
-                return await QueueInsteadAsync(server, watch, threadId, text, "unknown", known, token).ConfigureAwait(false);
+                return await QueueInsteadAsync(server, watch, threadId, text, "unknown", known, mode, token).ConfigureAwait(false);
             }
             // A private reader interprets an unfinished rollout owned by another writer as interrupted.
             // Check the turn only after resume establishes this writer, then recheck archive and goal controls.
@@ -428,12 +430,14 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 await CheckMessageTargetAsync(server, threadId, LastTurn(await ReadThreadAsync().ConfigureAwait(false)), token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
             }
+            if (mode == CodexDeliveryMode.WakeAfterTurn) {
+                // No turn/start has been sent yet. A failed read or a proven
+                // queue refusal must remain eligible for a later attempt.
+                var current = LastTurn(await ReadThreadAsync().ConfigureAwait(false));
+                if (current.ValueKind == JsonValueKind.Object && Status(current) == "inProgress")
+                    return await QueueInsteadAsync(server, watch, threadId, text, model, known, mode, token).ConfigureAwait(false);
+            }
             try {
-                if (mode == CodexDeliveryMode.WakeAfterTurn) {
-                    var current = LastTurn(await ReadThreadAsync().ConfigureAwait(false));
-                    if (current.ValueKind == JsonValueKind.Object && Status(current) == "inProgress")
-                        return await QueueInsteadAsync(server, watch, threadId, text, model, known, token).ConfigureAwait(false);
-                }
                 if (mode == CodexDeliveryMode.Existing && running.ValueKind == JsonValueKind.Object && Status(running) == "inProgress") {
                     var turnId = running.GetProperty("id").GetString()!;
                     try {
@@ -450,7 +454,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             } catch (CodexRpcException error) when (ActiveWriter(error) || mode == CodexDeliveryMode.WakeAfterTurn && ActiveTurnRefusal(error)) {
                 if (addressed)
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
-                return await QueueInsteadAsync(server, watch, threadId, text, model, known, token).ConfigureAwait(false);
+                return await QueueInsteadAsync(server, watch, threadId, text, model, known, mode, token).ConfigureAwait(false);
             } catch (Exception error) when (error is TimeoutException or System.Net.WebSockets.WebSocketException ||
                 addressed && error is OperationCanceledException ||
                 error is IOException and not CodexRpcException) {
@@ -529,9 +533,14 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     /// show that its holder reads the queue, so a message left with a holder counts as delivered only once the thread has
     /// a new turn (queue-app); otherwise it stays unconfirmed (queue-held).</summary>
     private async Task<(CodexDelivery, CodexAppServer, TurnWatch)> QueueInsteadAsync(CodexAppServer server, TurnWatch watch, string threadId,
-        string text, string model, int knownInputs, CancellationToken token) {
+        string text, string model, int knownInputs, CodexDeliveryMode mode, CancellationToken token) {
+        var requireResume = OperatingSystem.IsMacOS() && mode == CodexDeliveryMode.WakeAfterTurn;
+        // Queue resume names the default socket. Never submit to a different
+        // owner than the server that was just checked for this wake.
+        if (requireResume && (!server.Live || controlSocket is not null &&
+            !string.Equals(controlSocket, CodexAppServer.DefaultControlSocket(), StringComparison.Ordinal))) throw new CodexDeliveryRefusedException("codex-background-connection-unavailable");
         await server.DisposeAsync().ConfigureAwait(false);
-        var queued = await QueueAsync(threadId, text, token).ConfigureAwait(false);
+        var queued = await QueueAsync(threadId, text, requireResume, token).ConfigureAwait(false);
         var route = queued switch {
             QueueOutcome.Resumed => "queue",
             QueueOutcome.HolderOwned => await TookInputAsync(threadId, knownInputs, text, HolderConfirmTimeout, token).ConfigureAwait(false) ? "queue-app" : "queue-held",
@@ -583,7 +592,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         return stderr.Contains("active writer", StringComparison.OrdinalIgnoreCase) ? QueueOutcome.HolderOwned : QueueOutcome.Parked;
     }
 
-    private async Task<QueueOutcome> QueueAsync(string threadId, string text, CancellationToken token) {
+    private async Task<QueueOutcome> QueueAsync(string threadId, string text, bool requireResume, CancellationToken token) {
         var (exit, stderr) = await RunQueueAsync(threadId, text, resume: true, token).ConfigureAwait(false);
         var outcome = ClassifyQueue(exit, stderr, askedToResume: true);
         // A refused resume that isn't recognised as the app holding the thread is recorded as parked. Its first line is
@@ -591,6 +600,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         if (outcome == QueueOutcome.Parked && stderr.Contains("could not resume thread", StringComparison.OrdinalIgnoreCase))
             AgentService.Log("codex-queue-parked", threadId + " " + FirstLine(stderr));
         if (outcome == QueueOutcome.ResumeUnsupported) {
+            if (requireResume) throw new CodexDeliveryRefusedException("codex-background-resume-unavailable");
             (exit, stderr) = await RunQueueAsync(threadId, text, resume: false, token).ConfigureAwait(false);
             outcome = ClassifyQueue(exit, stderr, askedToResume: false);
         }
@@ -606,18 +616,21 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException("codex queue did not start.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
-        var error = process.StandardError.ReadToEndAsync(deadline.Token);
         try {
-            await process.StandardOutput.ReadToEndAsync(deadline.Token).ConfigureAwait(false);
-            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
-        } catch (OperationCanceledException error2) {
-            // A queue that outlives its wait (or the service) is ended, so it can't hand the message over later.
-            AgentService.Stop(process);
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            if (token.IsCancellationRequested) throw;
-            throw new DeliveryUncertainException("codex queue did not finish within a minute.", error2);
+            var stderr = process.StandardError.ReadToEndAsync(deadline.Token);
+            await Task.WhenAll(process.StandardOutput.ReadToEndAsync(deadline.Token), stderr,
+                process.WaitForExitAsync(deadline.Token)).ConfigureAwait(false);
+            return (process.ExitCode, await stderr.ConfigureAwait(false));
+        } catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) {
+            // A launched CLI might have accepted input before its acknowledgement failed.
+            // A race or refusal while stopping the owned child cannot make the send safe to retry.
+            try { AgentService.Stop(process); }
+            catch (Exception stopError) when (stopError is System.ComponentModel.Win32Exception or AggregateException or NotSupportedException) {
+                AgentService.Log("codex-queue-stop-unavailable", stopError.GetType().Name);
+            }
+            if (error is OperationCanceledException && token.IsCancellationRequested) throw;
+            throw new DeliveryUncertainException("codex queue acknowledgement was unreadable.", error);
         }
-        return (process.ExitCode, await error.ConfigureAwait(false));
     }
 
     /// <summary>Archives the thread. One that is already archived (for example by a pass interrupted before it recorded

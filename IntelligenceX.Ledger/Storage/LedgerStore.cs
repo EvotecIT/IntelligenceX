@@ -87,6 +87,7 @@ public sealed partial class LedgerStore(string path, LedgerRules rules,
         await InitializeCheckoutsAsync(db, token);
         await InitializeReservationsAsync(db, token);
         await InitializeSessionLookupAsync(db, token);
+        await InitializeCodexQueuesAsync(db, token);
         await InitializeLineageAsync(db, token);
         await InitializeGitHubUsageAsync(db, token);
         await InitializeAuthAsync(db, token);

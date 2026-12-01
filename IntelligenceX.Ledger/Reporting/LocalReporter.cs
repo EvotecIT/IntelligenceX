@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Agents;
+using IntelligenceX.Ledger.Hosting;
 using IntelligenceX.Telemetry.Agents;
 using IntelligenceX.Telemetry.GitHub;
 using IntelligenceX.Ledger.Reporting.Probe;
@@ -250,6 +252,7 @@ public static class LocalReporter {
         var evidenceImporter = settings.EvidenceFile is null ? null : new EvidenceSnapshotImporter(settings.EvidenceFile, settings.SpoolDirectory);
         var claimsChecked = DateTimeOffset.MinValue;
         var proofsChecked = DateTimeOffset.MinValue;
+        var queuesChecked = DateTimeOffset.MinValue;
         PullRequestProof[] proofs = [];
         string? lastGlobalRefreshSignature = null;
         var proofGap = false;
@@ -267,6 +270,23 @@ public static class LocalReporter {
                     };
                     Console.Error.WriteLine(claimFailure);
                     Volatile.Write(ref claimSnapshot, null);
+                }
+            }
+            if (DateTimeOffset.UtcNow - queuesChecked >= TimeSpan.FromMinutes(2)) {
+                queuesChecked = DateTimeOffset.UtcNow;
+                var ids = watcher.CurrentSnapshot.Sessions.Where(session => session.Provider == "codex" &&
+                        session.ObservationSources != AgentObservationSources.TitleIndex && Guid.TryParse(session.Id, out _))
+                    .OrderByDescending(session => session.LastActivityAtUtc).Select(session => Guid.Parse(session.Id)).Distinct().Take(CodexQueueReport.MaximumSessions).ToArray();
+                var queueRows = await CodexQueueReader.ReadAsync(ids, stop.Token);
+                if (queueRows.Count > 0) {
+                    try {
+                        using var reply = await client.PostAsJsonAsync("api/ledger/v1/codex-queues",
+                            new CodexQueueReport(settings.MachineId, settings.ReporterId, queueRows), LedgerJson.Options, stop.Token);
+                        if (!reply.IsSuccessStatusCode && reply.StatusCode != System.Net.HttpStatusCode.NotFound)
+                            Console.Error.WriteLine("ledger-codex-queues-not-admitted:" + (int)reply.StatusCode);
+                    } catch (Exception error) when (!stop.IsCancellationRequested && error is HttpRequestException or OperationCanceledException) {
+                        Console.Error.WriteLine("ledger-codex-queues-unavailable");
+                    }
                 }
             }
             await workspaces.RefreshAsync(watcher.CurrentSnapshot.Sessions, DateTimeOffset.UtcNow, stop.Token, Volatile.Read(ref lifecyclePolicy));
@@ -305,7 +325,7 @@ public static class LocalReporter {
             }
             Volatile.Write(ref coverage, watcher.CurrentSnapshot.Diagnostics.Select(x => x.Code)
                 .Concat(Volatile.Read(ref metadataDiagnostics).Select(x => x.Code + ":" + x.SourceRootId))
-                .Append("queue-not-visible").Concat(settings.ProjectClaims is not null && claimSnapshot is null ? [claimFailure] : Array.Empty<string>())
+                .Concat(settings.ProjectClaims is not null && claimSnapshot is null ? [claimFailure] : Array.Empty<string>())
                 .Concat(settings.GitHub && (watcher.CurrentSnapshot.GitHubCheckedAtUtc is null ||
                     watcher.CurrentSnapshot.GitHubCheckedAtUtc < DateTimeOffset.UtcNow.AddMinutes(-10))
                     ? ["pull-requests-unavailable"] : Array.Empty<string>())

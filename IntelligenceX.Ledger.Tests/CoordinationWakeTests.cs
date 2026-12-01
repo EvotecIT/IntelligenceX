@@ -82,6 +82,25 @@ public sealed class CoordinationWakeTests {
     }
 
     [Fact]
+    public void ABackgroundConnectionHoldRemainsVisibleAndAllowsOnlyAnUnsentWakeToRetry() {
+        var engine = new CoordinationEngine(CreateState(), Now);
+        engine.Wake(Ci(), Sessions);
+        engine.ChecksFinished("EvotecIT/Sample", 7, "Passed", Now);
+        engine.RecordWakeDelivery("wake-1", new("first", "sending"), PcHost);
+        var unsent = new CoordinationWakeDeliveryCommand("first", "not-submitted", "codex-background-connection-unavailable");
+        engine.RecordWakeDelivery("wake-1", unsent, PcHost);
+        Assert.Equal("held", engine.WakeStatus("wake-1", Sessions).Delivery!.Stage);
+        Assert.Equal(unsent.EvidenceRef, engine.WakeStatus("wake-1", Sessions).Delivery!.EvidenceRef);
+        Assert.Equal("wake-1", Assert.Single(engine.WakesToDeliver(PcHost, 0).Items).Id);
+        Assert.Equal("held", engine.RecordWakeDelivery("wake-1", unsent, PcHost).Delivery!.Stage);
+
+        engine.RecordWakeDelivery("wake-1", new("second", "sending"), PcHost);
+        engine.RecordWakeDelivery("wake-1", new("second", "queued", "codex-queued-for-holder"), PcHost);
+        Assert.Equal("queued", engine.WakeStatus("wake-1", Sessions).State);
+        Assert.Empty(engine.WakesToDeliver(PcHost, 0).Items);
+    }
+
+    [Fact]
     public async Task ArchivingByOrdinaryCommandKeepsTheTerminalReviewReceipt() {
         var directory = LedgerTestPaths.NewDirectory("pr-review-archive");
         var path = Path.Combine(directory, "coordination.sqlite");

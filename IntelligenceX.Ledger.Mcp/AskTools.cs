@@ -177,6 +177,13 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
             wakeId, "wake", retried: id is not null);
     }
 
+    [McpServerTool(Name = "wake_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Read one wake by id, including due time, a held or native-queue receipt, and evidence of turn start. A started turn can still be running.")]
+    public async Task<object> WakeStatus(string id, CancellationToken token = default) {
+        var wake = await Command(client.WakeStatusAsync(id, token)).ConfigureAwait(false);
+        return new { wake.Id, wake.MachineId, wake.Provider, wake.SessionId, wake.State, wake.DueAtUtc, wake.ClosedAtUtc, wake.Delivery };
+    }
+
     [McpServerTool(Name = "wake_cancel", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Cancel one of your wakes that has not been delivered yet.")]
     public Task<CoordinationWake> WakeCancel(string id, CancellationToken token = default) => Command(client.CancelWakeAsync(id, token));

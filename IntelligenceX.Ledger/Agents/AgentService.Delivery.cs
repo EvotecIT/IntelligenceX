@@ -278,6 +278,11 @@ internal sealed partial class AgentService {
             Log("delivery-uncertain", requestId + " " + error.Message);
             return ("uncertain", "codex-delivery-unresolved");
         } catch (CodexDeliveryRefusedException error) {
+            if (mode == CodexDeliveryMode.WakeAfterTurn &&
+                error.Message is "codex-background-connection-unavailable" or "codex-background-resume-unavailable") {
+                Backoff(retryKey);
+                return ("not-submitted", error.Message);
+            }
             if (mode == CodexDeliveryMode.Queue && error.Message is "codex-thread-busy" or "codex-thread-writer-held") {
                 Defer(retryKey);
                 return ("not-submitted", error.Message);
