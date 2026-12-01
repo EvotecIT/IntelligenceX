@@ -70,9 +70,9 @@ Acceptance for each phase includes these figures from real round trips, not esti
 
 ## Not used
 
-Hooks can't wake an idle session. Claude Code channels are a research preview and terminal-only. `claude -p --resume`
-on a session the desktop app has open isn't documented as safe. The inbox socket's message frame isn't documented, so
-it isn't written to. Undocumented session files and keys are not read.
+Claude wakes use the native `FileChanged` and `asyncRewake` hooks in an enrolled running client. The wake remains
+in the Ledger when the client is closed. Existing result and question delivery uses `SendMessage` and follows
+Claude's permission and sign-in controls. This workflow uses the official client and hooks.
 
 ## What exists today
 
@@ -218,8 +218,8 @@ The agent service on the session's machine delivers a due wake once: the reason 
 through the same Codex app server and `SendMessage` routes as results. A delivery left sending past
 `ask.deliveryUnconfirmedMinutes` becomes uncertain and is never resent. A newer CI wake for the same session and pull
 request replaces a waiting one. A session client may hold `ask.maximumWakes` waiting wakes. `wake_cancel` cancels one
-that hasn't started delivery. A Claude wake waits for sign-in and for an unreachable session the same way questions
-do. Closed wakes are dropped after `retainFinishedDays`.
+that hasn't started delivery. A Claude wake stays due until the owning session's hook claims it. Closed wakes are
+dropped after `retainFinishedDays`.
 
 ### Keeping the live state small
 

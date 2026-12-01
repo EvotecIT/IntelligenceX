@@ -223,32 +223,41 @@ internal static class AgentInstaller {
         } catch (System.ComponentModel.Win32Exception) { return false; }
     }
 
-    /// <summary>Whether SessionStart and UserPromptSubmit each run exactly this inbox hook and no other.</summary>
+    private static readonly string[] InboxHookEvents = ["SessionStart", "UserPromptSubmit", "FileChanged", "Stop"];
+
+    /// <summary>Checks the managed inbox entries without inspecting unrelated hooks.</summary>
     internal static bool HookRegistered(string settingsPath, string command) {
         if (!File.Exists(settingsPath)) return false;
         var hooks = JsonNode.Parse(File.ReadAllText(settingsPath))?["hooks"] as JsonObject;
-        return new[] { "SessionStart", "UserPromptSubmit" }.All(name => (hooks?[name] as JsonArray)?.OfType<JsonObject>()
-            .SelectMany(group => group["hooks"] as JsonArray ?? []).OfType<JsonObject>()
-            .Select(entry => entry["command"]?.GetValue<string>()).Where(c => c?.Contains(" inbox --config ", StringComparison.Ordinal) == true)
-            .SequenceEqual([command]) == true);
+        return InboxHookEvents.All(name => {
+            var managed = (hooks?[name] as JsonArray)?.OfType<JsonObject>()
+                .SelectMany(group => group["hooks"] as JsonArray ?? []).OfType<JsonObject>().Where(IsInboxHook).ToArray();
+            return managed is [{ } hook] && hook["command"]?.GetValue<string>() == command &&
+                (name != "FileChanged" || hook["asyncRewake"]?.GetValue<bool>() == true) &&
+                (name != "Stop" || hook["async"]?.GetValue<bool>() == true);
+        });
     }
 
-    /// <summary>Replaces any earlier inbox hook in Claude's settings with this one, on SessionStart and UserPromptSubmit,
-    /// keeping a copy of the previous settings.</summary>
+    private static bool IsInboxHook(JsonObject entry) =>
+        entry["command"]?.GetValue<string>().Contains(" inbox --config ", StringComparison.Ordinal) == true;
+
+    /// <summary>Registers the inbox and native wake hook, preserving other hooks and backing up the settings.</summary>
     internal static void RegisterHook(string settingsPath, string command) {
         var settings = File.Exists(settingsPath) ? JsonNode.Parse(File.ReadAllText(settingsPath))!.AsObject() : new JsonObject();
         if (File.Exists(settingsPath)) File.Copy(settingsPath, settingsPath + ".before-agent-install", overwrite: true);
         if (settings["hooks"] is not JsonObject hooks) settings["hooks"] = hooks = new JsonObject();
-        foreach (var name in new[] { "SessionStart", "UserPromptSubmit" }) {
+        foreach (var name in InboxHookEvents) {
             if (hooks[name] is not JsonArray groups) hooks[name] = groups = new JsonArray();
             foreach (var group in groups.OfType<JsonObject>().ToArray()) {
                 if (group["hooks"] is not JsonArray entries) continue;
-                foreach (var entry in entries.OfType<JsonObject>()
-                    .Where(e => e["command"]?.GetValue<string>().Contains(" inbox --config ", StringComparison.Ordinal) == true).ToArray())
+                foreach (var entry in entries.OfType<JsonObject>().Where(IsInboxHook).ToArray())
                     entries.Remove(entry);
                 if (entries.Count == 0) groups.Remove(group);
             }
-            groups.Add(new JsonObject { ["hooks"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = command, ["timeout"] = HookTimeoutSeconds }) });
+            var hook = new JsonObject { ["type"] = "command", ["command"] = command, ["timeout"] = HookTimeoutSeconds };
+            if (name == "FileChanged") hook["asyncRewake"] = true;
+            if (name == "Stop") hook["async"] = true;
+            groups.Add(new JsonObject { ["hooks"] = new JsonArray(hook) });
         }
         LocalFiles.WriteAtomic(settingsPath, settings.ToJsonString(Indented) + "\n");
     }

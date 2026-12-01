@@ -159,7 +159,9 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         "pull request's current head finish (passed or failed) or the pull request closes; afterMinutes wakes it after a delay. Give exactly one. " +
         "prompt is what you want to be told when it fires, such as the next step; the wake arrives as a new message with the reason first. " +
         "A newer ci wake for the same session and pull request replaces a waiting one. A ci wake that waits past the policy's expiry " +
-        "(72 hours by default) arrives saying it expired. Reuse the same id when retrying after an error. sessionId and sessionAddress as for ask.")]
+        "(72 hours by default) arrives saying it expired. Reuse the same id when retrying after an error. A Claude wake stays due " +
+        "while its session is closed. An enrolled running Claude Code session can pick it up through its native hook. " +
+        "sessionId and the optional sessionAddress are as for ask.")]
     public Task<CoordinationWake> Wake(string prompt, string? ci = null, double? afterMinutes = null, string? id = null,
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {
         var (provider, session) = CurrentSession(sessionId, sessionProvider);

@@ -56,7 +56,7 @@ a machine without Claude Code.
 
 It checks every file against the kit's manifest, copies the program and tools to `agent-service/versions/<commit>`
 under the reporter's folder, writes `agent.json`, registers the `ix_ask` MCP server with Codex and Claude (`codex mcp
-add`, `claude mcp add`) and the inbox hook for Claude's SessionStart and UserPromptSubmit, then restarts the agent on the
+add`, `claude mcp add`) and the inbox hook for Claude's SessionStart, UserPromptSubmit, FileChanged and Stop events, then restarts the agent on the
 new version. `agent-service/install.json` records the current and previous version, and older versions are removed.
 It finds `codex` and `claude` on PATH, `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`; pass `-Codex` or
 `-Claude` to choose, and `-WorkspaceRoot` for the folder new Codex helper threads start in. The capabilities and CLI
@@ -143,6 +143,14 @@ Otherwise use the agent's `CODEX_HOME` or its default `~/.codex`. Verify
 `gh api /user --jq .login` from a fresh helper.
 
 Scheduled Codex wakes enter the next turn when a chat is busy. An explicit addressed `message` has its own `now` and `queue` delivery modes.
+
+A Claude Code session registers its wake signal at startup or resume. When a wake is due, the owning Ledger agent
+changes that session's local signal file. The native `FileChanged` hook requests a turn through `asyncRewake`.
+Claude's `UserPromptSubmit` hook claims the original wake when the client enters the new turn. Only the receiving
+turn uses a model. A closed session leaves the wake due in Ledger. A normal prompt can also pick it up.
+`wake_status` reports `queued` after native prompt submission and `delivered` after the Stop hook observes the
+same delivery attempt in Claude's transcript followed by assistant output. A pending confirmation is held for
+observation. The file signal contains no prompt or credentials.
 
 Use action `review` to schedule a sandboxed local Codex review when readiness is verified. Watches share a receipt for the exact head and base. A forked PR head cannot produce a receipt. Use `pr_watch_status` to see the `review-source-unavailable` hold. `pr_watch_review` looks up a receipt from another authorized session. `request_result` retrieves content for an authorized recipient. Operators can set `notifyOwnerOnBaseChange` on a notification watch to also notify an unambiguous, currently observed Codex owner.
 

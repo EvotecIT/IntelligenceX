@@ -19,9 +19,12 @@ public sealed partial class CoordinationEngine {
     private static bool QueuedCodexWake(CoordinationWake wake) => wake.Message is null && wake.Provider == "codex" &&
         wake.State == "uncertain" && wake.Delivery is { Stage: "uncertain" } delivery && CodexQueueEvidence(delivery.EvidenceRef);
 
+    private static bool QueuedClaudeWake(CoordinationWake wake) => wake.Message is null && wake.Provider == "claude" &&
+        wake.State == "uncertain" && wake.Delivery is { Stage: "uncertain", EvidenceRef: "claude-hook-rewake" };
+
     // Keep the durable state readable by a rolled-back writer. Its watch and retention paths already
     // treat uncertain as terminal for sending, while a new writer can expose and confirm known queues.
-    private static CoordinationWake WakeDeliveryView(CoordinationWake wake) => QueuedCodexWake(wake)
+    private static CoordinationWake WakeDeliveryView(CoordinationWake wake) => QueuedCodexWake(wake) || QueuedClaudeWake(wake)
         ? wake with { State = "queued", Delivery = wake.Delivery! with { Stage = "queued" } }
         : wake;
 
@@ -36,16 +39,17 @@ public sealed partial class CoordinationEngine {
             (request.SessionAddress is null || request.SessionAddress.Length is > 0 and <= 300 && !request.SessionAddress.Any(char.IsControl)) &&
             (ci ? request.Repo is { } repo && RepoName.IsMatch(repo) && request.Pr is > 0 && request.AfterMinutes is null
                 : request.AfterMinutes is { } after && double.IsFinite(after) && after > 0 && after <= 7 * 24 * 60), "invalid-wake");
-        var session = request!.SessionProvider == "codex" ? request.SessionId.ToLowerInvariant() : request.SessionId;
+        var session = request!.SessionProvider == "codex" ? request.SessionId.ToLowerInvariant() :
+            Guid.TryParseExact(request.SessionId, "D", out var claude) ? claude.ToString("D") : request.SessionId;
         if (state.Wakes.TryGetValue(request.Id, out var existing)) {
-            Require(existing.Owner == caller.Id && existing.Provider == request.SessionProvider && existing.SessionId == session &&
+            Require(existing.Owner == caller.Id && existing.Provider == request.SessionProvider && existing.MatchesSession(session) &&
                 existing.Address == request.SessionAddress && existing.Prompt == request.Prompt && existing.Repo == request.Repo &&
                 existing.Pr == request.Pr && existing.AfterMinutes == request.AfterMinutes, "wake-id-conflict");
             return WakeDeliveryView(existing);
         }
         // A newer CI wake for the same session (provider and id) and pull request replaces the waiting one.
         var replaced = ci ? state.Wakes.Values.Where(w => w.State == "waiting" && w.Owner == caller.Id && w.Provider == request.SessionProvider &&
-            w.SessionId == session && string.Equals(w.Repo, request.Repo, StringComparison.OrdinalIgnoreCase) && w.Pr == request.Pr).ToArray() : [];
+            w.MatchesSession(session) && string.Equals(w.Repo, request.Repo, StringComparison.OrdinalIgnoreCase) && w.Pr == request.Pr).ToArray() : [];
         // Due wakes count until delivered, so a host that stays offline can't let a client build an unbounded backlog. The
         // count is taken after the replacement, so replacing a wake at the limit is allowed.
         Require(state.Wakes.Values.Count(w => w.Owner == caller.Id && w.State is "waiting" or "due") - replaced.Length < state.Policy.Ask.MaximumWakes,
@@ -148,7 +152,7 @@ public sealed partial class CoordinationEngine {
     public CoordinationWakePage WakesToDeliver(CoordinationPrincipal caller, long afterOrder, string? sessionId = null) {
         Require(caller.Role == "host", "wakes-role-denied");
         return WakePage(state.Wakes.Values.Where(w => w.Order > afterOrder && w.State == "due" && w.MachineId == caller.MachineId &&
-            (sessionId is null || w.SessionId == sessionId) &&
+            (sessionId is null || w.MatchesSession(sessionId)) &&
             w.Delivery is null or { Stage: "held" }));
     }
 
@@ -157,6 +161,12 @@ public sealed partial class CoordinationEngine {
         Require(caller.Role == "host", "wakes-role-denied");
         return WakePage(state.Wakes.Values.Where(w => w.Order > afterOrder && w.MachineId == caller.MachineId &&
             w.Delivery?.Host == caller.Id && QueuedCodexWake(w)).Select(WakeDeliveryView));
+    }
+
+    internal static CoordinationWakePage WakesAwaitingClaudePickup(CoordinationState state, CoordinationPrincipal caller, long afterOrder, string session) {
+        Require(caller.Role == "host", "wakes-role-denied");
+        return WakePage(state.Wakes.Values.Where(w => w.Order > afterOrder && w.MachineId == caller.MachineId &&
+            w.Delivery?.Host == caller.Id && w.MatchesSession(session) && QueuedClaudeWake(w)).Select(WakeDeliveryView));
     }
 
     internal static CodexArchiveGuard CodexArchiveGuardFor(CoordinationState state, CoordinationPrincipal caller, Guid threadId) {
@@ -207,11 +217,12 @@ public sealed partial class CoordinationEngine {
         if (command.Stage == "observed") {
             Require(current is not null && current.AttemptId == command.AttemptId && current.Host == caller.Id,
                 "delivery-attempt-conflict");
-            Require(wake.Message is null && wake.Provider == "codex" &&
-                command.EvidenceRef is { } evidence && evidence.StartsWith("codex-turn-", StringComparison.Ordinal) &&
-                evidence.Length > "codex-turn-".Length, "invalid-delivery-stage");
+            var prefix = wake.Provider + "-turn-";
+            Require(wake.Message is null && wake.Provider is "codex" or "claude" &&
+                command.EvidenceRef is { } evidence && evidence.StartsWith(prefix, StringComparison.Ordinal) &&
+                evidence.Length > prefix.Length, "invalid-delivery-stage");
             if (current.Stage == "observed" && current.EvidenceRef == command.EvidenceRef) return wake;
-            Require(QueuedCodexWake(wake), "delivery-needs-reconciliation");
+            Require(QueuedCodexWake(wake) || QueuedClaudeWake(wake), "delivery-needs-reconciliation");
             return Close(wake with { Delivery = new(command.AttemptId, "observed", caller.Id, command.EvidenceRef, now) },
                 "delivered", caller.Id);
         }
@@ -228,14 +239,15 @@ public sealed partial class CoordinationEngine {
             wake = wake with { Delivery = new(command.AttemptId, "held", caller.Id, command.EvidenceRef) };
         } else {
             Require((command.Stage is "submitted" or "uncertain" or "not-submitted" ||
-                command.Stage == "queued" && wake.Message is null && wake.Provider == "codex" && CodexQueueEvidence(command.EvidenceRef) ||
+                command.Stage == "queued" && wake.Message is null && (wake.Provider == "codex" && CodexQueueEvidence(command.EvidenceRef) ||
+                    wake.Provider == "claude" && command.EvidenceRef == "claude-hook-rewake") ||
                 wake.Message is not null && command.Stage == "refused") && command.EvidenceRef is not null, "invalid-delivery-stage");
             if (current is not null && current.AttemptId == command.AttemptId && current.Stage == command.Stage)
                 return WakeDeliveryView(wake);
             if (command.Stage == "not-submitted" && current is { Stage: "held" } && current.AttemptId == command.AttemptId &&
                 current.Host == caller.Id && current.EvidenceRef == command.EvidenceRef) return wake;
             if (command.Stage == "queued" && current is not null && current.AttemptId == command.AttemptId &&
-                current.Host == caller.Id && current.EvidenceRef == command.EvidenceRef && QueuedCodexWake(wake))
+                current.Host == caller.Id && current.EvidenceRef == command.EvidenceRef && (QueuedCodexWake(wake) || QueuedClaudeWake(wake)))
                 return WakeDeliveryView(wake);
             // A queued receipt saved on the host can arrive after the writer's send timer fired. It advances
             // only that timed-out attempt to the observation feed and never makes it sendable again.

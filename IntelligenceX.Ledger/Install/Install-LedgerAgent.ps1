@@ -296,9 +296,49 @@ function Update-OperatorClient([string]$Version) {
     }
 }
 
+function Remove-OutgoingClaudeWakeHook([string]$SettingsPath, [string]$Command, [string]$Event) {
+    if (-not (Test-Path -LiteralPath $SettingsPath)) { return }
+    try { $content = Get-Content -LiteralPath $SettingsPath -Raw }
+    catch { Write-Verbose "Could not read Claude's settings for wake-hook cleanup: $($_.Exception.Message)"; return }
+    if (!$content -or !$content.Contains(('"' + $Event + '"'), [StringComparison]::Ordinal) -or
+        !$content.Contains(' inbox --config ', [StringComparison]::Ordinal)) { return }
+    try { $settings = $content | ConvertFrom-Json -AsHashtable }
+    catch { Write-Warning "Could not verify Claude's wake-hook registration: $($_.Exception.Message)"; return }
+    $hookSettings = $settings['hooks']
+    if ($hookSettings -isnot [System.Collections.IDictionary]) { return }
+    $groups = $hookSettings[$Event]
+    if ($groups -isnot [System.Collections.IList]) { return }
+    $changed = $false
+    $remaining = foreach ($group in $groups) {
+        if ($group -isnot [System.Collections.IDictionary]) { $group; continue }
+        $entries = $group['hooks']
+        if ($entries -isnot [System.Collections.IList]) { $group; continue }
+        $kept = @($entries | Where-Object { $_ -isnot [System.Collections.IDictionary] -or $_['command'] -cne $Command })
+        if ($kept.Count -eq $entries.Count) { $group; continue }
+        $changed = $true
+        if ($kept.Count -gt 0) { $group['hooks'] = $kept; $group }
+    }
+    if (-not $changed) { return }
+    $hookSettings[$Event] = @($remaining)
+    $temporary = "$SettingsPath.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($temporary, ($settings | ConvertTo-Json -Depth 100) + "`n")
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($temporary, [IO.File]::GetUnixFileMode($SettingsPath)) }
+        [IO.File]::Move($temporary, $SettingsPath, $true)
+    } finally { [IO.File]::Delete($temporary) }
+}
+
 function Switch-Version([string]$Version, [string]$Previous) {
     Wait-RunningTurn
     $result = Invoke-AgentInstall $Version -Change
+    # Older installers do not know FileChanged. The current installer already replaces the entry if it uses it.
+    if ($Previous -match '^[0-9a-f]{40}$' -and $Previous -cne (Split-Path $Version -Leaf)) {
+        $hookName = $IsWindows ? 'IntelligenceX.Ledger.Hook.exe' : 'IntelligenceX.Ledger.Hook'
+        $hook = Join-Path (Join-Path $Versions $Previous) "tools/hook/$hookName"
+        $settings = Join-Path $HOME '.claude/settings.json'
+        $command = '"' + $hook + '" inbox --config "' + $AgentConfig + '"'
+        foreach ($event in 'FileChanged', 'Stop') { Remove-OutgoingClaudeWakeHook $settings $command $event }
+    }
     $restart = @($result.steps | Where-Object action -eq 'restart-reporter').Count -gt 0
     $null = Stop-Agent
     if ($restart) { Restart-Reporter }
