@@ -392,6 +392,8 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("waiting-for-local-wake", await CodexArchiveLocalWork.HoldAsync(home, id, CancellationToken.None));
         Record("delivered");
         Assert.Null(await CodexArchiveLocalWork.HoldAsync(home, id, CancellationToken.None));
+        File.WriteAllBytes(Path.Combine(queue, "queue.json"), new byte[32]);
+        Assert.Equal("local-wake-status-unavailable", await CodexArchiveLocalWork.HoldAsync(home, id, CancellationToken.None));
     }
 
     [Fact]
@@ -488,20 +490,24 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("archive-check-unavailable", receipt.GetProperty("state").GetString());
     }
 
-    [Fact]
-    public async Task ArchiveHistoryIncludesChatsFromOtherModelProviders() {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ArchiveReceiptUsesTheIndexedThreadAcrossModelProvidersAndChecksItsDirectory(bool sameCheckout) {
         var checkout = CreateDirectory("checkout");
         var archivedId = Guid.NewGuid();
-        var found = await DeferredCodexArchive.FindThreadAsync((_, filter, _, _) => {
+        var attempt = new DeferredArchiveAttempt(CancellationToken.None, () => throw new InvalidOperationException(), () => { });
+        var found = await DeferredCodexArchive.ArchiveListedAsync((_, filter, _, _) => {
+            Assert.True(filter!["archived"]!.GetValue<bool>());
+            Assert.Equal(archivedId.ToString("D"), Assert.Single(Assert.IsType<JsonArray>(filter["includedThreadIds"]))!.GetValue<string>());
             // Codex returns only the current provider when the filter is missing.
-            var data = filter?["modelProviders"] is JsonArray { Count: 0 }
-                ? new[] { new { id = archivedId, cwd = checkout, modelProvider = "alternate" } }
+            var data = filter["modelProviders"] is JsonArray { Count: 0 }
+                ? new[] { new { id = archivedId, cwd = sameCheckout ? checkout : checkout + "-other", modelProvider = "alternate" } }
                 : [];
             return Task.FromResult(JsonSerializer.SerializeToElement(new { data, nextCursor = (string?)null }));
-        }, new JsonObject { ["archived"] = true, ["cwd"] = checkout },
-            chat => chat.GetProperty("id").GetGuid() == archivedId, CancellationToken.None);
+        }, archivedId, checkout, attempt);
 
-        Assert.True(found);
+        Assert.Equal(sameCheckout, found);
     }
 
     [Fact]
