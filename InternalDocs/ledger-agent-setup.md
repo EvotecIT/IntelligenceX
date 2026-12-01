@@ -139,6 +139,37 @@ A merge watch requires at least one observed check and satisfies GitHub's branch
 
 Use `coordinationRepositoryProjects` to map a repository such as `EvotecIT/OfficeIMO` to a coordination ID such as `OfficeIMO` when the knowledge catalog uses a different ID. The mapping resolves the repository name before checking the caller's existing project authorization.
 
+## Schedule a Codex chat archive
+
+When a manually started Codex chat is finished, run these commands on the chat's owning machine. Use the same
+reporter configuration the local Ledger agent uses. Both Codex and Claude can run the commands for the exact chat ID.
+Enqueue uses the sibling `agent.json` to locate Codex. Pass `--agent-config <agent.json>` if the agent uses another file.
+
+```text
+IntelligenceX.Ledger archive-cleanup enqueue --config <reporter.json> --thread <chat-id>
+IntelligenceX.Ledger archive-cleanup status --config <reporter.json> --thread <chat-id>
+IntelligenceX.Ledger archive-cleanup cancel --config <reporter.json> --thread <chat-id> --request <request-id>
+```
+
+Enqueue records the last completed native turn and the current checkout commit in the local reporter spool. The
+agent retries a definite native writer refusal and keeps the request across agent restarts. The agent checks that
+the chat has no unfinished goal, native queued input, pending Ledger work, local scheduled input or unarchived descendants. A linked checkout
+must be clean, published to origin and unused by other unarchived chats in that checkout. A squash merge that removes
+the last branch containing the exact checkout commit can leave publication unconfirmed. If the turn or checkout has
+changed, make a new decision about the chat and enqueue it again.
+
+The archive uses the local Codex app-server API without opening or resuming the chat. The API does not offer a
+conditional archive tied to a turn or queue revision. Ledger rechecks just before sending and respects the native
+writer's refusal. If the outcome is uncertain, it checks the archived list and does not send the request again.
+Archive and path observation have separate results in `status`. A linked worktree is detected automatically, and the
+receipt shows both the checkout directory and its Git registration.
+Optional `--worktree` and `--scratch` arguments register exact paths to observe after archive. Ledger does not delete
+paths. Codex may retain a linked worktree, and registered scratch directories remain until their owner removes them.
+
+Both the Ledger writer and the owning agent need the version that provides the archive guard. While the writer or
+an existing machine-local coordination store is unreachable, the request waits. An active PR watch on the chat
+also holds archive until the watch finishes or its owner cancels it.
+
 ## Observe cleanup after archiving a Codex chat
 
 At the end of a task in a manually started Codex chat, register its exact chat ID and its linked checkout, any

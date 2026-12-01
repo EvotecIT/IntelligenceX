@@ -17,6 +17,55 @@ public sealed class CoordinationWakeTests {
     private static CoordinationWakeRequest Ci(string id = "wake-1", int pr = 7) =>
         new(id, "CI finished: merge if green, otherwise fix it.", "codex", "Thread-A", Repo: "EvotecIT/Sample", Pr: pr);
 
+    [Fact]
+    public void ArchiveGuardIncludesOnlyUnsettledInputForTheHostsExactCodexChat() {
+        var thread = Guid.NewGuid();
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.Wake(Ci() with { SessionId = thread.ToString("D") }, Sessions);
+        Assert.True(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+        Assert.False(CoordinationEngine.CodexArchiveGuardFor(state, MacHost, thread).Pending);
+        Assert.False(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, Guid.NewGuid()).Pending);
+        Assert.Throws<CoordinationConflictException>(() => CoordinationEngine.CodexArchiveGuardFor(state, Sessions, thread));
+
+        engine.CancelWake("wake-1", Sessions);
+        Assert.False(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+    }
+
+    [Fact]
+    public void ArchiveGuardHoldsAnAdmittedWorkerBeforeTheNativeBindingExists() {
+        var thread = Guid.NewGuid();
+        var state = CreateState();
+        var checkpoint = new WorkCheckpoint("sample", "master", new string('a', 40), null, "checkpoint", "next");
+        var request = new CoordinationRequest("review-1", "goal-1", "review", "windows-shell", "pc", "worker",
+            new(AgentSlots: 1), checkpoint, [], 1, "authorization", RequiredProvider: "codex", ReuseSession: true);
+        state.Workers["worker"] = new("worker", "pc", "codex", true, null, Now, SessionId: thread.ToString("D"));
+        state.Work[request.Id] = new(request, Sessions.Id, 1, "admitted", Now, Machine: "pc", Assignee: "worker", Provider: "codex");
+
+        Assert.True(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+        Assert.False(CoordinationEngine.CodexArchiveGuardFor(state, MacHost, thread).Pending);
+        state.Work[request.Id] = state.Work[request.Id] with { State = "cancelled" };
+        Assert.False(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+    }
+
+    [Fact]
+    public async Task ArchiveGuardReadsThePersistedPrWatchProjection() {
+        var directory = LedgerTestPaths.NewDirectory("archive-guard");
+        try {
+            using var store = new CoordinationStore(Path.Combine(directory, "coordination.sqlite"), CreateState().Policy);
+            await store.InitializeAsync();
+            var thread = Guid.NewGuid();
+            var request = new CoordinationPrWatchRequest("watch-1", "sample", "EvotecIT/Sample", 7, "codex", thread.ToString("D"));
+            await store.PrWatchAsync(engine => engine.WatchPullRequest(request, Sessions), Now, CancellationToken.None);
+            Assert.True((await store.CodexArchiveGuardAsync(PcHost, thread, CancellationToken.None)).Pending);
+            Assert.False((await store.CodexArchiveGuardAsync(MacHost, thread, CancellationToken.None)).Pending);
+            await store.PrWatchAsync(engine => engine.PullRequestWatchStatus(request.Id, Sessions, cancel: true), Now, CancellationToken.None);
+            Assert.False((await store.CodexArchiveGuardAsync(PcHost, thread, CancellationToken.None)).Pending);
+        } finally {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("queued", false, true)]
     [InlineData("queued", true, true)]

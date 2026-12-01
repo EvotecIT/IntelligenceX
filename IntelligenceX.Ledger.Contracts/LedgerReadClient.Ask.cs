@@ -25,7 +25,12 @@ public sealed partial class LedgerReadClient {
         GetAsync("api/coordination/v1/wakes?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture) +
             (sessionId is null ? "" : "&sessionId=" + Uri.EscapeDataString(sessionId)), LedgerReadJson.Default.CoordinationWakePage, token);
 
-    /// <summary>Reads Codex queue receipts the owning host can confirm without resending.</summary>
+    /// <summary>Reads whether this host has pending work for the exact Codex chat.</summary>
+    public Task<CodexArchiveGuard> CodexArchiveGuardAsync(Guid threadId, CancellationToken token = default) =>
+        GetAsync("api/coordination/v1/wakes/codex/archive-guard/" + threadId.ToString("D"),
+            LedgerReadJson.Default.CodexArchiveGuard, token);
+
+    /// <summary>Queued Codex wakes this host can confirm without resending.</summary>
     public Task<CoordinationWakePage> QueuedCodexWakesAsync(long afterOrder = 0, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/wakes/codex/queued?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture),
             LedgerReadJson.Default.CoordinationWakePage, token);

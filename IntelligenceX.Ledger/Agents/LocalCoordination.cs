@@ -4,6 +4,7 @@ using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Hosting;
+using IntelligenceX.Ledger.Reporting;
 
 namespace IntelligenceX.Ledger.Agents;
 
@@ -45,6 +46,28 @@ internal sealed class LocalCoordination : IAsyncDisposable {
 
     internal string Endpoint { get; }
     internal string HostToken { get; }
+
+    internal static async Task<bool> HasPendingCodexArchiveWorkAsync(AgentSettings settings, Guid threadId, CancellationToken token) {
+        var folder = Folder(settings);
+        var folderState = ArchiveCleanupStore.PathState(folder);
+        if (folderState == "absent") return false;
+        if (folderState != "directory-present") throw new IOException("Local coordination folder is unavailable.");
+        // A stopped or disabled loopback store can still contain previously accepted work.
+        string principalJson;
+        try {
+            principalJson = await File.ReadAllTextAsync(Path.Combine(folder, "principals.json"), token).ConfigureAwait(false);
+        } catch (FileNotFoundException) {
+            try { File.GetAttributes(Path.Combine(folder, "coordination.sqlite")); }
+            catch (FileNotFoundException) { return false; }
+            throw new IOException("Local coordination principals are unavailable.");
+        }
+        if (settings.LocalCoordinationPort <= 0 ||
+            JsonSerializer.Deserialize<LocalTokens>(principalJson, Json) is not { Host.Length: >= 32 } credentials)
+            throw new IOException("Local coordination is unavailable.");
+        using var ledger = LedgerReadClient.ForCoordination(new CoordinationClientSettings(
+            $"http://127.0.0.1:{settings.LocalCoordinationPort}/", credentials.Host));
+        return (await ledger.CodexArchiveGuardAsync(threadId, token).ConfigureAwait(false)).Pending;
+    }
 
     internal static string Folder(AgentSettings settings) => Path.Combine(settings.StateDirectory, "local-coordination");
     private static string PolicyFile(AgentSettings settings) => Path.Combine(Folder(settings), "policy.json");

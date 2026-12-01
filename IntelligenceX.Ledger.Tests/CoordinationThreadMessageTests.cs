@@ -44,6 +44,8 @@ public sealed class CoordinationThreadMessageTests {
             Assert.Empty((await macHost.WakesAsync(token, sessionId: Recipient)).Items);
             Assert.Empty((await macHost.WakesAsync(token)).Items);
             Assert.Equal(Recipient, Assert.Single((await macHost.ThreadMessagesAsync(0, token)).Items).SessionId);
+            Assert.True((await macHost.CodexArchiveGuardAsync(Guid.Parse(Recipient), token)).Pending);
+            Assert.False((await pcHost.CodexArchiveGuardAsync(Guid.Parse(Recipient), token)).Pending);
             await macHost.ThreadMessageDeliveryAsync(Send.Id, new("attempt-1", "sending"), token);
             await macHost.ThreadMessageDeliveryAsync(Send.Id, new("attempt-1", "refused", "codex-thread-busy"), token);
             Assert.Equal(("refused", "codex-thread-busy"), await State(pc, Send.Id, token));
@@ -61,6 +63,7 @@ public sealed class CoordinationThreadMessageTests {
             await macHost.ThreadMessageDeliveryAsync(queued.Id, new("attempt-after-idle", "sending"), token);
             await macHost.ThreadMessageDeliveryAsync(queued.Id, new("attempt-after-idle", "submitted", "codex-turn-456"), token);
             Assert.Equal(("delivered", "codex-turn-456"), await State(pc, queued.Id, token));
+            Assert.False((await macHost.CodexArchiveGuardAsync(Guid.Parse(Recipient), token)).Pending);
             Assert.Equal("message-reply-recipient-conflict", (await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
                 pc.ReplyToThreadMessageAsync(queued.Id, reply, token))).ErrorCode);
             var returned = await new ThreadMessageTools(mac).Reply(reply.Id, queued.Id, reply.Text, reply.Mode,

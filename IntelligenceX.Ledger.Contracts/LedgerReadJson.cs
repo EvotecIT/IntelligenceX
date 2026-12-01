@@ -90,6 +90,7 @@ namespace IntelligenceX.Ledger.Contracts;
 [JsonSerializable(typeof(CoordinationThreadMessageStatus))]
 [JsonSerializable(typeof(CoordinationWake))]
 [JsonSerializable(typeof(CoordinationWakePage))]
+[JsonSerializable(typeof(CodexArchiveGuard))]
 [JsonSerializable(typeof(CoordinationWakeDeliveryCommand))]
 [JsonSerializable(typeof(CoordinationQuestion))]
 [JsonSerializable(typeof(CoordinationQuestion[]))]

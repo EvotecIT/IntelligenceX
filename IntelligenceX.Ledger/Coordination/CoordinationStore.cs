@@ -232,6 +232,26 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
         return read(await ReadStateAsync(db, token));
     }
 
+    internal async Task<CodexArchiveGuard> CodexArchiveGuardAsync(CoordinationPrincipal caller, Guid threadId, CancellationToken token) {
+        if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
+        await using var db = await _database.OpenSessionAsync(path, token);
+        // A single SQLite statement sees all three projections at the same committed revision.
+        var projections = await db.QueryAsListAsync("""
+            SELECT json,
+                COALESCE((SELECT json FROM coordination_thread_messages WHERE id=1), '{}'),
+                COALESCE((SELECT json FROM coordination_pr_watches WHERE id=1), '{}')
+            FROM coordination_state WHERE id=1
+            """, row => (State: row.GetString(0), Messages: row.GetString(1), Watches: row.GetString(2)), cancellationToken: token);
+        var snapshot = projections.Single();
+        var state = JsonSerializer.Deserialize<CoordinationState>(snapshot.State, Json)
+            ?? throw new InvalidDataException("Coordination projection is unavailable.");
+        state.ThreadMessages = JsonSerializer.Deserialize<Dictionary<string, CoordinationWake>>(snapshot.Messages, Json)
+            ?? throw new InvalidDataException("Thread message projection is unavailable.");
+        state.PrWatches = JsonSerializer.Deserialize<Dictionary<string, PrWatchEntry>>(snapshot.Watches, Json)
+            ?? throw new InvalidDataException("PR watch projection is unavailable.");
+        return CoordinationEngine.CodexArchiveGuardFor(state, caller, threadId);
+    }
+
     private static async Task<CoordinationState> ReadStateAsync(SQLiteAsyncSession db, CancellationToken token) {
         var value = (string)(await db.ExecuteScalarAsync("SELECT json FROM coordination_state WHERE id=1", cancellationToken: token))!;
         return JsonSerializer.Deserialize<CoordinationState>(value, Json)!;

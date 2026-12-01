@@ -24,7 +24,7 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
     private string RegistrationPath(Guid id) => Path.Combine(_directory, id.ToString("D") + ".ready.json");
     private string ReceiptPath(Guid id) => Path.Combine(_directory, id.ToString("D") + ".receipt.json");
 
-    private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
+    internal static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     internal (ArchiveCleanupRegistration? Registration, ArchiveCleanupReceipt? Receipt) Read(Guid id) =>
@@ -32,6 +32,19 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
 
     internal ArchiveCleanupRegistration Register(Guid id, AgentSessionState nativeSession, string? worktree,
         IEnumerable<string> scratch, DateTimeOffset now) {
+        var registration = Prepare(settings.MachineId, id, nativeSession, worktree, scratch, now);
+        var temporary = RegistrationPath(id) + "." + Guid.NewGuid().ToString("N") + ".pending";
+        try {
+            LocalFiles.WriteAtomic(temporary, JsonSerializer.Serialize(registration, LedgerJson.Options));
+            File.Move(temporary, RegistrationPath(id));
+        } finally {
+            File.Delete(temporary);
+        }
+        return registration;
+    }
+
+    internal static ArchiveCleanupRegistration Prepare(string machine, Guid id, AgentSessionState nativeSession,
+        string? worktree, IEnumerable<string> scratch, DateTimeOffset now, bool allowNoTargets = false) {
         if (id == Guid.Empty || !Guid.TryParse(nativeSession.Id, out var nativeId) || id != nativeId ||
             nativeSession is not { Provider: "codex", ThreadSource: "user", ArchiveStateKnown: true, IsArchived: false, SourceRootId.Length: > 0 } ||
             SessionOrigin.For(nativeSession).Origin != "human" || !TryNormalize(nativeSession.WorkingDirectory, out var cwd))
@@ -46,21 +59,12 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
                 throw new InvalidDataException("The worktree must be the chat's current linked Git checkout.");
         }
         string[] targets = worktree is null ? scratchPaths : [worktree, .. scratchPaths];
-        if (targets.Length is < 1 or > 16 || targets.Any(path => !string.Equals(path, worktree, PathComparison) &&
+        if ((!allowNoTargets && targets.Length == 0) || targets.Length > 16 || targets.Any(path => !string.Equals(path, worktree, PathComparison) &&
             (Contains(path, cwd) || Contains(cwd, path) || File.Exists(Path.Combine(path, ".git")) || Directory.Exists(Path.Combine(path, ".git")))) ||
             targets.Any(path => targets.Count(other => Contains(path, other)) > 1))
             throw new InvalidDataException("Register 1–16 distinct, non-overlapping targets. Scratch must be outside the current checkout and cannot be a Git root.");
 
-        var registration = new ArchiveCleanupRegistration(id, settings.MachineId, nativeSession.SourceRootId!, now, cwd, worktree, scratchPaths);
-        // Publish the completed record atomically and refuse to replace another registration for this chat.
-        var temporary = RegistrationPath(id) + "." + Guid.NewGuid().ToString("N") + ".pending";
-        try {
-            LocalFiles.WriteAtomic(temporary, JsonSerializer.Serialize(registration, LedgerJson.Options));
-            File.Move(temporary, RegistrationPath(id));
-        } finally {
-            File.Delete(temporary);
-        }
-        return registration;
+        return new(id, machine, nativeSession.SourceRootId!, now, cwd, worktree, scratchPaths);
     }
 
     internal void Observe(IReadOnlyList<AgentSessionState> sessions, SessionArchiveCache archives, DateTimeOffset now,
@@ -133,27 +137,37 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
     private static T? Read<T>(string file) where T : class => LocalFiles.ReadShared(file) is { } content
         ? JsonSerializer.Deserialize<T>(content, LedgerJson.Options) : null;
 
-    private static bool TryNormalize(string? path, out string fullPath) {
+    internal static bool TryNormalize(string? path, out string fullPath, bool allowRootOrUnc = false) {
         fullPath = "";
         if (string.IsNullOrWhiteSpace(path)) return false;
         if (OperatingSystem.IsWindows()) {
             // Codex Desktop reports ordinary worktrees with the Win32 extended-length prefix.
             if (path.Length >= 7 && path.StartsWith(@"\\?\", StringComparison.Ordinal) &&
                 char.IsAsciiLetter(path[4]) && path[5] == ':' && path[6] == '\\') path = path[4..];
-            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+            else if (allowRootOrUnc && path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+                path = @"\\" + path[8..];
+            if (!allowRootOrUnc && path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
         }
         if (!Path.IsPathFullyQualified(path)) return false;
         try {
             fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
             var root = Path.GetPathRoot(fullPath);
-            return (!OperatingSystem.IsWindows() || root is { Length: 3 }) &&
-                !string.Equals(fullPath, root, PathComparison);
+            if (OperatingSystem.IsWindows() && !(root is [var drive, ':', '\\'] && char.IsAsciiLetter(drive)) &&
+                (!allowRootOrUnc || !IsUncRoot(root))) return false;
+            return allowRootOrUnc || !string.Equals(fullPath, root, PathComparison);
         } catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException) {
             return false;
         }
     }
 
-    private static bool Contains(string parent, string path) {
+    private static bool IsUncRoot(string? root) {
+        if (root is null || !root.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+        // A UNC path names a server and share. Other Windows device namespaces do not identify a comparable directory.
+        return root[2..].TrimEnd('\\').Split('\\') is [var server, var share] &&
+            server is not ("" or "." or ".." or "?") && share is not ("" or "." or ".." or "?");
+    }
+
+    internal static bool Contains(string parent, string path) {
         var comparison = PathComparison;
         if (OperatingSystem.IsMacOS()) {
             // A path that could alias the checkout on a case-folding volume can't be registered as scratch.
@@ -170,7 +184,7 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
         return fullPath;
     }
 
-    private static string PathState(string path) {
+    internal static string PathState(string path) {
         if (!TryNormalize(path, out var fullPath) || !Directory.Exists(Path.GetPathRoot(fullPath))) return "unavailable";
         try {
             var ancestry = new Stack<string>();
