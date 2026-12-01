@@ -10,7 +10,7 @@ namespace IntelligenceX.Ledger.Reporting;
 internal static class ArchiveCleanupCommand {
     internal const string Usage = """
         IntelligenceX.Ledger archive-cleanup ready --config <reporter-json-file> --thread <id> [--worktree <path>] [--scratch <path>...]
-        IntelligenceX.Ledger archive-cleanup enqueue --config <reporter-json-file> --thread <id> [--worktree <path>] [--scratch <path>...]
+        IntelligenceX.Ledger archive-cleanup enqueue --config <reporter-json-file> --thread <id> [--agent-config <agent.json>] [--worktree <path>] [--scratch <path>...]
         IntelligenceX.Ledger archive-cleanup status --config <reporter-json-file> --thread <id>
         IntelligenceX.Ledger archive-cleanup cancel --config <reporter-json-file> --thread <id> --request <id>
         """;
@@ -20,11 +20,12 @@ internal static class ArchiveCleanupCommand {
             args[4] != "--thread" || !Guid.TryParse(args[5], out var id) || id == Guid.Empty || (args.Length - 6) % 2 != 0)
             return InvalidArguments();
 
-        string? worktree = null;
+        string? worktree = null, agentConfig = null;
         var scratch = new List<string>();
         Guid? requestId = null;
         for (var i = 6; i < args.Length; i += 2) {
             if (args[i] == "--worktree" && worktree is null) worktree = args[i + 1];
+            else if (args[1] == "enqueue" && args[i] == "--agent-config" && agentConfig is null) agentConfig = args[i + 1];
             else if (args[i] == "--scratch") scratch.Add(args[i + 1]);
             else if (args[i] == "--request" && requestId is null && Guid.TryParseExact(args[i + 1], "D", out var request)) requestId = request;
             else return InvalidArguments();
@@ -63,7 +64,8 @@ internal static class ArchiveCleanupCommand {
                 if (matching[0].SourceRootId != DeferredCodexArchive.NativeSourceRoot())
                     throw new InvalidDataException("This chat is outside the Codex home used by the local archive worker.");
                 using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(35));
-                var turn = await DeferredCodexArchive.CaptureTurnAsync(id, matching[0].WorkingDirectory, budget.Token).ConfigureAwait(false);
+                var executable = ConfiguredExecutable(args[3], settings.MachineId, agentConfig);
+                var turn = await DeferredCodexArchive.CaptureTurnAsync(id, matching[0].WorkingDirectory, executable, budget.Token).ConfigureAwait(false);
                 var job = await deferred.EnqueueAsync(id, matching[0], turn, worktree, scratch, budget.Token).ConfigureAwait(false);
                 Console.WriteLine(JsonSerializer.Serialize(job, LedgerJson.Options));
             } else {
@@ -74,6 +76,19 @@ internal static class ArchiveCleanupCommand {
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException or NotSupportedException or OperationCanceledException or TimeoutException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine(error.Message);
             return 1;
+        }
+    }
+
+    internal static string ConfiguredExecutable(string reporterConfig, string machine, string? agentConfig) {
+        var reporter = Path.GetFullPath(reporterConfig);
+        try {
+            var agent = AgentHost.Load(agentConfig ?? Path.Combine(Path.GetDirectoryName(reporter)!, "agent.json"));
+            if (agent.MachineId != machine || !ArchiveCheckout.SamePath(Path.GetFullPath(agent.ReporterConfig), reporter) ||
+                string.IsNullOrWhiteSpace(agent.CodexExecutable))
+                throw new InvalidDataException("The agent configuration does not match the reporter or has no Codex executable.");
+            return agent.CodexExecutable;
+        } catch (FileNotFoundException) when (agentConfig is null) {
+            return "codex";
         }
     }
 

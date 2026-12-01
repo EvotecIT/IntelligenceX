@@ -143,6 +143,7 @@ Use `coordinationRepositoryProjects` to map a repository such as `EvotecIT/Offic
 
 When a manually started Codex chat is finished, run these commands on the chat's owning machine. Use the same
 reporter configuration the local Ledger agent uses. Both Codex and Claude can run the commands for the exact chat ID.
+Enqueue uses the sibling `agent.json` to locate Codex. Pass `--agent-config <agent.json>` if the agent uses another file.
 
 ```text
 IntelligenceX.Ledger archive-cleanup enqueue --config <reporter.json> --thread <chat-id>
@@ -153,7 +154,7 @@ IntelligenceX.Ledger archive-cleanup cancel --config <reporter.json> --thread <c
 Enqueue records the last completed native turn and the current checkout commit in the local reporter spool. The
 agent retries a definite native writer refusal and keeps the request across agent restarts. The agent checks that
 the chat has no unfinished goal, native queued input, pending Ledger work, local scheduled input or unarchived descendants. A linked checkout
-must be clean, published to origin and unused by other unarchived chats at that path. A squash merge that removes
+must be clean, published to origin and unused by other unarchived chats in that checkout. A squash merge that removes
 the last branch containing the exact checkout commit can leave publication unconfirmed. If the turn or checkout has
 changed, make a new decision about the chat and enqueue it again.
 

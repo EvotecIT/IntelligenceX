@@ -157,7 +157,7 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
         }
     }
 
-    private static bool Contains(string parent, string path) {
+    internal static bool Contains(string parent, string path) {
         var comparison = PathComparison;
         if (OperatingSystem.IsMacOS()) {
             // A path that could alias the checkout on a case-folding volume can't be registered as scratch.

@@ -4,6 +4,7 @@ using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Hosting;
+using IntelligenceX.Ledger.Reporting;
 
 namespace IntelligenceX.Ledger.Agents;
 
@@ -48,13 +49,20 @@ internal sealed class LocalCoordination : IAsyncDisposable {
 
     internal static async Task<bool> HasPendingCodexArchiveWorkAsync(AgentSettings settings, Guid threadId, CancellationToken token) {
         var folder = Folder(settings);
-        if (!Directory.Exists(folder)) return false;
+        var folderState = ArchiveCleanupStore.PathState(folder);
+        if (folderState == "absent") return false;
+        if (folderState != "directory-present") throw new IOException("Local coordination folder is unavailable.");
         // A stopped or disabled loopback store can still contain previously accepted work.
-        var principals = Path.Combine(folder, "principals.json");
-        if (!File.Exists(principals)) return !File.Exists(Path.Combine(folder, "coordination.sqlite"))
-            ? false : throw new IOException("Local coordination principals are unavailable.");
+        string principalJson;
+        try {
+            principalJson = await File.ReadAllTextAsync(Path.Combine(folder, "principals.json"), token).ConfigureAwait(false);
+        } catch (FileNotFoundException) {
+            try { File.GetAttributes(Path.Combine(folder, "coordination.sqlite")); }
+            catch (FileNotFoundException) { return false; }
+            throw new IOException("Local coordination principals are unavailable.");
+        }
         if (settings.LocalCoordinationPort <= 0 ||
-            JsonSerializer.Deserialize<LocalTokens>(File.ReadAllText(principals), Json) is not { Host.Length: >= 32 } credentials)
+            JsonSerializer.Deserialize<LocalTokens>(principalJson, Json) is not { Host.Length: >= 32 } credentials)
             throw new IOException("Local coordination is unavailable.");
         using var ledger = LedgerReadClient.ForCoordination(new CoordinationClientSettings(
             $"http://127.0.0.1:{settings.LocalCoordinationPort}/", credentials.Host));

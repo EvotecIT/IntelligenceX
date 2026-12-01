@@ -105,6 +105,10 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings) {
                     OperationCanceledException or JsonException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Net.WebSockets.WebSocketException) {
                     state = mayHaveSent ? "archive-unconfirmed" : "archive-check-unavailable";
                 }
+                // Availability can change after a restart. Only positive archive evidence or a refusal
+                // of a newly sent request can clear the persisted send marker.
+                if (mayHaveSent && state != "archived" && (job.MayHaveSent || state != "waiting-for-writer"))
+                    state = "archive-unconfirmed";
                 Save(job with { State = state, ArchivedAtUtc = state == "archived" ? DateTimeOffset.UtcNow : null,
                     RetryAtUtc = state is "archived" or "checkpoint-changed" ? null : DateTimeOffset.UtcNow.AddMinutes(1) });
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) {

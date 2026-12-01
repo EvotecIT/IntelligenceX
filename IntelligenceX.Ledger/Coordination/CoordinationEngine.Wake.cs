@@ -177,7 +177,10 @@ public sealed partial class CoordinationEngine {
                 state.Work.TryGetValue(question.RequestId, out var work) && ReturnTo(work.Request.ReturnTo)) ||
             state.ResultOutbox.Values.Any(result => result.ConsumedAtUtc is null && ReturnTo(result.ReturnTo)) ||
             state.Bindings.Values.Any(binding => Target(binding.MachineId, binding.Provider, binding.SessionId) &&
-                state.Work.TryGetValue(binding.RequestId, out var work) && Occupied.Contains(work.State)));
+                state.Work.TryGetValue(binding.RequestId, out var work) && Occupied.Contains(work.State)) ||
+            state.Work.Values.Any(work => Occupied.Contains(work.State) && work.Assignee is { } workerId &&
+                state.Workers.TryGetValue(workerId, out var worker) && worker.SessionId is { } session &&
+                Target(worker.MachineId, worker.Provider, session)));
     }
 
     private static CoordinationWakePage WakePage(IEnumerable<CoordinationWake> wakes) {

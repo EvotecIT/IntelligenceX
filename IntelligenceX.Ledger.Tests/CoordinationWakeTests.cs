@@ -33,6 +33,22 @@ public sealed class CoordinationWakeTests {
     }
 
     [Fact]
+    public void ArchiveGuardHoldsAnAdmittedWorkerBeforeTheNativeBindingExists() {
+        var thread = Guid.NewGuid();
+        var state = CreateState();
+        var checkpoint = new WorkCheckpoint("sample", "master", new string('a', 40), null, "checkpoint", "next");
+        var request = new CoordinationRequest("review-1", "goal-1", "review", "windows-shell", "pc", "worker",
+            new(AgentSlots: 1), checkpoint, [], 1, "authorization", RequiredProvider: "codex", ReuseSession: true);
+        state.Workers["worker"] = new("worker", "pc", "codex", true, null, Now, SessionId: thread.ToString("D"));
+        state.Work[request.Id] = new(request, Sessions.Id, 1, "admitted", Now, Machine: "pc", Assignee: "worker", Provider: "codex");
+
+        Assert.True(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+        Assert.False(CoordinationEngine.CodexArchiveGuardFor(state, MacHost, thread).Pending);
+        state.Work[request.Id] = state.Work[request.Id] with { State = "cancelled" };
+        Assert.False(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+    }
+
+    [Fact]
     public async Task ArchiveGuardReadsThePersistedPrWatchProjection() {
         var directory = LedgerTestPaths.NewDirectory("archive-guard");
         try {

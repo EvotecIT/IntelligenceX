@@ -27,8 +27,8 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
     internal static string NativeSourceRoot() => SourceRootRecord.CreateStableId(
         "codex", UsageSourceKind.LocalLogs, Path.GetFullPath(CodexAuthStore.ResolveCodexHome()));
 
-    internal static async Task<string> CaptureTurnAsync(Guid threadId, string? cwd, CancellationToken token) {
-        await using var native = await CodexAppServer.OpenPrivateAsync(CodexCli.Resolve("codex"), token).ConfigureAwait(false);
+    internal static async Task<string> CaptureTurnAsync(Guid threadId, string? cwd, string executable, CancellationToken token) {
+        await using var native = await CodexAppServer.OpenPrivateAsync(CodexCli.Resolve(executable), token).ConfigureAwait(false);
         var target = Target(threadId);
         if (cwd is null || !await MatchesChatAsync(native, threadId, cwd, token).ConfigureAwait(false))
             throw new InvalidDataException("Codex did not confirm the registered chat's working directory.");
@@ -58,20 +58,22 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             return "waiting-for-descendants";
         if (await HasOtherChatAsync(native, new JsonObject { ["attachedToThreadId"] = threadId.ToString("D") }, token).ConfigureAwait(false))
             return "waiting-for-descendants";
-        if (job.Target.Worktree is not null && await HasOtherChatAsync(native, new JsonObject {
-                ["cwd"] = cwd, ["excludedThreadIds"] = new JsonArray(threadId.ToString("D"))
-            }, token).ConfigureAwait(false)) return "waiting-for-worktree";
+        if (job.Target.Worktree is { } worktree && await FindThreadAsync(native, new JsonObject { ["archived"] = false },
+                thread => UsesCheckout(thread, threadId, worktree), token).ConfigureAwait(false))
+            return "waiting-for-worktree";
         var goal = await native.CallAsync("thread/goal/get", target, CallTimeout, token).ConfigureAwait(false);
         if (!goal.TryGetProperty("goal", out var currentGoal)) return "native-status-unavailable";
         if (currentGoal.ValueKind != JsonValueKind.Null && Field(currentGoal, "status") != "complete") return "waiting-for-goal";
         if (await CodexArchiveLocalWork.HoldAsync(CodexAuthStore.ResolveCodexHome(), threadId, token).ConfigureAwait(false) is { } localHold)
             return localHold;
         if (await pendingLedgerWork(threadId, token).ConfigureAwait(false)) return "waiting-for-ledger";
-        if (await ArchiveCheckout.CaptureAsync(cwd, token).ConfigureAwait(false) != job.Checkout) return "checkpoint-changed";
         var queue = await CodexQueueReader.ReadOneAsync(native.CallAsync, threadId, token).ConfigureAwait(false);
         if (queue.Pending > 0) return "waiting-for-queue";
         if (queue is not { State: "known", Complete: true, Pending: 0 }) return "native-status-unavailable";
         if (!await MatchesChatAsync(native, threadId, cwd, token).ConfigureAwait(false)) return "checkpoint-changed";
+        if (await ArchiveCheckout.CaptureAsync(cwd, token).ConfigureAwait(false) != job.Checkout) return "checkpoint-changed";
+        if (job.Checkout is { } checkedOut && await checkedOut.LocalChangesHoldAsync(token).ConfigureAwait(false) is { } localChanges)
+            return localChanges;
         turn = await LatestTurnAsync(native, target, token).ConfigureAwait(false);
         if (Field(turn, "id") != job.TurnId || !IsCompleted(turn)) return "checkpoint-changed";
 
@@ -115,8 +117,18 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
     private static bool IsCompleted(JsonElement turn) => Field(turn, "status") == "completed" &&
         turn.TryGetProperty("completedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var time) && time > 0;
 
+    internal static bool UsesCheckout(JsonElement thread, Guid target, string checkout) {
+        if (!Guid.TryParse(Field(thread, "id"), out var observed))
+            throw new InvalidDataException("A native chat has an unavailable identity.");
+        if (observed == target) return false;
+        if (!ArchiveCleanupStore.TryNormalize(Field(thread, "cwd"), out var path))
+            throw new InvalidDataException("A native chat has an unavailable working directory.");
+        return ArchiveCleanupStore.Contains(checkout, path);
+    }
+
     private static Task<bool> ArchiveListedAsync(CodexAppServer native, Guid id, string cwd, CancellationToken token) =>
-        FindThreadAsync(native, new JsonObject { ["archived"] = true, ["cwd"] = cwd },
+        FindThreadAsync(native, new JsonObject { ["archived"] = true, ["cwd"] = OperatingSystem.IsWindows()
+                ? new JsonArray(cwd, @"\\?\" + cwd) : JsonValue.Create(cwd) },
             thread => Guid.TryParse(Field(thread, "id"), out var observed) && observed == id &&
                 ArchiveCheckout.SamePath(Field(thread, "cwd"), cwd), token);
 

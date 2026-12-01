@@ -337,12 +337,15 @@ public sealed class ArchiveCleanupTests : IDisposable {
 
         var restarted = new DeferredArchiveStore(Settings());
         Assert.Throws<InvalidDataException>(() => restarted.Cancel(id, job.RequestId));
+        var unavailableSource = new DeferredCodexArchive("unused", (_, _) => Task.FromResult(false));
+        await restarted.SweepAsync(unavailableSource.ProcessAsync, ReadyAt.AddMinutes(2), CancellationToken.None);
+        Assert.Throws<InvalidDataException>(() => restarted.Cancel(id, job.RequestId));
         await restarted.SweepAsync((pending, _, _) => {
             Assert.True(pending.MayHaveSent);
             Assert.Equal("archive-unconfirmed", pending.State);
             Assert.Equal(job.RequestId, pending.RequestId);
             return Task.FromResult("archived");
-        }, ReadyAt.AddMinutes(2), CancellationToken.None);
+        }, ReadyAt.AddMinutes(3), CancellationToken.None);
         var receipt = JsonSerializer.SerializeToElement(restarted.Status(id), LedgerJson.Options).GetProperty("request");
         Assert.Equal("archived", receipt.GetProperty("state").GetString());
         Assert.Equal(job.RequestId, receipt.GetProperty("requestId").GetGuid());
@@ -387,6 +390,56 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("waiting-for-local-wake", await CodexArchiveLocalWork.HoldAsync(home, id, CancellationToken.None));
         Record("delivered");
         Assert.Null(await CodexArchiveLocalWork.HoldAsync(home, id, CancellationToken.None));
+    }
+
+    [Fact]
+    public void LinkedCheckoutBlocksIndependentChatsInItsSubdirectories() {
+        var checkout = CreateDirectory("checkout");
+        var target = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        JsonElement Chat(Guid id, string cwd) => JsonSerializer.SerializeToElement(new { id, cwd });
+
+        Assert.False(DeferredCodexArchive.UsesCheckout(Chat(target, checkout), target, checkout));
+        Assert.False(DeferredCodexArchive.UsesCheckout(Chat(other, checkout + "-sibling"), target, checkout));
+        Assert.True(DeferredCodexArchive.UsesCheckout(Chat(other, Path.Combine(checkout, "src")), target, checkout));
+        if (OperatingSystem.IsWindows())
+            Assert.True(DeferredCodexArchive.UsesCheckout(Chat(other, @"\\?\" + Path.Combine(checkout, "src")),
+                target, checkout));
+    }
+
+    [Fact]
+    public void EnqueueReadsTheOwningAgentsConfiguredCodexExecutable() {
+        Directory.CreateDirectory(_root);
+        var reporter = Path.Combine(_root, "reporter.json");
+        var agent = Path.Combine(_root, "agent.json");
+        var executable = Path.Combine(_root, "custom-codex");
+        Assert.Equal("codex", ArchiveCleanupCommand.ConfiguredExecutable(reporter, "fixture", null));
+        File.WriteAllText(agent, JsonSerializer.Serialize(new AgentSettings {
+            MachineId = "fixture", ReporterConfig = reporter, CodexExecutable = executable,
+            CoordinationConfig = Path.Combine(_root, "coordination.json"), StateDirectory = _root,
+            WorkspaceRoot = _root, Capabilities = []
+        }, LedgerJson.Options));
+        Assert.Equal(executable, ArchiveCleanupCommand.ConfiguredExecutable(reporter, "fixture", null));
+        Assert.Throws<InvalidDataException>(() => ArchiveCleanupCommand.ConfiguredExecutable(reporter, "other-machine", agent));
+    }
+
+    [Fact]
+    public async Task ArchiveGuardDistinguishesAStoreFromAnUnavailableLocalStore() {
+        Directory.CreateDirectory(_root);
+        var settings = new AgentSettings {
+            MachineId = "fixture", ReporterConfig = Path.Combine(_root, "reporter.json"),
+            CoordinationConfig = Path.Combine(_root, "coordination.json"), StateDirectory = _root,
+            WorkspaceRoot = _root, Capabilities = []
+        };
+        var id = Guid.NewGuid();
+        var folder = LocalCoordination.Folder(settings);
+        Assert.False(await LocalCoordination.HasPendingCodexArchiveWorkAsync(settings, id, CancellationToken.None));
+        File.WriteAllText(folder, "A store path cannot be a file.");
+        await Assert.ThrowsAsync<IOException>(() => LocalCoordination.HasPendingCodexArchiveWorkAsync(settings, id, CancellationToken.None));
+        File.Delete(folder);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "coordination.sqlite"), "Existing store without principals.");
+        await Assert.ThrowsAsync<IOException>(() => LocalCoordination.HasPendingCodexArchiveWorkAsync(settings, id, CancellationToken.None));
     }
 
     private AgentSessionState NewChat() {

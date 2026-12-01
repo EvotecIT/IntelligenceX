@@ -29,11 +29,14 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
 
     private static bool Commit(string? value) => value is { Length: 40 or 64 } && value.All(Uri.IsHexDigit);
 
-    internal async Task<string?> HoldAsync(CancellationToken token) {
+    internal async Task<string?> LocalChangesHoldAsync(CancellationToken token) {
         var status = await ReporterWorkspaceCache.GitAsync(Root,
             ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"], token, GitTimeout).ConfigureAwait(false);
-        if (status is null) return "checkout-status-unavailable";
-        if (status.Length > 0) return "checkout-has-local-changes";
+        return status switch { null => "checkout-status-unavailable", "" => null, _ => "checkout-has-local-changes" };
+    }
+
+    internal async Task<string?> HoldAsync(CancellationToken token) {
+        if (await LocalChangesHoldAsync(token).ConfigureAwait(false) is { } hold) return hold;
         var tracked = await ReporterWorkspaceCache.GitAsync(Root,
             ["for-each-ref", "--contains", Head, "--format=%(refname)", "refs/remotes/origin/"], token, GitTimeout).ConfigureAwait(false);
         const string prefix = "refs/remotes/origin/";
