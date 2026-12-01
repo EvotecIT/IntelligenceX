@@ -489,6 +489,22 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
+    public async Task ArchiveHistoryIncludesChatsFromOtherModelProviders() {
+        var checkout = CreateDirectory("checkout");
+        var archivedId = Guid.NewGuid();
+        var found = await DeferredCodexArchive.FindThreadAsync((_, filter, _, _) => {
+            // Codex returns only the current provider when the filter is missing.
+            var data = filter?["modelProviders"] is JsonArray { Count: 0 }
+                ? new[] { new { id = archivedId, cwd = checkout, modelProvider = "alternate" } }
+                : [];
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { data, nextCursor = (string?)null }));
+        }, new JsonObject { ["archived"] = true, ["cwd"] = checkout },
+            chat => chat.GetProperty("id").GetGuid() == archivedId, CancellationToken.None);
+
+        Assert.True(found);
+    }
+
+    [Fact]
     public async Task RepeatedNativeHistoryCursorCannotProveTheCheckoutIsClear() {
         CreateDirectory("checkout");
         var page = JsonSerializer.SerializeToElement(new { data = Array.Empty<object>(), nextCursor = "repeated" });

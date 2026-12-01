@@ -147,6 +147,8 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
         JsonObject filter, Func<JsonElement, bool> matches, CancellationToken token, Action? historyProgress = null) {
         filter["limit"] = 100;
+        // A private server defaults to its configured provider. The owning chat and other checkout users can use different ones.
+        filter["modelProviders"] = new JsonArray();
         filter["sourceKinds"] = new JsonArray("cli", "exec", "appServer", "vscode", "subAgent", "subAgentReview",
             "subAgentCompact", "subAgentThreadSpawn", "subAgentOther", "unknown");
         var cursors = new HashSet<string>(StringComparer.Ordinal);
