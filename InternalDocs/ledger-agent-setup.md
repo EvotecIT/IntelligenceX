@@ -127,6 +127,19 @@ If the chat has a writer and the agent cannot use the background connection,
 it keeps the unsent wake in Ledger and retries. A wake already accepted by
 Codex is observed without sending it again.
 
+When helpers need credentials from the macOS login keychain, start the managed
+daemon from the signed-in user's Aqua session. A start from SSH can leave the
+shared daemon in a Background security session, even when the Ledger
+LaunchAgent is in Aqua. Helper commands inherit the daemon's session.
+
+If GitHub CLI works in Terminal but a helper gets HTTP 401, run
+`launchctl managername` in the helper. If it reports `Background`, wait for
+turns on the shared daemon to finish. From the signed-in user's graphical
+Terminal, confirm `launchctl managername` returns `Aqua` and run
+`codex app-server daemon restart` using the configured Codex CLI. Verify
+`gh api /user --jq .login` from a fresh helper. This uses the existing keychain
+login.
+
 Scheduled Codex wakes enter the next turn when a chat is busy. An explicit addressed `message` has its own `now` and `queue` delivery modes.
 
 Use action `review` to schedule a sandboxed local Codex review when readiness is verified. Watches share a receipt for the exact head and base. A forked PR head cannot produce a receipt. Use `pr_watch_status` to see the `review-source-unavailable` hold. `pr_watch_review` looks up a receipt from another authorized session. `request_result` retrieves content for an authorized recipient. Operators can set `notifyOwnerOnBaseChange` on a notification watch to also notify an unambiguous, currently observed Codex owner.
