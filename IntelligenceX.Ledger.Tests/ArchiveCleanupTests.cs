@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DBAClientX;
 using IntelligenceX.Codex;
 using IntelligenceX.Ledger.Agents;
@@ -402,9 +403,50 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.False(DeferredCodexArchive.UsesCheckout(Chat(target, checkout), target, checkout));
         Assert.False(DeferredCodexArchive.UsesCheckout(Chat(other, checkout + "-sibling"), target, checkout));
         Assert.True(DeferredCodexArchive.UsesCheckout(Chat(other, Path.Combine(checkout, "src")), target, checkout));
-        if (OperatingSystem.IsWindows())
+        var root = Path.GetPathRoot(checkout)!;
+        Assert.False(DeferredCodexArchive.UsesCheckout(Chat(other, root), target, checkout));
+        Assert.False(ArchiveCleanupStore.TryNormalize(root, out _));
+        Assert.Throws<InvalidDataException>(() => DeferredCodexArchive.UsesCheckout(Chat(other, "relative"), target, checkout));
+        if (OperatingSystem.IsWindows()) {
             Assert.True(DeferredCodexArchive.UsesCheckout(Chat(other, @"\\?\" + Path.Combine(checkout, "src")),
                 target, checkout));
+            Assert.False(DeferredCodexArchive.UsesCheckout(Chat(other, @"\\server\share\src"), target, checkout));
+            Assert.False(DeferredCodexArchive.UsesCheckout(Chat(other, @"\\?\UNC\server\share\src"), target, checkout));
+            Assert.False(ArchiveCleanupStore.TryNormalize(@"\\server\share\src", out _));
+            Assert.Throws<InvalidDataException>(() =>
+                DeferredCodexArchive.UsesCheckout(Chat(other, @"\\.\C:\src"), target, checkout));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CheckoutScanLooksPastTheFirstTwentyFivePages(bool olderChatUsesCheckout) {
+        var checkout = CreateDirectory("checkout");
+        var target = Guid.NewGuid();
+        var seen = 0;
+        var found = await DeferredCodexArchive.FindThreadAsync((_, parameters, _, _) => {
+            var cursor = parameters!["cursor"]?.GetValue<string>();
+            Assert.Equal(seen == 0 ? null : "page-" + seen, cursor);
+            seen++;
+            var cwd = seen == 26 && olderChatUsesCheckout ? Path.Combine(checkout, "src") : Path.GetPathRoot(checkout);
+            return Task.FromResult(JsonSerializer.SerializeToElement(new {
+                data = new[] { new { id = Guid.NewGuid(), cwd } },
+                nextCursor = seen < 26 ? "page-" + seen : null
+            }));
+        }, new JsonObject { ["archived"] = false }, thread => DeferredCodexArchive.UsesCheckout(thread, target, checkout),
+            CancellationToken.None);
+
+        Assert.Equal(26, seen);
+        Assert.Equal(olderChatUsesCheckout, found);
+    }
+
+    [Fact]
+    public async Task RepeatedNativeHistoryCursorCannotProveTheCheckoutIsClear() {
+        CreateDirectory("checkout");
+        var page = JsonSerializer.SerializeToElement(new { data = Array.Empty<object>(), nextCursor = "repeated" });
+        await Assert.ThrowsAsync<InvalidDataException>(() => DeferredCodexArchive.FindThreadAsync(
+            (_, _, _, _) => Task.FromResult(page), new JsonObject(), _ => false, CancellationToken.None));
     }
 
     [Fact]

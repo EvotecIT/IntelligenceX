@@ -58,7 +58,7 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             return "waiting-for-descendants";
         if (await HasOtherChatAsync(native, new JsonObject { ["attachedToThreadId"] = threadId.ToString("D") }, token).ConfigureAwait(false))
             return "waiting-for-descendants";
-        if (job.Target.Worktree is { } worktree && await FindThreadAsync(native, new JsonObject { ["archived"] = false },
+        if (job.Target.Worktree is { } worktree && await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false },
                 thread => UsesCheckout(thread, threadId, worktree), token).ConfigureAwait(false))
             return "waiting-for-worktree";
         var goal = await native.CallAsync("thread/goal/get", target, CallTimeout, token).ConfigureAwait(false);
@@ -121,30 +121,33 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         if (!Guid.TryParse(Field(thread, "id"), out var observed))
             throw new InvalidDataException("A native chat has an unavailable identity.");
         if (observed == target) return false;
-        if (!ArchiveCleanupStore.TryNormalize(Field(thread, "cwd"), out var path))
+        if (!ArchiveCleanupStore.TryNormalize(Field(thread, "cwd"), out var path, allowRootOrUnc: true))
             throw new InvalidDataException("A native chat has an unavailable working directory.");
         return ArchiveCleanupStore.Contains(checkout, path);
     }
 
     private static Task<bool> ArchiveListedAsync(CodexAppServer native, Guid id, string cwd, CancellationToken token) =>
-        FindThreadAsync(native, new JsonObject { ["archived"] = true, ["cwd"] = OperatingSystem.IsWindows()
+        FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = true, ["cwd"] = OperatingSystem.IsWindows()
                 ? new JsonArray(cwd, @"\\?\" + cwd) : JsonValue.Create(cwd) },
             thread => Guid.TryParse(Field(thread, "id"), out var observed) && observed == id &&
                 ArchiveCheckout.SamePath(Field(thread, "cwd"), cwd), token);
 
     private static Task<bool> HasOtherChatAsync(CodexAppServer native, JsonObject filter, CancellationToken token) =>
-        FindThreadAsync(native, filter, _ => true, token);
+        FindThreadAsync(native.CallAsync, filter, _ => true, token);
 
-    private static async Task<bool> FindThreadAsync(CodexAppServer native, JsonObject filter, Func<JsonElement, bool> matches,
-        CancellationToken token) {
+    internal static async Task<bool> FindThreadAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
+        JsonObject filter, Func<JsonElement, bool> matches, CancellationToken token) {
         filter["limit"] = 100;
         filter["sourceKinds"] = new JsonArray("cli", "exec", "appServer", "vscode", "subAgent", "subAgentReview",
             "subAgentCompact", "subAgentThreadSpawn", "subAgentOther", "unknown");
         var cursors = new HashSet<string>(StringComparer.Ordinal);
         string? cursor = null;
-        for (var page = 0; page < 25; page++) {
+        // The archive attempt owns the overall deadline; a fixed page count can miss older checkout users.
+        while (true) {
+            token.ThrowIfCancellationRequested();
             filter["cursor"] = cursor;
-            var result = await native.CallAsync("thread/list", filter, CallTimeout, token).ConfigureAwait(false);
+            var result = await request("thread/list", filter, CallTimeout, token).ConfigureAwait(false);
             if (!result.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array ||
                 !result.TryGetProperty("nextCursor", out var next))
                 throw new InvalidDataException("Codex archive status is unavailable.");

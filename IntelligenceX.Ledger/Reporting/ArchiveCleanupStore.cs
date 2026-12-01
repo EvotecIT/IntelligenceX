@@ -137,24 +137,34 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
     private static T? Read<T>(string file) where T : class => LocalFiles.ReadShared(file) is { } content
         ? JsonSerializer.Deserialize<T>(content, LedgerJson.Options) : null;
 
-    internal static bool TryNormalize(string? path, out string fullPath) {
+    internal static bool TryNormalize(string? path, out string fullPath, bool allowRootOrUnc = false) {
         fullPath = "";
         if (string.IsNullOrWhiteSpace(path)) return false;
         if (OperatingSystem.IsWindows()) {
             // Codex Desktop reports ordinary worktrees with the Win32 extended-length prefix.
             if (path.Length >= 7 && path.StartsWith(@"\\?\", StringComparison.Ordinal) &&
                 char.IsAsciiLetter(path[4]) && path[5] == ':' && path[6] == '\\') path = path[4..];
-            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+            else if (allowRootOrUnc && path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+                path = @"\\" + path[8..];
+            if (!allowRootOrUnc && path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
         }
         if (!Path.IsPathFullyQualified(path)) return false;
         try {
             fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
             var root = Path.GetPathRoot(fullPath);
-            return (!OperatingSystem.IsWindows() || root is { Length: 3 }) &&
-                !string.Equals(fullPath, root, PathComparison);
+            if (OperatingSystem.IsWindows() && !(root is [var drive, ':', '\\'] && char.IsAsciiLetter(drive)) &&
+                (!allowRootOrUnc || !IsUncRoot(root))) return false;
+            return allowRootOrUnc || !string.Equals(fullPath, root, PathComparison);
         } catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException) {
             return false;
         }
+    }
+
+    private static bool IsUncRoot(string? root) {
+        if (root is null || !root.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+        // A UNC path names a server and share. Other Windows device namespaces do not identify a comparable directory.
+        return root[2..].TrimEnd('\\').Split('\\') is [var server, var share] &&
+            server is not ("" or "." or ".." or "?") && share is not ("" or "." or ".." or "?");
     }
 
     internal static bool Contains(string parent, string path) {
