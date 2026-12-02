@@ -25,6 +25,11 @@ public sealed partial class LedgerReadClient {
         GetAsync("api/coordination/v1/wakes?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture) +
             (sessionId is null ? "" : "&sessionId=" + Uri.EscapeDataString(sessionId)), LedgerReadJson.Default.CoordinationWakePage, token);
 
+    internal Task<CoordinationWakePage> QueuedClaudeWakesAsync(Guid session, long? beforeOrder, CancellationToken token) =>
+        GetAsync("api/coordination/v1/wakes/claude/queued?sessionId=" + session.ToString("D") +
+            (beforeOrder is { } before ? "&beforeOrder=" + before.ToString(System.Globalization.CultureInfo.InvariantCulture) : ""),
+            LedgerReadJson.Default.CoordinationWakePage, token);
+
     /// <summary>Reads whether this host has pending work for the exact Codex chat.</summary>
     public Task<CodexArchiveGuard> CodexArchiveGuardAsync(Guid threadId, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/wakes/codex/archive-guard/" + threadId.ToString("D"),
@@ -44,10 +49,12 @@ public sealed partial class LedgerReadClient {
             return await RecordAsync(command).ConfigureAwait(false);
         } catch (HttpRequestException error) when (command.Stage == "queued" &&
             (error is CoordinationCommandRejectedException { ErrorCode: "invalid-delivery-stage" } ||
-                command.QueueSendStartedAtUtc is not null && error.StatusCode == System.Net.HttpStatusCode.BadRequest)) {
+                (command.QueueSendStartedAtUtc is not null || command.QueueTranscriptStartByte is not null) &&
+                    error.StatusCode == System.Net.HttpStatusCode.BadRequest)) {
             // Older writers can reject the field before validating the stage. Record the same attempt in the
             // old format. This retries only the receipt, never the wake.
-            return await RecordAsync(command with { Stage = "uncertain", QueueSendStartedAtUtc = null }).ConfigureAwait(false);
+            return await RecordAsync(command with { Stage = "uncertain", QueueSendStartedAtUtc = null, QueueTranscriptStartByte = null })
+                .ConfigureAwait(false);
         }
     }
 

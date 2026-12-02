@@ -150,7 +150,11 @@ public sealed record CoordinationQuestion(string RequestId, long Generation, int
 
 /// <summary>One send through a supported client. Stage is sending, submitted, uncertain or held.</summary>
 public sealed record CoordinationDelivery(string AttemptId, string Stage, string Host, string? EvidenceRef = null,
-    DateTimeOffset? AtUtc = null);
+    DateTimeOffset? AtUtc = null) {
+    /// <summary>The transcript checkpoint for a Claude wake awaiting native pickup confirmation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? QueueTranscriptStartByte { get; init; }
+}
 
 /// <summary>A helper's question for its requester, raised by the host running the helper for its exact grant.</summary>
 public sealed record CoordinationQuestionCommand(long Generation, string GrantId, string BootId, string Text);

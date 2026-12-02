@@ -110,14 +110,21 @@ public sealed class AgentSetupTests : IDisposable {
         File.WriteAllText(settings, """
             {"model":"opus","hooks":{"SessionStart":[
               {"hooks":[{"type":"command","command":"dotnet ledger.dll hook --config r.json","async":true}]},
-              {"hooks":[{"type":"command","command":"dotnet old/ledger.dll inbox --config r.json","timeout":30}]}]}}
+              {"hooks":[{"type":"command","command":"dotnet old/ledger.dll inbox --config r.json","timeout":30}]}],
+              "CwdChanged":[{"hooks":[{"type":"command","command":"other-cwd-hook"}]}]}}
             """);
         AgentInstaller.RegisterHook(settings, "\"new/hook\" inbox --config \"r.json\"");
         AgentInstaller.RegisterHook(settings, "\"new/hook\" inbox --config \"r.json\"");
         var hooks = JsonNode.Parse(File.ReadAllText(settings))!["hooks"]!;
         var start = hooks["SessionStart"]!.AsArray().SelectMany(g => g!["hooks"]!.AsArray()).Select(h => h!["command"]!.GetValue<string>()).ToArray();
         Assert.Equal(["dotnet ledger.dll hook --config r.json", "\"new/hook\" inbox --config \"r.json\""], start);
+        var cwd = hooks["CwdChanged"]!.AsArray().SelectMany(g => g!["hooks"]!.AsArray()).Select(h => h!["command"]!.GetValue<string>()).ToArray();
+        Assert.Equal(["other-cwd-hook", "\"new/hook\" inbox --config \"r.json\""], cwd);
         Assert.Single(hooks["UserPromptSubmit"]!.AsArray());
+        var changed = Assert.Single(Assert.Single(hooks["FileChanged"]!.AsArray())!["hooks"]!.AsArray())!;
+        Assert.True(changed["asyncRewake"]!.GetValue<bool>());
+        var stop = Assert.Single(Assert.Single(hooks["Stop"]!.AsArray())!["hooks"]!.AsArray())!;
+        Assert.True(stop["async"]!.GetValue<bool>());
         Assert.True(AgentInstaller.HookRegistered(settings, "\"new/hook\" inbox --config \"r.json\""));
         Assert.False(AgentInstaller.HookRegistered(settings, "\"other/hook\" inbox --config \"r.json\""));
         Assert.Equal("opus", JsonNode.Parse(File.ReadAllText(settings))!["model"]!.GetValue<string>());

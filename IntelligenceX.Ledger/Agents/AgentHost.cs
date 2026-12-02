@@ -354,16 +354,13 @@ internal sealed partial class AgentService {
             Start("question:" + question.RequestId + "#" + question.Number, () => DeliverQuestionAsync(item, stop), question.RequestId);
         }
         foreach (var wake in await PageAsync(after => _ledger.WakesAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
-            if (wake.MachineId != _machineId || wake.Provider is not ("codex" or "claude")) continue;
-            waiting.Add(wake.Id);
-            if (wake.Provider == "claude" && (!claudeReady && !probe || Unreachable(wake.Id))) {
-                var reason = claudeReady ? UnreachableHold : SignInHold;
-                if (!claudeReady) held++;
-                if (wake.Delivery?.EvidenceRef != reason)
-                    Start("hold:" + wake.Id, () => _ledger.WakeDeliveryAsync(wake.Id, new("hold-" + LocalFiles.Hash(wake.Id)[..24], "held", reason), stop));
+            if (wake.MachineId != _machineId) continue;
+            if (wake.Provider == "claude") {
+                SignalClaudeWake(wake, stop);
                 continue;
             }
-            if (wake.Provider == "claude" && !claudeReady) probe = false;
+            if (wake.Provider != "codex") continue;
+            waiting.Add(wake.Id);
             if (Deferred("deliver:" + wake.Id)) continue;
             Start("wake:" + wake.Id, () => DeliverWakeAsync(wake, stop), wake.Id);
         }

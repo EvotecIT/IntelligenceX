@@ -1,8 +1,8 @@
 namespace IntelligenceX.Ledger.Contracts;
 
 /// <summary>A session asking to be woken once, with its own prompt: when the checks on a pull request finish (Repo and
-/// Pr), or after a delay (AfterMinutes). The session must be on the caller's machine. SessionAddress is how a Claude
-/// Code session is reached by name, as ListAgents shows it.</summary>
+/// Pr), or after a delay (AfterMinutes). The session must be on the caller's machine. SessionAddress is the optional
+/// Claude Code address for hosts that still deliver through SendMessage.</summary>
 public sealed record CoordinationWakeRequest(string Id, string Prompt, string SessionProvider, string SessionId,
     string? SessionAddress = null, string? Repo = null, int? Pr = null, double? AfterMinutes = null);
 
@@ -15,16 +15,26 @@ public sealed record CoordinationWake(string Id, string Owner, string MachineId,
     /// <summary>Present only for an addressed message using the same delivery outbox.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CoordinationThreadMessageOrigin? Message { get; init; }
+
+    /// <summary>Matches native Claude UUIDs regardless of hex casing, including existing stored wakes.</summary>
+    public bool MatchesSession(string session) => SessionId == session || Provider == "claude" &&
+        Guid.TryParseExact(SessionId, "D", out var stored) && Guid.TryParseExact(session, "D", out var native) && stored == native;
 }
 
-/// <summary>Due wakes a host has to deliver, oldest first.</summary>
+/// <summary>A page of wakes and the cursor for the feed's order.</summary>
 public sealed record CoordinationWakePage(CoordinationWake[] Items, long? NextOrder);
 
 /// <summary>Starts, holds, or records one wake delivery. An observed receipt confirms pickup of the same queue attempt.</summary>
 public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string Stage, string? EvidenceRef = null) {
+    /// <summary>A native Claude hook claim whose transcript may prove delivery even if the queue receipt is lost.</summary>
+    public const string ClaudeNativeClaim = "claude-hook-rewake-unconfirmed";
+
     /// <summary>The sending host's time at dispatch, for comparison with its own native turn timestamps.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? QueueSendStartedAtUtc { get; init; }
+    /// <summary>The native Claude transcript length immediately before the wake was attached to the turn.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? QueueTranscriptStartByte { get; init; }
 }
 
 /// <summary>Whether this host still has Ledger work for an exact Codex chat.</summary>

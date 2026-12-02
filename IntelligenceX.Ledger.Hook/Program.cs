@@ -1,3 +1,4 @@
+using System.Text;
 using IntelligenceX.Ledger.Contracts;
 
 namespace IntelligenceX.Ledger.Hook;
@@ -8,8 +9,11 @@ public static class Program {
     public static async Task<int> Main(string[] args) {
         if (args.Length != 3 || args[0] != "inbox" || args[1] != "--config") {
             Console.Error.WriteLine("Usage: IntelligenceX.Ledger.Hook inbox --config <agent-json-file>");
-            return 2;
+            // Claude reserves exit code 2 for an asyncRewake event.
+            return 1;
         }
+        Console.InputEncoding = Encoding.UTF8;
+        Console.OutputEncoding = Encoding.UTF8;
         return await LedgerInbox.RunAsync(args[2], Console.In, Console.Out);
     }
 }
