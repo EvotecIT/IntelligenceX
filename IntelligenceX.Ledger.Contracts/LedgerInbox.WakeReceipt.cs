@@ -1,10 +1,12 @@
-using System.Text;
 using System.Text.Json;
 
 namespace IntelligenceX.Ledger.Contracts;
 
 public static partial class LedgerInbox {
     private const int TranscriptTailBytes = 512 * 1024;
+    // A native attachment can combine 128 wakes from each of the two stores, plus other inbox content.
+    // Allow room for complete JSON records and their escaping near a known checkpoint.
+    private const int TranscriptCheckpointBytes = 16 * 1024 * 1024;
 
     private static string WakeReceiptTag(string attempt) => "[Ledger wake receipt " + attempt + "]";
 
@@ -50,32 +52,29 @@ public static partial class LedgerInbox {
     private static async Task ObserveBatchAsync(LedgerReadClient ledger, string session, string path, long? checkpoint,
         IEnumerable<CoordinationWake> batch, CancellationToken token) {
         var wakes = batch.ToArray();
-        var observed = await ReadWakeTurnsAsync(path, session, checkpoint, token).ConfigureAwait(false);
+        var tags = wakes.Select(wake => WakeReceiptTag(wake.Delivery!.AttemptId)).ToArray();
+        var observed = await ReadWakeTurnsAsync(path, session, checkpoint, tags, token).ConfigureAwait(false);
         // The asynchronous Stop hook can start before Claude writes the assistant record.
-        for (var read = 0; read < 4 && !wakes.Any(wake => observed.Any(row =>
-                row.Context.Contains(WakeReceiptTag(wake.Delivery!.AttemptId), StringComparison.Ordinal))); read++) {
+        for (var read = 0; read < 4 && observed.Count < tags.Length; read++) {
             await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false);
-            observed = await ReadWakeTurnsAsync(path, session, checkpoint, token).ConfigureAwait(false);
+            observed = await ReadWakeTurnsAsync(path, session, checkpoint, tags, token).ConfigureAwait(false);
         }
         foreach (var wake in wakes) {
             var delivery = wake.Delivery!;
-            var tag = WakeReceiptTag(delivery.AttemptId);
-            var turn = observed.FirstOrDefault(row => row.Context.Contains(tag, StringComparison.Ordinal));
-            if (turn.Turn is { } native) await ledger.WakeDeliveryAsync(wake.Id,
+            if (observed.TryGetValue(WakeReceiptTag(delivery.AttemptId), out var native)) await ledger.WakeDeliveryAsync(wake.Id,
                 new(delivery.AttemptId, "observed", "claude-turn-" + native.ToString("D")), token).ConfigureAwait(false);
         }
     }
 
     /// <summary>Reads limited native hook history. A prompt-hook attachment alone can be left by a cancelled input.</summary>
-    private static async Task<List<(string Context, Guid? Turn)>> ReadWakeTurnsAsync(string path, string session, long? checkpoint,
-        CancellationToken token) {
-        var observed = new List<(string, Guid?)>();
-        var context = new List<string>();
+    private static async Task<Dictionary<string, Guid>> ReadWakeTurnsAsync(string path, string session, long? checkpoint,
+        string[] tags, CancellationToken token) {
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var size = file.Length;
         // Read the window at prompt submission, so later tool output cannot displace the receipt.
-        var offset = checkpoint is >= 0 && checkpoint <= size ? checkpoint.Value : Math.Max(0, size - TranscriptTailBytes);
-        var bytes = new byte[(int)Math.Min(size - offset, TranscriptTailBytes)];
+        var anchored = checkpoint is >= 0 && checkpoint <= size;
+        var offset = anchored ? checkpoint!.Value : Math.Max(0, size - TranscriptTailBytes);
+        var bytes = new byte[(int)Math.Min(size - offset, anchored ? TranscriptCheckpointBytes : TranscriptTailBytes)];
         var skipPartialStart = false;
         if (offset > 0) {
             file.Position = offset - 1;
@@ -83,9 +82,15 @@ public static partial class LedgerInbox {
         }
         file.Position = offset;
         var length = await file.ReadAtLeastAsync(bytes, bytes.Length, false, token).ConfigureAwait(false);
-        var lines = Encoding.UTF8.GetString(bytes, 0, length).Split('\n');
-        foreach (var line in lines.Skip(skipPartialStart ? 1 : 0).SkipLast(1)) {
+        var observed = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var context = new HashSet<string>(StringComparer.Ordinal);
+        for (var start = 0; start < length && observed.Count < tags.Length;) {
             token.ThrowIfCancellationRequested();
+            var newline = Array.IndexOf(bytes, (byte)'\n', start, length - start);
+            if (newline < 0) break;
+            var line = bytes.AsMemory(start, newline - start);
+            start = newline + 1;
+            if (skipPartialStart) { skipPartialStart = false; continue; }
             try {
                 using var document = JsonDocument.Parse(line);
                 var row = document.RootElement;
@@ -96,11 +101,14 @@ public static partial class LedgerInbox {
                     StringProperty(attachment, "type") == "hook_additional_context" &&
                     StringProperty(attachment, "hookEvent") == "UserPromptSubmit" &&
                     attachment.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array) {
-                    foreach (var part in content.EnumerateArray())
-                        if (part.ValueKind == JsonValueKind.String && part.GetString() is { } text) context.Add(text);
+                    foreach (var part in content.EnumerateArray()) {
+                        if (part.ValueKind != JsonValueKind.String || part.GetString() is not { } text) continue;
+                        foreach (var tag in tags)
+                            if (!observed.ContainsKey(tag) && text.Contains(tag, StringComparison.Ordinal)) context.Add(tag);
+                    }
                 } else if (type == "assistant" && Guid.TryParseExact(StringProperty(row, "uuid"), "D", out var turn) &&
                     StringProperty(row, "requestId") is { Length: > 0 }) {
-                    foreach (var part in context) observed.Add((part, turn));
+                    foreach (var tag in context) observed.TryAdd(tag, turn);
                     context.Clear();
                 }
             } catch (JsonException) { context.Clear(); }

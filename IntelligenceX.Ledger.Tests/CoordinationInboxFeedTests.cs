@@ -147,7 +147,10 @@ public sealed class CoordinationInboxFeedTests {
 
             var attachment = JsonSerializer.Serialize(new {
                 type = "attachment", sessionId = session,
-                attachment = new { type = "hook_additional_context", hookEvent = "UserPromptSubmit", content = new[] { context } }
+                attachment = new {
+                    type = "hook_additional_context", hookEvent = "UserPromptSubmit",
+                    content = new[] { context, new string('c', 530_000) }
+                }
             });
             await File.AppendAllTextAsync(transcript, attachment + "\n", token);
             Assert.Equal(0, await Invoke("Stop", transcript: transcript));
