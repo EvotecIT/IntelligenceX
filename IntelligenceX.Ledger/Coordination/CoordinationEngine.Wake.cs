@@ -163,10 +163,11 @@ public sealed partial class CoordinationEngine {
             w.Delivery?.Host == caller.Id && QueuedCodexWake(w)).Select(WakeDeliveryView));
     }
 
-    internal static CoordinationWakePage WakesAwaitingClaudePickup(CoordinationState state, CoordinationPrincipal caller, long afterOrder, string session) {
+    internal static CoordinationWakePage WakesAwaitingClaudePickup(CoordinationState state, CoordinationPrincipal caller, long? beforeOrder, string session) {
         Require(caller.Role == "host", "wakes-role-denied");
-        return WakePage(state.Wakes.Values.Where(w => w.Order > afterOrder && w.MachineId == caller.MachineId &&
-            w.Delivery?.Host == caller.Id && w.MatchesSession(session) && QueuedClaudeWake(w)).Select(WakeDeliveryView));
+        // The latest Stop hook is most likely to confirm recently submitted wakes.
+        return WakePage(state.Wakes.Values.Where(w => (beforeOrder is null || w.Order < beforeOrder) && w.MachineId == caller.MachineId &&
+            w.Delivery?.Host == caller.Id && w.MatchesSession(session) && QueuedClaudeWake(w)).Select(WakeDeliveryView), newestFirst: true);
     }
 
     internal static CodexArchiveGuard CodexArchiveGuardFor(CoordinationState state, CoordinationPrincipal caller, Guid threadId) {
@@ -193,8 +194,9 @@ public sealed partial class CoordinationEngine {
                 Target(worker.MachineId, worker.Provider, session)));
     }
 
-    private static CoordinationWakePage WakePage(IEnumerable<CoordinationWake> wakes) {
-        var items = wakes.OrderBy(w => w.Order).Take(17).ToArray();
+    private static CoordinationWakePage WakePage(IEnumerable<CoordinationWake> wakes, bool newestFirst = false) {
+        var ordered = newestFirst ? wakes.OrderByDescending(w => w.Order) : wakes.OrderBy(w => w.Order);
+        var items = ordered.Take(17).ToArray();
         return new(items.Take(16).ToArray(), items.Length > 16 ? items[15].Order : null);
     }
 

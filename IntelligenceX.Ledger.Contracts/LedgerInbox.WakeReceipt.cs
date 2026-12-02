@@ -33,13 +33,31 @@ public static partial class LedgerInbox {
         try {
             if (load() is not { } config) return;
             using var ledger = LedgerReadClient.ForCoordination(config);
-            var pending = await ledger.QueuedClaudeWakesAsync(id, 0, token).ConfigureAwait(false);
-            if (pending.Items.Length == 0) return;
+            long? before = null;
+            var transcriptLength = TranscriptLength(path);
+            var retry = new List<(long? Checkpoint, CoordinationWake[] Wakes)>();
             for (var page = 0; page < 8; page++) {
-                foreach (var batch in pending.Items.Where(wake => wake.Delivery is not null).GroupBy(wake => wake.Delivery!.QueueTranscriptStartByte))
-                    await ObserveBatchAsync(ledger, session, path, batch.Key, batch, token).ConfigureAwait(false);
+                var pending = await ledger.QueuedClaudeWakesAsync(id, before, token).ConfigureAwait(false);
+                foreach (var batch in pending.Items.Where(wake => wake.Delivery is not null).GroupBy(wake => wake.Delivery!.QueueTranscriptStartByte)) {
+                    var remaining = await ObserveBatchAsync(ledger, session, path, batch.Key, batch.ToArray(), token).ConfigureAwait(false);
+                    if (remaining.Length > 0) retry.Add((batch.Key, remaining));
+                }
                 if (pending.NextOrder is not { } next) break;
-                pending = await ledger.QueuedClaudeWakesAsync(id, next, token).ConfigureAwait(false);
+                before = next;
+            }
+            // Stop can precede the assistant write. Share this wait across all checkpoints so an
+            // interrupted turn never delays the first inspection of another wake.
+            for (var read = 0; read < 4 && retry.Count > 0; read++) {
+                await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false);
+                var latestLength = TranscriptLength(path);
+                if (latestLength is not null && latestLength == transcriptLength) continue;
+                transcriptLength = latestLength;
+                var next = new List<(long? Checkpoint, CoordinationWake[] Wakes)>();
+                foreach (var (checkpoint, wakes) in retry) {
+                    var remaining = await ObserveBatchAsync(ledger, session, path, checkpoint, wakes, token).ConfigureAwait(false);
+                    if (remaining.Length > 0) next.Add((checkpoint, remaining));
+                }
+                retry = next;
             }
         } catch (OperationCanceledException) { }
         catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidDataException or
@@ -49,21 +67,19 @@ public static partial class LedgerInbox {
         }
     }
 
-    private static async Task ObserveBatchAsync(LedgerReadClient ledger, string session, string path, long? checkpoint,
-        IEnumerable<CoordinationWake> batch, CancellationToken token) {
-        var wakes = batch.ToArray();
+    private static async Task<CoordinationWake[]> ObserveBatchAsync(LedgerReadClient ledger, string session, string path, long? checkpoint,
+        CoordinationWake[] wakes, CancellationToken token) {
         var tags = wakes.Select(wake => WakeReceiptTag(wake.Delivery!.AttemptId)).ToArray();
         var observed = await ReadWakeTurnsAsync(path, session, checkpoint, tags, token).ConfigureAwait(false);
-        // The asynchronous Stop hook can start before Claude writes the assistant record.
-        for (var read = 0; read < 4 && observed.Count < tags.Length; read++) {
-            await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false);
-            observed = await ReadWakeTurnsAsync(path, session, checkpoint, tags, token).ConfigureAwait(false);
+        if (observed.Count == 0) return wakes;
+        var remaining = new List<CoordinationWake>();
+        for (var i = 0; i < wakes.Length; i++) {
+            var wake = wakes[i];
+            if (observed.TryGetValue(tags[i], out var native)) await ledger.WakeDeliveryAsync(wake.Id,
+                new(wake.Delivery!.AttemptId, "observed", "claude-turn-" + native.ToString("D")), token).ConfigureAwait(false);
+            else remaining.Add(wake);
         }
-        foreach (var wake in wakes) {
-            var delivery = wake.Delivery!;
-            if (observed.TryGetValue(WakeReceiptTag(delivery.AttemptId), out var native)) await ledger.WakeDeliveryAsync(wake.Id,
-                new(delivery.AttemptId, "observed", "claude-turn-" + native.ToString("D")), token).ConfigureAwait(false);
-        }
+        return remaining.ToArray();
     }
 
     /// <summary>Reads limited native hook history. A prompt-hook attachment alone can be left by a cancelled input.</summary>

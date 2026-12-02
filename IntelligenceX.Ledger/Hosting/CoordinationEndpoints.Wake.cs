@@ -15,9 +15,9 @@ internal static partial class CoordinationEndpoints {
         app.MapGet(Prefix + "/wakes/codex/queued", async (long? afterOrder, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ReadAsync(state => CoordinationEngine.WakesAwaitingCodexPickup(state, Caller(http),
                 Math.Max(0, afterOrder ?? 0)), ct)));
-        app.MapGet(Prefix + "/wakes/claude/queued", async (long? afterOrder, Guid sessionId, HttpContext http, CancellationToken ct) =>
+        app.MapGet(Prefix + "/wakes/claude/queued", async (long? beforeOrder, Guid sessionId, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ReadAsync(state => CoordinationEngine.WakesAwaitingClaudePickup(state, Caller(http),
-                Math.Max(0, afterOrder ?? 0), sessionId.ToString("D")), ct)));
+                beforeOrder, sessionId.ToString("D")), ct)));
         app.MapGet(Prefix + "/wakes/{id}", async (string id, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((engine, _) => engine.WakeStatus(id, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/wakes/{id}/cancel", async (string id, HttpContext http, CancellationToken ct) =>

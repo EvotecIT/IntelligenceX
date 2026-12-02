@@ -94,7 +94,9 @@ public sealed class CoordinationInboxFeedTests {
     public async Task ClaudeWakeWaitsForItsNativeTurnAfterTheMatchingFileSignal() {
         const string machine = "synthetic-machine";
         const string wakeId = "native-claude-wake";
+        const int earlierWakes = 18;
         var session = Guid.NewGuid().ToString("D");
+        var earlierTurn = Guid.NewGuid().ToString("D");
         var hostToken = new string('h', 32);
         var clientToken = new string('c', 32);
         await CoordinationHttpTests.WithService(new() {
@@ -132,8 +134,18 @@ public sealed class CoordinationInboxFeedTests {
             Assert.Null((await client.WakeStatusAsync(wakeId, token)).Delivery);
 
             var transcript = Path.Combine(settings.DataDirectory, session + ".jsonl");
+            var earlierAttachment = JsonSerializer.Serialize(new {
+                type = "attachment", sessionId = session,
+                attachment = new {
+                    type = "hook_additional_context", hookEvent = "UserPromptSubmit",
+                    content = new[] { "[Ledger wake receipt earlier-attempt-1]" }
+                }
+            });
+            var earlierAssistant = JsonSerializer.Serialize(new {
+                type = "assistant", sessionId = session, uuid = earlierTurn, requestId = "earlier-provider-request"
+            });
             var olderRow = JsonSerializer.Serialize(new { type = "user", sessionId = session, fixture = new string('a', 530_000) }) + "\n";
-            await File.WriteAllTextAsync(transcript, olderRow, token);
+            await File.WriteAllTextAsync(transcript, earlierAttachment + "\n" + earlierAssistant + "\n" + olderRow, token);
             Assert.Equal(0, await Invoke("UserPromptSubmit", prompt: trigger, transcript: transcript));
             using var submitted = JsonDocument.Parse(output.ToString());
             var context = submitted.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString();
@@ -155,6 +167,7 @@ public sealed class CoordinationInboxFeedTests {
             await File.AppendAllTextAsync(transcript, attachment + "\n", token);
             Assert.Equal(0, await Invoke("Stop", transcript: transcript));
             Assert.Equal("queued", (await client.WakeStatusAsync(wakeId, token)).State);
+            Assert.Equal("claude-turn-" + earlierTurn, (await client.WakeStatusAsync("earlier-wake-1", token)).Delivery?.EvidenceRef);
 
             var turn = Guid.NewGuid().ToString("D");
             await File.AppendAllTextAsync(transcript, JsonSerializer.Serialize(new {
@@ -168,13 +181,22 @@ public sealed class CoordinationInboxFeedTests {
             Assert.Equal("delivered", delivered.State);
             Assert.Equal(queued.Delivery?.AttemptId, delivered.Delivery?.AttemptId);
             Assert.Equal("claude-turn-" + turn, delivered.Delivery?.EvidenceRef);
+            Assert.Equal("queued", (await client.WakeStatusAsync("earlier-wake-18", token)).State);
             Assert.Equal(0, await Invoke("Stop", transcript: transcript));
             Assert.Equal(delivered.Delivery, (await client.WakeStatusAsync(wakeId, token)).Delivery);
         }, initialize: (_, state) => {
             var readyAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            for (var order = 1; order <= earlierWakes; order++) {
+                var earlierId = "earlier-wake-" + order;
+                state.Wakes[earlierId] = new(earlierId, "client", machine, "claude", session, null, "Earlier wake", null, null,
+                    readyAt, readyAt, readyAt, State: "uncertain", Order: order,
+                    Delivery: new("earlier-attempt-" + order, "uncertain", "host", "claude-hook-rewake") {
+                        QueueTranscriptStartByte = order == 1 ? 0 : order * 32
+                    });
+            }
             state.Wakes[wakeId] = new(wakeId, "client", machine, "claude", session.ToUpperInvariant(), null, "Wake fixture résumé", null, null,
-                readyAt, readyAt, readyAt, State: "due", Outcome: "Fixture timer elapsed", Order: 1);
-            state.Sequence = 1;
+                readyAt, readyAt, readyAt, State: "due", Outcome: "Fixture timer elapsed", Order: earlierWakes + 1);
+            state.Sequence = earlierWakes + 1;
         });
     }
 
