@@ -63,15 +63,17 @@ public static partial class LedgerInbox {
             if (eventName != "UserPromptSubmit" || BootId(stateDirectory) is not { } bootId) return 0;
             var wakeEvidence = hook.RootElement.TryGetProperty("prompt", out var prompt) && prompt.ValueKind == JsonValueKind.String &&
                 prompt.GetString()!.Contains(WakeTrigger, StringComparison.Ordinal) ? "claude-hook-rewake" : "claude-hook-prompt";
+            var transcriptStart = wakeEvidence == "claude-hook-rewake" && TranscriptPath(hook.RootElement, session) is { } path
+                ? TranscriptLength(path) : null;
             using var collect = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
             collect.CancelAfter(CollectBudget - OutputReserve);
             using var wakes = CancellationTokenSource.CreateLinkedTokenSource(collect.Token);
             wakes.CancelAfter(CollectBudget - WakeReserve);
             var held = await Task.WhenAll(
                 CollectStoreAsync(() => CoordinationClientSettings.Load(coordinationConfig), bootId, machineId, session,
-                    wakeEvidence, collect.Token, wakes.Token),
+                    wakeEvidence, transcriptStart, collect.Token, wakes.Token),
                 CollectStoreAsync(() => LocalHostSettings(coordinationConfig, stateDirectory, machineId),
-                    bootId, machineId, session, wakeEvidence,
+                    bootId, machineId, session, wakeEvidence, transcriptStart,
                     collect.Token, wakes.Token)).ConfigureAwait(false);
             var parts = held.SelectMany(items => items.Parts).ToArray();
             var printed = false;
@@ -111,12 +113,12 @@ public static partial class LedgerInbox {
     }
 
     private static async Task<Collected> CollectStoreAsync(Func<CoordinationClientSettings?> settings, string bootId,
-        string machineId, string session, string wakeEvidence, CancellationToken token, CancellationToken wakeToken) {
+        string machineId, string session, string wakeEvidence, long? transcriptStart, CancellationToken token, CancellationToken wakeToken) {
         var collected = new Collected();
         try {
             if (settings() is not { } config) return collected;
             collected.Client = LedgerReadClient.ForCoordination(config);
-            await CollectAsync(collected.Client, machineId, bootId, session, wakeEvidence, collected, token, wakeToken).ConfigureAwait(false);
+            await CollectAsync(collected.Client, machineId, bootId, session, wakeEvidence, transcriptStart, collected, token, wakeToken).ConfigureAwait(false);
             return collected;
         } catch (Exception error) when (error is IOException or JsonException or HttpRequestException or InvalidDataException or
             OperationCanceledException or CoordinationCommandRejectedException or UnauthorizedAccessException or
@@ -160,7 +162,7 @@ public static partial class LedgerInbox {
     }.ToJsonString();
 
     private static async Task CollectAsync(LedgerReadClient ledger, string machineId, string bootId, string session, string wakeEvidence,
-        Collected collected, CancellationToken token, CancellationToken wakeToken) {
+        long? transcriptStart, Collected collected, CancellationToken token, CancellationToken wakeToken) {
         var run = Guid.NewGuid().ToString("N");
         const string evidence = "claude-hook-prompt";
         var attested = false;
@@ -210,13 +212,13 @@ public static partial class LedgerInbox {
             if (questions.NextOrder is not { } next) break;
             after = next;
         }
-        await CollectWakesAsync(ledger, machineId, session, run, wakeEvidence, collected, token, wakeToken).ConfigureAwait(false);
+        await CollectWakesAsync(ledger, machineId, session, run, wakeEvidence, transcriptStart, collected, token, wakeToken).ConfigureAwait(false);
     }
 
     /// <summary>Wakes come last and on their own deadline: if their feed fails or is slow, the results and questions already
     /// collected are still printed, and a wake whose claim was in flight is released.</summary>
     private static async Task CollectWakesAsync(LedgerReadClient ledger, string machineId, string session, string run, string evidence,
-        Collected collected, CancellationToken outer, CancellationToken token) {
+        long? transcriptStart, Collected collected, CancellationToken outer, CancellationToken token) {
         Func<CancellationToken, Task>? inFlight = null;
         try {
             long after = 0;
@@ -233,7 +235,9 @@ public static partial class LedgerInbox {
                     var nativeWake = evidence == "claude-hook-rewake";
                     collected.Parts.Add("Wake " + wake.Id + ": " + wake.Outcome + "\n\n" + wake.Prompt +
                         (nativeWake ? "\n\n" + WakeReceiptTag(attempt) : ""));
-                    collected.Receipts.Add(t => ledger.WakeDeliveryAsync(wake.Id, new(attempt, nativeWake ? "queued" : "submitted", evidence), t));
+                    collected.Receipts.Add(t => ledger.WakeDeliveryAsync(wake.Id, new(attempt, nativeWake ? "queued" : "submitted", evidence) {
+                        QueueTranscriptStartByte = transcriptStart
+                    }, t));
                 }
                 if (wakes.NextOrder is not { } next) break;
                 after = next;

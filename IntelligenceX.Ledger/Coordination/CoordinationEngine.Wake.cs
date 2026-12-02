@@ -212,7 +212,9 @@ public sealed partial class CoordinationEngine {
             "wake-delivery-owner-conflict");
         Require(wake.Message is null || caller.Projects.Contains(wake.Message.Project, StringComparer.Ordinal), "project-not-authorized");
         Require(Id(command.AttemptId) && (command.EvidenceRef is null || Id(command.EvidenceRef)) &&
-            (command.QueueSendStartedAtUtc is null || command.Stage == "queued"), "invalid-wake-delivery");
+            (command.QueueSendStartedAtUtc is null || command.Stage == "queued") &&
+            (command.QueueTranscriptStartByte is null || command.QueueTranscriptStartByte >= 0 && command.Stage == "queued" &&
+                wake.Provider == "claude" && wake.Message is null), "invalid-wake-delivery");
         var current = wake.Delivery;
         if (command.Stage == "observed") {
             Require(current is not null && current.AttemptId == command.AttemptId && current.Host == caller.Id,
@@ -262,7 +264,9 @@ public sealed partial class CoordinationEngine {
             else {
                 var storedStage = command.Stage == "queued" ? "uncertain" : command.Stage;
                 return WakeDeliveryView(Close(wake with { Delivery = new(command.AttemptId, storedStage, caller.Id, command.EvidenceRef,
-                        command.Stage == "queued" ? command.QueueSendStartedAtUtc : null) },
+                        command.Stage == "queued" ? command.QueueSendStartedAtUtc : null) {
+                            QueueTranscriptStartByte = command.QueueTranscriptStartByte
+                        } },
                     command.Stage == "submitted" ? "delivered" : storedStage, caller.Id));
             }
         }

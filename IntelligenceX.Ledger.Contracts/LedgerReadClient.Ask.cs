@@ -48,10 +48,12 @@ public sealed partial class LedgerReadClient {
             return await RecordAsync(command).ConfigureAwait(false);
         } catch (HttpRequestException error) when (command.Stage == "queued" &&
             (error is CoordinationCommandRejectedException { ErrorCode: "invalid-delivery-stage" } ||
-                command.QueueSendStartedAtUtc is not null && error.StatusCode == System.Net.HttpStatusCode.BadRequest)) {
+                (command.QueueSendStartedAtUtc is not null || command.QueueTranscriptStartByte is not null) &&
+                    error.StatusCode == System.Net.HttpStatusCode.BadRequest)) {
             // Older writers can reject the field before validating the stage. Record the same attempt in the
             // old format. This retries only the receipt, never the wake.
-            return await RecordAsync(command with { Stage = "uncertain", QueueSendStartedAtUtc = null }).ConfigureAwait(false);
+            return await RecordAsync(command with { Stage = "uncertain", QueueSendStartedAtUtc = null, QueueTranscriptStartByte = null })
+                .ConfigureAwait(false);
         }
     }
 

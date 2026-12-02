@@ -37,9 +37,13 @@ public static partial class LedgerInbox {
     private static async Task<int> RequestWakeTurnAsync(string machine, string coordination, string state, string session,
         TextWriter output, CancellationToken token) {
         // A notification to a closing client can be lost. Keep the wake due until Claude enters UserPromptSubmit.
-        var due = await Task.WhenAll(HasWakeAsync(() => CoordinationClientSettings.Load(coordination), machine, session, token),
-            HasWakeAsync(() => LocalHostSettings(coordination, state, machine), machine, session, token)).ConfigureAwait(false);
-        if (!due.Contains(true)) return 0;
+        using var lookups = CancellationTokenSource.CreateLinkedTokenSource(token);
+        lookups.CancelAfter(CollectBudget - WakeReserve);
+        var shared = HasWakeAsync(() => CoordinationClientSettings.Load(coordination), machine, session, lookups.Token);
+        var local = HasWakeAsync(() => LocalHostSettings(coordination, state, machine), machine, session, lookups.Token);
+        var first = await Task.WhenAny(shared, local).ConfigureAwait(false);
+        if (!await first.ConfigureAwait(false) && !await (first == shared ? local : shared).ConfigureAwait(false)) return 0;
+        await lookups.CancelAsync().ConfigureAwait(false);
         await output.WriteLineAsync(WakeTrigger.AsMemory(), token).ConfigureAwait(false);
         await output.FlushAsync(token).ConfigureAwait(false);
         return 2;

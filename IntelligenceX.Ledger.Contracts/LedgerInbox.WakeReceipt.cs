@@ -10,10 +10,20 @@ public static partial class LedgerInbox {
 
     private static async Task ConfirmWakeTurnAsync(string machine, string coordination, string state, string session, JsonElement hook,
         CancellationToken token) {
-        if (!Guid.TryParseExact(session, "D", out var id) || StringProperty(hook, "transcript_path") is not { } path ||
-            !Path.IsPathFullyQualified(path) || !string.Equals(Path.GetFileName(path), id.ToString("D") + ".jsonl", StringComparison.OrdinalIgnoreCase)) return;
+        if (!Guid.TryParseExact(session, "D", out var id) || TranscriptPath(hook, session) is not { } path) return;
         await Task.WhenAll(ObserveStoreAsync(() => CoordinationClientSettings.Load(coordination), session, id, path, token),
             ObserveStoreAsync(() => LocalHostSettings(coordination, state, machine), session, id, path, token)).ConfigureAwait(false);
+    }
+
+    private static string? TranscriptPath(JsonElement hook, string session) =>
+        Guid.TryParseExact(session, "D", out var id) && StringProperty(hook, "transcript_path") is { } path &&
+        Path.IsPathFullyQualified(path) && string.Equals(Path.GetFileName(path), id.ToString("D") + ".jsonl", StringComparison.OrdinalIgnoreCase)
+            ? path : null;
+
+    private static long? TranscriptLength(string path) {
+        try { return new FileInfo(path).Length; }
+        catch (FileNotFoundException) { return 0; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static async Task ObserveStoreAsync(Func<CoordinationClientSettings?> load, string session, Guid id, string path,
@@ -23,39 +33,58 @@ public static partial class LedgerInbox {
             using var ledger = LedgerReadClient.ForCoordination(config);
             var pending = await ledger.QueuedClaudeWakesAsync(id, 0, token).ConfigureAwait(false);
             if (pending.Items.Length == 0) return;
-            var observed = await ReadWakeTurnsAsync(path, session, token).ConfigureAwait(false);
-            // Claude can dispatch the asynchronous Stop hook before it flushes the assistant record.
-            var tags = pending.Items.Select(wake => WakeReceiptTag(wake.Delivery!.AttemptId)).ToArray();
-            for (var read = 0; read < 4 && !observed.Any(row => tags.Any(tag => row.Context.Contains(tag, StringComparison.Ordinal))); read++) {
-                await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false);
-                observed = await ReadWakeTurnsAsync(path, session, token).ConfigureAwait(false);
-            }
             for (var page = 0; page < 8; page++) {
-                foreach (var wake in pending.Items) {
-                    if (wake.Delivery is not { } delivery) continue;
-                    var tag = WakeReceiptTag(delivery.AttemptId);
-                    var turn = observed.FirstOrDefault(row => row.Context.Contains(tag, StringComparison.Ordinal));
-                    if (turn.Turn is { } native) await ledger.WakeDeliveryAsync(wake.Id,
-                        new(delivery.AttemptId, "observed", "claude-turn-" + native.ToString("D")), token).ConfigureAwait(false);
-                }
+                foreach (var batch in pending.Items.Where(wake => wake.Delivery is not null).GroupBy(wake => wake.Delivery!.QueueTranscriptStartByte))
+                    await ObserveBatchAsync(ledger, session, path, batch.Key, batch, token).ConfigureAwait(false);
                 if (pending.NextOrder is not { } next) break;
                 pending = await ledger.QueuedClaudeWakesAsync(id, next, token).ConfigureAwait(false);
             }
-        } catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidDataException or
-            CoordinationCommandRejectedException or OperationCanceledException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { }
+        } catch (OperationCanceledException) { }
+        catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidDataException or
+            UnauthorizedAccessException or InvalidOperationException or ArgumentException) {
+            var reason = error is HttpRequestException http ? " (" + http.StatusCode + ")" : "";
+            Console.Error.WriteLine("Ledger Claude wake confirmation deferred: " + error.GetType().Name + reason);
+        }
+    }
+
+    private static async Task ObserveBatchAsync(LedgerReadClient ledger, string session, string path, long? checkpoint,
+        IEnumerable<CoordinationWake> batch, CancellationToken token) {
+        var wakes = batch.ToArray();
+        var observed = await ReadWakeTurnsAsync(path, session, checkpoint, token).ConfigureAwait(false);
+        // The asynchronous Stop hook can start before Claude writes the assistant record.
+        for (var read = 0; read < 4 && !wakes.Any(wake => observed.Any(row =>
+                row.Context.Contains(WakeReceiptTag(wake.Delivery!.AttemptId), StringComparison.Ordinal))); read++) {
+            await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false);
+            observed = await ReadWakeTurnsAsync(path, session, checkpoint, token).ConfigureAwait(false);
+        }
+        foreach (var wake in wakes) {
+            var delivery = wake.Delivery!;
+            var tag = WakeReceiptTag(delivery.AttemptId);
+            var turn = observed.FirstOrDefault(row => row.Context.Contains(tag, StringComparison.Ordinal));
+            if (turn.Turn is { } native) await ledger.WakeDeliveryAsync(wake.Id,
+                new(delivery.AttemptId, "observed", "claude-turn-" + native.ToString("D")), token).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Reads limited native hook history. A prompt-hook attachment alone can be left by a cancelled input.</summary>
-    private static async Task<List<(string Context, Guid? Turn)>> ReadWakeTurnsAsync(string path, string session, CancellationToken token) {
+    private static async Task<List<(string Context, Guid? Turn)>> ReadWakeTurnsAsync(string path, string session, long? checkpoint,
+        CancellationToken token) {
         var observed = new List<(string, Guid?)>();
         var context = new List<string>();
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var bytes = new byte[(int)Math.Min(file.Length, TranscriptTailBytes)];
-        var offset = Math.Max(0, file.Length - bytes.Length);
+        var size = file.Length;
+        // Read the window at prompt submission, so later tool output cannot displace the receipt.
+        var offset = checkpoint is >= 0 && checkpoint <= size ? checkpoint.Value : Math.Max(0, size - TranscriptTailBytes);
+        var bytes = new byte[(int)Math.Min(size - offset, TranscriptTailBytes)];
+        var skipPartialStart = false;
+        if (offset > 0) {
+            file.Position = offset - 1;
+            skipPartialStart = file.ReadByte() != '\n';
+        }
         file.Position = offset;
         var length = await file.ReadAtLeastAsync(bytes, bytes.Length, false, token).ConfigureAwait(false);
         var lines = Encoding.UTF8.GetString(bytes, 0, length).Split('\n');
-        foreach (var line in lines.Skip(offset == 0 ? 0 : 1).SkipLast(1)) {
+        foreach (var line in lines.Skip(skipPartialStart ? 1 : 0).SkipLast(1)) {
             token.ThrowIfCancellationRequested();
             try {
                 using var document = JsonDocument.Parse(line);

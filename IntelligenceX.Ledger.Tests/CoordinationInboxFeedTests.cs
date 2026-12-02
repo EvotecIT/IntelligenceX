@@ -13,6 +13,8 @@ public sealed class CoordinationInboxFeedTests {
     public async Task ClaudeHookAcknowledgesTheLocalStoreWhenTheLedgerIsUnreachable() {
         const string machine = "synthetic-machine";
         const string id = "local-before-recovery";
+        const string wakeId = "local-wake-during-stall";
+        var wakeSession = Guid.NewGuid().ToString("D");
         var path = LedgerTestPaths.NewDirectory("local-inbox");
         try {
             var policy = new CoordinationPolicy(1, [new(machine, 1, 1, 4, 4096, ["reservation"])]);
@@ -42,7 +44,9 @@ public sealed class CoordinationInboxFeedTests {
                         Machine: machine, GrantId: "grant", ResultRef: result.ResultRef) { Origin = "ask" };
                     state.ResultOutbox[id] = new(id, 1, result.ResultRef, source, recipient);
                     state.Questions[id + "#1"] = new(id, 1, 1, "notice", "Local result notice", now, Order: 2);
-                    state.Sequence = 2;
+                    state.Wakes[wakeId] = new(wakeId, "fixture", machine, "claude", wakeSession, null, "Wake locally", null, null,
+                        now, now, now, State: "due", Outcome: "Fixture timer elapsed", Order: 3);
+                    state.Sequence = 3;
                     return true;
                 }, now);
             }
@@ -65,6 +69,18 @@ public sealed class CoordinationInboxFeedTests {
             using var repeated = new StringWriter();
             await LedgerInbox.RunAsync(config, new StringReader(payload), repeated);
             Assert.Empty(repeated.ToString());
+
+            using var stalledShared = new TcpListener(IPAddress.Loopback, 0);
+            stalledShared.Start();
+            var sharedPort = ((IPEndPoint)stalledShared.LocalEndpoint).Port;
+            File.WriteAllText(settings.CoordinationConfig, JsonSerializer.Serialize(
+                new CoordinationClientSettings($"http://127.0.0.1:{sharedPort}/", new string('x', 32)), LedgerJson.Options));
+            var wakePayload = JsonSerializer.Serialize(new { session_id = wakeSession, hook_event_name = "FileChanged",
+                file_path = LedgerInbox.WakeSignalPath(settings.StateDirectory, wakeSession) });
+            using var trigger = new StringWriter();
+            Assert.Equal(2, await LedgerInbox.RunAsync(config, new StringReader(wakePayload), trigger));
+            Assert.NotEmpty(trigger.ToString());
+            Assert.Null(Assert.Single((await host.WakesAsync(sessionId: wakeSession)).Items).Delivery);
         } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(path); }
     }
 
@@ -115,28 +131,34 @@ public sealed class CoordinationInboxFeedTests {
             Assert.DoesNotContain("Wake fixture résumé", trigger, StringComparison.Ordinal);
             Assert.Null((await client.WakeStatusAsync(wakeId, token)).Delivery);
 
-            Assert.Equal(0, await Invoke("UserPromptSubmit", prompt: trigger));
+            var transcript = Path.Combine(settings.DataDirectory, session + ".jsonl");
+            var olderRow = JsonSerializer.Serialize(new { type = "user", sessionId = session, fixture = new string('a', 530_000) }) + "\n";
+            await File.WriteAllTextAsync(transcript, olderRow, token);
+            Assert.Equal(0, await Invoke("UserPromptSubmit", prompt: trigger, transcript: transcript));
             using var submitted = JsonDocument.Parse(output.ToString());
             var context = submitted.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString();
             Assert.Contains("Wake fixture résumé", context, StringComparison.Ordinal);
             var queued = await client.WakeStatusAsync(wakeId, token);
             Assert.Equal("queued", queued.State);
             Assert.Equal("claude-hook-rewake", queued.Delivery?.EvidenceRef);
+            Assert.Equal(new FileInfo(transcript).Length, queued.Delivery?.QueueTranscriptStartByte);
             Assert.Equal(0, await Invoke("FileChanged", signal));
             Assert.Empty(output.ToString());
 
-            var transcript = Path.Combine(settings.DataDirectory, session + ".jsonl");
             var attachment = JsonSerializer.Serialize(new {
                 type = "attachment", sessionId = session,
                 attachment = new { type = "hook_additional_context", hookEvent = "UserPromptSubmit", content = new[] { context } }
             });
-            await File.WriteAllTextAsync(transcript, attachment + "\n", token);
+            await File.AppendAllTextAsync(transcript, attachment + "\n", token);
             Assert.Equal(0, await Invoke("Stop", transcript: transcript));
             Assert.Equal("queued", (await client.WakeStatusAsync(wakeId, token)).State);
 
             var turn = Guid.NewGuid().ToString("D");
             await File.AppendAllTextAsync(transcript, JsonSerializer.Serialize(new {
                 type = "assistant", sessionId = session, uuid = turn, requestId = "fixture-provider-request"
+            }) + "\n", token);
+            await File.AppendAllTextAsync(transcript, JsonSerializer.Serialize(new {
+                type = "user", sessionId = session, fixture = new string('b', 530_000)
             }) + "\n", token);
             Assert.Equal(0, await Invoke("Stop", transcript: transcript));
             var delivered = await client.WakeStatusAsync(wakeId, token);

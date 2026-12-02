@@ -29,6 +29,9 @@ public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string St
     /// <summary>The sending host's time at dispatch, for comparison with its own native turn timestamps.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? QueueSendStartedAtUtc { get; init; }
+    /// <summary>The native Claude transcript length immediately before the wake was attached to the turn.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? QueueTranscriptStartByte { get; init; }
 }
 
 /// <summary>Whether this host still has Ledger work for an exact Codex chat.</summary>
