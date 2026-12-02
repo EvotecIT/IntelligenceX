@@ -131,6 +131,34 @@ public sealed class CoordinationWakeTests {
     }
 
     [Fact]
+    public void AdditionalWakesForTheSameCodexChatStayDueUntilPickup() {
+        var engine = new CoordinationEngine(CreateState(), Now);
+        engine.Wake(Ci(), Sessions);
+        engine.Wake(Ci("wake-2", pr: 8), Sessions);
+        engine.Wake(Ci("wake-3", pr: 9), Sessions);
+        engine.Wake(Ci("another-chat", pr: 7) with { SessionId = "Thread-B" }, Sessions);
+        foreach (var pr in new[] { 7, 8, 9 })
+            engine.ChecksFinished("EvotecIT/Sample", pr, "Passed", Now);
+
+        Assert.Equal(4, engine.WakesToDeliver(PcHost, 0).Items.Length);
+        engine.RecordWakeDelivery("wake-1", new("first-attempt", "sending"), PcHost);
+        Assert.Equal("another-chat", Assert.Single(engine.WakesToDeliver(PcHost, 0).Items).Id);
+        Assert.Equal("codex-wake-awaiting-pickup", Assert.Throws<CoordinationConflictException>(() =>
+            engine.RecordWakeDelivery("wake-2", new("second-attempt", "sending"), PcHost)).Message);
+
+        engine.RecordWakeDelivery("wake-1", new("first-attempt", "queued", "codex-queued-for-holder"), PcHost);
+        Assert.Equal("another-chat", Assert.Single(engine.WakesToDeliver(PcHost, 0).Items).Id);
+        Assert.Equal("queued", engine.WakeStatus("wake-1", Sessions).State);
+        Assert.Equal("due", engine.WakeStatus("wake-2", Sessions).State);
+        Assert.Equal("due", engine.WakeStatus("wake-3", Sessions).State);
+
+        engine.RecordWakeDelivery("wake-1", new("first-attempt", "observed", "codex-turn-pickup"), PcHost);
+        Assert.Equal(new[] { "another-chat", "wake-2", "wake-3" }, engine.WakesToDeliver(PcHost, 0).Items.Select(w => w.Id));
+        engine.RecordWakeDelivery("wake-2", new("second-attempt", "sending"), PcHost);
+        Assert.Equal("another-chat", Assert.Single(engine.WakesToDeliver(PcHost, 0).Items).Id);
+    }
+
+    [Fact]
     public void ABackgroundConnectionHoldRemainsVisibleAndAllowsOnlyAnUnsentWakeToRetry() {
         var engine = new CoordinationEngine(CreateState(), Now);
         engine.Wake(Ci(), Sessions);

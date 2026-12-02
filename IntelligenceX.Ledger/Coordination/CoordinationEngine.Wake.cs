@@ -19,6 +19,9 @@ public sealed partial class CoordinationEngine {
     private static bool QueuedCodexWake(CoordinationWake wake) => wake.Message is null && wake.Provider == "codex" &&
         wake.State == "uncertain" && wake.Delivery is { Stage: "uncertain" } delivery && CodexQueueEvidence(delivery.EvidenceRef);
 
+    private static bool CodexWakeOccupiesQueue(CoordinationWake wake) =>
+        wake.Provider == "codex" && (wake.Delivery is { Stage: "sending" } || QueuedCodexWake(wake));
+
     private static bool QueuedClaudeWake(CoordinationWake wake) => wake.Message is null && wake.Provider == "claude" &&
         wake.State == "uncertain" && wake.Delivery is { Stage: "uncertain", EvidenceRef: "claude-hook-rewake" };
 
@@ -157,8 +160,11 @@ public sealed partial class CoordinationEngine {
     /// hook names its own session, so other sessions' backlog can't page its wakes out of reach.</summary>
     public CoordinationWakePage WakesToDeliver(CoordinationPrincipal caller, long afterOrder, string? sessionId = null) {
         Require(caller.Role == "host", "wakes-role-denied");
+        var occupiedCodexSessions = state.Wakes.Values.Where(w => w.MachineId == caller.MachineId && CodexWakeOccupiesQueue(w))
+            .Select(w => w.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return WakePage(state.Wakes.Values.Where(w => w.Order > afterOrder && w.State == "due" && w.MachineId == caller.MachineId &&
             (sessionId is null || w.MatchesSession(sessionId)) &&
+            (w.Provider != "codex" || !occupiedCodexSessions.Contains(w.SessionId)) &&
             w.Delivery is null or { Stage: "held" }));
     }
 
@@ -244,6 +250,10 @@ public sealed partial class CoordinationEngine {
             Require(wake.Message is null || MessageMachineEnabled(wake.MachineId), "target-machine-unavailable");
             Require(wake.State == "due" && current is null or { Stage: "held" } && current?.AttemptId != command.AttemptId,
                 "delivery-needs-reconciliation");
+            Require(wake.Message is not null || wake.Provider != "codex" ||
+                !state.Wakes.Values.Any(other => other.Id != wake.Id && other.MachineId == wake.MachineId &&
+                    string.Equals(other.SessionId, wake.SessionId, StringComparison.OrdinalIgnoreCase) && CodexWakeOccupiesQueue(other)),
+                "codex-wake-awaiting-pickup");
             wake = wake with { Delivery = new(command.AttemptId, "sending", caller.Id,
                 nativeClaim ? CoordinationWakeDeliveryCommand.ClaudeNativeClaim : null, now) {
                     QueueTranscriptStartByte = command.QueueTranscriptStartByte

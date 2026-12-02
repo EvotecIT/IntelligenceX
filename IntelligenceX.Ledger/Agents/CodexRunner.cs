@@ -352,23 +352,36 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         if (turns.ValueKind != JsonValueKind.Array) return null;
         // Legacy receipts lack a sender timestamp. Allow clock skew while keeping a boundary to reject old exact replays.
         const long legacyClockSkewSeconds = 5 * 60;
-        var cutoff = since.ToUnixTimeSeconds() - (usingWriterClock ? legacyClockSkewSeconds : 0);
+        var cutoff = usingWriterClock ? since.AddSeconds(-legacyClockSkewSeconds) : since;
+        var turnCutoff = cutoff.ToUnixTimeSeconds();
         var expected = text.Trim();
         foreach (var turn in turns.EnumerateArray()) {
-            if (!turn.TryGetProperty("startedAt", out var started) || started.ValueKind != JsonValueKind.Number ||
-                !started.TryGetInt64(out var when) || when < cutoff ||
-                !turn.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
+            if (!turn.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
                 !turn.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) continue;
+            var newTurn = turn.TryGetProperty("startedAt", out var started) && started.ValueKind == JsonValueKind.Number &&
+                started.TryGetInt64(out var when) && when >= turnCutoff;
             foreach (var item in items.EnumerateArray()) {
                 if (!item.TryGetProperty("type", out var type) || type.GetString() != "userMessage" ||
                     !item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array ||
                     content.GetArrayLength() != 1 || !content[0].TryGetProperty("type", out var partType) ||
                     partType.GetString() != "text" || !content[0].TryGetProperty("text", out var value) ||
                     value.ValueKind != JsonValueKind.String) continue;
-                if (string.Equals(value.GetString()?.Trim(), expected, StringComparison.Ordinal)) return id.GetString();
+                if (string.Equals(value.GetString()?.Trim(), expected, StringComparison.Ordinal) &&
+                    (newTurn || UserMessageAtOrAfter(item, cutoff))) return id.GetString();
             }
         }
         return null;
+    }
+
+    // Steer appends the input to an already-running turn. Native user-message UUIDv7 IDs carry
+    // the item creation time even when the turn began before the wake. Older opaque IDs cannot
+    // establish the chronology of an input inside that turn.
+    private static bool UserMessageAtOrAfter(JsonElement item, DateTimeOffset cutoff) {
+        if (!item.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
+            id.GetString() is not { } value || !Guid.TryParseExact(value, "D", out var guid) ||
+            guid.Version != 7 || (guid.Variant & 0b1100) != 0b1000) return false;
+        var timestamp = ((long)Convert.ToUInt32(value[..8], 16) << 16) | Convert.ToUInt16(value[9..13], 16);
+        return timestamp >= cutoff.ToUnixTimeMilliseconds();
     }
 
     internal static string? FinalText(JsonElement turn) => turn.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array
@@ -534,16 +547,21 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     /// a new turn (queue-app); otherwise it stays unconfirmed (queue-held).</summary>
     private async Task<(CodexDelivery, CodexAppServer, TurnWatch)> QueueInsteadAsync(CodexAppServer server, TurnWatch watch, string threadId,
         string text, string model, int knownInputs, CodexDeliveryMode mode, CancellationToken token) {
-        var requireResume = OperatingSystem.IsMacOS() && mode == CodexDeliveryMode.WakeAfterTurn;
-        // Queue resume names the default socket. Never submit to a different
-        // owner than the server that was just checked for this wake.
+        var requireResume = mode == CodexDeliveryMode.WakeAfterTurn;
+        // Queue --resume can write input even when it cannot connect to its default daemon.
+        // Leave scheduled input in Ledger unless the same native route already answered.
         if (requireResume && (!server.Live || controlSocket is not null &&
-            !string.Equals(controlSocket, CodexAppServer.DefaultControlSocket(), StringComparison.Ordinal))) throw new CodexDeliveryRefusedException("codex-background-connection-unavailable");
+            !string.Equals(controlSocket, CodexAppServer.DefaultControlSocket(), StringComparison.Ordinal)))
+            throw new CodexDeliveryRefusedException("codex-background-connection-unavailable");
         await server.DisposeAsync().ConfigureAwait(false);
         var queued = await QueueAsync(threadId, text, requireResume, token).ConfigureAwait(false);
         var route = queued switch {
             QueueOutcome.Resumed => "queue",
-            QueueOutcome.HolderOwned => await TookInputAsync(threadId, knownInputs, text, HolderConfirmTimeout, token).ConfigureAwait(false) ? "queue-app" : "queue-held",
+            // Scheduled wakes always use the durable pickup feed, even when the holder takes the
+            // message immediately. Other callers keep their bounded inline confirmation.
+            QueueOutcome.HolderOwned => !requireResume &&
+                await TookInputAsync(threadId, knownInputs, text, HolderConfirmTimeout, token).ConfigureAwait(false)
+                    ? "queue-app" : "queue-held",
             _ => "queue-parked"
         };
         return (new(route, "queued", model), server, watch);

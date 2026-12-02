@@ -331,6 +331,26 @@ public sealed class AgentServiceTests {
         Assert.Null(CodexRunner.WakePickupTurn(exact.RootElement, notice, since.AddMinutes(6), usingWriterClock: true));
     }
 
+    [Theory]
+    [InlineData("01a236fc-d0b6-7210-b2d4-4540943ca185", "Wake test: checks passed.", "running")]
+    [InlineData("01a236f4-4fd8-7210-b2d4-4540943ca185", "Wake test: checks passed.", null)]
+    [InlineData("01a236fc-d0b6-4210-b2d4-4540943ca185", "Wake test: checks passed.", null)]
+    [InlineData("01a236fc-d0b6-7210-72d4-4540943ca185", "Wake test: checks passed.", null)]
+    [InlineData("01a236fc-d0b6-7210-b2d4-4540943ca185", "Another message.", null)]
+    public void SteeredWakePickupRequiresTheExactInputAndANewEnoughNativeItem(string itemId, string input, string? expectedTurn) {
+        const string notice = "Wake test: checks passed.";
+        var started = new DateTimeOffset(2026, 12, 2, 12, 18, 39, TimeSpan.Zero);
+        var sent = new DateTimeOffset(2026, 12, 2, 13, 37, 39, TimeSpan.Zero);
+        using var history = JsonDocument.Parse($$"""
+            [{"id":"running","startedAt":{{started.ToUnixTimeSeconds()}},"items":[
+                {"type":"userMessage","content":[{"type":"text","text":"Work already in progress."}]},
+                {"type":"userMessage","id":"{{itemId}}","content":[{"type":"text","text":"{{input}}"}]}
+            ]}]
+            """);
+
+        Assert.Equal(expectedTurn, CodexRunner.WakePickupTurn(history.RootElement, notice, sent));
+    }
+
     [Fact]
     public void AQueuedMessageCountsAsDeliveredOnlyWhenTheDaemonResumedTheThread() {
         // The exact output of codex 0.169 (app) and 0.162 (npm) on a machine without the local app-server daemon.
