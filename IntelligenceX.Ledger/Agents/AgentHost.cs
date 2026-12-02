@@ -254,9 +254,7 @@ internal sealed partial class AgentService {
     private async Task HeartbeatAsync(CancellationToken stop) {
         // A provider is offered while its status check says it is signed in. Starting one just to prove it answers cost a
         // process per machine every minute; a helper that can't start fails and is retried instead.
-        string[] creatable;
-        lock (_signInGate) creatable = new[] { "codex", "claude" }
-            .Where(provider => _signIn.TryGetValue(provider, out var state) && state.Ready).ToArray();
+        var creatable = new[] { "codex", "claude" }.Where(CanCreateHelper).ToArray();
         try {
             var capabilities = _settings.Capabilities.Where(capability => capability != WatchedReviewSource.Capability);
             if (creatable.Contains("codex") && await ReviewGitAvailableAsync(stop).ConfigureAwait(false))

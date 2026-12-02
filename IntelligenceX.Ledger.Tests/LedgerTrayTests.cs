@@ -15,6 +15,22 @@ public sealed class LedgerTrayTests {
         null, new(Now, machines, changes ?? [], []), null, null, null);
 
     [Fact]
+    public void CodexRefreshIncidentRemainsVisibleAlongsideSignedInReporterFacts() {
+        var studio = Machine("studio", Fact("github", "signed-in"), Fact("codex", "signed-in"),
+            Fact("claude", "signed-in")) with {
+            SignIn = [new("codex", true, "refresh-failed", "codex login", Now, Now)]
+        };
+
+        var view = TrayView.Build(Overview([studio]), "studio", Now);
+
+        Assert.Equal(TrayState.Degraded, view.State);
+        var issue = Assert.Single(view.Issues);
+        Assert.Equal("Codex could not refresh its sign-in on studio", issue.Title);
+        Assert.Null(issue.Command);
+        Assert.Equal(TrayView.Ok, view.ThisMachine!.Providers.Single(provider => provider.Provider == "github").Mark);
+    }
+
+    [Fact]
     public void AllSignedInIsHealthyAndTheIconsStatesFollowWhatNeedsALook() {
         var good = Machine("win-pc", Fact("github", "signed-in", new() { ["account"] = "someone", ["scopes"] = "repo, workflow" }),
             Fact("codex", "signed-in"), Fact("claude", "signed-in"));

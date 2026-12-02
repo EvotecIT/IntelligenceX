@@ -24,6 +24,17 @@ internal sealed class TurnStillRunningException(string message) : InvalidOperati
 internal sealed record TurnOutcome(string TurnId, string Status, string? FinalText, TurnTokens Tokens, string Model, string? Error) {
     /// <summary>The account ran out of Codex usage: nothing about the task failed, so the turn is retried once it passes.</summary>
     public bool UsageLimited => Error?.StartsWith(CodexRunner.UsageLimitPrefix, StringComparison.Ordinal) == true;
+
+    /// <summary>A native login failure, distinct from errors reported by tools within an otherwise successful turn.</summary>
+    public bool RefreshFailed =>
+        Status == "failed" && IsRefreshError(Error) ||
+        Status == "rejected" && Error is { } rejected && rejected.StartsWith(StartRejectedPrefix, StringComparison.Ordinal) &&
+            IsRefreshError(rejected[StartRejectedPrefix.Length..]);
+
+    internal const string StartRejectedPrefix = "turn/start rejected: ";
+
+    private static bool IsRefreshError(string? error) =>
+        error?.StartsWith("Your access token could not be refreshed", StringComparison.OrdinalIgnoreCase) == true;
 }
 
 /// <summary>How a message reached a Codex thread: a new turn, or input steered into the turn already running.</summary>
@@ -135,7 +146,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 catch (CodexRpcException error) {
                     // The app server refused the turn (for example a model or effort it doesn't offer), so nothing started.
                     // The caller sends the same input again a bounded number of times, then publishes a failure result.
-                    return new("", "rejected", null, TurnTokens.None, model ?? resumed, "turn/start rejected: " + error.Message);
+                    return new("", "rejected", null, TurnTokens.None, model ?? resumed, TurnOutcome.StartRejectedPrefix + error.Message);
                 }
                 turnId = response.GetProperty("turn").GetProperty("id").GetString() ?? throw new InvalidDataException("turn/start returned no id.");
             }

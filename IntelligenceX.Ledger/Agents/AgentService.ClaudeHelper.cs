@@ -57,6 +57,8 @@ internal sealed partial class AgentService {
             }
             if (outcome.Status == "completed") Observe("claude", true, "turn");
             var (kind, text) = ParseAnswer(outcome.FinalText);
+            if (outcome.Status == "completed" && kind == GitHubAuthBlocked && OutputSchema(work) == HelperOutputSchema)
+                return await PublishGitHubAuthBlockedAsync(work, record with { LastTurn = null }, text, session, ClaudeSource, stop).ConfigureAwait(false);
             if (kind == "question" && (string.IsNullOrWhiteSpace(text) || System.Text.Encoding.UTF8.GetByteCount(text) > MaximumResultBytes)) kind = "none";
             if (outcome.Status == "completed" && kind == "question") {
                 try {

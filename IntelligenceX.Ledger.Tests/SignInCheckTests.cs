@@ -39,6 +39,28 @@ public sealed class SignInCheckTests : IDisposable {
     public void AClaudeCheckIsSignedOutOnlyWhenItSaysSo(int? exit, string output, string expected) =>
         Assert.Equal(expected, AgentService.ClaudeStatus(exit, output, Now));
 
+    [Theory]
+    [InlineData("failed", "Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.", true)]
+    [InlineData("rejected", "turn/start rejected: Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.", true)]
+    [InlineData("failed", "HTTP 401: Bad credentials from gh pr create.", false)]
+    [InlineData("completed", "Your access token could not be refreshed", false)]
+    public void CodexRefreshIncidentRequiresRuntimeProofToClear(string status, string error, bool blocked) {
+        var service = Service();
+        service.ObserveCheck("codex", "signed-in");
+
+        Assert.Equal(blocked, service.ObserveCodexRefreshFailure(new("test-turn", status, null, TurnTokens.None, "test-model", error)));
+        Assert.Equal(!blocked, service.CanCreateHelper("codex"));
+        service.ObserveCheck("codex", "signed-in");
+
+        Assert.True(service.CanCreateHelper("codex"));
+        Assert.Equal(blocked ? "refresh-failed" : "signed-in", _published[^1].Reason);
+        Assert.Equal(blocked, _published[^1].Required);
+        Assert.Equal(blocked ? 2 : 1, _published.Count);
+
+        service.Observe("codex", true, "turn");
+        Assert.Equal(("signed-in", false), (_published[^1].Reason, _published[^1].Required));
+    }
+
     [Fact]
     public void OneSignedOutCheckKeepsSignedInAndTheSecondInARowAsksForSignIn() {
         var service = Service();

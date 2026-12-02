@@ -47,9 +47,19 @@ public sealed partial class LedgerReadClient {
         PostAsync(apply ? "requests" : "requests/preview", request, LedgerReadJson.Default.CoordinationRequest, LedgerReadJson.Default.CoordinationWork, token);
     public Task<CoordinationWork> AcceptAsync(string id, string resultRef, CancellationToken token = default) =>
         PostAsync("requests/" + Uri.EscapeDataString(id) + "/accept", new(resultRef), LedgerReadJson.Default.CoordinationAcceptance, LedgerReadJson.Default.CoordinationWork, token);
-    public Task<CoordinationWork> ReceiptAsync(string id, string stage, ExecutionReceipt receipt, CancellationToken token = default) =>
-        PostAsync("requests/" + Uri.EscapeDataString(id) + "/receipts/" + Uri.EscapeDataString(stage), receipt,
+    public async Task<CoordinationWork> ReceiptAsync(string id, string stage, ExecutionReceipt receipt, CancellationToken token = default) {
+        var route = "requests/" + Uri.EscapeDataString(id) + "/receipts/" + Uri.EscapeDataString(stage);
+        Task<CoordinationWork> RecordAsync(ExecutionReceipt value) => PostAsync(route, value,
             LedgerReadJson.Default.ExecutionReceipt, LedgerReadJson.Default.CoordinationWork, token);
+        try {
+            return await RecordAsync(receipt).ConfigureAwait(false);
+        } catch (HttpRequestException error) when (stage == "terminal" && receipt is { Succeeded: false, FailureCode: not null } &&
+            error.StatusCode == System.Net.HttpStatusCode.BadRequest) {
+            // An older writer rejects the optional field before dispatch. Complete the same failed receipt;
+            // the immutable result still contains the cause and the recovery location.
+            return await RecordAsync(receipt with { FailureCode = null }).ConfigureAwait(false);
+        }
+    }
     /// <summary>Records a request finished in a machine's local store, under its own id. Never schedules it again. A whole
     /// archive entry (questions, answers and the result) can exceed a command's bound, so it may use the service's request
     /// body limit.</summary>

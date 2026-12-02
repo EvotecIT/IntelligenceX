@@ -136,6 +136,16 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
         var signIn = machine.SignIn.FirstOrDefault(s => s.Provider == provider);
         Issue SignedOut() => new("bad", where, provider, name + " is signed out on " + where, "Until it is signed in again, " + Breaks(provider) + ".",
             "Sign in on " + where + ".", SignInCommand(provider));
+        if (signIn?.Reason == "refresh-failed") {
+            var issue = new Issue("warn", where, provider, "Codex could not refresh its sign-in on " + where,
+                "A Codex helper could not use its sign-in. Stored credentials can still pass a login check.",
+                "Confirm the intended account in the owning Codex client and check the failed ask before continuing.");
+            var incidentDetails = new List<(string, string)> { ("Agent", "sign-in refresh failed") };
+            if (fact?.Facts?.GetValueOrDefault("version") is { } version) incidentDetails.Add(("Version", version));
+            return new(provider, name, Warn, "sign-in refresh failed", incidentDetails.ToArray(), false) {
+                Short = "refresh failed", Issues = [issue]
+            };
+        }
         if (fact is null) {
             if (signIn is null) return new(provider, name, Missing, "not reported", [], false) { Short = "no data" };
             var unknown = !signIn.Required && signIn.Reason == "unknown";

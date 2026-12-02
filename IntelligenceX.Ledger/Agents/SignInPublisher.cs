@@ -38,17 +38,23 @@ internal sealed class SignInPublisher : IDisposable {
             SignInFact[] facts;
             lock (_pending) facts = _pending.Values.ToArray();
             if (facts.Length == 0) return;
-            var events = facts.Select(fact => new LedgerEvent {
-                EventId = Guid.NewGuid(), Epoch = _epoch, Sequence = Interlocked.Increment(ref _sequence), MachineId = _reporter.MachineId,
-                ReporterId = _reporter.ReporterId, ItemId = _reporter.MachineId + ":sign-in:" + fact.Provider, ItemKind = "sign-in",
-                Provider = fact.Provider, Source = "watcher", ObservedAtUtc = DateTimeOffset.UtcNow, SignIn = fact
-            }).ToArray();
-            using var response = await _client.PostAsJsonAsync("api/ledger/v1/events", events, LedgerJson.Options, token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) return;
-            lock (_pending) foreach (var fact in facts) if (_pending.TryGetValue(fact.Provider, out var latest) && latest == fact) _pending.Remove(fact.Provider);
+            // An older writer rejects the new reason. Keep that event separate so other providers still update.
+            foreach (var group in facts.GroupBy(fact => fact.Reason == "refresh-failed"))
+                await SendAsync(group.ToArray(), token).ConfigureAwait(false);
         } catch (Exception error) when (error is HttpRequestException or TaskCanceledException or IOException) {
             AgentService.Log("sign-in-unpublished", error.Message);
         } finally { _gate.Release(); }
+    }
+
+    private async Task SendAsync(SignInFact[] facts, CancellationToken token) {
+        var events = facts.Select(fact => new LedgerEvent {
+            EventId = Guid.NewGuid(), Epoch = _epoch, Sequence = Interlocked.Increment(ref _sequence), MachineId = _reporter.MachineId,
+            ReporterId = _reporter.ReporterId, ItemId = _reporter.MachineId + ":sign-in:" + fact.Provider, ItemKind = "sign-in",
+            Provider = fact.Provider, Source = "watcher", ObservedAtUtc = DateTimeOffset.UtcNow, SignIn = fact
+        }).ToArray();
+        using var response = await _client.PostAsJsonAsync("api/ledger/v1/events", events, LedgerJson.Options, token).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode) return;
+        lock (_pending) foreach (var fact in facts) if (_pending.TryGetValue(fact.Provider, out var latest) && latest == fact) _pending.Remove(fact.Provider);
     }
 
     public void Dispose() { _client.Dispose(); _gate.Dispose(); }

@@ -103,6 +103,24 @@ preserves Claude's inbound approvals.
 
 Use `ix_ledger.pr_overview` for a repository check-in and `ix_ask.pr_watch` for work that should continue after GitHub changes. Register a stable watch ID with the enrolled project, repository and PR number. The default action notifies the requesting chat when a PR becomes ready or conflicting, develops a new unresolved review thread, moves to a new base commit or closes. Supply `events` to subscribe to a subset. Use `pr_watch_status` and `pr_watch_cancel` to inspect or cancel it.
 
+### Distinguish account and publication failures
+
+`ix_ledger.auth_state` reports each provider and machine separately. A Codex
+helper that receives a native token-refresh failure stops retrying and keeps
+a `refresh-failed` sign-in item visible until a later helper turn succeeds.
+A login status probe can validate stored sign-in without proving that the
+owning Codex process can use it. A later successful probe allows new,
+authorized helpers while the failure remains visible. Confirm the intended
+account in the owning client, then continue from the failed ask's checkpoint.
+Ledger leaves the account choice to the user.
+
+A helper that confirms GitHub authentication blocked publication reports
+`github-auth-blocked` in the failed ask's status, with the operation and unpublished
+commit in its result. Check GitHub access in the publishing session or move
+the recorded commit to an authorized machine. This leaves the independent
+GitHub reporter and central PR reads usable. Check whether a previous write
+landed before retrying it.
+
 ### Inspect Codex input and wake status
 
 Use `ix_ledger.session_status` with the exact chat ID. Recent Codex chats can

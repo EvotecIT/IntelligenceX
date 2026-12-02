@@ -142,6 +142,7 @@ internal sealed record RunRecord {
     /// <summary>Result content chosen before it is published, so a retry or reconciliation publishes the same content.</summary>
     public string? PendingResult { get; init; }
     public bool PendingSucceeded { get; init; }
+    public string? PendingFailureCode { get; init; }
     /// <summary>The pull request comment a visual review posted: "posting" while gh runs, then its URL. A restart that finds
     /// "posting" does not post again, since the first attempt may have gone through.</summary>
     public string? PullRequestComment { get; init; }

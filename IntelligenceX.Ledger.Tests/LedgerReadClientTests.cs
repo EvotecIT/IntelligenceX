@@ -78,6 +78,44 @@ public sealed class LedgerReadClientTests {
         await receive;
     }
 
+    [Fact]
+    public async Task APreFieldWriterCanSettleTheSameFailedExecutionReceipt() {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var receive = Task.Run(async () => {
+            var bodies = new List<string>();
+            foreach (var response in new[] {
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" +
+                    """{"request":{"id":"ask-1"},"state":"failed","resultRef":"result-1"}"""
+            }) {
+                using var socket = await listener.AcceptTcpClientAsync(deadline.Token);
+                await using var stream = socket.GetStream();
+                var headers = await HeadersAsync(stream, deadline.Token);
+                Assert.StartsWith("POST /api/coordination/v1/requests/ask-1/receipts/terminal HTTP/1.1\r\n", headers);
+                var length = headers.Split("\r\n").Single(line => line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase));
+                var bytes = new byte[int.Parse(length.Split(':')[1], System.Globalization.CultureInfo.InvariantCulture)];
+                await stream.ReadExactlyAsync(bytes, deadline.Token);
+                bodies.Add(Encoding.UTF8.GetString(bytes));
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(response), deadline.Token);
+            }
+            return bodies;
+        });
+        using var client = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = new('r', 32) });
+        var receipt = new ExecutionReceipt("grant", 1, "boot", "execution", "result-1", false, true) {
+            FailureCode = ExecutionReceipt.GitHubAuthBlocked
+        };
+
+        var result = await client.ReceiptAsync("ask-1", "terminal", receipt, deadline.Token);
+
+        Assert.Equal(("failed", "result-1"), (result.State, result.ResultRef));
+        var bodies = await receive;
+        Assert.Contains("\"failureCode\":\"github-auth-blocked\"", bodies[0]);
+        Assert.Equal(bodies[0].Replace(",\"failureCode\":\"github-auth-blocked\"", "", StringComparison.Ordinal), bodies[1]);
+    }
+
     private static async Task<string> HeadersAsync(NetworkStream stream, CancellationToken token) {
         var headers = new StringBuilder();
         var next = new byte[1];

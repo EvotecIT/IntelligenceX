@@ -75,6 +75,34 @@ public sealed class CoordinationAskTests {
             retry.Ask(Ask("done-1") with { Task = "Something else." }, Sessions, entry)).Message);
     }
 
+    [Theory]
+    [InlineData(ExecutionReceipt.CodexRefreshFailed, false)]
+    [InlineData(ExecutionReceipt.GitHubAuthBlocked, false)]
+    [InlineData(ExecutionReceipt.GitHubAuthBlocked, true)]
+    public void AnAuthBlockedAskRetainsItsResultAcrossNewAndLegacyReceipts(string failureCode, bool legacyWriterFirst) {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var work = engine.Ask(Ask(), Sessions);
+        var receipt = StartHelper(engine, work) with {
+            ResultRef = "result-1", Succeeded = false, ExclusionVerified = true, FailureCode = failureCode
+        };
+
+        Assert.Throws<CoordinationConflictException>(() => engine.Receipt("ask-1", "renew", receipt, MacHost));
+        Assert.Throws<CoordinationConflictException>(() => engine.Receipt("ask-1", "terminal", receipt with { Succeeded = true }, MacHost));
+        var initial = legacyWriterFirst ? receipt with { FailureCode = null } : receipt;
+        var failed = engine.Receipt("ask-1", "terminal", initial, MacHost);
+
+        Assert.Equal(("failed", initial.FailureCode, "result-1"), (failed.State, failed.Reason, failed.ResultRef));
+        Assert.Equal("result-1", state.ResultOutbox["ask-1"].ResultRef);
+        Assert.Equal(failed, engine.Receipt("ask-1", "terminal", receipt, MacHost));
+        Assert.Equal(failed, engine.Receipt("ask-1", "terminal", receipt with { FailureCode = null }, MacHost));
+        if (!legacyWriterFirst) {
+            var otherCode = failureCode == ExecutionReceipt.CodexRefreshFailed ? ExecutionReceipt.GitHubAuthBlocked : ExecutionReceipt.CodexRefreshFailed;
+            Assert.Equal("terminal-receipt-conflict", Assert.Throws<CoordinationConflictException>(() =>
+                engine.Receipt("ask-1", "terminal", receipt with { FailureCode = otherCode }, MacHost)).Message);
+        }
+    }
+
     [Fact]
     public void ADeliveryLeftSendingBecomesUncertainAndTheRequesterIsToldWhereToReadIt() {
         var state = CreateState();
