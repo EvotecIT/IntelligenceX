@@ -7,6 +7,7 @@ public static partial class LedgerInbox {
     // A native attachment can combine 128 wakes from each of the two stores, plus other inbox content.
     // Allow room for complete JSON records and their escaping near a known checkpoint.
     private const int TranscriptCheckpointBytes = 16 * 1024 * 1024;
+    private const int MaximumSharedTranscriptBytes = 2 * TranscriptCheckpointBytes;
 
     private static string WakeReceiptTag(string attempt) => "[Ledger wake receipt " + attempt + "]";
 
@@ -35,16 +36,14 @@ public static partial class LedgerInbox {
             using var ledger = LedgerReadClient.ForCoordination(config);
             long? before = null;
             var transcriptLength = TranscriptLength(path);
-            var retry = new List<(long? Checkpoint, CoordinationWake[] Wakes)>();
+            var pendingWakes = new List<CoordinationWake>();
             for (var page = 0; page < 8; page++) {
                 var pending = await ledger.QueuedClaudeWakesAsync(id, before, token).ConfigureAwait(false);
-                foreach (var batch in pending.Items.Where(wake => wake.Delivery is not null).GroupBy(wake => wake.Delivery!.QueueTranscriptStartByte)) {
-                    var remaining = await ObserveBatchAsync(ledger, session, path, batch.Key, batch.ToArray(), token).ConfigureAwait(false);
-                    if (remaining.Length > 0) retry.Add((batch.Key, remaining));
-                }
+                pendingWakes.AddRange(pending.Items.Where(wake => wake.Delivery is not null));
                 if (pending.NextOrder is not { } next) break;
                 before = next;
             }
+            var retry = await ObserveBatchesAsync(ledger, session, path, pendingWakes, token).ConfigureAwait(false);
             // Stop can precede the assistant write. Share this wait across all checkpoints so an
             // interrupted turn never delays the first inspection of another wake.
             for (var read = 0; read < 4 && retry.Count > 0; read++) {
@@ -52,12 +51,7 @@ public static partial class LedgerInbox {
                 var latestLength = TranscriptLength(path);
                 if (latestLength is not null && latestLength == transcriptLength) continue;
                 transcriptLength = latestLength;
-                var next = new List<(long? Checkpoint, CoordinationWake[] Wakes)>();
-                foreach (var (checkpoint, wakes) in retry) {
-                    var remaining = await ObserveBatchAsync(ledger, session, path, checkpoint, wakes, token).ConfigureAwait(false);
-                    if (remaining.Length > 0) next.Add((checkpoint, remaining));
-                }
-                retry = next;
+                retry = await ObserveBatchesAsync(ledger, session, path, retry, token).ConfigureAwait(false);
             }
         } catch (OperationCanceledException) { }
         catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidDataException or
@@ -67,45 +61,71 @@ public static partial class LedgerInbox {
         }
     }
 
-    private static async Task<CoordinationWake[]> ObserveBatchAsync(LedgerReadClient ledger, string session, string path, long? checkpoint,
-        CoordinationWake[] wakes, CancellationToken token) {
-        var tags = wakes.Select(wake => WakeReceiptTag(wake.Delivery!.AttemptId)).ToArray();
-        var observed = await ReadWakeTurnsAsync(path, session, checkpoint, tags, token).ConfigureAwait(false);
-        if (observed.Count == 0) return wakes;
-        var remaining = new List<CoordinationWake>();
-        for (var i = 0; i < wakes.Length; i++) {
-            var wake = wakes[i];
-            if (observed.TryGetValue(tags[i], out var native)) await ledger.WakeDeliveryAsync(wake.Id,
-                new(wake.Delivery!.AttemptId, "observed", "claude-turn-" + native.ToString("D")), token).ConfigureAwait(false);
-            else remaining.Add(wake);
+    private sealed record TranscriptWindow(long Offset, long End, CoordinationWake[] Wakes) {
+        // The byte before the checkpoint tells us whether it starts in a partially written record.
+        public long ReadStart => Math.Max(0, Offset - 1);
+
+        public static TranscriptWindow ForCheckpoint(long? checkpoint, long size, CoordinationWake[] wakes) {
+            var anchored = checkpoint is >= 0 && checkpoint <= size;
+            var offset = anchored ? checkpoint.GetValueOrDefault() : Math.Max(0, size - TranscriptTailBytes);
+            return new(offset, offset + Math.Min(size - offset, anchored ? TranscriptCheckpointBytes : TranscriptTailBytes), wakes);
         }
-        return remaining.ToArray();
     }
 
-    /// <summary>Reads limited native hook history. A prompt-hook attachment alone can be left by a cancelled input.</summary>
-    private static async Task<Dictionary<string, Guid>> ReadWakeTurnsAsync(string path, string session, long? checkpoint,
-        string[] tags, CancellationToken token) {
+    private static async Task<List<CoordinationWake>> ObserveBatchesAsync(LedgerReadClient ledger, string session, string path,
+        List<CoordinationWake> pending, CancellationToken token) {
+        if (pending.Count == 0) return pending;
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var size = file.Length;
-        // Read the window at prompt submission, so later tool output cannot displace the receipt.
-        var anchored = checkpoint is >= 0 && checkpoint <= size;
-        var offset = anchored ? checkpoint!.Value : Math.Max(0, size - TranscriptTailBytes);
-        var bytes = new byte[(int)Math.Min(size - offset, anchored ? TranscriptCheckpointBytes : TranscriptTailBytes)];
-        var skipPartialStart = false;
-        if (offset > 0) {
-            file.Position = offset - 1;
-            skipPartialStart = file.ReadByte() != '\n';
+        var windows = pending.GroupBy(wake => wake.Delivery!.QueueTranscriptStartByte)
+            .Select(batch => TranscriptWindow.ForCheckpoint(batch.Key, size, batch.ToArray())).ToArray();
+        var remaining = new List<CoordinationWake>();
+        for (var index = 0; index < windows.Length;) {
+            var start = windows[index].ReadStart;
+            var end = windows[index].End;
+            var limit = index + 1;
+            // Share the physical read for overlapping windows while preserving each attempt's own boundaries.
+            while (limit < windows.Length) {
+                var next = windows[limit];
+                var combinedStart = Math.Min(start, next.ReadStart);
+                var combinedEnd = Math.Max(end, next.End);
+                if (next.ReadStart > end || next.End < start || combinedEnd - combinedStart > MaximumSharedTranscriptBytes) break;
+                (start, end) = (combinedStart, combinedEnd);
+                limit++;
+            }
+            var bytes = new byte[(int)(end - start)];
+            file.Position = start;
+            var length = await file.ReadAtLeastAsync(bytes, bytes.Length, false, token).ConfigureAwait(false);
+            for (; index < limit; index++) {
+                var window = windows[index];
+                var first = (int)(window.Offset - start);
+                if (first >= length) { remaining.AddRange(window.Wakes); continue; }
+                var count = Math.Min(length - first, (int)(window.End - window.Offset));
+                var skipPartialStart = window.Offset > 0 && bytes[first - 1] != '\n';
+                var tags = window.Wakes.Select(wake => WakeReceiptTag(wake.Delivery!.AttemptId)).ToArray();
+                var observed = ReadWakeTurns(bytes.AsMemory(first, count), session, tags, skipPartialStart, token);
+                for (var i = 0; i < window.Wakes.Length; i++) {
+                    var wake = window.Wakes[i];
+                    if (observed.TryGetValue(tags[i], out var native)) await ledger.WakeDeliveryAsync(wake.Id,
+                        new(wake.Delivery!.AttemptId, "observed", "claude-turn-" + native.ToString("D")), token).ConfigureAwait(false);
+                    else remaining.Add(wake);
+                }
+            }
         }
-        file.Position = offset;
-        var length = await file.ReadAtLeastAsync(bytes, bytes.Length, false, token).ConfigureAwait(false);
+        return remaining;
+    }
+
+    /// <summary>Matches complete native records. A prompt-hook attachment alone can be left by a cancelled input.</summary>
+    private static Dictionary<string, Guid> ReadWakeTurns(ReadOnlyMemory<byte> bytes, string session, string[] tags,
+        bool skipPartialStart, CancellationToken token) {
         var observed = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var context = new HashSet<string>(StringComparer.Ordinal);
-        for (var start = 0; start < length && observed.Count < tags.Length;) {
+        while (!bytes.IsEmpty && observed.Count < tags.Length) {
             token.ThrowIfCancellationRequested();
-            var newline = Array.IndexOf(bytes, (byte)'\n', start, length - start);
+            var newline = bytes.Span.IndexOf((byte)'\n');
             if (newline < 0) break;
-            var line = bytes.AsMemory(start, newline - start);
-            start = newline + 1;
+            var line = bytes[..newline];
+            bytes = bytes[(newline + 1)..];
             if (skipPartialStart) { skipPartialStart = false; continue; }
             try {
                 using var document = JsonDocument.Parse(line);

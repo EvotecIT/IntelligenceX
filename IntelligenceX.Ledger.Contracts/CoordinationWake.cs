@@ -21,11 +21,14 @@ public sealed record CoordinationWake(string Id, string Owner, string MachineId,
         Guid.TryParseExact(SessionId, "D", out var stored) && Guid.TryParseExact(session, "D", out var native) && stored == native;
 }
 
-/// <summary>Due wakes a host has to deliver, oldest first.</summary>
+/// <summary>A page of wakes and the cursor for the feed's order.</summary>
 public sealed record CoordinationWakePage(CoordinationWake[] Items, long? NextOrder);
 
 /// <summary>Starts, holds, or records one wake delivery. An observed receipt confirms pickup of the same queue attempt.</summary>
 public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string Stage, string? EvidenceRef = null) {
+    /// <summary>A native Claude hook claim whose transcript may prove delivery even if the queue receipt is lost.</summary>
+    public const string ClaudeNativeClaim = "claude-hook-rewake-unconfirmed";
+
     /// <summary>The sending host's time at dispatch, for comparison with its own native turn timestamps.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? QueueSendStartedAtUtc { get; init; }

@@ -345,7 +345,7 @@ function Switch-Version([string]$Version, [string]$Previous) {
         $hook = Join-Path (Join-Path $Versions $Previous) "tools/hook/$hookName"
         $settings = Join-Path $HOME '.claude/settings.json'
         $command = '"' + $hook + '" inbox --config "' + $AgentConfig + '"'
-        foreach ($hookEvent in 'FileChanged', 'Stop') { Remove-OutgoingClaudeWakeHook $settings $command $hookEvent }
+        foreach ($hookEvent in 'CwdChanged', 'FileChanged', 'Stop') { Remove-OutgoingClaudeWakeHook $settings $command $hookEvent }
     }
     $restart = @($result.steps | Where-Object action -eq 'restart-reporter').Count -gt 0
     $null = Stop-Agent

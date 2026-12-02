@@ -12,7 +12,7 @@ public static partial class LedgerInbox {
             ? Path.Combine(Path.GetFullPath(stateDirectory), "claude-wakes", id.ToString("D") + ".signal")
             : null;
 
-    private static async Task WatchWakesAsync(string stateDirectory, string session, TextWriter output, CancellationToken token) {
+    private static async Task WatchWakesAsync(string stateDirectory, string session, string eventName, TextWriter output, CancellationToken token) {
         if (WakeSignalPath(stateDirectory, session) is not { } path) return;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (!File.Exists(path)) {
@@ -21,7 +21,7 @@ public static partial class LedgerInbox {
         }
         var settings = new JsonObject {
             ["hookSpecificOutput"] = new JsonObject {
-                ["hookEventName"] = "SessionStart",
+                ["hookEventName"] = eventName,
                 ["watchPaths"] = new JsonArray(path)
             }
         };

@@ -176,7 +176,7 @@ one needs attention), and learns of a Claude usage limit or lapsed login from th
 - When the next check or send succeeds, the item is cleared and held deliveries go out.
 - A session the sender can't reach (ended or closed) gets its message held as `claude-session-unreachable` and offered
   again every half hour.
-- `IntelligenceX.Ledger.Hook inbox --config <agent.json>` registers the session on `SessionStart`, requests a native
+- `IntelligenceX.Ledger.Hook inbox --config <agent.json>` registers the session on `SessionStart`, renews the watch on `CwdChanged`, requests a native
   turn through `FileChanged` with `asyncRewake`, attaches waiting work on `UserPromptSubmit`, and confirms wake pickup
   on an asynchronous `Stop` hook. It is a Native AOT executable that references only the contracts, so a run with nothing waiting takes
   about 0.1 s instead of the 1.5–4 s the full Ledger program needs to start. `IntelligenceX.Ledger inbox` runs the same

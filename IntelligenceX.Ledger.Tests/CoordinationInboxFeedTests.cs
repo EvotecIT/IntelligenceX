@@ -96,6 +96,7 @@ public sealed class CoordinationInboxFeedTests {
         const string wakeId = "native-claude-wake";
         const int earlierWakes = 18;
         var session = Guid.NewGuid().ToString("D");
+        var batchSession = Guid.NewGuid().ToString("D");
         var earlierTurn = Guid.NewGuid().ToString("D");
         var hostToken = new string('h', 32);
         var clientToken = new string('c', 32);
@@ -112,15 +113,22 @@ public sealed class CoordinationInboxFeedTests {
             }), token);
             await File.WriteAllTextAsync(Path.Combine(settings.DataDirectory, "boot.json"), """{"BootId":"fixture-boot"}""", token);
             using var output = new StringWriter();
-            async Task<int> Invoke(string name, string? file = null, string? prompt = null, string? transcript = null) {
+            async Task<int> Invoke(string name, string? file = null, string? prompt = null, string? transcript = null, string? targetSession = null) {
                 output.GetStringBuilder().Clear();
-                var payload = JsonSerializer.Serialize(new { session_id = session, hook_event_name = name, file_path = file, prompt, transcript_path = transcript });
+                var payload = JsonSerializer.Serialize(new {
+                    session_id = targetSession ?? session, hook_event_name = name, file_path = file, prompt, transcript_path = transcript
+                });
                 return await LedgerInbox.RunAsync(agentConfig, new StringReader(payload), output);
             }
             Assert.Equal(0, await Invoke("SessionStart"));
             using var enrollment = JsonDocument.Parse(output.ToString());
             var signal = enrollment.RootElement.GetProperty("hookSpecificOutput").GetProperty("watchPaths")[0].GetString()!;
             Assert.True(File.Exists(signal));
+            Assert.Equal(0, await Invoke("CwdChanged"));
+            using var changed = JsonDocument.Parse(output.ToString());
+            var changeOutput = changed.RootElement.GetProperty("hookSpecificOutput");
+            Assert.Equal("CwdChanged", changeOutput.GetProperty("hookEventName").GetString());
+            Assert.Equal(signal, changeOutput.GetProperty("watchPaths")[0].GetString());
             Assert.Equal(0, await Invoke("FileChanged", Path.ChangeExtension(signal, ".other")));
             Assert.Empty(output.ToString());
             var due = await client.WakeStatusAsync(wakeId, token);
@@ -184,19 +192,45 @@ public sealed class CoordinationInboxFeedTests {
             Assert.Equal("queued", (await client.WakeStatusAsync("earlier-wake-18", token)).State);
             Assert.Equal(0, await Invoke("Stop", transcript: transcript));
             Assert.Equal(delivered.Delivery, (await client.WakeStatusAsync(wakeId, token)).Delivery);
+
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            var lateReceipt = await host.WakeDeliveryAsync("earlier-wake-1", new("earlier-attempt-1", "queued", "claude-hook-rewake"), token);
+            Assert.Equal("claude-turn-" + earlierTurn, lateReceipt.Delivery?.EvidenceRef);
+
+            Assert.Equal("due", (await client.WakeStatusAsync("long-wake-a", token)).State);
+            Assert.Equal("due", (await client.WakeStatusAsync("long-wake-b", token)).State);
+            Assert.Equal(0, await Invoke("UserPromptSubmit", prompt: trigger, targetSession: batchSession));
+            using var bounded = JsonDocument.Parse(output.ToString());
+            var batchContext = bounded.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString()!;
+            Assert.True(batchContext.Length <= 10_000);
+            var first = await client.WakeStatusAsync("long-wake-a", token);
+            var second = await client.WakeStatusAsync("long-wake-b", token);
+            Assert.Equal("queued", first.State);
+            Assert.Contains(first.Prompt, batchContext, StringComparison.Ordinal);
+            Assert.Contains("[Ledger wake receipt " + first.Delivery!.AttemptId + "]", batchContext, StringComparison.Ordinal);
+            Assert.Equal("due", second.State);
+            Assert.Null(second.Delivery);
+            Assert.DoesNotContain(second.Prompt, batchContext, StringComparison.Ordinal);
         }, initialize: (_, state) => {
             var readyAt = DateTimeOffset.UtcNow.AddMinutes(-1);
             for (var order = 1; order <= earlierWakes; order++) {
                 var earlierId = "earlier-wake-" + order;
+                var preReceipt = order == 1;
                 state.Wakes[earlierId] = new(earlierId, "client", machine, "claude", session, null, "Earlier wake", null, null,
-                    readyAt, readyAt, readyAt, State: "uncertain", Order: order,
-                    Delivery: new("earlier-attempt-" + order, "uncertain", "host", "claude-hook-rewake") {
+                    readyAt, readyAt, readyAt, State: preReceipt ? "due" : "uncertain", Order: order,
+                    Delivery: new("earlier-attempt-" + order, preReceipt ? "sending" : "uncertain", "host",
+                        preReceipt ? CoordinationWakeDeliveryCommand.ClaudeNativeClaim : "claude-hook-rewake", readyAt) {
                         QueueTranscriptStartByte = order == 1 ? 0 : order * 32
                     });
             }
             state.Wakes[wakeId] = new(wakeId, "client", machine, "claude", session.ToUpperInvariant(), null, "Wake fixture résumé", null, null,
                 readyAt, readyAt, readyAt, State: "due", Outcome: "Fixture timer elapsed", Order: earlierWakes + 1);
             state.Sequence = earlierWakes + 1;
+            foreach (var suffix in new[] { "a", "b" }) {
+                var longId = "long-wake-" + suffix;
+                state.Wakes[longId] = new(longId, "client", machine, "claude", batchSession, null, "Long prompt " + suffix + new string('x', 8100),
+                    null, null, readyAt, readyAt, readyAt, State: "due", Outcome: "Fixture timer elapsed", Order: ++state.Sequence);
+            }
         });
     }
 

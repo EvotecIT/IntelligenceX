@@ -223,7 +223,7 @@ internal static class AgentInstaller {
         } catch (System.ComponentModel.Win32Exception) { return false; }
     }
 
-    private static readonly string[] InboxHookEvents = ["SessionStart", "UserPromptSubmit", "FileChanged", "Stop"];
+    private static readonly string[] InboxHookEvents = ["SessionStart", "CwdChanged", "UserPromptSubmit", "FileChanged", "Stop"];
 
     /// <summary>Checks the managed inbox entries without inspecting unrelated hooks.</summary>
     internal static bool HookRegistered(string settingsPath, string command) {
