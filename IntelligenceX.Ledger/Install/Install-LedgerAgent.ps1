@@ -321,6 +321,7 @@ function Remove-OutgoingClaudeWakeHook([string]$SettingsPath, [string]$Command, 
     if (-not $changed) { return }
     $hookSettings[$HookEvent] = @($remaining)
     $temporary = "$SettingsPath.$([Guid]::NewGuid().ToString('N')).tmp"
+    $created = $false
     try {
         $options = [IO.FileStreamOptions]::new()
         $options.Mode = [IO.FileMode]::CreateNew
@@ -329,11 +330,18 @@ function Remove-OutgoingClaudeWakeHook([string]$SettingsPath, [string]$Command, 
         if (-not $IsWindows) { $options.UnixCreateMode = [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite }
         $bytes = [Text.Encoding]::UTF8.GetBytes(($settings | ConvertTo-Json -Depth 100) + "`n")
         $stream = [IO.FileStream]::new($temporary, $options)
+        $created = $true
         try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) }
         finally { $stream.Dispose() }
         if (-not $IsWindows) { [IO.File]::SetUnixFileMode($temporary, [IO.File]::GetUnixFileMode($SettingsPath)) }
         [IO.File]::Move($temporary, $SettingsPath, $true)
-    } finally { [IO.File]::Delete($temporary) }
+    } catch { Write-Warning "Could not remove the outgoing Claude wake hook: $($_.Exception.Message)" }
+    finally {
+        if ($created) {
+            try { [IO.File]::Delete($temporary) }
+            catch { Write-Warning "Could not remove the wake-hook staging file: $($_.Exception.Message)" }
+        }
+    }
 }
 
 function Switch-Version([string]$Version, [string]$Previous) {

@@ -220,6 +220,7 @@ public static partial class LedgerInbox {
                 collected.Undo.Add(undo);
                 try { await ledger.BeginResultAsync(result.RequestId, new(result.Generation, attempt), token).ConfigureAwait(false); }
                 catch (CoordinationCommandRejectedException) { collected.Undo.Remove(undo); budget.Release(part); continue; }
+                catch { budget.Release(part); throw; }
                 collected.Parts.Add(part);
                 collected.Receipts.Add(t => ledger.ResultReceiptAsync(result.RequestId, new(result.Generation, new(attempt, "submitted", evidence)), t));
             }
@@ -242,6 +243,7 @@ public static partial class LedgerInbox {
                 collected.Undo.Add(undo);
                 try { await ledger.QuestionDeliveryAsync(q.RequestId, q.Number, new("question", attempt, "sending"), token).ConfigureAwait(false); }
                 catch (CoordinationCommandRejectedException) { collected.Undo.Remove(undo); budget.Release(part); continue; }
+                catch { budget.Release(part); throw; }
                 collected.Parts.Add(part);
                 collected.Receipts.Add(t => ledger.QuestionDeliveryAsync(q.RequestId, q.Number, new("question", attempt, "submitted", evidence), t));
             }
@@ -295,6 +297,7 @@ public static partial class LedgerInbox {
                 collected.Undo.Remove(inFlight);
                 collected.Release.Add(inFlight);
             }
+        } finally {
             if (inFlightPart is not null) budget.Release(inFlightPart);
         }
     }
