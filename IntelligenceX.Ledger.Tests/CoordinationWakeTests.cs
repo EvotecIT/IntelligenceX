@@ -159,10 +159,14 @@ public sealed class CoordinationWakeTests {
     }
 
     [Theory]
-    [InlineData("queued")]
-    [InlineData("not-submitted")]
-    [InlineData("submitted")]
-    public void AYoungerWakeWaitsUntilTheTimedOutAttemptIsResolved(string stage) {
+    [InlineData(null, "queued")]
+    [InlineData(null, "not-submitted")]
+    [InlineData(null, "submitted")]
+    [InlineData("delivery-interrupted", "observed")]
+    [InlineData("codex-delivery-unresolved", "observed")]
+    [InlineData("delivery-interrupted", "not-submitted")]
+    [InlineData("codex-delivery-unresolved", "not-submitted")]
+    public void AYoungerWakeWaitsUntilTheUnconfirmedAttemptIsResolved(string? hostEvidence, string stage) {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);
         engine.Wake(Ci(), Sessions);
@@ -172,14 +176,17 @@ public sealed class CoordinationWakeTests {
         engine.RecordWakeDelivery("wake-1", new("first", "sending"), PcHost);
 
         var later = new CoordinationEngine(state, Now.AddMinutes(state.Policy.Ask.DeliveryUnconfirmedMinutes + 1));
-        later.ApplyWakes();
-        Assert.Equal("uncertain", later.WakeStatus("wake-1", Sessions).State);
+        if (hostEvidence is null) later.ApplyWakes();
+        else engine.RecordWakeDelivery("wake-1", new("first", "uncertain", hostEvidence), PcHost);
+        var pending = later.WakeStatus("wake-1", Sessions);
+        Assert.Equal("uncertain", pending.State);
+        Assert.Equal(Now, pending.Delivery!.AtUtc);
         Assert.Equal("wake-1", Assert.Single(CoordinationEngine.WakesAwaitingCodexPickup(state, PcHost, 0).Items).Id);
         Assert.Empty(later.WakesToDeliver(PcHost, 0).Items);
         Assert.Equal("codex-wake-awaiting-pickup", Assert.Throws<CoordinationConflictException>(() =>
             later.RecordWakeDelivery("wake-2", new("second", "sending"), PcHost)).Message);
 
-        if (stage == "submitted") {
+        if (stage is "submitted" or "observed") {
             var started = later.RecordWakeDelivery("wake-1", new("first", stage, "codex-turn-pickup"), PcHost);
             Assert.Equal("delivered", started.State);
             Assert.Equal("wake-2", Assert.Single(later.WakesToDeliver(PcHost, 0).Items).Id);

@@ -142,12 +142,12 @@ Terminal, confirm `launchctl managername` returns `Aqua`, then run
 Otherwise use the agent's `CODEX_HOME` or its default `~/.codex`. Verify
 `gh api /user --jq .login` from a fresh helper.
 
-If Codex already has a turn running, a scheduled wake waits for the next turn.
-Additional due wakes for a chat wait in Ledger while another send is in
-flight, unconfirmed after its dispatch deadline, or has a retained native queue receipt.
-Before adding a scheduled wake, the agent checks the native queue where both
-local and central sends land. Codex Steer can take a queued
-wake into an existing turn. When native history confirms the pickup, the
+If Codex already has a turn running, a scheduled wake normally waits for the
+next turn. Codex Steer can pick it up in the current turn. Additional due wakes
+for that chat wait in Ledger while another send is in flight, its outcome is
+unconfirmed, or it is in the native queue. Before sending a scheduled wake,
+the agent checks the native queue where both local and central sends land.
+When native history confirms the pickup, the
 receipt identifies that turn. An ambiguous send stays uncertain and Ledger
 never resends that attempt. An explicit addressed `message` has its own `now` and `queue` modes.
 
