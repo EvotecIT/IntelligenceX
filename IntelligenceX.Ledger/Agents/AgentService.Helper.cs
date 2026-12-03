@@ -558,14 +558,8 @@ internal sealed partial class AgentService {
                 outcome = await _codex.RunTurnAsync(threadId, record.Workspace, prompt, OutputSchema(work), Model(work),
                     Effort(work), limit, record.KnownTurns, Submitting, Started, watch, stop, readOnly).ConfigureAwait(false);
             }
-            if (ObserveCodexRefreshFailure(outcome))
-                return await PublishAsync(work, record, TextResult(work,
-                    "Codex could not refresh its sign-in on " + _machineId + ". The helper stopped retrying. " +
-                    "Confirm the intended account in the owning Codex client. Before starting a continuation, check the retained " +
-                    "workspace for any local changes.\n\n" + RecoveryLocation(record, "Codex thread", threadId), threadId),
-                    succeeded: false, stop,
-                    failureCode: ExecutionReceipt.CodexRefreshFailed).ConfigureAwait(false);
-            if (outcome.Status == "rejected") {
+            var refreshFailed = ObserveCodexRefreshFailure(outcome);
+            if (outcome.Status == "rejected" && !refreshFailed) {
                 // Nothing reached the thread, so the same input (task, resume prompt or answer) is sent again unchanged, a
                 // bounded number of times; then the requester gets a failure result naming the reason.
                 if (record.Rejections < _policy.ResumeAttempts) {
@@ -578,15 +572,21 @@ internal sealed partial class AgentService {
                     outcome.Error + ". Codex thread " + threadId + " has the details.", threadId), succeeded: false, stop).ConfigureAwait(false);
             }
             // A turn stopped at the usage limit before spending anything isn't recorded, so long waits don't fill the usage log.
-            if (!(outcome.UsageLimited && outcome.Tokens.Total == 0)) {
+            if (outcome.Status != "rejected" && !(outcome.UsageLimited && outcome.Tokens.Total == 0)) {
                 if (record.UsageTurn != outcome.TurnId)
                     record = (record with { UsageTurn = outcome.TurnId, UsageAtUtc = DateTimeOffset.UtcNow }).Save(_settings.StateDirectory);
                 await RecordUsageAsync(id, "worker", "codex", outcome.Model, outcome.Tokens, null, threadId, stop, record.UsageAtUtc).ConfigureAwait(false);
             }
+            if (refreshFailed)
+                return await PublishAsync(work, record, TextResult(work,
+                    "Codex could not refresh its sign-in on " + _machineId + ". The helper stopped retrying. " +
+                    "Confirm the intended account in the owning Codex client. Before starting a continuation, check the retained " +
+                    "workspace for any local changes.\n\n" + RecoveryLocation(record, "Codex thread", threadId), threadId),
+                    succeeded: false, stop,
+                    failureCode: ExecutionReceipt.CodexRefreshFailed).ConfigureAwait(false);
             if (outcome.UsageLimited) {
-                // Nothing about the task failed: the account ran out of Codex usage. The user is asked to sign in with another
-                // account, the grant stays renewed, and the same thread is tried again each probe interval without using up
-                // a resume. The time of the next try is saved, so a restart waits out the rest of the interval.
+                // The account ran out of Codex usage. Renew the grant and retry the same thread each probe interval
+                // without using up a resume. Save the next try so a restart waits out the rest of the interval.
                 Observe("codex", false, "usage-limit");
                 record = (record with { LimitWaits = record.LimitWaits + 1, TurnId = null, Phase = "turn",
                     LimitRetryAtUtc = DateTimeOffset.UtcNow.AddMinutes(_policy.UsageLimitProbeMinutes) }).Save(_settings.StateDirectory);

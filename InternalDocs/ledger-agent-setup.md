@@ -112,7 +112,10 @@ A login status probe can validate stored sign-in without proving that the
 owning Codex process can use it. A later successful probe allows new,
 authorized helpers while the failure remains visible. Confirm the intended
 account in the owning client, then continue from the failed ask's checkpoint.
-Ledger leaves the account choice to the user.
+Ledger leaves the account choice to the user. Upgrade the Ledger writer
+before the agents to see the new warning. An older writer rejects the new
+reason, and the agent keeps it pending while other sign-in facts update.
+Usage caps can clear on their own and do not open a sign-in dialog.
 
 A helper that confirms GitHub authentication blocked publication reports
 `github-auth-blocked` in the failed ask's status, with the operation and unpublished

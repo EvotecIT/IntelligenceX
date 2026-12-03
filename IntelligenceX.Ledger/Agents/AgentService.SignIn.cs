@@ -56,10 +56,10 @@ internal sealed partial class AgentService {
         }
     }
     private readonly Dictionary<string, ProviderSignIn> _signIn = new(StringComparer.Ordinal);
-    private readonly object _signInGate = new();
+    private object _signInGate => _codexRefresh.Gate;
     private DateTimeOffset _signInCheckedAt = DateTimeOffset.MinValue;
     private int _claudeHeld;
-    private bool _codexRefreshProbeConfirmed;
+
     /// <summary>Consecutive signed-out status checks per provider; one alone is not enough to ask for sign-in.</summary>
     private readonly Dictionary<string, int> _signedOutChecks = new(StringComparer.Ordinal);
     private const int SignedOutConfirmations = 2;
@@ -73,8 +73,12 @@ internal sealed partial class AgentService {
 
     /// <summary>A confirmed stored sign-in can admit a new authorized helper while the prior runtime failure stays visible.</summary>
     internal bool CanCreateHelper(string provider) {
-        lock (_signInGate) return _signIn.TryGetValue(provider, out var state) &&
-            (state.Ready || state.Reason == "refresh-failed" && _codexRefreshProbeConfirmed);
+        lock (_signInGate) {
+            var state = _signIn.GetValueOrDefault(provider);
+            return provider == "codex" && _codexRefresh.SinceUtc is not null
+                ? _codexRefresh.ProbeConfirmed && state?.Reason != "usage-limit"
+                : state?.Ready == true;
+        }
     }
 
     /// <summary>A usage limit can only be seen to pass by trying, so while Claude is at its limit one held delivery is
@@ -92,11 +96,14 @@ internal sealed partial class AgentService {
     /// signed-out result waits to be confirmed.</summary>
     private async Task CheckSignInAsync(CancellationToken stop) {
         bool waiting;
-        lock (_signInGate) waiting = _signIn.Values.Any(state => !state.Ready) || _signedOutChecks.Values.Any(count => count > 0);
+        lock (_signInGate) waiting = _codexRefresh.SinceUtc is not null ||
+            _signIn.Values.Any(state => !state.Ready) || _signedOutChecks.Values.Any(count => count > 0);
         if (DateTimeOffset.UtcNow - _signInCheckedAt < TimeSpan.FromMinutes(waiting ? 1 : 5)) return;
         _signInCheckedAt = DateTimeOffset.UtcNow;
         if (await ClaudeStatusAsync(stop).ConfigureAwait(false) is { } claude) ObserveCheck("claude", claude);
-        if (await CodexStatusAsync(stop).ConfigureAwait(false) is { } codex) ObserveCheck("codex", codex);
+        long revision;
+        lock (_signInGate) revision = _codexRefresh.Revision;
+        if (await CodexStatusAsync(stop).ConfigureAwait(false) is { } codex) ObserveCheck("codex", codex, revision);
     }
 
     /// <summary>Applies a status check. A check that timed out or failed is inconclusive and never changes whether the
@@ -105,12 +112,15 @@ internal sealed partial class AgentService {
     /// on a busy machine publishes nothing and the sign-in state doesn't flap; "unknown" is shown only while no check
     /// has given an answer yet. The decision and the state change share one lock, so a send failure recorded meanwhile
     /// is never overwritten.</summary>
-    internal void ObserveCheck(string provider, string result) {
+    internal void ObserveCheck(string provider, string result, long? codexRevision = null) {
         ProviderSignIn? changed;
         lock (_signInGate) {
-            if (_signIn.GetValueOrDefault(provider)?.Reason == "refresh-failed") {
-                if (result != "unknown") _codexRefreshProbeConfirmed = result == "signed-in";
-                return;
+            if (provider == "codex") {
+                if (codexRevision is { } checkedRevision && checkedRevision != _codexRefresh.Revision) return;
+                if (_codexRefresh.SinceUtc is not null) {
+                    if (result != "unknown") _codexRefresh.ProbeConfirmed = result == "signed-in";
+                    return;
+                }
             }
             var signedOut = result is "signed-out" or "expired";
             var count = signedOut ? _signedOutChecks[provider] = _signedOutChecks.GetValueOrDefault(provider) + 1 : 0;
@@ -131,7 +141,8 @@ internal sealed partial class AgentService {
     // Use the owning Codex turn error, rather than a shell command's output or a generic 401.
     internal bool ObserveCodexRefreshFailure(TurnOutcome outcome) {
         if (!outcome.RefreshFailed) return false;
-        Observe("codex", false, "refresh-failed");
+        lock (_signInGate) _codexRefresh.Failed();
+        Log("sign-in-required", "codex refresh-failed");
         return true;
     }
 
@@ -139,7 +150,10 @@ internal sealed partial class AgentService {
     /// "unknown" keeps the provider usable and never prompts.</summary>
     internal void Observe(string provider, bool ready, string reason) {
         ProviderSignIn? changed;
-        lock (_signInGate) changed = Apply(provider, ready, reason);
+        lock (_signInGate) {
+            changed = Apply(provider, ready, reason);
+            if (provider == "codex" && ready && reason == "turn") _codexRefresh.Recovered();
+        }
         Changed(changed);
     }
 
@@ -148,14 +162,13 @@ internal sealed partial class AgentService {
         var prior = _signIn.GetValueOrDefault(provider);
         // A send or turn that worked is proof of sign-in, so earlier signed-out checks no longer count towards a prompt.
         if (ready && reason is not ("status" or "unknown")) _signedOutChecks.Remove(provider);
-        if (reason == "refresh-failed") _codexRefreshProbeConfirmed = false;
         // A status check can't see a usage limit, so it doesn't clear one; a successful send does.
         if (prior is { Ready: false, Reason: "usage-limit" } && ready && reason is "status" or "unknown") return null;
         var shown = !ready ? reason : reason == "unknown" ? "unknown" : "signed-in";
         if (prior is not null && prior.Ready == ready && prior.Reason == shown) return null;
         var changed = _signIn[provider] = new(provider, ready, shown, DateTimeOffset.UtcNow);
         // Inside the lock, so the publisher sees states in the order they changed.
-        Publish(changed);
+        if (provider != "codex" || _codexRefresh.SinceUtc is null) Publish(changed);
         return changed;
     }
 
@@ -163,9 +176,11 @@ internal sealed partial class AgentService {
         if (changed is null) return;
         Log(!changed.Ready ? "sign-in-required" : changed.Reason == "unknown" ? "sign-in-unknown" : "sign-in-ok",
             changed.Provider + " " + changed.Reason);
-        // The user may already have switched accounts. Show the incident in Ledger without
-        // asking the macOS session to open another sign-in dialog.
-        if (!changed.Ready && changed.Reason != "refresh-failed" && OperatingSystem.IsMacOS()) {
+        // A usage cap can clear on its own, and the user may already have addressed a
+        // refresh incident. Reserve sign-in dialogs for actual signed-out or expired states.
+        bool runtimeIncident;
+        lock (_signInGate) runtimeIncident = changed.Provider == "codex" && _codexRefresh.SinceUtc is not null;
+        if (!changed.Ready && !runtimeIncident && changed.Reason is "signed-out" or "expired" && OperatingSystem.IsMacOS()) {
             var prompt = SignInPrompt ?? PromptSignInAsync;
             Start("prompt:" + changed.Provider, () => prompt(changed.Provider, _life));
         }

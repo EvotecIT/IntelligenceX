@@ -16,8 +16,9 @@ public sealed class LedgerTrayTests {
 
     [Fact]
     public void CodexRefreshIncidentRemainsVisibleAlongsideSignedInReporterFacts() {
-        var studio = Machine("studio", Fact("github", "signed-in"), Fact("codex", "signed-in"),
-            Fact("claude", "signed-in")) with {
+        var studio = Machine("studio", Fact("github", "signed-in"), Fact("codex", "signed-in", new() {
+            ["binary"] = "/Users/synthetic/.local/bin/codex", ["credential-store"] = "file"
+        }), Fact("claude", "signed-in")) with {
             SignIn = [new("codex", true, "refresh-failed", "codex login", Now, Now)]
         };
 
@@ -27,7 +28,10 @@ public sealed class LedgerTrayTests {
         var issue = Assert.Single(view.Issues);
         Assert.Equal("Codex could not refresh its sign-in on studio", issue.Title);
         Assert.Null(issue.Command);
-        Assert.Equal(TrayView.Ok, view.ThisMachine!.Providers.Single(provider => provider.Provider == "github").Mark);
+        var codex = view.ThisMachine!.Providers.Single(provider => provider.Provider == "codex");
+        Assert.Contains(codex.Details, fact => fact.Value == "/Users/synthetic/.local/bin/codex");
+        Assert.Contains(codex.Details, fact => fact.Value == "file");
+        Assert.Equal(TrayView.Ok, view.ThisMachine.Providers.Single(provider => provider.Provider == "github").Mark);
     }
 
     [Fact]

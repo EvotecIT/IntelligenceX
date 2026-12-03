@@ -39,8 +39,9 @@ public static class AgentHost {
             using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; stop.Cancel(); });
             using var publisher = new SignInPublisher(settings.ReporterConfig);
             var publishing = publisher.RunAsync(stop.Token);
-            var local = RunLocalAsync(settings, stop.Token);
-            await RunAsync(settings, settings.MachineId, stop.Token, publisher.Publish).ConfigureAwait(false);
+            var codexRefresh = new CodexRefreshIncident(settings.StateDirectory, publisher.Publish);
+            var local = RunLocalAsync(settings, stop.Token, codexRefresh);
+            await RunAsync(settings, settings.MachineId, stop.Token, publisher.Publish, codexRefresh).ConfigureAwait(false);
             await local.ConfigureAwait(false);
             try { await publishing.ConfigureAwait(false); } catch (OperationCanceledException) { }
             return 0;
@@ -72,7 +73,7 @@ public static class AgentHost {
     /// <summary>Serves the local coordination store once a policy for this machine has been cached, runs a second agent
     /// instance against it (its own state folder, the same helper and delivery code), keeps its policy current and
     /// imports its finished requests into the Ledger whenever the Ledger answers.</summary>
-    internal static async Task RunLocalAsync(AgentSettings settings, CancellationToken stop) {
+    internal static async Task RunLocalAsync(AgentSettings settings, CancellationToken stop, CodexRefreshIncident? codexRefresh = null) {
         while (!stop.IsCancellationRequested) {
             LocalCoordination? local = null;
             LedgerReadClient? ledger = null, client = null;
@@ -90,7 +91,7 @@ public static class AgentHost {
                 client = LedgerReadClient.ForCoordination(new CoordinationClientSettings(local.Endpoint, local.HostToken));
                 var service = new AgentService(settings with {
                         StateDirectory = Path.Combine(LocalCoordination.Folder(settings), "agent"), HookStateDirectory = settings.StateDirectory },
-                    settings.MachineId, client, publishSignIn: _ => { }, cachesPolicy: false) {
+                    settings.MachineId, client, cachesPolicy: false, codexRefresh: codexRefresh) {
                     // The instance that works the Ledger already asks the user to sign in; a second dialog would repeat it.
                     SignInPrompt = (_, _) => Task.CompletedTask
                 };
@@ -136,11 +137,16 @@ public static class AgentHost {
     }
 
     /// <summary>Runs until stopped. A failure restarts the service loop after a pause, so one bad sweep never ends it.</summary>
-    public static async Task RunAsync(AgentSettings settings, string machineId, CancellationToken stop,
-        Action<SignInFact>? publishSignIn = null) {
+    public static Task RunAsync(AgentSettings settings, string machineId, CancellationToken stop,
+        Action<SignInFact>? publishSignIn = null) =>
+        RunAsync(settings, machineId, stop, publishSignIn, new(settings.StateDirectory, publishSignIn ?? (_ => { })));
+
+    private static async Task RunAsync(AgentSettings settings, string machineId, CancellationToken stop,
+        Action<SignInFact>? publishSignIn, CodexRefreshIncident codexRefresh) {
         while (!stop.IsCancellationRequested) {
             try {
-                await new AgentService(settings, machineId, publishSignIn: publishSignIn).RunAsync(stop).ConfigureAwait(false);
+                await new AgentService(settings, machineId, publishSignIn: publishSignIn, codexRefresh: codexRefresh)
+                    .RunAsync(stop).ConfigureAwait(false);
             } catch (OperationCanceledException) when (stop.IsCancellationRequested) {
                 return;
             } catch (Exception error) {
@@ -173,11 +179,12 @@ internal sealed partial class AgentService {
     private volatile bool _renewsActiveGrants;
 
     private readonly Action<SignInFact> _publishSignIn;
+    private readonly CodexRefreshIncident _codexRefresh;
     /// <summary>True for the instance that works the Ledger: it keeps the policy copy the local store starts from.</summary>
     private readonly bool _cachesPolicy;
 
     internal AgentService(AgentSettings settings, string machineId, LedgerReadClient? ledger = null,
-        Action<SignInFact>? publishSignIn = null, bool cachesPolicy = true) {
+        Action<SignInFact>? publishSignIn = null, bool cachesPolicy = true, CodexRefreshIncident? codexRefresh = null) {
         _cachesPolicy = cachesPolicy;
         _publishSignIn = publishSignIn ?? (_ => { });
         _settings = settings;
@@ -186,6 +193,7 @@ internal sealed partial class AgentService {
         _codex = new(settings.CodexExecutable, settings.CodexControlSocket);
         Directory.CreateDirectory(settings.StateDirectory);
         Directory.CreateDirectory(settings.WorkspaceRoot);
+        _codexRefresh = codexRefresh ?? new(settings.StateDirectory, _publishSignIn);
         _claude = new(settings.ClaudeExecutable, settings.StateDirectory);
         _claudeHelper = new(settings.ClaudeExecutable, settings.ClaudeHelperPermissionMode);
         _bootId = BootIdentity.Get(settings.HookState, machineId);

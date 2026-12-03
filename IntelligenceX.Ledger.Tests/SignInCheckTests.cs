@@ -11,14 +11,16 @@ public sealed class SignInCheckTests : IDisposable {
     private readonly List<SignInFact> _published = [];
     private static readonly DateTimeOffset Now = new(2026, 1, 12, 12, 0, 0, TimeSpan.Zero);
 
-    private AgentService Service() {
+    private AgentService Service(CodexRefreshIncident? incident = null, bool local = false) {
         Directory.CreateDirectory(_directory);
         var settings = new AgentSettings {
             MachineId = "win-pc", ReporterConfig = Path.Combine(_directory, "reporter.json"), CoordinationConfig = Path.Combine(_directory, "host.json"),
-            StateDirectory = Path.Combine(_directory, "state"), WorkspaceRoot = Path.Combine(_directory, "work"), Capabilities = ["windows-powershell"]
+            StateDirectory = Path.Combine(_directory, local ? "local" : "state"), WorkspaceRoot = Path.Combine(_directory, "work"), Capabilities = ["windows-powershell"]
         };
         var ledger = new LedgerReadClient(new LedgerClientSettings { Endpoint = "http://127.0.0.1:9/", ReadToken = new string('r', 32) });
-        return new AgentService(settings, "win-pc", ledger, _published.Add) { SignInPrompt = (_, _) => Task.CompletedTask };
+        return new AgentService(settings, "win-pc", ledger, local ? null : _published.Add, codexRefresh: incident) {
+            SignInPrompt = (_, _) => Task.CompletedTask
+        };
     }
 
     [Theory]
@@ -59,6 +61,41 @@ public sealed class SignInCheckTests : IDisposable {
 
         service.Observe("codex", true, "turn");
         Assert.Equal(("signed-in", false), (_published[^1].Reason, _published[^1].Required));
+    }
+
+    [Fact]
+    public void LocalCodexRefreshFailureSurvivesOlderProbesQuotaAndRestart() {
+        var path = Path.Combine(_directory, "state");
+        Directory.CreateDirectory(path);
+        var shared = new CodexRefreshIncident(path, _published.Add);
+        var central = Service(shared);
+        var local = Service(shared, local: true);
+        central.ObserveCheck("codex", "signed-in");
+        var oldProbe = shared.Revision;
+
+        Assert.True(local.ObserveCodexRefreshFailure(new("local-turn", "failed", null, TurnTokens.None, "test-model",
+            "Your access token could not be refreshed because your refresh token has expired.")));
+        var incident = _published[^1];
+        Assert.Equal("refresh-failed", incident.Reason);
+        central.ObserveCheck("codex", "signed-in", oldProbe);
+        Assert.False(central.CanCreateHelper("codex"));
+        central.ObserveCheck("codex", "signed-in", shared.Revision);
+        Assert.True(central.CanCreateHelper("codex"));
+        central.Observe("codex", false, "usage-limit");
+        Assert.False(central.CanCreateHelper("codex"));
+        Assert.Equal(incident, _published[^1]);
+
+        var restarted = new CodexRefreshIncident(path, _published.Add);
+        var afterRestart = Service(restarted);
+        Assert.Equal(incident.SinceUtc, _published[^1].SinceUtc);
+        Assert.False(afterRestart.CanCreateHelper("codex"));
+        afterRestart.ObserveCheck("codex", "signed-in", restarted.Revision);
+        Assert.True(afterRestart.CanCreateHelper("codex"));
+        Assert.Equal("refresh-failed", _published[^1].Reason);
+
+        Service(restarted, local: true).Observe("codex", true, "turn");
+        Assert.Equal(("signed-in", false), (_published[^1].Reason, _published[^1].Required));
+        Assert.Null(new CodexRefreshIncident(path, _published.Add).SinceUtc);
     }
 
     [Fact]
