@@ -8,6 +8,21 @@ public sealed class CodexQueueProtocolTests {
     private static readonly Guid Thread = Guid.Parse("56161893-325d-4149-b9fc-93eeee6810f8");
 
     [Theory]
+    [InlineData("""{"data":[],"nextCursor":null}""", null)]
+    [InlineData("""{"data":[{"input":"another store's wake"}],"nextCursor":null}""", "codex-background-queue-busy")]
+    [InlineData("""{"data":[],"nextCursor":"incomplete"}""", "codex-background-queue-unavailable")]
+    public async Task NativeQueueAdmissionDependsOnCurrentInputFromAnySender(string nativePage, string? hold) {
+        using var page = JsonDocument.Parse(nativePage);
+        var decision = await CodexQueueReader.WakeHoldAsync((method, parameters, _, _) => {
+            Assert.Equal("thread/queue/list", method);
+            Assert.Equal(Thread.ToString("D"), parameters!["threadId"]!.GetValue<string>());
+            return Task.FromResult(page.RootElement);
+        }, Thread, default);
+
+        Assert.Equal(hold, decision);
+    }
+
+    [Theory]
     [InlineData("complete", 2, 3, true)]
     [InlineData("limit", 4, 100, false)]
     [InlineData("cycle", 2, null, false)]

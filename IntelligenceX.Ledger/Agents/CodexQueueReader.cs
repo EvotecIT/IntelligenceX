@@ -48,6 +48,17 @@ internal static class CodexQueueReader {
         }
     }
 
+    /// <summary>A scheduled wake may queue only against a complete empty native queue.</summary>
+    internal static async Task<string?> WakeHoldAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, Guid id, CancellationToken token) {
+        try {
+            var queue = await ReadOneAsync(request, id, token).ConfigureAwait(false);
+            if (queue.Pending > 0) return "codex-background-queue-busy";
+            if (queue is { State: "known", Complete: true, Pending: 0 }) return null;
+        } catch (Exception error) when (!token.IsCancellationRequested && Unavailable(error)) { }
+        return "codex-background-queue-unavailable";
+    }
+
     private static bool Unavailable(Exception error) => error is IOException or TimeoutException or OperationCanceledException or
         InvalidOperationException or System.ComponentModel.Win32Exception or System.Net.WebSockets.WebSocketException;
 

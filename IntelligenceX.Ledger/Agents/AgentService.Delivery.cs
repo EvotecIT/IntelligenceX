@@ -52,8 +52,13 @@ internal sealed partial class AgentService {
         var kind = wake.Message is null ? "wake" : "message";
         var attempt = kind + "-" + LocalFiles.Hash(wake.Id, wake.Delivery?.AttemptId)[..32];
         var pending = Unsent(new(kind, wake.Id, 0, 0, attempt, "uncertain", "delivery-interrupted"));
-        if (wake.Message is null) await _ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending"), stop).ConfigureAwait(false);
-        else await _ledger.ThreadMessageDeliveryAsync(wake.Id, new(attempt, "sending"), stop).ConfigureAwait(false);
+        try {
+            if (wake.Message is null) await _ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending"), stop).ConfigureAwait(false);
+            else await _ledger.ThreadMessageDeliveryAsync(wake.Id, new(attempt, "sending"), stop).ConfigureAwait(false);
+        } catch (CoordinationCommandRejectedException error) when (error.ErrorCode == "codex-wake-awaiting-pickup") {
+            // Another wake claimed this chat after the due feed was read. Nothing was sent.
+            return;
+        }
         SaveReceipt(pending);
         var text = wake.Message is { } message
             ? "Ledger message " + wake.Id + " from " + message.Provider + " on " + message.Machine +
@@ -70,7 +75,7 @@ internal sealed partial class AgentService {
         var (stage, evidence) = await SendWakeToSessionAsync(wake, to, text, mode, stop).ConfigureAwait(false);
         await RecordReceiptAsync(pending with { Stage = stage, Evidence = evidence,
             QueueSendStartedAtUtc = stage == "queued" ? startedOnHost : null }, stop).ConfigureAwait(false);
-        Log("wake-delivered", wake.Id + " " + stage);
+        Log("wake-delivery-receipt", wake.Id + " " + stage + " " + evidence);
     }
 
     private static string WakeText(CoordinationWake wake) =>
@@ -98,7 +103,7 @@ internal sealed partial class AgentService {
                     var receipt = wake.Delivery!;
                     var since = receipt.AtUtc ?? wake.DueAtUtc;
                     if (since is null || CodexRunner.WakePickupTurn(turns, WakeText(wake), since.Value,
-                        usingWriterClock: receipt.AtUtc is null) is not { } turn) continue;
+                        usingWriterClock: receipt.AtUtc is null || receipt.Stage != "queued") is not { } turn) continue;
                     await _ledger.WakeDeliveryAsync(wake.Id, new(receipt.AttemptId, "observed", "codex-turn-" + turn), stop)
                         .ConfigureAwait(false);
                     Log("wake-pickup-confirmed", wake.Id + " " + turn);
@@ -245,10 +250,10 @@ internal sealed partial class AgentService {
             Succeeded(retryKey);
             if (delivery.Route is "queue" or "queue-app" or "queue-held" or "queue-parked") {
                 if (usage) await RecordUsageAsync(requestId, "wake", "codex", delivery.Model, TurnTokens.None, null, to.SessionId, stop).ConfigureAwait(false);
-                if (mode == CodexDeliveryMode.WakeAfterTurn && delivery.Route != "queue-app") {
+                if (mode == CodexDeliveryMode.WakeAfterTurn) {
                     var queueEvidence = delivery.Route switch {
                         "queue" => "codex-queued-resumed",
-                        "queue-held" => "codex-queued-for-holder",
+                        "queue-app" or "queue-held" => "codex-queued-for-holder",
                         _ => "codex-queued-not-resumed"
                     };
                     return ("queued", queueEvidence);
@@ -279,7 +284,8 @@ internal sealed partial class AgentService {
             return ("uncertain", "codex-delivery-unresolved");
         } catch (CodexDeliveryRefusedException error) {
             if (mode == CodexDeliveryMode.WakeAfterTurn &&
-                error.Message is "codex-background-connection-unavailable" or "codex-background-resume-unavailable") {
+                error.Message is "codex-background-connection-unavailable" or "codex-background-resume-unavailable" or
+                    "codex-background-queue-busy" or "codex-background-queue-unavailable") {
                 Backoff(retryKey);
                 return ("not-submitted", error.Message);
             }

@@ -214,8 +214,10 @@ when the pull request is merged or closed. A head that moves during the read wai
 due at its time. A CI wake still waiting after `ask.wakeExpiryHours` (72 by default) becomes due as expired, so the
 session isn't left waiting silently.
 
-The agent service on the session's machine delivers a due wake once: the reason first, then the session's own prompt,
-through the same Codex app server and `SendMessage` routes as results. A delivery left sending past
+The agent service on the session's machine delivers a due wake once, with the reason followed by the session's prompt.
+Codex can start an idle turn through the app server. If another writer holds the chat and the background route is
+unavailable, the wake stays due in Ledger. Other due wakes for that chat wait during a send and while a retained
+native queue receipt awaits confirmation. Confirmation includes pickup through Steer during a running turn. A delivery left sending past
 `ask.deliveryUnconfirmedMinutes` becomes uncertain and is never resent. A newer CI wake for the same session and pull
 request replaces a waiting one. A session client may hold `ask.maximumWakes` waiting wakes. `wake_cancel` cancels one
 that hasn't started delivery. A Claude wake stays due until the owning session's hook claims it. Closed wakes are
