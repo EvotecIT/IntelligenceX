@@ -158,6 +158,43 @@ public sealed class CoordinationWakeTests {
         Assert.Equal("another-chat", Assert.Single(engine.WakesToDeliver(PcHost, 0).Items).Id);
     }
 
+    [Theory]
+    [InlineData("queued")]
+    [InlineData("not-submitted")]
+    [InlineData("submitted")]
+    public void AYoungerWakeWaitsUntilTheTimedOutAttemptIsResolved(string stage) {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.Wake(Ci(), Sessions);
+        engine.Wake(Ci("wake-2", pr: 8), Sessions);
+        engine.ChecksFinished("EvotecIT/Sample", 7, "Passed", Now);
+        engine.ChecksFinished("EvotecIT/Sample", 8, "Passed", Now);
+        engine.RecordWakeDelivery("wake-1", new("first", "sending"), PcHost);
+
+        var later = new CoordinationEngine(state, Now.AddMinutes(state.Policy.Ask.DeliveryUnconfirmedMinutes + 1));
+        later.ApplyWakes();
+        Assert.Equal("uncertain", later.WakeStatus("wake-1", Sessions).State);
+        Assert.Equal("wake-1", Assert.Single(CoordinationEngine.WakesAwaitingCodexPickup(state, PcHost, 0).Items).Id);
+        Assert.Empty(later.WakesToDeliver(PcHost, 0).Items);
+        Assert.Equal("codex-wake-awaiting-pickup", Assert.Throws<CoordinationConflictException>(() =>
+            later.RecordWakeDelivery("wake-2", new("second", "sending"), PcHost)).Message);
+
+        if (stage == "submitted") {
+            var started = later.RecordWakeDelivery("wake-1", new("first", stage, "codex-turn-pickup"), PcHost);
+            Assert.Equal("delivered", started.State);
+            Assert.Equal("wake-2", Assert.Single(later.WakesToDeliver(PcHost, 0).Items).Id);
+        } else if (stage == "queued") {
+            later.RecordWakeDelivery("wake-1", new("first", stage, "codex-queued-for-holder"), PcHost);
+            Assert.Empty(later.WakesToDeliver(PcHost, 0).Items);
+            later.RecordWakeDelivery("wake-1", new("first", "observed", "codex-turn-pickup"), PcHost);
+            Assert.Equal("wake-2", Assert.Single(later.WakesToDeliver(PcHost, 0).Items).Id);
+        } else {
+            var unsent = later.RecordWakeDelivery("wake-1", new("first", "not-submitted", "delivery-not-begun"), PcHost);
+            Assert.Equal("due", unsent.State);
+            Assert.Contains(later.WakesToDeliver(PcHost, 0).Items, wake => wake.Id == "wake-2");
+        }
+    }
+
     [Fact]
     public void ABackgroundConnectionHoldRemainsVisibleAndAllowsOnlyAnUnsentWakeToRetry() {
         var engine = new CoordinationEngine(CreateState(), Now);

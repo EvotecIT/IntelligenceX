@@ -144,7 +144,9 @@ Otherwise use the agent's `CODEX_HOME` or its default `~/.codex`. Verify
 
 If Codex already has a turn running, a scheduled wake waits for the next turn.
 Additional due wakes for a chat wait in Ledger while another send is in
-flight or has a retained native queue receipt. Codex Steer can take a queued
+flight, unconfirmed after its dispatch deadline, or has a retained native queue receipt.
+Before adding a scheduled wake, the agent checks the native queue where both
+local and central sends land. Codex Steer can take a queued
 wake into an existing turn. When native history confirms the pickup, the
 receipt identifies that turn. An ambiguous send stays uncertain and Ledger
 never resends that attempt. An explicit addressed `message` has its own `now` and `queue` modes.

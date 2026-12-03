@@ -103,7 +103,7 @@ internal sealed partial class AgentService {
                     var receipt = wake.Delivery!;
                     var since = receipt.AtUtc ?? wake.DueAtUtc;
                     if (since is null || CodexRunner.WakePickupTurn(turns, WakeText(wake), since.Value,
-                        usingWriterClock: receipt.AtUtc is null) is not { } turn) continue;
+                        usingWriterClock: receipt.AtUtc is null || receipt.Stage != "queued") is not { } turn) continue;
                     await _ledger.WakeDeliveryAsync(wake.Id, new(receipt.AttemptId, "observed", "codex-turn-" + turn), stop)
                         .ConfigureAwait(false);
                     Log("wake-pickup-confirmed", wake.Id + " " + turn);
@@ -284,7 +284,8 @@ internal sealed partial class AgentService {
             return ("uncertain", "codex-delivery-unresolved");
         } catch (CodexDeliveryRefusedException error) {
             if (mode == CodexDeliveryMode.WakeAfterTurn &&
-                error.Message is "codex-background-connection-unavailable" or "codex-background-resume-unavailable") {
+                error.Message is "codex-background-connection-unavailable" or "codex-background-resume-unavailable" or
+                    "codex-background-queue-busy" or "codex-background-queue-unavailable") {
                 Backoff(retryKey);
                 return ("not-submitted", error.Message);
             }

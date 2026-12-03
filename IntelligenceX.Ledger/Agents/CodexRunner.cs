@@ -449,6 +449,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 var current = LastTurn(await ReadThreadAsync().ConfigureAwait(false));
                 if (current.ValueKind == JsonValueKind.Object && Status(current) == "inProgress")
                     return await QueueInsteadAsync(server, watch, threadId, text, model, known, mode, token).ConfigureAwait(false);
+                await EnsureNativeQueueEmptyAsync(server, threadId, token).ConfigureAwait(false);
             }
             try {
                 if (mode == CodexDeliveryMode.Existing && running.ValueKind == JsonValueKind.Object && Status(running) == "inProgress") {
@@ -553,6 +554,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         if (requireResume && (!server.Live || controlSocket is not null &&
             !string.Equals(controlSocket, CodexAppServer.DefaultControlSocket(), StringComparison.Ordinal)))
             throw new CodexDeliveryRefusedException("codex-background-connection-unavailable");
+        if (requireResume) await EnsureNativeQueueEmptyAsync(server, threadId, token).ConfigureAwait(false);
         await server.DisposeAsync().ConfigureAwait(false);
         var queued = await QueueAsync(threadId, text, requireResume, token).ConfigureAwait(false);
         var route = queued switch {
@@ -565,6 +567,25 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             _ => "queue-parked"
         };
         return (new(route, "queued", model), server, watch);
+    }
+
+    private async Task EnsureNativeQueueEmptyAsync(CodexAppServer server, string threadId, CancellationToken token) {
+        if (!Guid.TryParse(threadId, out var nativeThread))
+            throw new CodexDeliveryRefusedException("codex-background-queue-unavailable");
+        // Both stores share the process-wide delivery slot. Native queue contents also survive agent restarts.
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(6));
+        try {
+            var hold = await CodexQueueReader.WakeHoldAsync(server.CallAsync, nativeThread, budget.Token).ConfigureAwait(false);
+            if (server.Live && hold == "codex-background-queue-unavailable" && !budget.IsCancellationRequested) {
+                // Older daemons can lack the list method. The private reader uses the same queue store without taking the chat.
+                await using var reader = await CodexAppServer.OpenPrivateAsync(Executable, budget.Token).ConfigureAwait(false);
+                hold = await CodexQueueReader.WakeHoldAsync(reader.CallAsync, nativeThread, budget.Token).ConfigureAwait(false);
+            }
+            if (hold is not null) throw new CodexDeliveryRefusedException(hold);
+        } catch (OperationCanceledException) when (!token.IsCancellationRequested) {
+            throw new CodexDeliveryRefusedException("codex-background-queue-unavailable");
+        }
     }
 
     /// <summary>How long a message left with the thread's holder is watched for the turn that takes it.</summary>
