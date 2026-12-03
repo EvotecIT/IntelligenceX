@@ -136,6 +136,14 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
         var signIn = machine.SignIn.FirstOrDefault(s => s.Provider == provider);
         Issue SignedOut() => new("bad", where, provider, name + " is signed out on " + where, "Until it is signed in again, " + Breaks(provider) + ".",
             "Sign in on " + where + ".", SignInCommand(provider));
+        var refreshFailed = signIn?.Reason == "refresh-failed";
+        Issue RefreshIssue() => new("warn", where, provider, "Codex could not refresh its sign-in on " + where,
+            "A Codex helper could not use its sign-in. Stored credentials can still pass a login check.",
+            "Confirm the intended account in the owning Codex client and check the failed ask before continuing.");
+        if (fact is null && refreshFailed)
+            return new(provider, name, Warn, "sign-in refresh failed", [("Agent", "sign-in refresh failed")], false) {
+                Short = "refresh failed", Issues = [RefreshIssue()]
+            };
         if (fact is null) {
             if (signIn is null) return new(provider, name, Missing, "not reported", [], false) { Short = "no data" };
             var unknown = !signIn.Required && signIn.Reason == "unknown";
@@ -155,7 +163,8 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
         if (f.GetValueOrDefault("agent-sign-in") is { } agent && agent is not ("ready" or "signed-out")) parts[0] += " (" + Reason(agent) + ")";
         string? warning = null;
         var found = new List<Issue>();
-        if (fact.State == "signed-out") found.Add(SignedOut());
+        if (refreshFailed) found.Add(RefreshIssue());
+        else if (fact.State == "signed-out") found.Add(SignedOut());
         switch (provider) {
             case "github":
                 if (f.GetValueOrDefault("account") is { } login) parts.Add(login);
@@ -197,6 +206,11 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
             parts.Add(warning);
             if (mark == Ok) mark = Warn;
             if (fact.State != "signed-out") label = warning.EndsWith(" installed", StringComparison.Ordinal) ? warning[..^" installed".Length] : "overridden";
+        }
+        if (refreshFailed) {
+            if (mark is Ok or Unknown) mark = Warn;
+            label = "refresh failed";
+            if (f.GetValueOrDefault("agent-sign-in") != "refresh-failed") parts.Add("sign-in refresh failed");
         }
         var details = f.Where(pair => pair.Key != "config-written").OrderBy(pair => Order(pair.Key))
             .Select(pair => (Label(pair.Key), pair.Key is "binaries" or "env-override" ? pair.Value.Replace("; ", Environment.NewLine) : pair.Value)).ToList();
@@ -320,7 +334,8 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
     };
 
     private static string Reason(string reason) => reason switch {
-        "ready" or "signed-in" => "ready", "signed-out" => "signed out", "expired" => "sign-in expired", "usage-limit" => "at usage limit", _ => reason
+        "ready" or "signed-in" => "ready", "signed-out" => "signed out", "expired" => "sign-in expired",
+        "usage-limit" => "at usage limit", "refresh-failed" => "sign-in refresh failed", _ => reason
     };
 
     /// <summary>One change as a line: when, where, what and from what to what.</summary>

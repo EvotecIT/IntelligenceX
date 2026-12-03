@@ -159,6 +159,11 @@ public sealed partial class CoordinationEngine {
         Require(caller.Role == "host" && work!.Machine == caller.MachineId && receipt.GrantId == work.GrantId &&
             receipt.Generation == work.Generation && Id(receipt.ExecutionId) && Id(receipt.BootId) &&
             receipt.BootId == work.BootId && (receipt.ResultRef is null || Id(receipt.ResultRef)), "stale-or-foreign-grant");
+        Require(receipt.FailureCode is null || stage == "terminal" && receipt.Succeeded == false &&
+            (receipt.FailureCode == ExecutionReceipt.CodexRefreshFailed && work.Provider == "codex" ||
+                receipt.FailureCode == ExecutionReceipt.GitHubAuthBlocked &&
+                    (work.Request.Kind == "help" || work.Request.Helper?.Output == "visual-review")),
+            "invalid-execution-failure-code");
         Require(work.ExecutionId is null || work.ExecutionId == receipt.ExecutionId, "execution-identity-conflict");
         Require(state.Hosts.TryGetValue(work.Machine!, out var host) && host.BootId == receipt.BootId, "host-boot-conflict");
         Require(work.Request.Kind is not ("help" or "review") || state.Bindings.TryGetValue(id, out var binding) &&
@@ -168,14 +173,17 @@ public sealed partial class CoordinationEngine {
         if (state.Bindings.TryGetValue(id, out var boundSession)) RequireExecutionWorker(work, boundSession);
         if (Terminal.Contains(work.State)) {
             Require(stage == "terminal" && work.ResultRef == receipt.ResultRef &&
-                work.State == (receipt.Succeeded == true ? "succeeded" : "failed"), "terminal-receipt-conflict");
+                work.State == (receipt.Succeeded == true ? "succeeded" : "failed") &&
+                (receipt.FailureCode is null || work.Reason is null || work.Reason == receipt.FailureCode),
+                "terminal-receipt-conflict");
             return work;
         }
         if (stage == "terminal") {
             Require(receipt.Succeeded is not null && receipt.ResultRef is not null &&
                 receipt.ExclusionVerified, "terminal-exclusion-required");
             Put(work with { State = receipt.Succeeded.Value ? "succeeded" : "failed", ResultRef = receipt.ResultRef,
-                ExecutionId = receipt.ExecutionId, RenewByUtc = null, Reason = null }, "terminal", caller.Id, receipt.ResultRef);
+                ExecutionId = receipt.ExecutionId, RenewByUtc = null, Reason = receipt.FailureCode },
+                "terminal", caller.Id, receipt.ResultRef);
             PreserveTerminalLifecycle(state.Work[id], caller.Id);
         } else {
             Require(stage is "submitted" or "started" or "renew", "invalid-execution-stage");

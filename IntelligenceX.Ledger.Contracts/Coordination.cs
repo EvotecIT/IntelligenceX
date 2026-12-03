@@ -110,7 +110,16 @@ public sealed record CoordinationCancellation(
 
 /// <summary>Exact host identity and registered execution. PID without start/boot identity is insufficient.</summary>
 public sealed record ExecutionReceipt(string GrantId, long Generation, string BootId, string ExecutionId,
-    string? ResultRef = null, bool? Succeeded = null, bool ExclusionVerified = false);
+    string? ResultRef = null, bool? Succeeded = null, bool ExclusionVerified = false) {
+    /// <summary>A supported failure observed by this execution host, for an exact terminal receipt.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FailureCode { get; init; }
+
+    /// <summary>A native Codex helper could not refresh its sign-in.</summary>
+    public const string CodexRefreshFailed = "codex-refresh-failed";
+    /// <summary>The helper reported a confirmed GitHub authentication failure while publishing.</summary>
+    public const string GitHubAuthBlocked = "github-auth-blocked";
+}
 
 /// <summary>Qualified machine observation. The service does not launch programs or change tool workflows.
 /// CreatableProviders lists only currently observed eligible creation routes; unknown/unavailable routes are omitted.</summary>

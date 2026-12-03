@@ -10,10 +10,12 @@ internal sealed partial class AgentService {
     private const int MaximumResultBytes = 8192;
 
     /// <summary>The final answer shape asked of every helper turn: a result, or one question for the requester.</summary>
+    private const string GitHubAuthBlocked = ExecutionReceipt.GitHubAuthBlocked;
+
     internal static readonly JsonObject HelperOutputSchema = new() {
         ["type"] = "object",
         ["properties"] = new JsonObject {
-            ["outcome"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("result", "question") },
+            ["outcome"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("result", "question", GitHubAuthBlocked) },
             ["text"] = new JsonObject { ["type"] = "string" }
         },
         ["required"] = new JsonArray("outcome", "text"),
@@ -110,6 +112,11 @@ internal sealed partial class AgentService {
         ["additionalProperties"] = false
     };
 
+    internal static bool GitHubRejectedCredentials(string output) =>
+        output.Contains("HTTP 401", StringComparison.OrdinalIgnoreCase) &&
+        (output.Contains("Bad credentials", StringComparison.OrdinalIgnoreCase) ||
+            output.Contains("Requires authentication", StringComparison.OrdinalIgnoreCase));
+
     private static bool IsReview(CoordinationWork work) => work.Request.Helper?.Output == "review";
     private static bool IsVisualReview(CoordinationWork work) => work.Request.Helper?.Output == "visual-review";
     private static JsonObject OutputSchema(CoordinationWork work) =>
@@ -152,7 +159,15 @@ internal sealed partial class AgentService {
             prompt.Append("Review exactly commit ").Append(r.Checkpoint.Commit).AppendLine(": check it out by that SHA (not the branch, " +
                 "which may have moved) and confirm HEAD is that commit before you start. If it can't be fetched or HEAD differs, give " +
                 "review.verdict \"needs-attention\" with a finding that says so, and don't review anything else.");
-        if (!IsReview(work) && !IsVisualReview(work)) prompt.AppendLine("Push anything worth keeping before you finish.");
+        if (!IsReview(work) && !IsVisualReview(work)) {
+            prompt.AppendLine("Push work only when the task authorizes publication. If publishing requires authenticated GitHub access, " +
+                "check it in this session before the first write with gh auth status --active --hostname github.com. A successful account " +
+                "check alone does not establish repository write access or override branch rules.");
+            prompt.AppendLine("If the authorized push or PR operation is blocked by a confirmed GitHub authentication error, use outcome " +
+                "github-auth-blocked. In text, name the failed operation and error, and give the branch, exact commit and local path " +
+                "for any unpublished work. Keep that checkout for recovery. Do not retry an uncertain write, switch accounts, or ask for tokens. " +
+                "Report permission, network and CI failures separately.");
+        }
         var inbound = Path.Combine(workspace, ImagesIn);
         if (Directory.Exists(inbound) && Directory.GetFiles(inbound) is { Length: > 0 } pictures) {
             prompt.AppendLine().AppendLine("Images sent with this task are in " + inbound + ". Look at each of them before you start:");
@@ -369,7 +384,8 @@ internal sealed partial class AgentService {
             using var document = JsonDocument.Parse(text);
             var root = document.RootElement;
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("outcome", out var outcome) && outcome.ValueKind == JsonValueKind.String &&
-                root.TryGetProperty("text", out var body) && outcome.GetString() is "result" or "question" && body.ValueKind == JsonValueKind.String)
+                root.TryGetProperty("text", out var body) && outcome.GetString() is "result" or "question" or GitHubAuthBlocked &&
+                body.ValueKind == JsonValueKind.String)
                 return (outcome.GetString()!, body.GetString()!);
         } catch (JsonException) { }
         return ("result", text);
@@ -455,7 +471,8 @@ internal sealed partial class AgentService {
                         await PrepareWatchedReviewSourceAsync(work, stop).ConfigureAwait(false)).ConfigureAwait(false);
                 if (record.Phase == "done") return;
                 await _ledger.ReceiptAsync(id, "terminal", receipt with {
-                    ResultRef = record.ResultRef, Succeeded = record.Phase == "succeeded", ExclusionVerified = true
+                    ResultRef = record.ResultRef, Succeeded = record.Phase == "succeeded", ExclusionVerified = true,
+                    FailureCode = record.PendingFailureCode
                 }, stop).ConfigureAwait(false);
                 record.With(r => r with { Phase = "done" }).Save(_settings.StateDirectory);
                 Log("helper-finished", id + " " + record.Phase);
@@ -483,7 +500,9 @@ internal sealed partial class AgentService {
                 return await PublishAsync(work, record, pending, record.PendingSucceeded, stop).ConfigureAwait(false);
             var watch = new TurnWatch(threadId, RunRecord.LoadTokens(_settings.StateDirectory, id, work.Generation),
                 tokens => LocalFiles.WriteAtomic(tokensFile, JsonSerializer.Serialize(tokens)));
+            long? signInRevisionAtSubmit = null;
             Task Submitting(int turns) {
+                lock (_signInGate) signInRevisionAtSubmit = _codexRefresh.Revision;
                 // The previous turn's usage is recorded by now; its checkpoint goes before a new turn adds to it.
                 if (record.KnownTurns is null) {
                     File.Delete(tokensFile);
@@ -541,7 +560,8 @@ internal sealed partial class AgentService {
                 outcome = await _codex.RunTurnAsync(threadId, record.Workspace, prompt, OutputSchema(work), Model(work),
                     Effort(work), limit, record.KnownTurns, Submitting, Started, watch, stop, readOnly).ConfigureAwait(false);
             }
-            if (outcome.Status == "rejected") {
+            var refreshFailed = ObserveCodexRefreshFailure(outcome);
+            if (outcome.Status == "rejected" && !refreshFailed) {
                 // Nothing reached the thread, so the same input (task, resume prompt or answer) is sent again unchanged, a
                 // bounded number of times; then the requester gets a failure result naming the reason.
                 if (record.Rejections < _policy.ResumeAttempts) {
@@ -554,26 +574,36 @@ internal sealed partial class AgentService {
                     outcome.Error + ". Codex thread " + threadId + " has the details.", threadId), succeeded: false, stop).ConfigureAwait(false);
             }
             // A turn stopped at the usage limit before spending anything isn't recorded, so long waits don't fill the usage log.
-            if (!(outcome.UsageLimited && outcome.Tokens.Total == 0)) {
+            if (outcome.Status != "rejected" && !(outcome.UsageLimited && outcome.Tokens.Total == 0)) {
                 if (record.UsageTurn != outcome.TurnId)
                     record = (record with { UsageTurn = outcome.TurnId, UsageAtUtc = DateTimeOffset.UtcNow }).Save(_settings.StateDirectory);
                 await RecordUsageAsync(id, "worker", "codex", outcome.Model, outcome.Tokens, null, threadId, stop, record.UsageAtUtc).ConfigureAwait(false);
             }
+            if (refreshFailed)
+                return await PublishAsync(work, record, TextResult(work,
+                    "Codex could not refresh its sign-in on " + _machineId + ". The helper stopped retrying. " +
+                    "Confirm the intended account in the owning Codex client. Before starting a continuation, check the retained " +
+                    "workspace for any local changes.\n\n" + RecoveryLocation(record, "Codex thread", threadId), threadId),
+                    succeeded: false, stop,
+                    failureCode: ExecutionReceipt.CodexRefreshFailed).ConfigureAwait(false);
             if (outcome.UsageLimited) {
-                // Nothing about the task failed: the account ran out of Codex usage. The user is asked to sign in with another
-                // account, the grant stays renewed, and the same thread is tried again each probe interval without using up
-                // a resume. The time of the next try is saved, so a restart waits out the rest of the interval.
+                // The account ran out of Codex usage. Renew the grant and retry the same thread each probe interval
+                // without using up a resume. Save the next try so a restart waits out the rest of the interval.
                 Observe("codex", false, "usage-limit");
                 record = (record with { LimitWaits = record.LimitWaits + 1, TurnId = null, Phase = "turn",
                     LimitRetryAtUtc = DateTimeOffset.UtcNow.AddMinutes(_policy.UsageLimitProbeMinutes) }).Save(_settings.StateDirectory);
                 Log("helper-usage-limit", id + " " + outcome.Error);
                 continue;
             }
-            if (outcome.Status == "completed") Observe("codex", true, "turn");
+            // Re-attaching to a historical turn does not prove that the current account could start it.
+            if (outcome.Status == "completed" && signInRevisionAtSubmit is { } startRevision)
+                ObserveCodexTurnSuccess(startRevision);
             if (outcome.Status == "completed" && readOnly && watchedSource is null)
                 return await PublishAsync(work, record, ReviewWithoutVerdict("The host could not verify both requested Git commits.", threadId),
                     succeeded: false, stop).ConfigureAwait(false);
             var (kind, text) = ParseAnswer(outcome.FinalText);
+            if (outcome.Status == "completed" && kind == GitHubAuthBlocked && OutputSchema(work) == HelperOutputSchema)
+                return await PublishGitHubAuthBlockedAsync(work, record, text, threadId, "Codex thread", stop).ConfigureAwait(false);
             if (kind == "question" && (string.IsNullOrWhiteSpace(text) || System.Text.Encoding.UTF8.GetByteCount(text) > MaximumResultBytes)) kind = "none";
             if (outcome.Status == "completed" && kind == "question") {
                 try {
@@ -604,6 +634,18 @@ internal sealed partial class AgentService {
         }
     }
 
+    private Task<RunRecord> PublishGitHubAuthBlockedAsync(CoordinationWork work, RunRecord record, string text,
+        string session, string source, CancellationToken stop) =>
+        PublishAsync(work, record, TextResult(work,
+            "GitHub authentication blocked publication on " + _machineId + ". " +
+            "Check GitHub access in the publishing session or recover the work on an authorized machine.\n\n" +
+            RecoveryLocation(record, source, session) + "\n\n" +
+            (string.IsNullOrWhiteSpace(text) ? "No commit was reported. Check the workspace before retrying." : text),
+            session, source), succeeded: false, stop, failureCode: GitHubAuthBlocked);
+
+    private static string RecoveryLocation(RunRecord record, string source, string session) =>
+        source + " " + session + ". Workspace: " + record.Workspace + ".";
+
     /// <summary>Retries a Ledger write through transient failures (network, timeout, a restarting service) for up to five
     /// minutes. A rejection is not transient and is thrown at once.</summary>
     private static async Task PersistAsync(Func<Task> write, CancellationToken stop) {
@@ -621,13 +663,18 @@ internal sealed partial class AgentService {
 
     /// <summary>Publishes the result content, recording it first: the service binds each assignment to one immutable
     /// content, so a retry or reconciliation must publish exactly the same text.</summary>
-    private async Task<RunRecord> PublishAsync(CoordinationWork work, RunRecord record, string content, bool succeeded, CancellationToken stop) {
+    private async Task<RunRecord> PublishAsync(CoordinationWork work, RunRecord record, string content, bool succeeded,
+        CancellationToken stop, string? failureCode = null) {
         // Images are attached once, before the content is recorded; a retry publishes the recorded content as it is.
         if (record.PendingResult is null) {
             content = await AttachImagesAsync(work, record, content, stop).ConfigureAwait(false);
-            (record, content) = await PostToPullRequestAsync(work, record, content, stop).ConfigureAwait(false);
+            if (failureCode is null)
+                (record, content) = await PostToPullRequestAsync(work, record, content, stop).ConfigureAwait(false);
         }
-        record = (record with { PendingResult = content, PendingSucceeded = succeeded }).Save(_settings.StateDirectory);
+        var cause = record.PendingFailureCode ?? failureCode;
+        succeeded &= cause is null;
+        record = (record with { PendingResult = content, PendingSucceeded = succeeded,
+            PendingFailureCode = cause }).Save(_settings.StateDirectory);
         var artifact = await _ledger.PublishResultAsync(work.Request.Id, new CoordinationArtifactCommand(work.Generation, record.GrantId,
             _bootId, content), stop).ConfigureAwait(false);
         return (record with { ResultRef = artifact.ResultRef, Phase = succeeded ? "succeeded" : "failed" }).Save(_settings.StateDirectory);
@@ -706,6 +753,13 @@ internal sealed partial class AgentService {
             Log("helper-pr-comment-uncertain", work.Request.Id + " " + pullRequest);
             return (record, WithNote(content, "pullRequestComment", "uncertain: posting on " + pullRequest + (exit == 0 ? " returned no address" : " timed out") +
                 "; check the pull request"));
+        }
+        if (GitHubRejectedCredentials(output)) {
+            var note = "GitHub rejected the publishing session's credentials for " + pullRequest +
+                ". Check the PR before retrying. Review files are in " + record.Workspace + ".";
+            record = (record with { PullRequestComment = note, PendingFailureCode = GitHubAuthBlocked }).Save(_settings.StateDirectory);
+            Log("helper-pr-comment-auth-blocked", work.Request.Id + " " + pullRequest);
+            return (record, WithNote(content, "pullRequestComment", note));
         }
         // gh said it failed, so nothing was posted that a retry could duplicate.
         record = (record with { PullRequestComment = null }).Save(_settings.StateDirectory);

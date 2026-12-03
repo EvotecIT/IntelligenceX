@@ -53,10 +53,20 @@ public sealed class AgentServiceTests {
     [Theory]
     [InlineData("{\"outcome\":\"question\",\"text\":\"Which branch?\"}", "question", "Which branch?")]
     [InlineData("{\"outcome\":\"result\",\"text\":\"All tests pass.\"}", "result", "All tests pass.")]
+    [InlineData("{\"outcome\":\"github-auth-blocked\",\"text\":\"gh returned HTTP 401 before publication.\"}", "github-auth-blocked", "gh returned HTTP 401 before publication.")]
+    [InlineData("Tests cover a GitHub HTTP 401.", "result", "Tests cover a GitHub HTTP 401.")]
     [InlineData("Plain answer without the schema.", "result", "Plain answer without the schema.")]
     [InlineData("  ", "none", "")]
     public void HelperAnswersAreReadFromTheStructuredFinalMessage(string text, string outcome, string body) =>
         Assert.Equal((outcome, body), AgentService.ParseAnswer(text));
+
+    [Theory]
+    [InlineData("gh: Bad credentials (HTTP 401)", true)]
+    [InlineData("gh: Requires authentication (HTTP 401)", true)]
+    [InlineData("gh: Resource not accessible by integration (HTTP 403)", false)]
+    [InlineData("gh timed out", false)]
+    public void GhPublishingOnlyClassifiesExplicitCredentialRejections(string output, bool rejected) =>
+        Assert.Equal(rejected, AgentService.GitHubRejectedCredentials(output));
 
     [Fact]
     public void LongResultsAreBoundedOnACharacterBoundaryWithAPointerToTheThread() {

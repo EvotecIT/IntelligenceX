@@ -91,6 +91,7 @@ public sealed partial class LedgerStore {
         var state = agent switch {
             "ready" => "signed-in",
             "signed-out" or "expired" => "signed-out",
+            "refresh-failed" => fact.State, // Preserve the credential observation alongside the runtime incident.
             "usage-limit" => "signed-in", // Signed in, but out of usage; the agent-sign-in fact says so.
             _ => "unknown"
         };
