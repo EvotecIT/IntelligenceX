@@ -500,7 +500,9 @@ internal sealed partial class AgentService {
                 return await PublishAsync(work, record, pending, record.PendingSucceeded, stop).ConfigureAwait(false);
             var watch = new TurnWatch(threadId, RunRecord.LoadTokens(_settings.StateDirectory, id, work.Generation),
                 tokens => LocalFiles.WriteAtomic(tokensFile, JsonSerializer.Serialize(tokens)));
+            long? signInRevisionAtSubmit = null;
             Task Submitting(int turns) {
+                lock (_signInGate) signInRevisionAtSubmit = _codexRefresh.Revision;
                 // The previous turn's usage is recorded by now; its checkpoint goes before a new turn adds to it.
                 if (record.KnownTurns is null) {
                     File.Delete(tokensFile);
@@ -593,7 +595,9 @@ internal sealed partial class AgentService {
                 Log("helper-usage-limit", id + " " + outcome.Error);
                 continue;
             }
-            if (outcome.Status == "completed") Observe("codex", true, "turn");
+            // Re-attaching to a historical turn does not prove that the current account could start it.
+            if (outcome.Status == "completed" && signInRevisionAtSubmit is { } startRevision)
+                ObserveCodexTurnSuccess(startRevision);
             if (outcome.Status == "completed" && readOnly && watchedSource is null)
                 return await PublishAsync(work, record, ReviewWithoutVerdict("The host could not verify both requested Git commits.", threadId),
                     succeeded: false, stop).ConfigureAwait(false);

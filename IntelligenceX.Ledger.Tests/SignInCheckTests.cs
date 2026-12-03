@@ -47,8 +47,11 @@ public sealed class SignInCheckTests : IDisposable {
     [InlineData("failed", "HTTP 401: Bad credentials from gh pr create.", false)]
     [InlineData("completed", "Your access token could not be refreshed", false)]
     public void CodexRefreshIncidentRequiresRuntimeProofToClear(string status, string error, bool blocked) {
-        var service = Service();
+        Directory.CreateDirectory(_directory);
+        var shared = new CodexRefreshIncident(_directory, _published.Add);
+        var service = Service(shared);
         service.ObserveCheck("codex", "signed-in");
+        var oldTurn = shared.Revision;
 
         Assert.Equal(blocked, service.ObserveCodexRefreshFailure(new("test-turn", status, null, TurnTokens.None, "test-model", error)));
         Assert.Equal(!blocked, service.CanCreateHelper("codex"));
@@ -59,7 +62,9 @@ public sealed class SignInCheckTests : IDisposable {
         Assert.Equal(blocked, _published[^1].Required);
         Assert.Equal(blocked ? 2 : 1, _published.Count);
 
-        service.Observe("codex", true, "turn");
+        service.ObserveCodexTurnSuccess(oldTurn);
+        Assert.Equal(blocked, _published[^1].Required);
+        service.ObserveCodexTurnSuccess(shared.Revision);
         Assert.Equal(("signed-in", false), (_published[^1].Reason, _published[^1].Required));
     }
 
@@ -95,12 +100,34 @@ public sealed class SignInCheckTests : IDisposable {
 
         afterRestart.Observe("codex", false, "usage-limit");
         Assert.False(afterRestart.CanCreateHelper("codex"));
-        Service(restarted, local: true).Observe("codex", true, "turn");
+        Service(restarted, local: true).ObserveCodexTurnSuccess(restarted.Revision);
         Assert.True(afterRestart.CanCreateHelper("codex"));
         Assert.Equal(("signed-in", false), (_published[^1].Reason, _published[^1].Required));
         afterRestart.Observe("codex", false, "usage-limit");
         Assert.False(afterRestart.CanCreateHelper("codex"));
         Assert.Null(new CodexRefreshIncident(path, _published.Add).SinceUtc);
+    }
+
+    [Fact]
+    public void SharedRecoverySeparatesSignedOutConfirmations() {
+        Directory.CreateDirectory(_directory);
+        var shared = new CodexRefreshIncident(_directory, _published.Add);
+        var central = Service(shared);
+        central.ObserveCheck("codex", "signed-in");
+        central.ObserveCheck("codex", "signed-out");
+
+        var local = Service(shared, local: true);
+        Assert.True(local.ObserveCodexRefreshFailure(new("local-turn", "failed", null, TurnTokens.None, "test-model",
+            "Your access token could not be refreshed because your refresh token has expired.")));
+        central.ObserveCheck("codex", "signed-in", shared.Revision);
+        local.ObserveCodexTurnSuccess(shared.Revision);
+
+        central.ObserveCheck("codex", "signed-out", shared.Revision);
+        Assert.True(central.CanCreateHelper("codex"));
+        Assert.Equal("signed-in", _published[^1].Reason);
+        central.ObserveCheck("codex", "signed-out", shared.Revision);
+        Assert.False(central.CanCreateHelper("codex"));
+        Assert.Equal("signed-out", _published[^1].Reason);
     }
 
     [Fact]
@@ -171,7 +198,7 @@ public sealed class SignInCheckTests : IDisposable {
     public void ASuccessfulTurnRestartsTheConfirmationCount() {
         var service = Service();
         service.ObserveCheck("codex", "signed-out");
-        service.Observe("codex", true, "turn");
+        service.ObserveCodexTurnSuccess(startRevision: 0);
         service.ObserveCheck("codex", "signed-out");
         Assert.DoesNotContain(_published, fact => fact.Required);
     }

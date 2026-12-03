@@ -63,6 +63,7 @@ internal sealed partial class AgentService {
     /// <summary>Consecutive signed-out status checks per provider; one alone is not enough to ask for sign-in.</summary>
     private readonly Dictionary<string, int> _signedOutChecks = new(StringComparer.Ordinal);
     private const int SignedOutConfirmations = 2;
+    private long _codexProbeRevision;
 
     /// <summary>The one-step sign-in for a provider, as its user would type it.</summary>
     internal static string SignInCommand(string provider) => provider == "claude" ? "claude auth login" : "codex login";
@@ -124,6 +125,11 @@ internal sealed partial class AgentService {
         lock (_signInGate) {
             if (provider == "codex") {
                 if (codexRevision is { } checkedRevision && checkedRevision != _codexRefresh.Revision) return;
+                // Confirmations from before a shared incident or recovery no longer apply.
+                if (_codexProbeRevision != _codexRefresh.Revision) {
+                    _codexProbeRevision = _codexRefresh.Revision;
+                    _signedOutChecks.Remove(provider);
+                }
                 if (_codexRefresh.SinceUtc is not null) {
                     if (result != "unknown") _codexRefresh.ProbeConfirmed = result == "signed-in";
                     if (result == "signed-in") Apply(provider, true, "status");
@@ -160,7 +166,16 @@ internal sealed partial class AgentService {
         ProviderSignIn? changed;
         lock (_signInGate) {
             changed = Apply(provider, ready, reason);
-            if (provider == "codex" && ready && reason == "turn") _codexRefresh.Recovered();
+        }
+        Changed(changed);
+    }
+
+    internal void ObserveCodexTurnSuccess(long startRevision) {
+        ProviderSignIn? changed;
+        lock (_signInGate) {
+            if (startRevision != _codexRefresh.Revision) return;
+            changed = Apply("codex", true, "turn");
+            _codexRefresh.Recovered();
         }
         Changed(changed);
     }
