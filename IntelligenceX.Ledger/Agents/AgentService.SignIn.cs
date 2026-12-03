@@ -5,7 +5,7 @@ using IntelligenceX.Ledger.Contracts;
 namespace IntelligenceX.Ledger.Agents;
 
 /// <summary>Whether a provider's CLI on this machine can be used right now, and how its user signs in.</summary>
-internal sealed record ProviderSignIn(string Provider, bool Ready, string Reason, DateTimeOffset SinceUtc);
+internal sealed record ProviderSignIn(string Provider, bool Ready, string Reason, DateTimeOffset SinceUtc, long RecoveryRevision);
 
 internal sealed partial class AgentService {
     private const string SignInHold = "claude-sign-in-required";
@@ -75,9 +75,13 @@ internal sealed partial class AgentService {
     internal bool CanCreateHelper(string provider) {
         lock (_signInGate) {
             var state = _signIn.GetValueOrDefault(provider);
-            return provider == "codex" && _codexRefresh.SinceUtc is not null
-                ? _codexRefresh.ProbeConfirmed && state?.Reason != "usage-limit"
-                : state?.Ready == true;
+            if (provider == "codex") {
+                if (_codexRefresh.SinceUtc is not null)
+                    return _codexRefresh.ProbeConfirmed && state?.Reason != "usage-limit";
+                if ((state?.RecoveryRevision ?? 0) < _codexRefresh.RecoveryRevision)
+                    return true;
+            }
+            return state?.Ready == true;
         }
     }
 
@@ -122,6 +126,7 @@ internal sealed partial class AgentService {
                 if (codexRevision is { } checkedRevision && checkedRevision != _codexRefresh.Revision) return;
                 if (_codexRefresh.SinceUtc is not null) {
                     if (result != "unknown") _codexRefresh.ProbeConfirmed = result == "signed-in";
+                    if (result == "signed-in") Apply(provider, true, "status");
                     return;
                 }
             }
@@ -168,8 +173,9 @@ internal sealed partial class AgentService {
         // A status check can't see a usage limit, so it doesn't clear one; a successful send does.
         if (prior is { Ready: false, Reason: "usage-limit" } && ready && reason is "status" or "unknown") return null;
         var shown = !ready ? reason : reason == "unknown" ? "unknown" : "signed-in";
-        if (prior is not null && prior.Ready == ready && prior.Reason == shown) return null;
-        var changed = _signIn[provider] = new(provider, ready, shown, DateTimeOffset.UtcNow);
+        var recoveryRevision = provider == "codex" ? _codexRefresh.RecoveryRevision : 0;
+        if (prior is not null && prior.Ready == ready && prior.Reason == shown && prior.RecoveryRevision == recoveryRevision) return null;
+        var changed = _signIn[provider] = new(provider, ready, shown, DateTimeOffset.UtcNow, recoveryRevision);
         // Inside the lock, so the publisher sees states in the order they changed.
         if (provider != "codex" || _codexRefresh.SinceUtc is null) Publish(changed);
         return changed;

@@ -11,6 +11,7 @@ internal sealed class CodexRefreshIncident {
     private bool _savePending;
     public object Gate { get; } = new();
     public DateTimeOffset? SinceUtc { get; private set; }
+    public long RecoveryRevision { get; private set; }
     public long Revision { get; private set; }
     public bool ProbeConfirmed { get; set; }
 
@@ -44,6 +45,7 @@ internal sealed class CodexRefreshIncident {
         ProbeConfirmed = false;
         _savePending = true;
         PersistPending();
+        RecoveryRevision = Revision;
         Report(false, DateTimeOffset.UtcNow);
     }
 

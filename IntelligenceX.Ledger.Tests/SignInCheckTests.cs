@@ -93,8 +93,13 @@ public sealed class SignInCheckTests : IDisposable {
         Assert.True(afterRestart.CanCreateHelper("codex"));
         Assert.Equal("refresh-failed", _published[^1].Reason);
 
+        afterRestart.Observe("codex", false, "usage-limit");
+        Assert.False(afterRestart.CanCreateHelper("codex"));
         Service(restarted, local: true).Observe("codex", true, "turn");
+        Assert.True(afterRestart.CanCreateHelper("codex"));
         Assert.Equal(("signed-in", false), (_published[^1].Reason, _published[^1].Required));
+        afterRestart.Observe("codex", false, "usage-limit");
+        Assert.False(afterRestart.CanCreateHelper("codex"));
         Assert.Null(new CodexRefreshIncident(path, _published.Add).SinceUtc);
     }
 
