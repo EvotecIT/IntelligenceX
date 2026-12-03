@@ -21,7 +21,10 @@ public sealed record PendingLeaseApproval(Lease Lease, int RequestedTtlSeconds, 
 public sealed record LeaseApprovalList(PendingLeaseApproval[] Pending);
 public sealed record LeaseHandoff(string Commit, string NextStep, string? PullRequest = null);
 public sealed record LeaseAcquire(string Key, string Holder, string Machine, string Purpose, int TtlSeconds,
-    string? TransferLeaseId = null, LeaseHandoff? Handoff = null);
+    string? TransferLeaseId = null, LeaseHandoff? Handoff = null) {
+    /// <summary>The character limit for the short description on a reservation.</summary>
+    public const int MaximumPurposeLength = 96;
+}
 public sealed record LeaseRenew(string Key, string LeaseId, int TtlSeconds);
 public sealed record LeaseRelease(string Key, string LeaseId);
 public sealed record LeaseReply(bool Ok, string State, Lease? Lease = null) {
