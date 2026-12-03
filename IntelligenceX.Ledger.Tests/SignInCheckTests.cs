@@ -99,6 +99,27 @@ public sealed class SignInCheckTests : IDisposable {
     }
 
     [Fact]
+    public void FailedIncidentWritesRetryOnlyTheLatestValue() {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "codex-refresh-incident.json");
+        var incident = new CodexRefreshIncident(_directory, _published.Add);
+
+        Directory.CreateDirectory(path);
+        incident.Failed();
+        Directory.Delete(path);
+        Assert.False(File.Exists(path));
+        incident.PersistPending();
+        Assert.Equal(incident.SinceUtc, new CodexRefreshIncident(_directory, _published.Add).SinceUtc);
+
+        File.Delete(path);
+        Directory.CreateDirectory(path);
+        incident.Recovered();
+        Directory.Delete(path);
+        incident.PersistPending();
+        Assert.Equal("null", File.ReadAllText(path));
+    }
+
+    [Fact]
     public void OneSignedOutCheckKeepsSignedInAndTheSecondInARowAsksForSignIn() {
         var service = Service();
         service.ObserveCheck("codex", "signed-in");

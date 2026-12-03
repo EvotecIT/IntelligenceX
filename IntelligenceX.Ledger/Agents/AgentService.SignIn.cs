@@ -96,8 +96,11 @@ internal sealed partial class AgentService {
     /// signed-out result waits to be confirmed.</summary>
     private async Task CheckSignInAsync(CancellationToken stop) {
         bool waiting;
-        lock (_signInGate) waiting = _codexRefresh.SinceUtc is not null ||
-            _signIn.Values.Any(state => !state.Ready) || _signedOutChecks.Values.Any(count => count > 0);
+        lock (_signInGate) {
+            _codexRefresh.PersistPending();
+            waiting = _codexRefresh.SinceUtc is not null ||
+                _signIn.Values.Any(state => !state.Ready) || _signedOutChecks.Values.Any(count => count > 0);
+        }
         if (DateTimeOffset.UtcNow - _signInCheckedAt < TimeSpan.FromMinutes(waiting ? 1 : 5)) return;
         _signInCheckedAt = DateTimeOffset.UtcNow;
         if (await ClaudeStatusAsync(stop).ConfigureAwait(false) is { } claude) ObserveCheck("claude", claude);

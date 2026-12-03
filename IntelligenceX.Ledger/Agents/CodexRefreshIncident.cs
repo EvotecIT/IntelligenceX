@@ -8,6 +8,7 @@ namespace IntelligenceX.Ledger.Agents;
 internal sealed class CodexRefreshIncident {
     private readonly string _file;
     private readonly Action<SignInFact> _publish;
+    private bool _savePending;
     public object Gate { get; } = new();
     public DateTimeOffset? SinceUtc { get; private set; }
     public long Revision { get; private set; }
@@ -31,7 +32,8 @@ internal sealed class CodexRefreshIncident {
         ProbeConfirmed = false;
         if (SinceUtc is not null) return;
         SinceUtc = DateTimeOffset.UtcNow;
-        Save();
+        _savePending = true;
+        PersistPending();
         Report(true, SinceUtc.Value);
     }
 
@@ -40,13 +42,17 @@ internal sealed class CodexRefreshIncident {
         Revision++;
         SinceUtc = null;
         ProbeConfirmed = false;
-        Save();
+        _savePending = true;
+        PersistPending();
         Report(false, DateTimeOffset.UtcNow);
     }
 
-    private void Save() {
+    // Called with Gate held. Retry the latest value, including a cleared incident.
+    public void PersistPending() {
+        if (!_savePending) return;
         try {
             LocalFiles.WriteAtomic(_file, JsonSerializer.Serialize(SinceUtc));
+            _savePending = false;
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
             AgentService.Log("sign-in-incident-write-failed", error.GetType().Name);
         }
