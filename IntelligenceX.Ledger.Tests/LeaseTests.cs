@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DBAClientX;
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Mcp;
 using IntelligenceX.Ledger.Storage;
 using Xunit;
 
@@ -10,6 +11,33 @@ public sealed class LeaseTests : IDisposable {
     private readonly string _directory = LedgerTestPaths.NewDirectory("leases");
     private static readonly DateTimeOffset Now = new(2026, 1, 12, 12, 0, 0, TimeSpan.Zero);
     private string Database => Path.Combine(_directory, "ledger.sqlite");
+
+    [Fact]
+    public async Task LeaseToolExplainsAnOverlongPurposeAndAcceptsACorrectedRetry() {
+        const string key = "build:synthetic-machine";
+        const string holder = "lease-purpose-probe";
+        const string machine = "synthetic-machine";
+        await CoordinationHttpTests.WithService(new() {
+            InitialPolicy = new(1, [new(machine, 2, 2, 8, 8192, ["build"])]),
+            Principals = [new("fixture", "operator", new string('o', 32), [])]
+        }, async (endpoint, settings, token) => {
+            using var client = LedgerReadClient.ForLeases(new() {
+                Endpoint = endpoint, ReadToken = settings.ReadToken, WriteToken = settings.WriteToken
+            });
+            var tool = new LeaseTools(client);
+
+            var rejected = await tool.Acquire(key, holder, machine, new string('p', 101), cancellationToken: token);
+            Assert.False(rejected.Ok);
+            Assert.Equal("invalid-purpose", rejected.State);
+            Assert.Contains("96", rejected.Reason);
+            Assert.Equal(0, (await client.WhoAsync(key, token: token)).Total);
+
+            var purpose = new string('p', 96);
+            var accepted = await tool.Acquire(key, holder, machine, purpose, cancellationToken: token);
+            Assert.True(accepted.Ok);
+            Assert.Equal(purpose, accepted.Lease!.Purpose);
+        });
+    }
 
     [Fact]
     public async Task ExclusiveLeaseSurvivesRestartExpiresAndFencesThePreviousHolder() {

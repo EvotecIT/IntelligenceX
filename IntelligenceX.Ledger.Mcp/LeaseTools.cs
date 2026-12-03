@@ -9,8 +9,9 @@ namespace IntelligenceX.Ledger.Mcp;
 public sealed class LeaseTools(LedgerReadClient client) {
     [McpServerTool(Name = "lease_acquire", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Reserve a resource for a session. Policy controls capacity and TTL. Omit ttlSeconds for the policy default. A ttlSeconds above the key's maximum waits as needs-approval (with maximumTtlSeconds) until the operator approves or denies it; ask them, then call again with the same key, holder and machine to see acquired, queued or denied. A shorter ttlSeconds within the maximum replaces the request. Branch keys and handoffs can't wait for approval and return ttl-exceeds-policy; retry them within the maximum. Heavy work queues. For a branch handoff, supply transferLeaseId and handoff {commit,nextStep,pullRequest?}; the reporter must have observed that clean, pushed commit. Save leaseId for renewal/release.")]
-    public Task<LeaseReply> Acquire(string key, string holder, string machine, string purpose, int ttlSeconds = 0,
-        string? transferLeaseId = null, LeaseHandoff? handoff = null, CancellationToken cancellationToken = default) =>
+    public Task<LeaseReply> Acquire(string key, string holder, string machine,
+        [Description("Short reason for the lease. Use 1 to 96 characters and omit control characters.")] string purpose,
+        int ttlSeconds = 0, string? transferLeaseId = null, LeaseHandoff? handoff = null, CancellationToken cancellationToken = default) =>
         client.AcquireLeaseAsync(new(key, holder, machine, purpose, ttlSeconds, transferLeaseId, handoff), cancellationToken);
 
     [McpServerTool(Name = "lease_renew", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]

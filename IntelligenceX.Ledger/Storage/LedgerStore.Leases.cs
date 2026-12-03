@@ -12,8 +12,12 @@ public sealed partial class LedgerStore {
         !key.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
     private static bool Label(string? value, int maximum) => value is { Length: > 0 } && value.Length <= maximum && !value.Any(char.IsControl);
     public async Task<LeaseReply> AcquireLeaseAsync(LeaseAcquire command, DateTimeOffset now, CancellationToken token = default) {
-        if (!LeaseKey(command.Key) || !Label(command.Holder, 128) || !Label(command.Machine, 64) || !Label(command.Purpose, 96))
+        if (!LeaseKey(command.Key) || !Label(command.Holder, 128) || !Label(command.Machine, 64))
             throw new ArgumentException("Invalid lease fields.");
+        if (!Label(command.Purpose, LeaseAcquire.MaximumPurposeLength))
+            return new(false, "invalid-purpose") {
+                Reason = $"Use 1 to {LeaseAcquire.MaximumPurposeLength} characters for purpose and omit control characters."
+            };
         ValidateHandoff(command);
         var policy = await ReadPolicyAsync(token);
         if (command.TtlSeconds == 0) command = command with { TtlSeconds = DefaultLeaseTtl(command.Key, policy) };
