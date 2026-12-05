@@ -34,7 +34,8 @@ public sealed class CoordinationThreadMessageTests {
             var unsupported = await pc.SendThreadMessageAsync(Send with { Id = "unsupported", Provider = "claude", Mode = "queue" }, token);
             Assert.Equal(("refused", "native-delivery-unavailable"), (unsupported.State, unsupported.Reason));
             await macHost.HostAsync(new("mac", "mac-boot", DateTimeOffset.UtcNow, ["reservation"]), token);
-            var accepted = await new ThreadMessageTools(pc).Send(Send.Id, Send.Project, Send.Machine, Send.Provider,
+            // The owner/name form ask takes names the same project, so a retry with the bare name is the same message.
+            var accepted = await new ThreadMessageTools(pc).Send(Send.Id, "EvotecIT/" + Send.Project, Send.Machine, Send.Provider,
                 Send.SessionId, Send.Text, Send.Mode, apply: true, senderSessionId: Sender, senderProvider: "codex", token: token);
             Assert.Equal(("accepted", "now"), (accepted.State, accepted.Mode));
             Assert.Equal(accepted, await pc.SendThreadMessageAsync(Send, token));
@@ -74,6 +75,31 @@ public sealed class CoordinationThreadMessageTests {
             await pcHost.ThreadMessageDeliveryAsync(reply.Id, new("attempt-3", "sending"), token);
             await pcHost.ThreadMessageDeliveryAsync(reply.Id, new("attempt-3", "submitted", "codex-turn-123"), token);
             Assert.Equal(("delivered", "codex-turn-123"), await State(mac, reply.Id, token));
+        });
+    }
+
+    // Protects callers from guessing: a refused message names the field to change and says what it takes.
+    [Fact]
+    public async Task ARefusedMessageNamesTheFieldToChange() {
+        var token = new string('p', 32);
+        await CoordinationHttpTests.WithService(new() {
+            InitialPolicy = new(1, [new("pc", 1, 1, 4, 4096, ["reservation"])]),
+            Principals = [new("pc-sessions", "client", token, ["sample"], "pc")]
+        }, async (endpoint, settings, cancel) => {
+            using var pc = LedgerReadClient.ForCoordination(new(endpoint, token));
+            var tools = new ThreadMessageTools(pc);
+            async Task<string> Refusal(CoordinationThreadMessageRequest r) {
+                var error = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.Send(r.Id, r.Project, r.Machine,
+                    r.Provider, r.SessionId, r.Text, r.Mode, apply: true, senderSessionId: r.SenderSessionId,
+                    senderProvider: r.SenderProvider, token: cancel));
+                using var json = System.Text.Json.JsonDocument.Parse(error.Message);
+                Assert.True(json.RootElement.TryGetProperty("hint", out _));
+                return json.RootElement.GetProperty("reason").GetString()!;
+            }
+            Assert.Equal("invalid-message-project", await Refusal(Send with { Project = "not a repository" }));
+            Assert.Equal("invalid-message-session", await Refusal(Send with { SessionId = "224949cf" }));
+            Assert.Equal("invalid-message-mode", await Refusal(Send with { Mode = "later" }));
+            Assert.Equal("invalid-message-provider", await Refusal(Send with { Provider = "gemini" }));
         });
     }
 

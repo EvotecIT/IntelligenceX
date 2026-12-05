@@ -69,8 +69,10 @@ public sealed partial class CoordinationEngine {
         string? forkSession = null, carried = null;
         if (ask.Continues is not null) {
             CoordinationSessionBinding? priorBinding = null;
-            Require(state.Work.TryGetValue(ask.Continues, out var prior) && IsAsk(prior) && prior.Requester == caller.Id &&
-                Terminal.Contains(prior.State), "ask-continues-unavailable");
+            Require(state.Work.TryGetValue(ask.Continues, out var prior) && IsAsk(prior) && prior.Requester == caller.Id,
+                "ask-continues-unavailable");
+            // A helper still working has no conversation to carry on yet; say so, so the caller waits for its result.
+            Require(Terminal.Contains(prior!.State), "ask-continues-running");
             // The earlier work is the caller's own, so the caller must still be allowed that project.
             Require(caller.Projects.Contains(prior!.Request.Checkpoint.Project, StringComparer.Ordinal), "ask-continues-project-denied");
             var fork = prior.Provider == "codex" && ask.Provider is null or "codex" && !visual && prior.Machine is not null &&

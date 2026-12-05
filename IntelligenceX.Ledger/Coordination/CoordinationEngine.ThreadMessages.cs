@@ -10,11 +10,17 @@ public sealed partial class CoordinationEngine {
     internal CoordinationThreadMessageStatus SendThreadMessage(CoordinationThreadMessageRequest request,
         CoordinationPrincipal caller, bool idRetired, string? replyTo = null) {
         Require(caller.Role == "client" && Id(caller.MachineId) && caller.RequesterId is null, "message-role-denied");
-        Require(request is not null && Id(request.Id) && request.Id.Length <= 120 &&
-            request.Id is not ("." or "..") && Id(request.Project) && Id(request.Machine) &&
-            request.Provider is "codex" or "claude" && request.SenderProvider is "codex" or "claude" &&
-            Guid.TryParseExact(request.SessionId, "D", out _) && Guid.TryParseExact(request.SenderSessionId, "D", out _) &&
-            Text(request.Text) && request.Mode is "now" or "queue", "invalid-message");
+        // Each refusal names the field to change, so a caller can correct it instead of guessing.
+        Require(request is not null, "invalid-message");
+        Require(Id(request!.Id) && request.Id.Length <= 120 && request.Id is not ("." or ".."), "invalid-message-id");
+        Require(Id(request.Project), "invalid-message-project");
+        Require(Id(request.Machine), "invalid-message-machine");
+        Require(request.Provider is "codex" or "claude", "invalid-message-provider");
+        Require(Guid.TryParseExact(request.SessionId, "D", out _), "invalid-message-session");
+        Require(request.SenderProvider is "codex" or "claude" && Guid.TryParseExact(request.SenderSessionId, "D", out _),
+            "invalid-message-sender");
+        Require(Text(request.Text), "invalid-message-text");
+        Require(request.Mode is "now" or "queue", "invalid-message-mode");
         Require(caller.Projects.Contains(request.Project, StringComparer.Ordinal), "project-not-authorized");
         var session = request.SessionId.ToLowerInvariant();
         var origin = new CoordinationThreadMessageOrigin(request.Project, caller.MachineId!, request.SenderProvider,

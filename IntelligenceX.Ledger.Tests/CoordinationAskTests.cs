@@ -466,7 +466,7 @@ public sealed class CoordinationAskTests {
         var engine = new CoordinationEngine(state, Now);
         var running = engine.Ask(Ask("running"), Sessions);
         StartHelper(engine, running, "running-thread");
-        Assert.Equal("ask-continues-unavailable", Assert.Throws<CoordinationConflictException>(() =>
+        Assert.Equal("ask-continues-running", Assert.Throws<CoordinationConflictException>(() =>
             engine.Ask(Ask("too-early", machine: null!) with { Continues = "running" }, Sessions)).Message);
 
         Complete(engine, state, "first");

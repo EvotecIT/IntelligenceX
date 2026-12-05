@@ -294,7 +294,9 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         ["invalid-checkpoint-commit"] = "commit is the full 40- or 64-character SHA, not a short one.",
         ["project-not-authorized"] = "This machine's sessions may not ask about that project. It has to be added to the Ledger's coordination configuration.",
         ["ask-machine-unknown"] = "machine is one of the machines in the Ledger policy (the policy tool lists them).",
-        ["ask-provider-unavailable"] = "No machine with that capability may start that provider. Omit provider or pick another machine."
+        ["ask-provider-unavailable"] = "No machine with that capability may start that provider. Omit provider or pick another machine.",
+        ["ask-continues-running"] = "The earlier ask is still running. Wait for its result, then continue it, or send its helper a message.",
+        ["ask-continues-unavailable"] = "continues names an earlier ask of this session's own that has finished; request_status shows it."
     };
 
     private static async Task<T> Command<T>(Task<T> command, string? retryId = null, string tool = "ask", bool retried = false) {
