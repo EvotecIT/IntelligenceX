@@ -295,8 +295,10 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         ["project-not-authorized"] = "This machine's sessions may not ask about that project. It has to be added to the Ledger's coordination configuration.",
         ["ask-machine-unknown"] = "machine is one of the machines in the Ledger policy (the policy tool lists them).",
         ["ask-provider-unavailable"] = "No machine with that capability may start that provider. Omit provider or pick another machine.",
-        ["ask-continues-running"] = "The earlier ask is still running. Wait for its result, then continue it, or send its helper a message.",
-        ["ask-continues-unavailable"] = "continues names an earlier ask of this session's own that has finished; request_status shows it."
+        ["ask-continues-running"] = "The earlier ask has not finished. request_status shows what it waits for: answer its question with " +
+            "ask_answer, or wait for its result and continue it then.",
+        ["ask-continues-unavailable"] = "continues names a finished ask made from this machine's sessions, and a follow-up that cannot " +
+            "resume the same Codex helper needs that ask's result. Pick an ask with a result, or start a new ask."
     };
 
     private static async Task<T> Command<T>(Task<T> command, string? retryId = null, string tool = "ask", bool retried = false) {

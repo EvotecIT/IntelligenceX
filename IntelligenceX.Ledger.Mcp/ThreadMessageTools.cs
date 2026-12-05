@@ -15,10 +15,8 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
         string sessionId, string text, string mode, bool apply = false, string? senderSessionId = null, string? senderProvider = null,
         CancellationToken token = default) {
         RequireApply(apply);
-        var from = AskTools.CurrentSession(senderSessionId, senderProvider);
-        // The same project forms ask accepts (name, owner/name or a clone URL); the service takes the repository name.
-        var named = AskTools.RepositoryName(project ?? "") ?? project;
-        return Command(client.SendThreadMessageAsync(new(id, named!, machine, provider, sessionId, text, mode, from.Provider, from.SessionId), token),
+        var from = Sender(id, senderSessionId, senderProvider);
+        return Command(client.SendThreadMessageAsync(new(id, Project(project), machine, provider, sessionId, text, mode, from.Provider, from.SessionId), token),
             id, "message", token);
     }
 
@@ -32,9 +30,24 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
     public Task<CoordinationThreadMessageStatus> Reply(string id, string originalId, string text, string mode,
         bool apply = false, string? senderSessionId = null, string? senderProvider = null, CancellationToken token = default) {
         RequireApply(apply);
-        var from = AskTools.CurrentSession(senderSessionId, senderProvider);
+        var from = Sender(id, senderSessionId, senderProvider);
         return Command(client.ReplyToThreadMessageAsync(originalId, new(id, text, mode, from.Provider, from.SessionId), token),
             id, "message_reply", token);
+    }
+
+    // A Ledger project key is kept as given; anything else (owner/name or a clone URL, the forms ask takes) becomes the
+    // repository name the service authorizes.
+    internal static string Project(string? project) =>
+        DeclarationValidation.Identifier(project) ? project! : AskTools.RepositoryName(project ?? "") ?? project ?? "";
+
+    // The sending session, refused as invalid-message-sender with its hint when it is missing or names an unknown provider.
+    private static (string Provider, string SessionId) Sender(string id, string? sessionId, string? provider) {
+        try { return AskTools.CurrentSession(sessionId, provider); }
+        catch (McpException error) {
+            throw new McpException(JsonSerializer.Serialize(new {
+                id, outcome = "refused", reason = "invalid-message-sender", hint = Hints["invalid-message-sender"]
+            }), error);
+        }
     }
 
     /// <summary>What to change for the refusals a caller can fix itself.</summary>

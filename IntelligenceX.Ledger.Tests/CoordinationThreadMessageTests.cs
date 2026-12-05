@@ -100,7 +100,17 @@ public sealed class CoordinationThreadMessageTests {
             Assert.Equal("invalid-message-session", await Refusal(Send with { SessionId = "224949cf" }));
             Assert.Equal("invalid-message-mode", await Refusal(Send with { Mode = "later" }));
             Assert.Equal("invalid-message-provider", await Refusal(Send with { Provider = "gemini" }));
+            Assert.Equal("invalid-message-sender", await Refusal(Send with { SenderProvider = "gemini" }));
         });
+    }
+
+    // Protects configured project keys: only a value the service would refuse is read as owner/name or a clone URL.
+    [Fact]
+    public void AProjectKeyIsKeptAndOnlyARepositoryReferenceIsShortened() {
+        Assert.Equal("build:tools", ThreadMessageTools.Project("build:tools"));
+        Assert.Equal("tools.git", ThreadMessageTools.Project("tools.git"));
+        Assert.Equal("CanopyX", ThreadMessageTools.Project("EvotecIT/CanopyX"));
+        Assert.Equal("CanopyX", ThreadMessageTools.Project("https://github.com/EvotecIT/CanopyX.git"));
     }
 
     private static async Task<(string State, string? Reason)> State(LedgerReadClient client, string id, CancellationToken token) {
