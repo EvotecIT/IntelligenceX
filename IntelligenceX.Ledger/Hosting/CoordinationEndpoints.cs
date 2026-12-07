@@ -129,9 +129,12 @@ internal static partial class CoordinationEndpoints {
             // The load hold comes from the machine's own reporter, never from the host's observation.
             var hold = loadHold is null || !CoordinationValidation.Id(host?.MachineId) ? null : await loadHold(host!.MachineId, ct);
             return Results.Ok(await store.ExecuteAsync((e, state) => {
-                e.ObserveHost(host! with { LoadHold = hold }, Caller(http));
+                var caller = Caller(http);
+                e.ObserveHost(host! with { LoadHold = hold }, caller);
                 return new CoordinationAcknowledgement(true, state.Policy.GrantSeconds) {
-                    Ask = state.Policy.Ask, RenewsActiveGrants = true, PolicyRevision = state.Policy.Revision, Projects = Caller(http).Projects
+                    Ask = state.Policy.Ask, RenewsActiveGrants = true, PolicyRevision = state.Policy.Revision, Projects = caller.Projects,
+                    RepositoryAliases = caller.RepositoryAliases?.Where(pair => caller.AllowsProject(pair.Key))
+                        .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
                 };
             }, DateTimeOffset.UtcNow, ct));
         });

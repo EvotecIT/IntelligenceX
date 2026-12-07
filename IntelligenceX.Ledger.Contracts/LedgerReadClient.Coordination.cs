@@ -143,6 +143,9 @@ public sealed record CoordinationAcknowledgement(bool Acknowledged, int? GrantSe
     /// <summary>The projects the host's principal may work in, for the principals of its local store.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string[]? Projects { get; init; }
+    /// <summary>Exact repository-to-project mappings authorized for the authenticated host's local store.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? RepositoryAliases { get; init; }
 }
 
 /// <summary>A finished request a machine handled in its local store while the Ledger was unreachable: its archive entry

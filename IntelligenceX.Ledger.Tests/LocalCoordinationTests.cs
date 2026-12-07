@@ -126,6 +126,45 @@ public sealed class LocalCoordinationTests {
         }, timeout: TimeSpan.FromMinutes(1));
     }
 
+    [Fact]
+    public async Task CachedHostPolicyPreservesOnlyAuthorizedRepositoryAliasesDuringAnOutage() {
+        var hostToken = new string('h', 32);
+        await CoordinationHttpTests.WithService(new() {
+            InitialPolicy = Policy,
+            Principals = [new("host", "host", hostToken, ["LegacyWidget"], "synthetic-machine")]
+        }, async (endpoint, service, token) => {
+            var settings = new AgentSettings {
+                MachineId = "synthetic-machine", ReporterConfig = Path.Combine(service.DataDirectory, "reporter.json"),
+                CoordinationConfig = Path.Combine(service.DataDirectory, "host-client.json"),
+                StateDirectory = Path.Combine(service.DataDirectory, "agent"), WorkspaceRoot = Path.Combine(service.DataDirectory, "work"),
+                Capabilities = ["reservation"], LocalCoordinationPort = FreePort()
+            };
+            using var ledger = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            var ack = await ledger.HostAsync(new("synthetic-machine", "boot", DateTimeOffset.UtcNow, ["reservation"]), token);
+            var alias = Assert.Single(ack.RepositoryAliases!);
+            Assert.Equal(new("exampleorg/widget", "LegacyWidget"), alias);
+            await LocalCoordination.CachePolicyAsync(settings, ledger, ack, token);
+            Assert.Equal(alias, Assert.Single(LocalCoordination.Cached(settings)!.RepositoryAliases!));
+
+            await using var local = await LocalCoordination.StartAsync(settings, token);
+            Assert.NotNull(local);
+            using var down = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{FreePort()}/", new string('t', 32)));
+            var asks = new AskTools(down, LocalRoute.Load(settings.CoordinationConfig));
+            var work = await Ask(asks, "ExampleOrg/Widget", "codex");
+            Assert.Equal("local", work.Route);
+            Assert.Equal("LegacyWidget", work.Request.Checkpoint.Project);
+            Assert.Equal("project-not-authorized", Refusal(await Assert.ThrowsAsync<McpException>(() => Ask(asks, "SecondOrg/Widget", "codex"))));
+            Assert.False(local.Stale(settings));
+            await LocalCoordination.CachePolicyAsync(settings, ledger, ack with { RepositoryAliases = [] }, token);
+            Assert.True(local.Stale(settings));
+        }, prepare: settings => {
+            var configured = settings with { CoordinationRepositoryProjects = new() {
+                ["ExampleOrg/Widget"] = "LegacyWidget", ["SecondOrg/Widget"] = "OtherWidget"
+            } };
+            File.WriteAllText(Path.Combine(settings.DataDirectory, "settings.json"), JsonSerializer.Serialize(configured, LedgerJson.Options));
+        });
+    }
+
     // Protects the first outage on a machine whose agent has never had an answer from the Ledger: the built-in bootstrap
     // policy lets this machine's sessions ask Codex and Claude here, only in the repositories checked out under its
     // repository roots, and never another machine. The Ledger's policy replaces it as soon as it is cached: in place when

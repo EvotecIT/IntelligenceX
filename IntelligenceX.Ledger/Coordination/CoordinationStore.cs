@@ -12,6 +12,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     private readonly SemaphoreSlim _gate = new(1, 1);
     private FileStream? _writerLease;
     internal string? LocalAskMachine { get; init; }
+    internal IReadOnlyDictionary<string, string>? LocalRepositoryAliases { get; init; }
     internal Context.ProjectContextService? ProjectContext { get; init; }
 
     /// <summary>Called with the requests a command moved to the archive table, after it commits and before the next
@@ -210,7 +211,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                         new Dictionary<string, object?> { ["request"] = messageId }, cancellationToken: ct) is not null;
                 var engine = new CoordinationEngine(state, now, configuredPrincipals) {
                     ArchivedDependencies = archivedDependencies, LocalAskMachine = LocalAskMachine, ArchivedImportMachine = importedMachine,
-                    ThreadMessageIdRetired = messageRetired, RepositoryAliases = aliases?.Aliases,
+                    ThreadMessageIdRetired = messageRetired, RepositoryAliases = aliases?.Aliases ?? LocalRepositoryAliases,
                     RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null)
                 };
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));

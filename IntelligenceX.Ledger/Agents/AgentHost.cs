@@ -279,11 +279,7 @@ internal sealed partial class AgentService {
             _renewsActiveGrants = ack.RenewsActiveGrants;
             if (ack.GrantSeconds is > 0) _grantSeconds = ack.GrantSeconds.Value;
             if (ack.Ask is not null) _policy = ack.Ask;
-            if (_cachesPolicy && ack.PolicyRevision is { } revision && ack.Projects is { } projects &&
-                (LocalCoordination.Cached(_settings) is not { } cached || cached.Policy.Revision != revision || !cached.Projects.SequenceEqual(projects)))
-                LocalCoordination.Cache(_settings, await _ledger.HostPolicyAsync(stop).ConfigureAwait(false), projects);
-            // An answer without a policy (a Ledger too old to send one) still ends the local store's bootstrap policy.
-            else if (_cachesPolicy && ack.PolicyRevision is null) LocalCoordination.CloseBootstrap(_settings);
+            if (_cachesPolicy) await LocalCoordination.CachePolicyAsync(_settings, _ledger, ack, stop).ConfigureAwait(false);
         } catch (Exception error) when (error is HttpRequestException or IOException or TaskCanceledException or
             CoordinationCommandRejectedException or JsonException && !stop.IsCancellationRequested) {
             Log("heartbeat-unavailable", error.GetType().Name + ": " + error.Message);
