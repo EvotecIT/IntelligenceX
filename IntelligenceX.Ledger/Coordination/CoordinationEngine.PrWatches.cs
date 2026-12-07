@@ -19,13 +19,13 @@ public sealed partial class CoordinationEngine {
         Require((request?.Action == "merge" || request?.NotifyOwnerOnBaseChange == true ? caller.Role == "operator" : caller.Role == "client") &&
             Id(caller.MachineId) && caller.RequesterId is null, "pr-watch-role-denied");
         Require(request is not null && Id(request.Id) && request.Id.Length <= 100 && request.Id is not ("." or ".." or "review") &&
-            Id(request.Project) && request.Repo is not null && RepoName.IsMatch(request.Repo) && request.Number > 0 &&
+            ProjectId(request.Project) && request.Repo is not null && RepoName.IsMatch(request.Repo) && request.Number > 0 &&
             (request.Action == "merge" ? CommitSha(request.ExpectedHead) : request.Action is "notify" or "review" && request.ExpectedHead is null) &&
             (!request.NotifyOwnerOnBaseChange || request.Action != "review") &&
             request.SessionProvider is "codex" or "claude" && Id(request.SessionId) &&
             (request.SessionAddress is null || request.SessionAddress.Length is > 0 and <= 300 && !request.SessionAddress.Any(char.IsControl)) &&
             (request.Events is null || request.Events is { Length: > 0 and <= 5 } && request.Events.All(PrWatchEvents.Contains)), "invalid-pr-watch");
-        Require(caller.Role == "operator" || caller.Projects.Contains(request.Project, StringComparer.Ordinal), "project-not-authorized");
+        Require(caller.Role == "operator" || caller.AllowsProject(request.Project), "project-not-authorized");
         request = request with {
             Repo = request.Repo.ToLowerInvariant(),
             ExpectedHead = request.ExpectedHead?.ToLowerInvariant(),
@@ -33,7 +33,10 @@ public sealed partial class CoordinationEngine {
             Events = (request.Events ?? PrWatchEvents).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
         };
         if (state.PrWatches.TryGetValue(request.Id, out var existing)) {
-            Require(existing.Owner == caller.Id && existing.Machine == caller.MachineId && Same(existing.Request, request), "pr-watch-id-conflict");
+            var sameProject = caller.ProjectKey(existing.Request.Project) == caller.ProjectKey(request.Project) ||
+                request.Project == request.Repo && caller.HasExplicitRepositoryMapping(request.Repo, existing.Request.Project);
+            Require(existing.Owner == caller.Id && existing.Machine == caller.MachineId && sameProject &&
+                Same(existing.Request with { Project = request.Project }, request), "pr-watch-id-conflict");
             return existing.View;
         }
         Require(state.PrWatches.Values.Count(entry => entry.Owner == caller.Id && entry.View.State == "watching") <
@@ -48,7 +51,7 @@ public sealed partial class CoordinationEngine {
 
     internal CoordinationPrWatch PullRequestWatchStatus(string id, CoordinationPrincipal caller, bool cancel = false) {
         Require(state.PrWatches.TryGetValue(id, out var entry) &&
-            (caller.Role == "operator" || entry.Owner == caller.Id && caller.Projects.Contains(entry.Request.Project)), "pr-watch-not-found");
+            (caller.Role == "operator" || entry.Owner == caller.Id && caller.AllowsProject(entry.Request.Project)), "pr-watch-not-found");
         if (!cancel || entry.View.State == "cancelled")
             return entry.View.Review is { } review ? entry.View with { Review = ReviewOutcome(review) } : entry.View;
         Require(entry.View.Merge?.State != "sending", "pr-merge-already-started");

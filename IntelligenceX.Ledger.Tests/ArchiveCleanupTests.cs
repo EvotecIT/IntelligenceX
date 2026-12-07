@@ -339,7 +339,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
 
         var restarted = new DeferredArchiveStore(Settings());
         Assert.Throws<InvalidDataException>(() => restarted.Cancel(id, job.RequestId));
-        var unavailableSource = new DeferredCodexArchive("unused", (_, _) => Task.FromResult(false));
+        var unavailableSource = new DeferredCodexArchive("unused", (_, _) => Task.FromResult(false), (_, _) => false);
         await restarted.SweepAsync(unavailableSource.ProcessAsync, ReadyAt.AddMinutes(2), CancellationToken.None);
         Assert.Throws<InvalidDataException>(() => restarted.Cancel(id, job.RequestId));
         await restarted.SweepAsync((pending, _) => {
@@ -353,6 +353,328 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal(job.RequestId, receipt.GetProperty("requestId").GetGuid());
         Assert.Equal(JsonValueKind.String, receipt.GetProperty("archivedAtUtc").ValueKind);
     }
+
+    [Fact]
+    public async Task NativeAttachmentOwnershipMatchesTheExactCheckoutAcrossPages() {
+        var target = CreateDirectory("target-checkout");
+        var unrelated = CreateDirectory("unrelated-checkout");
+        var owner = Guid.NewGuid();
+        var attempt = new DeferredArchiveAttempt(CancellationToken.None, () => { }, () => { });
+        Task<JsonElement> Request(string method, JsonObject? parameters, TimeSpan timeout, CancellationToken token) {
+            Assert.Equal("thread/attachment/list", method);
+            Assert.Equal(owner.ToString("D"), parameters!["threadId"]!.GetValue<string>());
+            var isFirst = parameters["cursor"] is null;
+            var result = new {
+                data = new[] { new { attachmentType = "worktree", identityKey = isFirst ? unrelated : target,
+                    payload = new { managed = isFirst } } },
+                nextCursor = isFirst ? "next-page" : null
+            };
+            return Task.FromResult(JsonSerializer.SerializeToElement(result, LedgerJson.Options));
+        }
+
+        Assert.False(await DeferredCodexArchive.HasNativeWorktreeAsync(Request, owner, target, false, attempt));
+        Assert.True(await DeferredCodexArchive.HasNativeWorktreeAsync(Request, owner, target, true, attempt));
+        Assert.True(await DeferredCodexArchive.HasNativeWorktreeAsync(Request, owner, unrelated, false, attempt));
+        Task<JsonElement> MissingCursor(string method, JsonObject? parameters, TimeSpan timeout, CancellationToken token) =>
+            Task.FromResult(JsonSerializer.SerializeToElement(new { data = Array.Empty<object>() }));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            DeferredCodexArchive.HasNativeWorktreeAsync(MissingCursor, owner, target, true, attempt));
+    }
+
+    [Fact]
+    public async Task WorktreeCleanupPreservesIgnoredFilesAndCanRestoreTheRecycledCheckout() {
+        var token = CancellationToken.None;
+        var repository = CreateDirectory("git-primary");
+        var worktree = Path.Combine(_root, "git-linked");
+        async Task Git(params string[] args) =>
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+        await Git("init", "--initial-branch=main");
+        File.WriteAllText(Path.Combine(repository, ".gitignore"), "private.txt\n");
+        await Git("add", ".gitignore");
+        await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "-m", "Fixture");
+        await Git("worktree", "add", "--detach", worktree);
+
+        var local = NewChat() with { WorkingDirectory = worktree };
+        var id = Guid.Parse(local.Id);
+        var store = new DeferredArchiveStore(Settings());
+        var job = await store.EnqueueAsync(id, local, "completed-turn", null, [], token, deleteWorktree: true);
+        Assert.Throws<InvalidDataException>(() => store.RequestWorktreeDeletion(id, job.RequestId));
+        var ignored = Path.Combine(worktree, "private.txt");
+        File.WriteAllText(ignored, "unpublished data");
+        var cleanupCalls = 0;
+        Task<string> Cleanup(DeferredArchiveRequest archived, DeferredArchiveAttempt attempt) {
+            cleanupCalls++;
+            if (cleanupCalls == 3) {
+                var report = attempt.ReportProgress;
+                attempt = attempt with { ReportProgress = () => { File.WriteAllText(ignored, "late write"); report(); } };
+            }
+            return archived.Checkout!.RecycleLinkedAsync(archived.WorktreeIdentity!.Value, attempt);
+        }
+        await store.SweepAsync((_, _) => Task.FromResult("archived"), ReadyAt, token, Cleanup);
+        Assert.Equal(0, cleanupCalls);
+        await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
+        var brief = JsonSerializer.SerializeToElement(store.Brief(id), LedgerJson.Options);
+        Assert.Equal("held:checkout-has-local-or-ignored-files", brief.GetProperty("cleanup").GetString());
+        Assert.Equal("unpublished data", File.ReadAllText(ignored));
+        File.Delete(ignored);
+
+        var tracked = Path.Combine(worktree, ".gitignore");
+        var originalTrackedBytes = File.ReadAllBytes(tracked);
+        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--assume-unchanged", ".gitignore"], token));
+        File.AppendAllText(tracked, "# uncommitted\n");
+        store.RequestWorktreeDeletion(id, job.RequestId);
+        await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
+        brief = JsonSerializer.SerializeToElement(store.Brief(id), LedgerJson.Options);
+        Assert.Equal("held:checkout-has-hidden-index-paths", brief.GetProperty("cleanup").GetString());
+        Assert.Contains("# uncommitted", File.ReadAllText(tracked));
+        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--no-assume-unchanged", ".gitignore"], token));
+        File.WriteAllBytes(tracked, originalTrackedBytes);
+
+        Assert.Equal("queued", store.RequestWorktreeDeletion(id, job.RequestId).WorktreeCleanup);
+        await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
+        brief = JsonSerializer.SerializeToElement(store.Brief(id), LedgerJson.Options);
+        Assert.Equal("recycled", brief.GetProperty("cleanup").GetString());
+        Assert.Equal("absent", brief.GetProperty("worktree").GetString());
+        Assert.Equal("directory-present", brief.GetProperty("gitRegistration").GetString());
+        var recovery = brief.GetProperty("recovery").GetProperty("path").GetString()!;
+        Assert.Equal("late write", File.ReadAllText(Path.Combine(recovery, "private.txt")));
+        Assert.Equal("recycled", store.RequestWorktreeDeletion(id, job.RequestId).WorktreeCleanup);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.EnqueueAsync(id,
+            local with { WorkingDirectory = repository }, "a-new-turn", null, [], token));
+        // A restart after Git moved the checkout can reconstruct the receipt from its original registration identity.
+        Assert.Equal("recycled", await job.Checkout!.RecycleLinkedAsync(job.WorktreeIdentity!.Value, new(token, () => { }, () => { })));
+        Directory.CreateDirectory(worktree);
+        var nestedRestore = Path.Combine(worktree, Path.GetFileName(recovery));
+        // A filesystem-only move simulates a stop before Git changes the registration.
+        Directory.Move(recovery, nestedRestore);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.RestoreWorktreeAsync(id, job.RequestId, token));
+        Assert.False(Directory.Exists(nestedRestore));
+        Assert.Equal("late write", File.ReadAllText(Path.Combine(recovery, "private.txt")));
+        // Also cover Git updating the nested destination's registration before the restore stops.
+        await Git("worktree", "move", "--", recovery, worktree);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.RestoreWorktreeAsync(id, job.RequestId, token));
+        Assert.Equal("late write", File.ReadAllText(Path.Combine(recovery, "private.txt")));
+        Directory.Delete(worktree);
+        Assert.Equal("restored", (await store.RestoreWorktreeAsync(id, job.RequestId, token)).WorktreeCleanup);
+        Assert.Equal("late write", File.ReadAllText(ignored));
+        Assert.False(Directory.Exists(recovery));
+        Assert.Equal(3, cleanupCalls);
+        Assert.True(File.Exists(Path.Combine(repository, ".gitignore")));
+    }
+
+    [Theory]
+    [InlineData(true, "pending")]
+    [InlineData(false, "pending")]
+    [InlineData(false, "already-restored")]
+    [InlineData(false, "interrupted-restore")]
+    public async Task ACancelledMoveWithNoReceiptKeepsItsExactWorktreeRestorable(bool interruptedRegistration, string restore) {
+        var token = CancellationToken.None;
+        var repository = CreateDirectory("git-primary");
+        var worktree = Path.Combine(_root, "git-linked");
+        async Task Git(params string[] args) =>
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+        await Git("init", "--initial-branch=main");
+        await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
+        await Git("worktree", "add", "--detach", worktree);
+        var local = NewChat() with { WorkingDirectory = worktree };
+        var id = Guid.Parse(local.Id);
+        var store = new DeferredArchiveStore(Settings());
+        var job = await store.EnqueueAsync(id, local, "completed-turn", null, [], token, deleteWorktree: true);
+        await store.SweepAsync((_, _) => Task.FromResult("archived"), ReadyAt, token);
+        var recovery = job.Checkout!.RecoveryPath(job.WorktreeIdentity!.Value);
+        Directory.CreateDirectory(recovery);
+        var nestedRecovery = Path.Combine(recovery, Path.GetFileName(worktree));
+        await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token,
+            async (_, attempt) => {
+                attempt.RecordMoving!();
+                if (interruptedRegistration) Directory.Move(worktree, nestedRecovery);
+                else await Git("worktree", "move", "--", worktree, recovery);
+                File.WriteAllText(Path.Combine(nestedRecovery, "late.txt"), "preserve");
+                throw new IOException("Stopped before recording recovery");
+            });
+        var restarted = new DeferredArchiveStore(Settings());
+        Assert.Equal("held:worktree-move-unconfirmed", restarted.Cancel(id, job.RequestId).WorktreeCleanup);
+        if (restore == "already-restored") await Git("worktree", "move", "--", nestedRecovery, worktree);
+        if (restore == "interrupted-restore") Directory.Move(nestedRecovery, worktree);
+        Assert.Equal("restored", (await restarted.RestoreWorktreeAsync(id, job.RequestId, token)).WorktreeCleanup);
+        Assert.Equal("preserve", File.ReadAllText(Path.Combine(worktree, "late.txt")));
+        Assert.Equal(job.Checkout, await ArchiveCheckout.CaptureAsync(worktree, token));
+        Assert.False(Directory.Exists(nestedRecovery));
+        Assert.True(Directory.Exists(recovery));
+        var again = await restarted.EnqueueAsync(id, local, "next-turn", null, [], token);
+        Assert.NotEqual(job.RequestId, again.RequestId);
+    }
+
+    [Fact]
+    public async Task WorktreeMoveChecksOwnershipBeforeSendingAndRestoresAfterALateAttachment() {
+        var token = CancellationToken.None;
+        var repository = CreateDirectory("git-primary");
+        var worktree = Path.Combine(_root, "git-linked");
+        async Task Git(params string[] args) =>
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+        await Git("init", "--initial-branch=main");
+        await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
+        await Git("worktree", "add", "--detach", worktree);
+        var checkout = (await ArchiveCheckout.CaptureAsync(worktree, token))!;
+        var identity = checkout.SealDeletionIdentity();
+        var sends = 0;
+        var attempt = new DeferredArchiveAttempt(token, () => { }, () => { }, () => sends++);
+        Assert.Equal("held:worktree-in-use", await checkout.RecycleLinkedAsync(identity, attempt, _ => Task.FromResult(true)));
+        Assert.Equal(0, sends);
+        Assert.True(Directory.Exists(worktree));
+
+        var checks = 0;
+        var recovery = checkout.RecoveryPath(identity);
+        Task<bool> LateOwner(CancellationToken _) {
+            if (++checks == 1) return Task.FromResult(false);
+            Assert.False(Directory.Exists(worktree));
+            File.WriteAllText(Path.Combine(recovery, "late.txt"), "keep the new bytes");
+            return Task.FromResult(true);
+        }
+        Assert.Equal("held:worktree-in-use", await checkout.RecycleLinkedAsync(identity, attempt, LateOwner));
+        Assert.Equal(1, sends);
+        Assert.Equal(2, checks);
+        Assert.Equal("keep the new bytes", File.ReadAllText(Path.Combine(worktree, "late.txt")));
+        Assert.Equal(checkout, await ArchiveCheckout.CaptureAsync(worktree, token));
+        Assert.False(Directory.Exists(recovery));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NativeCleanupKeepsPollingUntilBothWorktreePathsAreAbsent(bool checkoutFirst) {
+        var token = CancellationToken.None;
+        var repository = CreateDirectory("git-primary");
+        var worktree = Path.Combine(_root, "git-linked");
+        async Task Git(params string[] args) =>
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+        await Git("init", "--initial-branch=main");
+        await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
+        await Git("worktree", "add", "--detach", worktree);
+        var local = NewChat() with { WorkingDirectory = worktree, SourceRootId = DeferredCodexArchive.NativeSourceRoot() };
+        var id = Guid.Parse(local.Id);
+        var store = new DeferredArchiveStore(Settings());
+        var job = await store.EnqueueAsync(id, local, "completed-turn", null, [], token, deleteWorktree: true);
+        var processing = job with { State = "archived", WorktreeCleanup = "waiting-native-worktree" };
+        var first = checkoutFirst ? worktree : job.Checkout!.GitDirectory;
+        var second = checkoutFirst ? job.Checkout!.GitDirectory : worktree;
+        var archive = new DeferredCodexArchive("unused", (_, _) => Task.FromResult(false), (_, _) => false);
+        var attempt = new DeferredArchiveAttempt(token, () => { }, () => { });
+        Directory.Move(first, Path.Combine(_root, "removed-first"));
+        Assert.Equal("waiting-native-worktree", await archive.CleanupAsync(processing, attempt));
+        Directory.Move(second, Path.Combine(_root, "removed-second"));
+        Assert.Equal("deleted", await archive.CleanupAsync(processing, attempt));
+    }
+
+    [Fact]
+    public async Task RecreatedWorktreeMustNotInheritAnEarlierDeletionOptIn() {
+        var token = CancellationToken.None;
+        var repository = CreateDirectory("git-primary");
+        var worktree = Path.Combine(_root, "git-linked");
+        async Task Git(params string[] args) =>
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+        await Git("init", "--initial-branch=main");
+        await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
+        await Git("worktree", "add", "--detach", worktree);
+        var first = (await ArchiveCheckout.CaptureAsync(worktree, token))!;
+        var identity = first.SealDeletionIdentity();
+        await Git("worktree", "remove", "--", worktree);
+        await Git("worktree", "add", "--detach", worktree);
+        Assert.Equal(first, await ArchiveCheckout.CaptureAsync(worktree, token));
+        Assert.Equal("held:checkout-changed", await first.RecycleLinkedAsync(identity, new(token, () => { }, () => { })));
+        Assert.True(Directory.Exists(worktree));
+    }
+
+    [Fact]
+    public void ScratchDeletionIsOptInAndLeavesAnExactReceiptAcrossWorkerRestarts() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var ticket = store.Allocate();
+        var contents = Path.Combine(Directory.CreateDirectory(Path.Combine(ticket.Path, "nested")).FullName, "artifact.txt");
+        File.WriteAllText(contents, "disposable");
+        var unrelated = CreateDirectory("unregistered");
+        store.Sweep(CancellationToken.None);
+        Assert.True(File.Exists(contents));
+        Assert.Throws<InvalidDataException>(() => store.Apply(Guid.NewGuid(), "delete"));
+        Assert.Equal("queued", store.Apply(ticket.Id, "delete").State);
+
+        var restarted = new ScratchCleanupStore(settings);
+        restarted.Sweep(CancellationToken.None);
+        var outcome = restarted.Apply(ticket.Id, "status");
+        Assert.True(outcome.State == "deleted", outcome.State + ": " + outcome.Reason);
+        Assert.False(Directory.Exists(ticket.Path));
+        Assert.True(Directory.Exists(unrelated));
+    }
+
+    [Fact]
+    public void ScratchCleanupRecoversAClaimBeforeRenameAndPreservesFilesAfterMarkerRemoval() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        void SetState(ScratchCleanupReceipt receipt, string state) {
+            var file = Path.Combine(settings.StateDirectory, "scratch-cleanup", receipt.Id.ToString("N") + ".json");
+            File.WriteAllText(file, JsonSerializer.Serialize(receipt with { State = state }, LedgerJson.Options));
+        }
+
+        var beforeRename = store.Allocate();
+        File.WriteAllText(Path.Combine(beforeRename.Path, "artifact"), "disposable");
+        SetState(beforeRename, "claiming");
+        store.Sweep(CancellationToken.None);
+        Assert.Equal("deleted", store.Apply(beforeRename.Id, "status").State);
+
+        var finalizing = store.Allocate();
+        var retiring = finalizing.Path + ".retiring";
+        Directory.Move(finalizing.Path, retiring);
+        File.Delete(Path.Combine(retiring, ".ix-ledger-scratch"));
+        var lateFile = Path.Combine(retiring, "arrived-late");
+        File.WriteAllText(lateFile, "preserve");
+        SetState(finalizing, "finalizing");
+        store.Sweep(CancellationToken.None);
+        Assert.Equal("held-finalizing", store.Apply(finalizing.Id, "status").State);
+        Assert.Equal("preserve", File.ReadAllText(lateFile));
+        File.Delete(lateFile);
+        Assert.Equal("finalizing", store.Apply(finalizing.Id, "delete").State);
+        store.Sweep(CancellationToken.None);
+        Assert.Equal("deleted", store.Apply(finalizing.Id, "status").State);
+    }
+
+    [Fact]
+    public void RecreatedScratchPathMustNotInheritAnEarlierDeletionOptIn() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate();
+        File.Delete(Path.Combine(ticket.Path, ".ix-ledger-scratch"));
+        Directory.Delete(ticket.Path);
+        Directory.CreateDirectory(ticket.Path);
+        var sentinel = Path.Combine(ticket.Path, "unrelated");
+        File.WriteAllText(sentinel, "keep");
+        store.Apply(ticket.Id, "delete");
+        store.Sweep(CancellationToken.None);
+        Assert.Equal("scratch-identity-changed", store.Apply(ticket.Id, "status").Reason);
+        Assert.Equal("keep", File.ReadAllText(sentinel));
+    }
+
+    [Fact]
+    public void ScratchCleanupRetainsGitDataAndCanBeCancelled() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate();
+        var marker = Path.Combine(Directory.CreateDirectory(Path.Combine(ticket.Path, "repository")).FullName, ".git");
+        File.WriteAllText(marker, "gitdir: other data");
+        var sentinel = Path.Combine(ticket.Path, "preserve");
+        File.WriteAllText(sentinel, "still here");
+        store.Apply(ticket.Id, "delete");
+        store.Sweep(CancellationToken.None);
+        var held = store.Apply(ticket.Id, "status");
+        Assert.Equal("held", held.State);
+        Assert.Equal("git-checkout-present", held.Reason);
+        Assert.Equal("still here", File.ReadAllText(sentinel));
+        Assert.True(File.Exists(marker));
+        Assert.Equal("cancelled", store.Apply(ticket.Id, "cancel").State);
+    }
+
+    private AgentSettings ScratchSettings() => new() {
+        MachineId = "fixture", ReporterConfig = Path.Combine(_root, "reporter.json"),
+        CoordinationConfig = Path.Combine(_root, "coordination.json"), StateDirectory = Path.Combine(_root, "state"),
+        WorkspaceRoot = CreateDirectory("workspaces"), Capabilities = []
+    };
 
     [Fact]
     public async Task DeferredArchiveCancellationIsBoundToOneRegistration() {
@@ -576,5 +898,11 @@ public sealed class ArchiveCleanupTests : IDisposable {
         store.Observe([session], _archives, now, now);
     }
 
-    public void Dispose() => Directory.Delete(_root, recursive: true);
+    public void Dispose() {
+        var objects = Path.Combine(_root, "git-primary", ".git", "objects");
+        if (OperatingSystem.IsWindows() && Directory.Exists(objects))
+            foreach (var file in Directory.EnumerateFiles(objects, "*", SearchOption.AllDirectories))
+                File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+        Directory.Delete(_root, recursive: true);
+    }
 }

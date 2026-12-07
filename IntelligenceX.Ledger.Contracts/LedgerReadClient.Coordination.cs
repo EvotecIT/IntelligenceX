@@ -12,6 +12,10 @@ public sealed partial class LedgerReadClient {
     public static LedgerReadClient ForCoordination(CoordinationClientSettings settings) => new(settings.TransportSettings());
     public Task<CoordinationSummary> CoordinationStatusAsync(string project, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/summary?project=" + Uri.EscapeDataString(project), LedgerReadJson.Default.CoordinationSummary, token);
+    /// <summary>Confirms that a permitted catalog project identifies the caller's exact GitHub checkout.</summary>
+    public async Task<bool> IsCheckoutProjectAsync(string project, string repository, CancellationToken token = default) =>
+        (await GetAsync("api/coordination/v1/requests/checkout-project?project=" + Uri.EscapeDataString(project) +
+            "&repository=" + Uri.EscapeDataString(repository), LedgerReadJson.Default.CoordinationAcknowledgement, token).ConfigureAwait(false)).Acknowledged;
     public Task<CoordinationRequestView> RequestAsync(string id, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/requests/" + Uri.EscapeDataString(id), LedgerReadJson.Default.CoordinationRequestView, token,
             maximumBytes: MaximumCoordinationRecordBytes);
@@ -143,6 +147,12 @@ public sealed record CoordinationAcknowledgement(bool Acknowledged, int? GrantSe
     /// <summary>The projects the host's principal may work in, for the principals of its local store.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string[]? Projects { get; init; }
+    /// <summary>Exact repository-to-project mappings authorized for the authenticated host's local store.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? RepositoryAliases { get; init; }
+    /// <summary>Configured forward mappings for explicit grants that do not imply canonical repository identity.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? ExplicitRepositoryProjects { get; init; }
 }
 
 /// <summary>A finished request a machine handled in its local store while the Ledger was unreachable: its archive entry

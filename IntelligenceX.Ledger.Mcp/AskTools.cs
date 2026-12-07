@@ -59,10 +59,22 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
             throw new McpException(JsonSerializer.Serialize(new { outcome = "rejected", error = "ask-task-too-large",
                 actualBytes, maxBytes = CoordinationAsk.MaximumTaskBytes, hint = TaskLengthHint }));
         var (returnProvider, session) = CurrentSession(sessionId, sessionProvider);
-        var target = Source(project, branch, commit, output, GitSource);
+        var checkout = GitSource();
+        var verifyAlias = project is not null && DeclarationValidation.Identifier(project) &&
+            CoordinationProjects.RepositoryOwner(checkout.Project) is not null && (branch is null || commit is null);
         // An uncertain outcome names the id, so a retry with it returns the ask the service may already have taken.
         var askId = id ?? "ask-" + Guid.NewGuid().ToString("N");
         async Task<CoordinationWork> On(LedgerReadClient ledger, string? routedMachine) {
+            var sourceProject = project;
+            if (verifyAlias) {
+                try {
+                    if (await ledger.IsCheckoutProjectAsync(project!, checkout.Project!, token).ConfigureAwait(false))
+                        sourceProject = checkout.Project;
+                } catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound) {
+                    // Older writers cannot verify a bare alias. Keep the explicit-source rules for a different repository.
+                }
+            }
+            var target = Source(sourceProject, branch, commit, output, () => checkout);
             var uploaded = images is { Length: > 0 } ? await UploadAsync(ledger, images, token).ConfigureAwait(false) : null;
             return await ledger.AskAsync(new CoordinationAsk(askId, task, target.Project, target.Branch, target.Commit,
                 returnProvider, session, routedMachine, provider, kind, capability, sessionAddress, continues, model, effort, output) {
@@ -141,13 +153,13 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         string? output, Func<(string? Project, string? Branch, string? Commit)> checkout) {
         static McpException Rejected(string error, string hint) =>
             new(JsonSerializer.Serialize(new { outcome = "rejected", error, hint }));
-        var named = project is null ? null : RepositoryName(project);
+        var named = project is null ? null : ProjectName(project);
         if (project is not null && named is null)
-            throw Rejected("invalid-project", "Use the repository name, such as CanopyX, or owner/name.");
+            throw Rejected("invalid-project", "Use an enrolled project ID or a GitHub owner/name.");
         var here = checkout();
-        if (named is null || string.Equals(named, here.Project, StringComparison.OrdinalIgnoreCase)) {
-            // The checkout's own spelling, since the service matches project names exactly.
-            var current = here.Project ?? named ?? throw Rejected("project-required",
+        var current = here.Project;
+        if (named is null || string.Equals(named, current, StringComparison.OrdinalIgnoreCase)) {
+            current ??= named ?? throw Rejected("project-required",
                 "This session isn't in a Git checkout with an origin remote. Pass project (and commit for a review).");
             return (current, branch ?? here.Branch ?? "main", commit ?? here.Commit ?? throw Rejected("commit-required",
                 "This checkout has no commit. Pass commit."));
@@ -157,13 +169,13 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         return (named, branch ?? DefaultBranch, commit ?? Unpinned);
     }
 
-    /// <summary>The repository name from <c>name</c>, <c>owner/name</c>, an HTTPS or SSH URL, with any <c>.git</c> removed.</summary>
-    internal static string? RepositoryName(string value) {
+    internal static string? ProjectName(string value) {
+        if (DeclarationValidation.Identifier(value)) return value;
         var name = value.Trim().TrimEnd('/');
-        if (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-        name = name.Split('/', ':').Last();
-        return DeclarationValidation.Identifier(name) ? name : null;
+        return CoordinationProjects.GitHubProject(name) ?? OriginProject(name);
     }
+
+    internal static string? OriginProject(string? remote) => CoordinationProjects.GitHubOrigin(remote);
 
     [McpServerTool(Name = "wake", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Wake this session once, then end your turn; do not poll or watch. ci: \"owner/repo#123\" wakes it when the checks on that " +
@@ -270,7 +282,8 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
 
     private static (string? Project, string? Branch, string? Commit) GitSource() {
         var remote = Git("remote", "get-url", "origin");
-        var project = remote is null ? null : RepositoryName(remote);
+        // Never infer an organization project from the name of a fork or a local remote.
+        var project = OriginProject(remote);
         var branch = Git("rev-parse", "--abbrev-ref", "HEAD");
         return (project, branch is null or "HEAD" ? null : branch, Git("rev-parse", "HEAD"));
     }

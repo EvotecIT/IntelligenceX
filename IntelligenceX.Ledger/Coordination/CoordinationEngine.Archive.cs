@@ -51,6 +51,11 @@ public sealed partial class CoordinationEngine {
 
     private void Archive(CoordinationWork work) {
         var id = work.Request.Id;
+        if (WatchedReviewSource.BaseCommit(work.Request) is not null && work.Request.Checkpoint.PullRequest is { } reviewUrl) {
+            state.ArchivedPrReviewTargets[id] = reviewUrl;
+            state.ArchivedPrReviewProjects[id] = work.Request.Checkpoint.Project;
+        }
+        state.BranchRepositoryIdentities.Remove(id);
         var questions = state.Questions.Where(pair => pair.Value.RequestId == id).ToArray();
         state.Usage.TryGetValue(id, out var usage);
         state.Goals.TryGetValue(work.Request.GoalId, out var goal);
@@ -77,7 +82,7 @@ public sealed partial class CoordinationEngine {
         Require(entry.Work.Machine is null || entry.Work.Machine == caller.MachineId, "import-machine-conflict");
         Require(entry.Work.Request.MachineId is null || entry.Work.Request.MachineId == caller.MachineId, "import-machine-conflict");
         // The same project scope as a submission: a host can't write history for a project its sessions may not ask about.
-        Require(caller.Projects.Contains(entry.Work.Request.Checkpoint.Project, StringComparer.Ordinal), "project-not-authorized");
+        Require(caller.AllowsProject(entry.Work.Request.Checkpoint.Project), "project-not-authorized");
         Require(Terminal.Contains(entry.Work.State), "import-not-finished");
         Require(!state.Work.ContainsKey(id), "import-conflict");
         Require(entry.Questions is not null && entry.Questions.All(question => question is not null &&

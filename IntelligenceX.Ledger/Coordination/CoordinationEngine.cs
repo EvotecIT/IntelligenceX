@@ -11,6 +11,44 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         new Dictionary<string, CoordinationWork>(StringComparer.Ordinal);
     internal string? LocalAskMachine { get; init; }
     internal string? ArchivedImportMachine { get; init; }
+    internal IReadOnlyDictionary<string, string>? RepositoryAliases { get; init; }
+    internal IReadOnlyDictionary<string, string>? ExplicitRepositoryProjects { get; init; }
+    internal bool RepositoryCatalogAvailable { get; init; } = true;
+
+    internal void PreserveBranchRepositoryIdentities() {
+        foreach (var id in state.BranchRepositoryIdentities.Keys.Where(id => !state.Work.ContainsKey(id)).ToArray())
+            state.BranchRepositoryIdentities.Remove(id);
+        foreach (var work in state.Work.Values.Where(work => !work.Request.ReadOnly && !IsAsk(work)))
+            RememberBranchRepository(work.Request.Id, work.Request.Checkpoint.Project);
+    }
+
+    private void RememberBranchRepository(string id, string project) {
+        if (state.BranchRepositoryIdentities.ContainsKey(id)) return;
+        if (QualifiedBranchRepository(CoordinationProjects.ProjectKey(project)) is { } repository)
+            state.BranchRepositoryIdentities[id] = repository;
+    }
+
+    private string? QualifiedBranchRepository(string key) => CoordinationProjects.RepositoryOwner(key) is not null ? key
+        : RepositoryAliases?.FirstOrDefault(pair => pair.Value == key).Key;
+
+    private string BranchRepository(CoordinationWork work) {
+        var key = CoordinationProjects.ProjectKey(work.Request.Checkpoint.Project);
+        return state.BranchRepositoryIdentities.GetValueOrDefault(work.Request.Id) ?? QualifiedBranchRepository(key) ?? key;
+    }
+
+    private bool MayShareRepository(CoordinationWork first, CoordinationWork second) {
+        var left = BranchRepository(first);
+        var right = BranchRepository(second);
+        if (left == right) return true;
+        var leftQualified = CoordinationProjects.RepositoryOwner(left) is not null;
+        var rightQualified = CoordinationProjects.RepositoryOwner(right) is not null;
+        if (leftQualified == rightQualified) return false;
+        // A legacy bare reservation may cover several explicitly mapped repositories. Distinct qualified repositories
+        // remain distinct. Without the directory, hold an unresolved mixed pair behind the existing reservation.
+        var repository = leftQualified ? left : right;
+        var legacy = leftQualified ? right : left;
+        return !RepositoryCatalogAvailable || ExplicitRepositoryProjects?.GetValueOrDefault(repository) == legacy;
+    }
     public List<CoordinationChange> Changes { get; } = [];
     private static readonly HashSet<string> Occupied = ["admitted", "submitted", "started", "question", "reconcile"];
     private static readonly HashSet<string> Terminal = ["succeeded", "failed", "cancelled"];
@@ -53,13 +91,18 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
     public CoordinationWork Submit(CoordinationRequest request, CoordinationPrincipal caller, CoordinationArchiveEntry? archived = null) {
         Require(caller.Role == "client", "submit-role-denied");
         Request(request, caller);
+
         // Forking another session's conversation is resolved by the service from an earlier ask, never supplied.
         Require(request.Helper?.ForkSessionId is null, "invalid-helper-options");
         // An archived request keeps its id: an identical retry gets the archived work back, anything else is rejected.
         if (state.Work.TryGetValue(request.Id, out var existing) || archived?.RequestId == request.Id && (existing = archived.Work) is not null) {
-            Require(existing.Requester == caller.Id && Same(existing.Request, request), "request-id-conflict");
+            Require(existing.Requester == caller.Id &&
+                Same(ResolveRequestProjects(existing.Request, caller.ProjectKey), ResolveRequestProjects(request, caller.ProjectKey)),
+                "request-id-conflict");
             return existing;
         }
+        var requestedProject = request.Checkpoint.Project;
+        request = ResolveRequestProjects(request, caller.ProjectKeyForSubmission);
         RequireRequesterScope(caller, request.GoalId, request.AuthorizationRef, request.Checkpoint);
         Require(state.Goals.TryGetValue(request.GoalId, out var goal) &&
             ControlRevision(goal) == request.ControlRevision && !goal.Stopped && !goal.Paused && !goal.Accepted &&
@@ -68,13 +111,13 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         Require(goal.Owner == caller.Id || request.ReturnTo?.ParentRequestId is not null, "goal-owner-conflict");
         var resolved = request.Dependencies.Select(id => state.Work.GetValueOrDefault(id) ?? ArchivedDependencies.GetValueOrDefault(id)).ToArray();
         Require(resolved.All(work => work is not null), "dependency-not-found");
-        Require(resolved.All(work => work!.Request.Checkpoint.Project == request.Checkpoint.Project), "dependency-project-conflict");
+        Require(resolved.All(work => SameProject(work!.Request.Checkpoint.Project, request.Checkpoint.Project)), "dependency-project-conflict");
         var archivedIds = request.Dependencies.Where(id => !state.Work.ContainsKey(id)).ToArray();
         Require(archivedIds.All(id => DependencyAccepted(ArchivedDependencies[id])), "dependency-not-accepted");
         Require(state.Work.Values.Count(w => w.State == "queued") < state.Policy.MaximumQueued, "queue-full");
         if (request.Checkpoint.PredecessorRequest is { } predecessor) {
             Require(state.Work.TryGetValue(predecessor, out var previous) && Terminal.Contains(previous.State) &&
-                previous.Requester == caller.Id && previous.Request.Checkpoint.Project == request.Checkpoint.Project &&
+                previous.Requester == caller.Id && SameProject(previous.Request.Checkpoint.Project, request.Checkpoint.Project) &&
                 previous.Request.Checkpoint.Branch == request.Checkpoint.Branch && previous.Request.Checkpoint.Commit == request.Checkpoint.Commit,
                 "predecessor-not-reconciled");
         }
@@ -83,9 +126,18 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         RequireLongTaskBriefCapacity(request.TaskBrief);
         var acceptedFromArchive = archivedIds.Length == 0 ? null : archivedIds.ToDictionary(ArchivedDependencyStage, _ => now);
         var work = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now, Stages: acceptedFromArchive);
+        if (!request.ReadOnly) RememberBranchRepository(request.Id, requestedProject);
         Put(work, "requested", caller.Id);
         Schedule();
         return state.Work[request.Id];
+    }
+
+    private static CoordinationRequest ResolveRequestProjects(CoordinationRequest request, Func<string, string> projectKey) {
+        WorkCheckpoint Resolve(WorkCheckpoint checkpoint) => checkpoint with { Project = projectKey(checkpoint.Project) };
+        request = request with { Checkpoint = Resolve(request.Checkpoint) };
+        if (request.ReturnTo is { Candidate: { } candidate } recipient)
+            request = request with { ReturnTo = recipient with { Candidate = Resolve(candidate) } };
+        return request;
     }
 
     public void ObserveHost(CoordinationHost host, CoordinationPrincipal caller) {

@@ -126,11 +126,52 @@ public sealed class LocalCoordinationTests {
         }, timeout: TimeSpan.FromMinutes(1));
     }
 
+    [Fact]
+    public async Task CachedHostPolicyPreservesOnlyAuthorizedRepositoryAliasesDuringAnOutage() {
+        var hostToken = new string('h', 32);
+        await CoordinationHttpTests.WithService(new() {
+            InitialPolicy = Policy,
+            Principals = [new("host", "host", hostToken, ["LegacyWidget"], "synthetic-machine")]
+        }, async (endpoint, service, token) => {
+            var settings = new AgentSettings {
+                MachineId = "synthetic-machine", ReporterConfig = Path.Combine(service.DataDirectory, "reporter.json"),
+                CoordinationConfig = Path.Combine(service.DataDirectory, "host-client.json"),
+                StateDirectory = Path.Combine(service.DataDirectory, "agent"), WorkspaceRoot = Path.Combine(service.DataDirectory, "work"),
+                Capabilities = ["reservation"], LocalCoordinationPort = FreePort()
+            };
+            using var ledger = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            var ack = await ledger.HostAsync(new("synthetic-machine", "boot", DateTimeOffset.UtcNow, ["reservation"]), token);
+            var alias = Assert.Single(ack.RepositoryAliases!);
+            Assert.Equal(new("exampleorg/widget", "LegacyWidget"), alias);
+            await LocalCoordination.CachePolicyAsync(settings, ledger, ack, token);
+            Assert.Equal(alias, Assert.Single(LocalCoordination.Cached(settings)!.RepositoryAliases!));
+
+            await using var local = await LocalCoordination.StartAsync(settings, token);
+            Assert.NotNull(local);
+            using var down = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{FreePort()}/", new string('t', 32)));
+            var asks = new AskTools(down, LocalRoute.Load(settings.CoordinationConfig));
+            var work = await Ask(asks, "ExampleOrg/Widget", "codex");
+            Assert.Equal("local", work.Route);
+            Assert.Equal("LegacyWidget", work.Request.Checkpoint.Project);
+            Assert.Equal("project-not-authorized", Refusal(await Assert.ThrowsAsync<McpException>(() => Ask(asks, "SecondOrg/Widget", "codex"))));
+            Assert.False(local.Stale(settings));
+            await LocalCoordination.CachePolicyAsync(settings, ledger, ack with { RepositoryAliases = null }, token);
+            Assert.Equal(alias, Assert.Single(LocalCoordination.Cached(settings)!.RepositoryAliases!));
+            Assert.False(local.Stale(settings));
+            await LocalCoordination.CachePolicyAsync(settings, ledger, ack with { RepositoryAliases = [] }, token);
+            Assert.True(local.Stale(settings));
+        }, prepare: settings => {
+            var configured = settings with { CoordinationRepositoryProjects = new() {
+                ["ExampleOrg/Widget"] = "LegacyWidget", ["SecondOrg/Widget"] = "OtherWidget"
+            } };
+            File.WriteAllText(Path.Combine(settings.DataDirectory, "settings.json"), JsonSerializer.Serialize(configured, LedgerJson.Options));
+        });
+    }
+
     // Protects the first outage on a machine whose agent has never had an answer from the Ledger: the built-in bootstrap
     // policy lets this machine's sessions ask Codex and Claude here, only in the repositories checked out under its
-    // repository roots, and never another machine. The Ledger's policy replaces it as soon as it is cached: in place when
-    // the projects match (here taking Claude away), by a restart when it narrows the projects, and a policy without this
-    // machine, or a cache that can't be read, closes the store instead of falling back to the bootstrap policy.
+    // repository roots, and never another machine. The store restarts when a cached policy replaces the checkout proof or
+    // narrows the projects. A policy without this machine, or a cache that can't be read, closes the store.
     [Fact]
     public async Task TheBootstrapPolicyCoversOnlyThisMachinesCheckoutsUntilTheLedgersPolicyReplacesIt() {
         var root = LedgerTestPaths.NewDirectory("local-bootstrap");
@@ -143,6 +184,8 @@ public sealed class LocalCoordinationTests {
             }
             Checkout("sample", "https://github.com/synthetic/sample.git");
             Checkout("second-folder", "\"git@github.com:synthetic/second.git\"");
+            Checkout("shared-a", "https://github.com/synthetic/shared.git");
+            Checkout("shared-b", "https://github.com/other/shared.git");
             Checkout("unpublished", null);
             Directory.CreateDirectory(Path.Combine(repositories, "not-a-checkout"));
             var settings = new AgentSettings {
@@ -152,11 +195,12 @@ public sealed class LocalCoordinationTests {
                 RepositoryRoots = [repositories]
             };
             Directory.CreateDirectory(Path.GetDirectoryName(settings.CoordinationConfig)!);
-            Assert.Equal(["sample", "second"], LocalCoordination.CheckedOutProjects(settings.RepositoryRoots));
+            string[] discovered = ["other/shared", "sample", "second", "synthetic/sample", "synthetic/second", "synthetic/shared"];
+            Assert.Equal(discovered, LocalCoordination.Bootstrap(settings)!.Projects);
             Assert.Null(await LocalCoordination.StartAsync(settings with { RepositoryRoots = [Path.Combine(root, "missing")] }, CancellationToken.None));
             // Without its own roots the agent reads the reporter's.
             File.WriteAllText(settings.ReporterConfig, JsonSerializer.Serialize(new { repositoryRoots = new[] { repositories } }));
-            Assert.Equal(["sample", "second"], LocalCoordination.Bootstrap(settings with { RepositoryRoots = null })!.Projects);
+            Assert.Equal(discovered, LocalCoordination.Bootstrap(settings with { RepositoryRoots = null })!.Projects);
             // A Ledger that answered and refused this host ends the bootstrap policy, with nothing cached.
             var refused = settings with { StateDirectory = Path.Combine(root, "refused-state") };
             LocalCoordination.CloseBootstrap(refused);
@@ -169,16 +213,28 @@ public sealed class LocalCoordinationTests {
             try {
                 Assert.NotNull(local);
                 Assert.Equal("local", (await Ask(asks, "sample", "claude")).Route);
-                Assert.Equal("local", (await Ask(asks, "second", "codex")).Route);
+                var scoped = await Ask(asks, "synthetic/second", "codex");
+                Assert.Equal("local", scoped.Route);
+                // Preserve the GitHub identity when exporting bootstrap work after the writer comes back.
+                Assert.Equal("synthetic/second", scoped.Request.Checkpoint.Project);
+                var clients = route.Current();
+                Assert.NotNull(clients);
+                Assert.True(await clients.Client.IsCheckoutProjectAsync("sample", "SYNTHETIC/SAMPLE"));
+                Assert.False(await clients.Client.IsCheckoutProjectAsync("sample", "other/sample"));
+                Assert.False(await clients.Client.IsCheckoutProjectAsync("shared", "synthetic/shared"));
+                Assert.False(await clients.Client.IsCheckoutProjectAsync("shared", "other/shared"));
                 Assert.Equal("project-not-authorized", Refusal(await Assert.ThrowsAsync<McpException>(() => Ask(asks, "unpublished", "codex"))));
                 Assert.Equal("unreachable", Outcome(await Assert.ThrowsAsync<McpException>(() => Ask(asks, "sample", "codex", "other-machine"))));
                 Assert.False(local!.Stale(settings));
 
-                // The Ledger's first policy, with the same projects but only Codex: applied in place.
+                // The first policy keeps the projects but replaces the bootstrap checkout proof.
                 LocalCoordination.Cache(settings, Policy with { Machines = [Policy.Machines[0] with { AllowedCreateProviders = ["codex"] }] },
-                    ["sample", "second"]);
-                Assert.False(local.Stale(settings));
-                await local.RefreshPolicyAsync(settings, CancellationToken.None);
+                    discovered);
+                Assert.True(local.Stale(settings));
+                await local.DisposeAsync();
+                local = await LocalCoordination.StartAsync(settings, CancellationToken.None);
+                Assert.NotNull(local);
+                Assert.False(await route.Current()!.Client.IsCheckoutProjectAsync("sample", "synthetic/sample"));
                 Assert.Equal("ask-provider-unavailable", Refusal(await Assert.ThrowsAsync<McpException>(() => Ask(asks, "sample", "claude"))));
                 Assert.Equal("local", (await Ask(asks, "second", "codex")).Route);
 

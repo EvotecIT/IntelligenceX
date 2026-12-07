@@ -214,18 +214,36 @@ Ledger reads the live target branch tip for the overview, watch events, reviews,
 
 A merge watch requires at least one observed check and satisfies GitHub's branch requirements. It waits for an approved exact-revision result when a review watch applies or a review is already recorded for that candidate. A merge watch on its own can proceed without a Ledger review. Register a review watch first when the workflow calls for one.
 
-Use `coordinationRepositoryProjects` to map a repository such as `EvotecIT/OfficeIMO` to a coordination ID such as `OfficeIMO` when the knowledge catalog uses a different ID. The mapping resolves the repository name before checking the caller's existing project authorization.
+Use `coordinationRepositoryProjects` to map a repository such as `ExampleOrg/Widget` to an explicitly granted project ID such as `Widget`.
+
+On a trusted fleet, an operator can set `allowedRepositoryOwners` in the coordination policy. For example:
+
+```text
+ix ledger policy set allowedRepositoryOwners '["ExampleOrg","SecondOrg"]' --config <operator.json>
+```
+
+The list defaults to empty. Configured fleet agents can use `owner/repo` for repositories under the listed GitHub
+owners without a per-repository entry. Qualified references keep the owner unless an unambiguous catalog mapping
+assigns an existing project ID. The mapping keeps requests and watches on the same project when owner access changes.
+An unmapped short name still needs an explicit project grant. Separately enrolled requesters retain their scopes.
+Before upgrading a bare-project enrollment, configure its repository mapping or grant the applicable owner so an ask
+that infers its repository from the checkout remains authorized. An explicit bare project with an explicit branch and
+commit still uses its existing grant.
+GitHub operations use the worker's own permissions, and direct merge configuration remains repository-specific.
+Update the writer and local coordination agents before enabling the policy.
 
 ## Schedule a Codex chat archive
 
-When a manually started Codex chat is finished, run these commands on the chat's owning machine. Use the same
-reporter configuration the local Ledger agent uses. Both Codex and Claude can run the commands for the exact chat ID.
-Enqueue uses the sibling `agent.json` to locate Codex. Pass `--agent-config <agent.json>` if the agent uses another file.
+When a manually started Codex chat is finished, run these commands on the chat's owning machine. Both Codex and
+Claude can run the commands for the exact chat ID. The default local `agent.json` identifies the reporter and Codex
+installation. Use `--config <reporter.json>` for another reporter or `--agent-config <agent.json>` when enqueuing
+through a different agent.
 
 ```text
-IntelligenceX.Ledger archive-cleanup enqueue --config <reporter.json> --thread <chat-id>
-IntelligenceX.Ledger archive-cleanup status --config <reporter.json> --thread <chat-id>
-IntelligenceX.Ledger archive-cleanup cancel --config <reporter.json> --thread <chat-id> --request <request-id>
+IntelligenceX.Ledger archive-cleanup enqueue --thread <chat-id>
+IntelligenceX.Ledger archive-cleanup brief --thread <chat-id>
+IntelligenceX.Ledger archive-cleanup status --thread <chat-id>
+IntelligenceX.Ledger archive-cleanup cancel --thread <chat-id> --request <request-id>
 ```
 
 Enqueue records the last completed native turn and the current checkout commit in the local reporter spool. The
@@ -240,12 +258,50 @@ conditional archive tied to a turn or queue revision. Ledger rechecks just befor
 writer's refusal. If the outcome is uncertain, it checks the archived list and does not send the request again.
 Archive and path observation have separate results in `status`. A linked worktree is detected automatically, and the
 receipt shows both the checkout directory and its Git registration.
-Optional `--worktree` and `--scratch` arguments register exact paths to observe after archive. Ledger does not delete
-paths. Codex may retain a linked worktree, and registered scratch directories remain until their owner removes them.
+Optional `--worktree` and `--scratch` arguments register exact paths to observe after archive. Codex may retain a
+linked worktree. Check `brief` first for the machine, request ID, archive state, path and Git registration states, any
+deletion hold, and the next action. Use `status` for the full receipt.
+
+Worktree cleanup is a separate opt-in. Pass `--delete-worktree true` when enqueuing, or request it after Ledger
+verifies an archive. Use the same command to retry after resolving a cleanup hold.
+
+```text
+IntelligenceX.Ledger archive-cleanup delete-worktree --thread <chat-id> --request <request-id>
+```
+
+The owning agent confirms the archive and the original linked Git checkout. It checks other local chat and Ledger
+work, publication of the registered commit, and tracked, untracked and ignored files. Codex-managed worktrees
+stay under the owning app's lifecycle. Ledger verifies removal once the directory and Git registration are both absent.
+
+For an external worktree, Git moves the entire checkout to a same-volume recovery path. The original workspace is
+removed from use while the recovery registration keeps its files and Git history. `brief` reports `recycled` and shows
+the retained path. Restore it with `archive-cleanup restore-worktree --thread <chat-id> --request <request-id>`.
+Ledger checks for local owners immediately before and after the move. If a chat attaches during the move, Ledger
+returns the exact checkout when its original path is free. The native attachment lookup does not reserve the path.
+An interrupted move reports the recovery path and keeps the restore operation available. Recovery data still uses disk
+space, and the recovery worktree can still hold its branch checked out.
 
 Both the Ledger writer and the owning agent need the version that provides the archive guard. While the writer or
 an existing machine-local coordination store is unreachable, the request waits. An active PR watch on the chat
 also holds archive until the watch finishes or its owner cancels it.
+
+## Delete disposable task files
+
+Allocate a scratch directory with Ledger before writing disposable test outputs or temporary files. Use the
+returned path and keep the ticket ID. When the task is done with those files, opt in to deletion on the owning
+machine. The agent retains the ticket and resumes queued work after a restart.
+
+```text
+IntelligenceX.Ledger cleanup allocate
+IntelligenceX.Ledger cleanup delete --id <ticket-uuid>
+IntelligenceX.Ledger cleanup status --id <ticket-uuid>
+IntelligenceX.Ledger cleanup cancel --id <ticket-uuid>
+```
+
+Commands use the installed agent config by default and accept `--config <agent.json>`. The agent only removes
+directories it allocates for this purpose. It holds a ticket if it finds Git data or a symlink or junction.
+Use the worktree opt-in for linked Git checkouts. Archive observation of previously registered scratch paths
+continues to report whether those paths remain.
 
 ## Observe cleanup after archiving a Codex chat
 

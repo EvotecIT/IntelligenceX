@@ -34,24 +34,38 @@ public sealed class AskToolsTests {
     }
 
     private static readonly string Here = new('a', 40);
-    private static (string?, string?, string?) Checkout() => ("OfficeIMO", "feature/x", Here);
+    private static (string?, string?, string?) Checkout() => ("ExampleOrg/LocalRepo", "feature/x", Here);
 
     // Protects asks about another repository: this checkout's branch and commit must not be attached to it, and an
-    // owner/name project (refused by the service as an identifier) is accepted as the repository name.
+    // qualified project keeps its owner throughout routing.
     [Fact]
     public void AnotherRepositoryDoesNotBorrowThisCheckoutsBranchOrCommit() {
-        Assert.Equal(("CanopyX", AskTools.DefaultBranch, AskTools.Unpinned), AskTools.Source("EvotecIT/CanopyX", null, null, null, Checkout));
-        Assert.Equal(("CanopyX", "main", AskTools.Unpinned), AskTools.Source("https://github.com/EvotecIT/CanopyX.git", "main", null, null, Checkout));
+        Assert.Equal(("ExampleOrg/Widget", AskTools.DefaultBranch, AskTools.Unpinned), AskTools.Source("ExampleOrg/Widget", null, null, null, Checkout));
+        Assert.Equal(("SecondOrg/Widget", "main", AskTools.Unpinned), AskTools.Source("https://github.com/SecondOrg/Widget.git", "main", null, null, Checkout));
         Assert.Throws<McpException>(() => AskTools.Source("CanopyX", null, null, "review", Checkout));
         Assert.Throws<McpException>(() => AskTools.Source("bad name", null, null, null, Checkout));
     }
 
     [Fact]
     public void ThisCheckoutFillsWhatTheCallerLeftOut() {
-        Assert.Equal(("OfficeIMO", "feature/x", Here), AskTools.Source(null, null, null, null, Checkout));
-        Assert.Equal(("OfficeIMO", "main", Here), AskTools.Source("evotecit/officeimo", "main", null, null, Checkout));
-        Assert.Equal(("OfficeIMO", "main", new string('b', 40)), AskTools.Source("evotecit/officeimo", "main", new('b', 40), null, Checkout));
+        Assert.Equal(("ExampleOrg/LocalRepo", "feature/x", Here), AskTools.Source(null, null, null, null, Checkout));
+        Assert.Equal(("ExampleOrg/LocalRepo", "feature/x", Here), AskTools.Source("ExampleOrg/LocalRepo.GIT", null, null, "review", Checkout));
+        Assert.Equal("tools.git", AskTools.ProjectName("tools.git"));
+        Assert.Equal("exampleorg/localrepo", CoordinationProjects.ProjectKey("ExampleOrg/LocalRepo.GIT"));
+        Assert.Null(CoordinationProjects.GitHubProject("ExampleOrg/LocalRepo.git.git"));
+        Assert.Equal(("ExampleOrg/LocalRepo", "main", Here), AskTools.Source("exampleorg/localrepo", "main", null, null, Checkout));
+        Assert.Equal(("LocalRepo", AskTools.DefaultBranch, AskTools.Unpinned), AskTools.Source("LocalRepo", null, null, null, Checkout));
+        Assert.Equal(("ExampleOrg/LocalRepo", "main", new string('b', 40)), AskTools.Source("exampleorg/localrepo", "main", new('b', 40), null, Checkout));
+        Assert.Equal(("SecondOrg/LocalRepo", AskTools.DefaultBranch, AskTools.Unpinned),
+            AskTools.Source("SecondOrg/LocalRepo", null, null, null, Checkout));
         Assert.Throws<McpException>(() => AskTools.Source(null, null, null, null, () => (null, null, null)));
+    }
+
+    [Fact]
+    public void AnImplicitOriginRequiresAGitHubTransport() {
+        Assert.Null(AskTools.OriginProject("ExampleOrg/LocalRepo"));
+        Assert.Null(AskTools.OriginProject("https://elsewhere.example/ExampleOrg/LocalRepo.git"));
+        Assert.Equal("ExampleOrg/LocalRepo", AskTools.OriginProject("git@github.com:ExampleOrg/LocalRepo.git"));
     }
 
     // Protects the fallback decision when the Ledger host is off: a connection that never opened must say so, with the

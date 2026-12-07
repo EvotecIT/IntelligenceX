@@ -6,6 +6,7 @@ namespace IntelligenceX.Ledger.Coordination;
 /// <summary>One closed metadata contract for all command surfaces.</summary>
 public static class CoordinationValidation {
     public static bool Id(string? value) => DeclarationValidation.Identifier(value);
+    internal static bool ProjectId(string? value) => Id(value) || CoordinationProjects.RepositoryOwner(value) is not null;
     internal static bool Providers(string[]? providers) => providers is null || providers.Length <= 64 &&
         providers.All(Id) && providers.Distinct(StringComparer.Ordinal).Count() == providers.Length;
     public static void Require([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool condition, string reason) {
@@ -51,6 +52,9 @@ public static class CoordinationValidation {
                     (choice.Key == "codex" || choice.Value.Effort != "ultra"))), "invalid-ask-policy");
         Require(p.Projects is { Length: <= 512 } && p.Projects.All(Id) &&
             p.Projects.Distinct(StringComparer.Ordinal).Count() == p.Projects.Length, "invalid-project-policy");
+        Require(p.AllowedRepositoryOwners is { Length: <= 64 } && p.AllowedRepositoryOwners.All(CoordinationProjects.OwnerName) &&
+            p.AllowedRepositoryOwners.Distinct(StringComparer.OrdinalIgnoreCase).Count() == p.AllowedRepositoryOwners.Length,
+            "invalid-repository-owner-policy");
         Require(p.Priority is { Count: > 0 and <= 64 } && p.Priority.All(pair => Id(pair.Key) &&
             pair.Value is "low" or "normal" or "high"), "invalid-priority-policy");
     }
@@ -82,7 +86,7 @@ public static class CoordinationValidation {
         Require(r.Helper?.Effort != "ultra" || r.RequiredProvider == "codex", "invalid-helper-options");
         Checkpoint(c);
         Require(!WatchedReviewSource.UsesBaseReference(c) || WatchedReviewSource.BaseCommit(r) is not null, "invalid-review-base-reference");
-        Require(caller.Projects.Contains(c!.Project, StringComparer.Ordinal), "project-not-authorized");
+        Require(caller.AllowsProject(c!.Project), "project-not-authorized");
         Require(r.Dependencies is { Length: <= 64 } && r.Dependencies.All(Id) && !r.Dependencies.Contains(r.Id) &&
             r.Dependencies.Distinct().Count() == r.Dependencies.Length, "invalid-dependencies");
         Require(r.Kind is not ("agent" or "handoff") || r.WorkerId is not null && r.Resources.AgentSlots > 0, "worker-required");
@@ -98,7 +102,7 @@ public static class CoordinationValidation {
     /// <remarks>Each check names its field, so a caller can tell which value to correct.</remarks>
     public static void Checkpoint(WorkCheckpoint? c) {
         Require(c is not null, "invalid-checkpoint");
-        Require(Id(c.Project), "invalid-checkpoint-project");
+        Require(ProjectId(c.Project), "invalid-checkpoint-project");
         Require(c.Branch is { Length: > 0 and <= 200 } && !c.Branch.Any(char.IsControl), "invalid-checkpoint-branch");
         Require(c.Commit is { Length: 40 or 64 } && c.Commit.All(Uri.IsHexDigit), "invalid-checkpoint-commit");
         Require(Id(c.CheckpointRef) && Id(c.NextActionRef) && (c.PredecessorRequest is null || Id(c.PredecessorRequest)),

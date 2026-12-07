@@ -40,6 +40,8 @@ public sealed partial class CoordinationEngine {
                 ask.Images.All(CoordinationImage.ValidId) && ask.Images.Distinct(StringComparer.Ordinal).Count() == ask.Images.Length) &&
             (previousResult is null || Encoding.UTF8.GetByteCount(previousResult) <= MaximumTextBytes) &&
             (ask.PullRequest is null || CoordinationAsk.PullRequestReference(ask.PullRequest) is not null), "invalid-ask");
+        ask = ask with { Project = CoordinationProjects.ProjectKey(ask.Project) };
+        Require(caller.AllowsProject(ask.Project), "project-not-authorized");
         // Only a visual review posts to a pull request; elsewhere the asker decides what to publish.
         Require(ask.PullRequest is null || ask.Output == "visual-review", "ask-pull-request-requires-visual-review");
         Require(!string.IsNullOrWhiteSpace(ask.Task), "ask-task-required");
@@ -50,7 +52,7 @@ public sealed partial class CoordinationEngine {
             (work.Request.MachineId == ask.MachineId || ask.MachineId is null && (ask.Continues is not null ||
                 work.Stages?.ContainsKey(LocalSelectorPreserved) != true && work.Request.MachineId == caller.MachineId &&
                 (LocalAskMachine == caller.MachineId || archived?.Work == work && ArchivedImportMachine == caller.MachineId))) &&
-            work.Request.Checkpoint.Project == ask.Project &&
+            caller.ProjectKey(work.Request.Checkpoint.Project) == caller.ProjectKey(ask.Project) &&
             work.Request.Checkpoint.Branch == ask.Branch && work.Request.Checkpoint.Commit == ask.Commit &&
             work.Request.Checkpoint.PullRequest == watchedReviewUrl &&
             (ask.Provider is null || work.Request.RequiredProvider == ask.Provider) &&
@@ -64,6 +66,10 @@ public sealed partial class CoordinationEngine {
             Require(Same(existing), "request-id-conflict");
             return existing;
         }
+        // A qualified owner grant can still create an isolated helper while the directory is offline. Preserve its
+        // repository identity when there is no alias; an ask never claims the requester's writable branch reservation.
+        ask = ask with { Project = caller.AllowsRepository(ask.Project)
+            ? caller.ProjectKey(ask.Project) : caller.ProjectKeyForSubmission(ask.Project) };
         // A session already enrolled under another worker id keeps it, so the result can be delivered to that worker.
         var returnWorker = state.Workers.Values.FirstOrDefault(w => w.MachineId == caller.MachineId && w.Provider == ask.ReturnProvider &&
             w.SessionId == ask.ReturnSessionId)?.Id ?? ask.ReturnProvider + "-" + ask.ReturnSessionId;
@@ -77,7 +83,7 @@ public sealed partial class CoordinationEngine {
             Require(state.Work.TryGetValue(ask.Continues, out var prior) && IsAsk(prior) && prior.Requester == caller.Id,
                 "ask-continues-unavailable");
             // The earlier work is the caller's own, so the caller must still be allowed that project.
-            Require(caller.Projects.Contains(prior!.Request.Checkpoint.Project, StringComparer.Ordinal), "ask-continues-project-denied");
+            Require(caller.AllowsProject(prior!.Request.Checkpoint.Project), "ask-continues-project-denied");
             // An ask that has not finished has no conversation to carry on yet; say so, so the caller waits for it.
             Require(Terminal.Contains(prior.State), "ask-continues-running");
             var fork = prior.Provider == "codex" && ask.Provider is null or "codex" && !visual && prior.Machine is not null &&

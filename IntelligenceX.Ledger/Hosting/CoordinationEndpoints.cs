@@ -16,7 +16,7 @@ internal static partial class CoordinationEndpoints {
         if (config.Principals is not { Length: > 0 and <= 256 } || config.Principals.Any(p =>
             !CoordinationValidation.Id(p.Id) || p.Role is not ("client" or "host" or "operator") || p.Token is null || p.Token.Length < 32 ||
             p.Token.Any(char.IsWhiteSpace) || p.Token == settings.ReadToken || p.Token == settings.WriteToken ||
-            p.Projects is null || !p.Projects.All(CoordinationValidation.Id) ||
+            p.Projects is null || !p.Projects.All(CoordinationValidation.ProjectId) ||
             p.AllowRequesterEnrollment && (p.Role != "host" || p.Projects.Length == 0) ||
             // The live policy can add machines after first start; the engine checks a host's machine against it on each heartbeat.
             p.Role == "host" && !CoordinationValidation.Id(p.MachineId)) ||
@@ -31,32 +31,35 @@ internal static partial class CoordinationEndpoints {
         .Any(suffix => path.StartsWithSegments(Prefix + suffix));
 
     internal static async Task<bool> AuthenticateAsync(HttpContext context, string bearer, CoordinationConfiguration config,
-        CoordinationStore store) {
+        CoordinationStore store, Context.ProjectContextService? catalog = null) {
         var configured = config.Principals.FirstOrDefault(p => LedgerRuntime.TokenEquals(bearer, p.Token));
         // Projects the operator added live join a configured principal's own list, so a new repository needs no restart.
         // Enrolled requesters keep exactly the sources they enrolled. The list is read from committed state, without the
         // writer gate, so polling and heartbeats add no writer contention.
         var principal = configured is null
             ? await store.ExecuteAsync((engine, _) => engine.AuthenticateRequester(bearer), DateTimeOffset.UtcNow, context.RequestAborted)
-            : WithAddedProjects(configured, await store.ReadAsync(state => state.Policy.Projects, context.RequestAborted));
+            : configured.WithProjectPolicy(await store.ReadAsync(state => state.Policy, context.RequestAborted));
         if (principal is null) return false;
+        if (catalog is not null) {
+            var aliases = await catalog.RepositoryAliasesAsync(context.RequestAborted);
+            principal = principal with {
+                RepositoryAliases = aliases.Aliases, RepositoryCatalogAvailable = aliases.CatalogAvailable,
+                ExplicitRepositoryProjects = aliases.ExplicitRepositoryProjects
+            };
+        }
         context.Items[typeof(CoordinationPrincipal)] = principal;
         return true;
     }
 
-    internal static CoordinationPrincipal WithAddedProjects(CoordinationPrincipal principal, string[] added) =>
-        added.Length == 0 || added.All(principal.Projects.Contains) ? principal
-            : principal with { Projects = principal.Projects.Union(added, StringComparer.Ordinal).ToArray() };
-
     private static bool Visible(CoordinationWork work, CoordinationPrincipal p) => p.Role switch {
         "operator" => true,
         "host" => work.Machine == p.MachineId,
-        _ => work.Requester == p.Id && (p.RequesterId is not null || p.Projects.Contains(work.Request.Checkpoint.Project))
+        _ => work.Requester == p.Id && (p.RequesterId is not null || p.AllowsProject(work.Request.Checkpoint.Project))
     };
 
     internal static void Map(WebApplication app, CoordinationStore store, string dataDirectory,
         Func<SessionLink, CancellationToken, Task>? bound = null, Func<string, CancellationToken, Task<string?>>? loadHold = null,
-        Context.ProjectContextService? projects = null, PrWatchMergeExecutor? merges = null) {
+        PrWatchMergeExecutor? merges = null, IReadOnlyDictionary<string, string>? bootstrapCheckoutAliases = null) {
         var artifacts = new CoordinationArtifactStore(Path.Combine(dataDirectory, "coordination-results"));
         store.Archived = artifacts.ArchiveEntries;
         MapArtifacts(app, store, artifacts);
@@ -67,8 +70,15 @@ internal static partial class CoordinationEndpoints {
         MapAsk(app, store, artifacts, images);
         MapImports(app, store, artifacts);
         MapWakes(app, store);
-        MapPrWatches(app, store, projects, merges);
+        MapPrWatches(app, store, merges);
         MapThreadMessages(app, store);
+        app.MapGet(Prefix + "/requests/checkout-project", (string project, string repository, HttpContext http) => {
+            var caller = Caller(http);
+            var matches = CoordinationProjects.RepositoryOwner(repository) is not null && caller.AllowsProject(repository) &&
+                ((caller.RepositoryAliases ?? bootstrapCheckoutAliases)?.GetValueOrDefault(CoordinationProjects.ProjectKey(repository)) == project ||
+                    caller.HasExplicitRepositoryMapping(repository, project));
+            return Results.Ok(new CoordinationAcknowledgement(matches));
+        });
         app.MapGet(Prefix + "/workers/{provider}/{sessionId}", async (string provider, string sessionId,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((e, _) =>
                 e.WorkerStatus(provider, sessionId, Caller(http)), DateTimeOffset.UtcNow, ct)));
@@ -120,9 +130,16 @@ internal static partial class CoordinationEndpoints {
             // The load hold comes from the machine's own reporter, never from the host's observation.
             var hold = loadHold is null || !CoordinationValidation.Id(host?.MachineId) ? null : await loadHold(host!.MachineId, ct);
             return Results.Ok(await store.ExecuteAsync((e, state) => {
-                e.ObserveHost(host! with { LoadHold = hold }, Caller(http));
+                var caller = Caller(http);
+                e.ObserveHost(host! with { LoadHold = hold }, caller);
                 return new CoordinationAcknowledgement(true, state.Policy.GrantSeconds) {
-                    Ask = state.Policy.Ask, RenewsActiveGrants = true, PolicyRevision = state.Policy.Revision, Projects = Caller(http).Projects
+                    Ask = state.Policy.Ask, RenewsActiveGrants = true, PolicyRevision = state.Policy.Revision, Projects = caller.Projects,
+                    RepositoryAliases = caller.RepositoryCatalogAvailable
+                        ? caller.RepositoryAliases?.Where(pair => caller.AllowsProject(pair.Key))
+                            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal) : null,
+                    ExplicitRepositoryProjects = caller.ExplicitRepositoryProjects?
+                        .Where(pair => caller.HasExplicitRepositoryMapping(pair.Key, pair.Value))
+                        .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
                 };
             }, DateTimeOffset.UtcNow, ct));
         });
@@ -147,14 +164,14 @@ internal static partial class CoordinationEndpoints {
             return Results.Ok(await store.ExecuteAsync((_, s) => s.Policy, DateTimeOffset.UtcNow, ct));
         });
         app.MapGet(Prefix + "/summary", async (string? project, HttpContext http, CancellationToken ct) => {
-            if (projects is not null && project?.Contains('/') == true)
-                project = await projects.ProjectForRepositoryAsync(project, ct) ?? project;
+            if (project is not null) project = Caller(http).ProjectKey(project);
             return Results.Ok(await store.ExecuteAsync((e, s) => {
                 var p = Caller(http);
                 CoordinationValidation.Require(p.Role == "operator" || project is not null &&
-                    (p.Projects.Contains(project) || p.RequesterId is not null &&
-                        s.Work.Values.Any(w => w.Requester == p.Id && w.Request.Checkpoint.Project == project)), "project-required-or-denied");
-                return e.Summary(project, include: work => Visible(work, p));
+                    (p.AllowsProject(project) || p.RequesterId is not null &&
+                        s.Work.Values.Any(w => w.Requester == p.Id && p.ProjectKey(w.Request.Checkpoint.Project) == project)), "project-required-or-denied");
+                return e.Summary(null, include: work => Visible(work, p) &&
+                    (project is null || p.ProjectKey(work.Request.Checkpoint.Project) == project));
             }, DateTimeOffset.UtcNow, ct));
         });
         app.MapGet(Prefix + "/changes", async (long? after, HttpContext http, CancellationToken ct) => {

@@ -1,6 +1,8 @@
 using System.Text.Json;
 using IntelligenceX.Ledger.Context;
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Coordination;
+using IntelligenceX.Ledger.Hosting;
 using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
@@ -77,6 +79,43 @@ public sealed class ProjectContextTests : IDisposable {
         Assert.Empty(directory.Projects);
         Assert.Contains("project-directory-unavailable", directory.Coverage);
         await Assert.ThrowsAsync<ProjectDirectoryUnavailableException>(() => service.SearchAsync("first", "experiment"));
+    }
+
+    [Fact]
+    public async Task MissingCatalogCannotAdmitNewWorkUnderAnAliasOfAnExistingRepository() {
+        Save(Project("legacy") with { Repository = "Example/Dynamic" });
+        var service = new ProjectContextService(CatalogPath, _clock, new Dictionary<string, string> {
+            ["Example/Static"] = "configured-project"
+        });
+        var caller = new CoordinationPrincipal("client", "client", "unused", ["legacy"]);
+        async Task<CoordinationPrincipal> ScopeAsync() {
+            var snapshot = await service.RepositoryAliasesAsync(default);
+            return caller with { RepositoryAliases = snapshot.Aliases, RepositoryCatalogAvailable = snapshot.CatalogAvailable };
+        }
+
+        Assert.Equal("legacy", (await ScopeAsync()).ProjectKeyForSubmission("Example/Dynamic"));
+        File.Delete(CatalogPath);
+        _clock.Now += TimeSpan.FromSeconds(31);
+        var offline = await ScopeAsync();
+        var rejected = Assert.Throws<CoordinationConflictException>(() => offline.ProjectKeyForSubmission("Example/Dynamic"));
+        Assert.Equal("project-directory-unavailable", rejected.Message);
+        Assert.Equal("configured-project", offline.ProjectKeyForSubmission("Example/Static"));
+        Assert.Equal("legacy", offline.ProjectKeyForSubmission("legacy"));
+    }
+
+    [Fact]
+    public void ConflictingRepositoryAliasesAreRejectedOnStartup() {
+        var settings = new LedgerSettings {
+            DataDirectory = _root, ReadToken = new('r', 32), WriteToken = new('w', 32),
+            ExpectedReporters = new() { ["machine"] = ["reporter"] },
+            CoordinationRepositoryProjects = new() { ["Owner/Repo"] = "First", ["owner/REPO.git"] = "Second" }
+        };
+        var file = Path.Combine(_root, "settings.json");
+        File.WriteAllText(file, JsonSerializer.Serialize(settings, LedgerJson.Options));
+
+        var error = Assert.Throws<InvalidDataException>(() => LedgerSettings.Load(file));
+
+        Assert.Equal("Conflicting coordination repository aliases.", error.Message);
     }
 
     [Fact]

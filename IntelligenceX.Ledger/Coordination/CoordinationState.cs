@@ -33,6 +33,9 @@ public sealed record CoordinationState {
     internal Dictionary<string, CoordinationWake> ThreadMessages { get; set; } = [];
     internal Dictionary<string, PrWatchEntry> PrWatches { get; set; } = [];
     internal Dictionary<string, PrWatchReview> PrReviews { get; set; } = [];
+    internal Dictionary<string, string> ArchivedPrReviewTargets { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, string> ArchivedPrReviewProjects { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, string> BranchRepositoryIdentities { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Provider, model and tokens spent on behalf of each request.</summary>
     public Dictionary<string, List<CoordinationUsage>> Usage { get; init; } = [];
 }
@@ -49,6 +52,60 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
     /// <summary>Assigned only by service authentication, never by configuration or a command body.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? RequesterId { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string[] AllowedRepositoryOwners { get; init; } = [];
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyDictionary<string, string>? RepositoryAliases { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyDictionary<string, string>? ExplicitRepositoryProjects { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool RepositoryCatalogAvailable { get; init; } = true;
+
+    internal string ProjectKey(string project) {
+        var key = CoordinationProjects.ProjectKey(project);
+        return RepositoryAliases?.GetValueOrDefault(key) ?? key;
+    }
+
+    internal string ProjectKeyForSubmission(string project) {
+        var key = ProjectKey(project);
+        // A catalog-only mapping may already own the qualified repository's branch or request identity.
+        // Keep explicitly configured mappings usable while the directory is offline.
+        CoordinationValidation.Require(RepositoryCatalogAvailable || CoordinationProjects.RepositoryOwner(key) is null ||
+            ExplicitRepositoryProjects?.ContainsKey(key) == true,
+            "project-directory-unavailable");
+        return key;
+    }
+
+    internal bool ExplicitlyAllowsProject(string project) => Projects.Any(grant =>
+        string.Equals(ProjectKey(grant), ProjectKey(project), StringComparison.Ordinal));
+
+    internal bool HasConfiguredOwner(string? repository) =>
+        CoordinationProjects.RepositoryOwner(repository) is { } owner &&
+        AllowedRepositoryOwners.Contains(owner, StringComparer.OrdinalIgnoreCase);
+
+    internal bool AllowsRepository(string? repository) => RequesterId is null && HasConfiguredOwner(repository);
+
+    internal bool AllowsProject(string project) => ExplicitlyAllowsProject(project) || AllowsRepository(project) ||
+        ExplicitRepositoryProjects?.TryGetValue(CoordinationProjects.ProjectKey(project), out var legacy) == true &&
+            Projects.Contains(legacy, StringComparer.Ordinal) ||
+        RepositoryAliases?.Any(pair => pair.Value == project && AllowsRepository(pair.Key)) == true;
+
+    internal bool HasExplicitRepositoryMapping(string repository, string project) =>
+        ExplicitRepositoryProjects?.GetValueOrDefault(CoordinationProjects.ProjectKey(repository)) == project &&
+        Projects.Contains(project, StringComparer.Ordinal);
+
+    internal CoordinationPrincipal WithProjectPolicy(CoordinationPolicy policy) {
+        var scoped = WithAddedProjects(policy.Projects);
+        return scoped.AllowedRepositoryOwners.Length == 0 && policy.AllowedRepositoryOwners.Length == 0 ? scoped
+            : scoped with { AllowedRepositoryOwners = policy.AllowedRepositoryOwners };
+    }
+
+    internal CoordinationPrincipal WithAddedProjects(string[] added) => added.All(Projects.Contains) ? this
+        : this with { Projects = Projects.Union(added, StringComparer.Ordinal).ToArray() };
 }
 
 /// <summary>Separate opt-in command credentials; Ledger observation credentials grant no command authority.</summary>

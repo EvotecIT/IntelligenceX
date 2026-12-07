@@ -1,0 +1,154 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace IntelligenceX.Ledger.Reporting;
+
+internal static partial class ScratchDirectoryRemoval {
+    private static bool Darwin => OperatingSystem.IsMacOS();
+    private static int NoFollow => Darwin ? 0x100 : 0x20000;
+    private static int DirectoryFlags => NoFollow | (Darwin ? 0x1100000 : 0x90000);
+    private static int AtRemoveDirectory => Darwin ? 0x80 : 0x200;
+    private const int NoEntry = 2;
+    private const byte DirectoryEntry = 4;
+    private const byte RegularEntry = 8;
+    private const byte LinkEntry = 10;
+
+    private static void ApplyUnix(string path, Guid id, string marker, bool finalizing, CancellationToken token) {
+        using var root = UnixHandle(OpenAt(Darwin ? -2 : -100, "/", DirectoryFlags));
+        var parents = new Stack<SafeFileHandle>();
+        try {
+            var parent = root;
+            foreach (var segment in Path.GetDirectoryName(path)!.Split('/', StringSplitOptions.RemoveEmptyEntries)) {
+                parent = UnixHandle(OpenAt(Descriptor(parent), segment, DirectoryFlags));
+                parents.Push(parent);
+            }
+            var name = Path.GetFileName(path);
+            using var directory = UnixHandle(OpenAt(Descriptor(parent), name, DirectoryFlags));
+            var mount = UnixMountIdentity(directory);
+            if (mount != UnixMountIdentity(parent)) throw new InvalidDataException("mounted-scratch-content");
+            var identity = OpenAt(Descriptor(directory), marker, NoFollow | (Darwin ? 0x1000004 : 0x80800));
+            if (identity >= 0) {
+                using var stream = new FileStream(UnixHandle(identity), FileAccess.Read);
+                VerifyMarker(stream, id);
+            } else if (!finalizing || Marshal.GetLastPInvokeError() != NoEntry) {
+                throw new InvalidDataException("scratch-identity-changed");
+            }
+            if (finalizing) {
+                if (UnixEntries(directory).Any(entry => entry.Name != marker))
+                    throw new InvalidDataException("final-cleanup-directory-not-empty");
+                if (identity >= 0) Unlink(directory, marker, 0);
+                Unlink(parent, name, AtRemoveDirectory);
+            } else {
+                RemoveUnixContents(directory, mount, marker, token, 0);
+            }
+        } finally {
+            while (parents.TryPop(out var parent)) parent.Dispose();
+        }
+    }
+
+    private static void RemoveUnixContents(SafeFileHandle directory, long mount, string marker, CancellationToken token, int depth) {
+        if (depth > MaximumDepth) throw new InvalidDataException("directory-too-deep");
+        var entries = UnixEntries(directory);
+        CheckEntries(entries.Select(entry => entry.Name));
+        foreach (var (name, type) in entries) {
+            token.ThrowIfCancellationRequested();
+            if (depth == 0 && name == marker) continue;
+            if (type == RegularEntry) {
+                // unlinkat removes the directory entry itself if it became a link after enumeration.
+                Unlink(directory, name, 0);
+            } else if (type == DirectoryEntry) {
+                using var child = UnixHandle(OpenAt(Descriptor(directory), name, DirectoryFlags));
+                if (UnixMountIdentity(child) != mount) throw new InvalidDataException("mounted-scratch-content");
+                RemoveUnixContents(child, mount, marker, token, depth + 1);
+                Unlink(directory, name, AtRemoveDirectory);
+            } else {
+                throw new InvalidDataException(type == LinkEntry ? "linked-content" : "unsupported-scratch-entry");
+            }
+        }
+    }
+
+    private static long UnixMountIdentity(SafeFileHandle directory) {
+        if (!Darwin) {
+            foreach (var line in File.ReadLines("/proc/self/fdinfo/" + Descriptor(directory)))
+                if (line.StartsWith("mnt_id:", StringComparison.Ordinal) && long.TryParse(line.AsSpan(7).Trim(), out var id))
+                    return id;
+            throw new InvalidDataException("scratch-mount-identity-unavailable");
+        }
+
+        // Darwin's 64-bit statfs ABI places fsid_t after the block sizes and five 64-bit counts.
+        const int fileSystemIdOffset = 48;
+        const int statFsBufferSize = 4096;
+        var buffer = Marshal.AllocHGlobal(statFsBufferSize);
+        try {
+            if (FStatFs(Descriptor(directory), buffer) != 0) throw UnixError();
+            return Marshal.ReadInt64(buffer, fileSystemIdOffset);
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static List<(string Name, byte Type)> UnixEntries(SafeFileHandle directory) {
+        if (!Environment.Is64BitProcess) throw new InvalidDataException("anchored-cleanup-unavailable");
+        var copy = Duplicate(Descriptor(directory));
+        if (copy < 0) throw UnixError();
+        var cursor = FdOpenDir(copy);
+        if (cursor == IntPtr.Zero) {
+            var error = UnixError();
+            Close(copy);
+            throw error;
+        }
+        try {
+            var entries = new List<(string Name, byte Type)>();
+            while (true) {
+                var entry = Darwin && RuntimeInformation.ProcessArchitecture == Architecture.X64
+                    ? ReadDirMacX64(cursor) : ReadDir(cursor);
+                if (entry == IntPtr.Zero) {
+                    if (Marshal.GetLastPInvokeError() != 0) throw UnixError();
+                    return entries;
+                }
+                var offset = Darwin ? 21 : 19;
+                var length = (ushort)Marshal.ReadInt16(entry, 16) - offset;
+                if (length is <= 0 or > 1024) throw new InvalidDataException("unsupported-scratch-entry");
+                var bytes = new byte[length];
+                Marshal.Copy(entry + offset, bytes, 0, bytes.Length);
+                var end = Array.IndexOf(bytes, (byte)0);
+                if (end < 0) throw new InvalidDataException("unsupported-scratch-entry");
+                string name;
+                try { name = new UTF8Encoding(false, true).GetString(bytes, 0, end); }
+                catch (DecoderFallbackException) { throw new InvalidDataException("unsupported-scratch-entry"); }
+                if (name is not ("." or "..")) entries.Add((name, Marshal.ReadByte(entry, offset - 1)));
+            }
+        } finally {
+            CloseDir(cursor);
+        }
+    }
+
+    private static SafeFileHandle UnixHandle(int fd) => fd < 0 ? throw UnixError() : new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+    private static int Descriptor(SafeFileHandle handle) => handle.DangerousGetHandle().ToInt32();
+    private static IOException UnixError() => new("Unable to hold or remove the exact cleanup entry.",
+        new Win32Exception(Marshal.GetLastPInvokeError()));
+
+    private static void Unlink(SafeFileHandle parent, string name, int flags) {
+        if (UnlinkAt(Descriptor(parent), name, flags) != 0) throw UnixError();
+    }
+
+    [DllImport("libc", EntryPoint = "openat", SetLastError = true)]
+    private static extern int OpenAt(int parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int flags);
+    [DllImport("libc", EntryPoint = "unlinkat", SetLastError = true)]
+    private static extern int UnlinkAt(int parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int flags);
+    [DllImport("libc", EntryPoint = "dup", SetLastError = true)]
+    private static extern int Duplicate(int fd);
+    [DllImport("libc", EntryPoint = "close")]
+    private static extern int Close(int fd);
+    [DllImport("libc", EntryPoint = "fdopendir", SetLastError = true)]
+    private static extern IntPtr FdOpenDir(int fd);
+    [DllImport("libc", EntryPoint = "readdir", SetLastError = true)]
+    private static extern IntPtr ReadDir(IntPtr directory);
+    // Intel macOS uses the suffixed export for the 64-bit dirent layout. Darwin arm64 uses that layout for readdir.
+    [DllImport("libc", EntryPoint = "readdir$INODE64", SetLastError = true)]
+    private static extern IntPtr ReadDirMacX64(IntPtr directory);
+    [DllImport("libc", EntryPoint = "closedir")]
+    private static extern int CloseDir(IntPtr directory);
+    [DllImport("libc", EntryPoint = "fstatfs", SetLastError = true)]
+    private static extern int FStatFs(int fd, IntPtr buffer);
+}

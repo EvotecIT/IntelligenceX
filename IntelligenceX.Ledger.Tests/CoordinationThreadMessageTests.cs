@@ -1,3 +1,4 @@
+using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Mcp;
 using Xunit;
@@ -34,8 +35,8 @@ public sealed class CoordinationThreadMessageTests {
             var unsupported = await pc.SendThreadMessageAsync(Send with { Id = "unsupported", Provider = "claude", Mode = "queue" }, token);
             Assert.Equal(("refused", "native-delivery-unavailable"), (unsupported.State, unsupported.Reason));
             await macHost.HostAsync(new("mac", "mac-boot", DateTimeOffset.UtcNow, ["reservation"]), token);
-            // The owner/name form ask takes names the same project, so a retry with the bare name is the same message.
-            var accepted = await new ThreadMessageTools(pc).Send(Send.Id, "EvotecIT/" + Send.Project, Send.Machine, Send.Provider,
+            // The configured alias and its explicit project ID describe one delivery.
+            var accepted = await new ThreadMessageTools(pc).Send(Send.Id, "ExampleOrg/" + Send.Project, Send.Machine, Send.Provider,
                 Send.SessionId, Send.Text, Send.Mode, apply: true, senderSessionId: Sender, senderProvider: "codex", token: token);
             Assert.Equal(("accepted", "now"), (accepted.State, accepted.Mode));
             Assert.Equal(accepted, await pc.SendThreadMessageAsync(Send, token));
@@ -75,6 +76,9 @@ public sealed class CoordinationThreadMessageTests {
             await pcHost.ThreadMessageDeliveryAsync(reply.Id, new("attempt-3", "sending"), token);
             await pcHost.ThreadMessageDeliveryAsync(reply.Id, new("attempt-3", "submitted", "codex-turn-123"), token);
             Assert.Equal(("delivered", "codex-turn-123"), await State(mac, reply.Id, token));
+        }, prepare: settings => {
+            var configured = settings with { CoordinationRepositoryProjects = new() { ["ExampleOrg/sample"] = "sample" } };
+            File.WriteAllText(Path.Combine(settings.DataDirectory, "settings.json"), JsonSerializer.Serialize(configured, LedgerJson.Options));
         });
     }
 
@@ -109,8 +113,8 @@ public sealed class CoordinationThreadMessageTests {
     public void AProjectKeyIsKeptAndOnlyARepositoryReferenceIsShortened() {
         Assert.Equal("build:tools", ThreadMessageTools.Project("build:tools"));
         Assert.Equal("tools.git", ThreadMessageTools.Project("tools.git"));
-        Assert.Equal("CanopyX", ThreadMessageTools.Project("EvotecIT/CanopyX"));
-        Assert.Equal("CanopyX", ThreadMessageTools.Project("https://github.com/EvotecIT/CanopyX.git"));
+        Assert.Equal("ExampleOrg/Widget", ThreadMessageTools.Project("ExampleOrg/Widget"));
+        Assert.Equal("SecondOrg/Widget", ThreadMessageTools.Project("https://github.com/SecondOrg/Widget.git"));
     }
 
     private static async Task<(string State, string? Reason)> State(LedgerReadClient client, string id, CancellationToken token) {
