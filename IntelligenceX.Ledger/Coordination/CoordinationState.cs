@@ -33,6 +33,7 @@ public sealed record CoordinationState {
     internal Dictionary<string, CoordinationWake> ThreadMessages { get; set; } = [];
     internal Dictionary<string, PrWatchEntry> PrWatches { get; set; } = [];
     internal Dictionary<string, PrWatchReview> PrReviews { get; set; } = [];
+    internal Dictionary<string, string> ArchivedPrReviewTargets { get; } = new(StringComparer.Ordinal);
     /// <summary>Provider, model and tokens spent on behalf of each request.</summary>
     public Dictionary<string, List<CoordinationUsage>> Usage { get; init; } = [];
 }

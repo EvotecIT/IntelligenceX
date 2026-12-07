@@ -113,15 +113,17 @@ internal sealed class LocalCoordination : IAsyncDisposable {
             try { children = Directory.EnumerateDirectories(root).ToArray(); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
             foreach (var child in children) {
-                if (projects.Count >= 400) return projects.ToArray();
+                if (projects.Count >= 400) break;
                 var config = Path.Combine(child, ".git", "config");
                 try { if (File.Exists(config) && OriginName(File.ReadAllLines(config)) is { } name) projects.Add(name); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
         }
-        return projects.Concat(projects.Where(project => CoordinationProjects.RepositoryOwner(project) is not null)
-            .GroupBy(project => project[(project.IndexOf('/') + 1)..], StringComparer.Ordinal)
-            .Where(group => group.Count() == 1).Select(group => group.Key)).Distinct(StringComparer.Ordinal)
+        var aliases = projects.Where(project => CoordinationProjects.RepositoryOwner(project) is not null)
+            .GroupBy(project => project[(project.IndexOf('/') + 1)..], StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
+            .SelectMany(group => group.Select(repo => repo[(repo.IndexOf('/') + 1)..]));
+        return projects.Select(CoordinationProjects.ProjectKey).Concat(aliases).Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal).ToArray();
     }
 
@@ -144,7 +146,7 @@ internal sealed class LocalCoordination : IAsyncDisposable {
             var url = line[(equals + 1)..].Trim();
             // Git allows a quoted value.
             if (url.Length >= 2 && url[0] == '"' && url[^1] == '"') url = url[1..^1];
-            if (CoordinationProjects.GitHubOrigin(url) is { } repository) return CoordinationProjects.ProjectKey(repository);
+            if (CoordinationProjects.GitHubOrigin(url) is { } repository) return repository;
             url = url.TrimEnd('/');
             if (url.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) url = url[..^4];
             var name = url.Split('/', ':', '\\').Last();

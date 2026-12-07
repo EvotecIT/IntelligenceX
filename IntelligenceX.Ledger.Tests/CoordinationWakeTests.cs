@@ -304,8 +304,9 @@ public sealed class CoordinationWakeTests {
         var watch = new CoordinationPrWatchRequest("review-one", "sample", "EvotecIT/Sample", 7, "codex", "Thread-A", Action: "review");
         engine.WatchPullRequest(watch, Sessions);
         engine.WatchPullRequest(watch with { Id = "review-two", SessionId = "Thread-B" }, reader);
-        var observed = ReadyPull() with { HeadBranch = "feature/sample", HeadRepository = "EvotecIT/Sample", CheckCount = 0 };
-        engine.WatchPullRequest(watch with { Id = "merge-awaiting-review", Action = "merge", ExpectedHead = observed.HeadSha }, op);
+        var observed = ReadyPull() with { HeadBranch = "feature/sample", HeadRepository = "EvotecIT/Sample", CheckCount = 1 };
+        engine.WatchPullRequest(watch with { Id = "merge-awaiting-review", Action = "merge",
+            Project = "evotecit/sample", ExpectedHead = observed.HeadSha }, op);
 
         engine.ObservePullRequest(observed, Now);
 
@@ -320,6 +321,7 @@ public sealed class CoordinationWakeTests {
         Assert.Equal(work.Request.Id, engine.PullRequestWatchStatus("review-two", reader).Review?.RequestId);
         var receipt = engine.PullRequestReviewStatus("sample", "EvotecIT/Sample", 7, observed.HeadSha!, observed.BaseSha!, reader);
         Assert.Equal(work.Request.Id, receipt?.RequestId);
+        Assert.Equal(work.Request.Id, engine.ReviewForMerge(observed)?.RequestId);
         Assert.Null(engine.PullRequestReviewStatus("sample", "EvotecIT/Sample", 7, observed.HeadSha!, new('c', 40), reader));
         Assert.Null(engine.ClaimPullRequestMerge(observed, Now));
         Assert.Null(engine.ClaimPullRequestMerge(observed with { BaseSha = new('c', 40) }, Now));

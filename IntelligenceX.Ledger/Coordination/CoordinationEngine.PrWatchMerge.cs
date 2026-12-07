@@ -32,7 +32,9 @@ public sealed partial class CoordinationEngine {
     internal PrWatchReview? ReviewForMerge(PullRequestReadiness read) {
         var project = state.PrWatches.Values.FirstOrDefault(entry => entry.View.Number == read.Pr &&
             entry.View.Repo.Equals(read.Repo, StringComparison.OrdinalIgnoreCase) && entry.Request.ExpectedHead == read.HeadSha)?.Request.Project;
-        return project is null || read.HeadSha is null || read.BaseSha is null ? null : FindReview(project, read.Repo, read.Pr, read.HeadSha, read.BaseSha);
+        if (project is null || read.HeadSha is null || read.BaseSha is null) return null;
+        var reviews = FindReviews(project, read.Repo, read.Pr, read.HeadSha, read.BaseSha);
+        return reviews.Length == 1 ? reviews[0] : null;
     }
 
     internal PrWatchMergeCommand? ClaimPullRequestMerge(PullRequestReadiness read, DateTimeOffset startedAtUtc, string? approvedReviewRef = null) {
@@ -48,11 +50,15 @@ public sealed partial class CoordinationEngine {
             configuredPrincipals?.Any(principal => principal.Id == watch.Owner && principal.Role == "operator" &&
                 principal.MachineId == watch.Machine) == true);
         if (entry is null || !state.Policy.Enabled) return null;
-        var review = FindReview(entry.Request.Project, read.Repo, read.Pr, read.HeadSha!, read.BaseSha!);
+        var reviews = FindReviews(entry.Request.Project, read.Repo, read.Pr, read.HeadSha!, read.BaseSha!);
+        if (reviews.Length > 1 || state.PrReviews.Values.Any(possible =>
+                SameReviewCandidate(possible, read.HeadSha!, read.BaseSha!) && ReviewTarget(possible) is null &&
+                !reviews.Any(match => match.RequestId == possible.RequestId))) return null;
+        var review = reviews.SingleOrDefault();
         if (entry.MergeReviewRef is { } previousApproval && review?.ResultRef != previousApproval) return null;
         if (review is not null && (review.State != "succeeded" || review.ResultRef is null || review.ResultRef != approvedReviewRef)) return null;
         if (review is null && state.PrWatches.Values.Any(watch => watch.Request.Action == "review" &&
-            watch.View.State == "watching" && watch.Request.Project == entry.Request.Project && watch.View.Number == read.Pr &&
+            watch.View.State == "watching" && watch.View.Number == read.Pr &&
             watch.View.Repo.Equals(read.Repo, StringComparison.OrdinalIgnoreCase))) return null;
         var merge = new PrWatchMerge("sending", read.HeadSha!, read.BaseSha, now);
         state.PrWatches[entry.View.Id] = entry with { View = entry.View with { Merge = merge }, MergeReviewRef = review?.ResultRef };

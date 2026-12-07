@@ -47,7 +47,7 @@ public sealed partial class CoordinationEngine {
             (work.Request.MachineId == ask.MachineId || ask.MachineId is null && (ask.Continues is not null ||
                 work.Stages?.ContainsKey(LocalSelectorPreserved) != true && work.Request.MachineId == caller.MachineId &&
                 (LocalAskMachine == caller.MachineId || archived?.Work == work && ArchivedImportMachine == caller.MachineId))) &&
-            SameProject(work.Request.Checkpoint.Project, ask.Project) &&
+            caller.ProjectKey(work.Request.Checkpoint.Project) == caller.ProjectKey(ask.Project) &&
             work.Request.Checkpoint.Branch == ask.Branch && work.Request.Checkpoint.Commit == ask.Commit &&
             work.Request.Checkpoint.PullRequest == watchedReviewUrl &&
             (ask.Provider is null || work.Request.RequiredProvider == ask.Provider) &&

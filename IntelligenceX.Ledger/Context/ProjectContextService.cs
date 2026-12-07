@@ -61,7 +61,8 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
         var configured = _repositoryProjects ?? new Dictionary<string, string>();
         var mappings = configured.Concat(catalog.Projects
             .Where(project => project.Repository is { } repo &&
-                !configured.Keys.Contains(repo, StringComparer.OrdinalIgnoreCase))
+                !configured.Keys.Contains(repo, StringComparer.OrdinalIgnoreCase) &&
+                !configured.Values.Contains(project.Id, StringComparer.Ordinal))
             .Select(project => new KeyValuePair<string, string>(project.Repository!, project.Id)))
             .Where(pair => CoordinationProjects.RepositoryOwner(pair.Key) is not null && DeclarationValidation.Identifier(pair.Value))
             .Select(pair => (Repository: CoordinationProjects.ProjectKey(pair.Key), Project: pair.Value))

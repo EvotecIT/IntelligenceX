@@ -125,13 +125,28 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
                 if (includePrWatches) {
                     reviewState = await tx.ExecuteScalarAsync(readReviewState, cancellationToken: ct) as string ?? "{}";
                     state.PrReviews = JsonSerializer.Deserialize<Dictionary<string, PrWatchReview>>(reviewState, Json)!;
-                    // Recover receipts archived by a writer that did not update the review projection.
-                    foreach (var review in state.PrReviews.Values.Where(review => review.State is not ("succeeded" or "failed" or "cancelled") &&
-                        !state.Work.ContainsKey(review.RequestId)).ToArray()) {
-                        if (await tx.ExecuteScalarAsync("SELECT json FROM coordination_archive WHERE request=@request",
-                            new Dictionary<string, object?> { ["request"] = review.RequestId }, cancellationToken: ct) is string json &&
-                            JsonSerializer.Deserialize<CoordinationArchiveEntry>(json, Json) is { } previous)
-                            state.PrReviews[review.RequestId] = review with { State = previous.Work.State, ResultRef = previous.Work.ResultRef };
+                    var archivedIds = state.PrReviews.Values.Where(review => !state.Work.ContainsKey(review.RequestId))
+                        .Select(review => review.RequestId).ToArray();
+                    if (archivedIds.Length != 0) {
+                        var storedReviewRows = await tx.QueryAsListAsync("""
+                            SELECT request,json_extract(json,'$.work.state'),json_extract(json,'$.work.resultRef'),
+                              CASE WHEN json_extract(json,'$.work.request.readOnly') = 1
+                                THEN json_extract(json,'$.work.request.checkpoint.pullRequest') END,
+                              json_extract(json,'$.work.request.checkpoint.nextActionRef')
+                            FROM coordination_archive
+                            WHERE request IN (SELECT value FROM json_each(@reviews))
+                            """, row => (Id: row.GetString(0), State: row.GetString(1),
+                                Result: row.IsDBNull(2) ? null : row.GetString(2),
+                                Url: row.IsDBNull(3) ? null : row.GetString(3),
+                                Reference: row.IsDBNull(4) ? null : row.GetString(4)),
+                            new Dictionary<string, object?> { ["reviews"] = JsonSerializer.Serialize(archivedIds) }, cancellationToken: ct);
+                        foreach (var archivedReview in storedReviewRows) {
+                            if (!state.PrReviews.TryGetValue(archivedReview.Id, out var review)) continue;
+                            if (archivedReview.Reference == WatchedReviewSource.Reference(review.BaseCommit) && archivedReview.Url is { } url)
+                                state.ArchivedPrReviewTargets[archivedReview.Id] = url;
+                            if (review.State is not ("succeeded" or "failed" or "cancelled"))
+                                state.PrReviews[archivedReview.Id] = review with { State = archivedReview.State, ResultRef = archivedReview.Result };
+                        }
                     }
                 }
                 if (state.ResultDeliveryAttempts is null) {
