@@ -21,6 +21,9 @@ internal static partial class CoordinationEndpoints {
         app.MapGet(Prefix + "/questions", async (long? afterOrder, string? provider, string? sessionId, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((engine, _) => engine.QuestionsToDeliver(Caller(http), Math.Max(0, afterOrder ?? 0), provider, sessionId),
                 DateTimeOffset.UtcNow, ct)));
+        app.MapGet(Prefix + "/questions/codex/pickup", async (long? afterOrder, HttpContext http, CancellationToken ct) =>
+            Results.Ok(await store.ExecuteAsync((engine, _) => engine.CodexQuestionsAwaitingPickup(Caller(http), Math.Max(0, afterOrder ?? 0)),
+                DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/{id}/questions", async (string id, CoordinationQuestionCommand command,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
                 engine.RaiseQuestion(id, command, Caller(http)), DateTimeOffset.UtcNow, ct)));
@@ -30,6 +33,9 @@ internal static partial class CoordinationEndpoints {
         app.MapPost(Prefix + "/requests/{id}/questions/{number:int}/delivery", async (string id, int number,
             CoordinationQuestionDeliveryCommand command, HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
                 engine.RecordQuestionDelivery(id, number, command, Caller(http)), DateTimeOffset.UtcNow, ct)));
+        app.MapPost(Prefix + "/requests/{id}/questions/{number:int}/pickup", async (string id, int number,
+            CoordinationQuestionPickupCommand command, HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
+                engine.RecordQuestionPickup(id, number, command, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/{id}/usage", async (string id, CoordinationUsage usage, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((engine, _) => engine.RecordUsage(id, usage, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapGet(Prefix + "/requests/{id}/usage", async (string id, HttpContext http, CancellationToken ct) =>

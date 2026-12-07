@@ -381,6 +381,7 @@ internal sealed partial class AgentService {
             // An older Ledger has no addressed-message feed. Continue serving its ordinary wakes and work.
         }
         Start(ConfirmQueuedWakesKey, () => ConfirmQueuedWakesAsync(stop));
+        Start(ConfirmQueuedQuestionsKey, () => ConfirmQueuedQuestionsAsync(stop));
         if (_cachesPolicy) Start("deferred-archives", () => SweepDeferredArchivesAsync(stop));
         CountHeld(held);
         // Deliveries in progress aren't in the feeds; their entries stay until the outcome is known.

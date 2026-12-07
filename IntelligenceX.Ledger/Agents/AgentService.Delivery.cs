@@ -36,14 +36,19 @@ internal sealed partial class AgentService {
         var pending = Unsent(new("question", id, question.Generation, question.Number, attempt, "uncertain", "delivery-interrupted"));
         await _ledger.QuestionDeliveryAsync(id, question.Number, new("question", attempt, "sending"), stop).ConfigureAwait(false);
         SaveReceipt(pending);
-        var text = question.Kind == "notice"
+        var (stage, evidence) = await SendToSessionAsync(id, item.ReturnTo, QuestionDeliveryText(item), stop).ConfigureAwait(false);
+        await RecordReceiptAsync(pending with { Stage = stage, Evidence = evidence }, stop).ConfigureAwait(false);
+        Log("question-delivered", id + "#" + question.Number + " " + stage);
+    }
+
+    private static string QuestionDeliveryText(CoordinationQuestionItem item) {
+        var question = item.Question;
+        var id = question.RequestId;
+        return question.Kind == "notice"
             ? "Notice about your ask " + id + ": " + question.Text
             : "Question " + question.Number + " from the helper working on your ask " + id + " (" + item.HelperProvider + " on " +
               item.HelperMachine + "):\n\n" + question.Text + "\n\nAnswer with the ask_answer tool (requestId " + id + ", number " +
               question.Number + "). The helper waits for your answer.";
-        var (stage, evidence) = await SendToSessionAsync(id, item.ReturnTo, text, stop).ConfigureAwait(false);
-        await RecordReceiptAsync(pending with { Stage = stage, Evidence = evidence }, stop).ConfigureAwait(false);
-        Log("question-delivered", id + "#" + question.Number + " " + stage);
     }
 
     /// <summary>Delivers one due wake into its session on this machine, exactly once: the reason it fired, then the

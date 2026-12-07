@@ -74,6 +74,17 @@ public sealed partial class LedgerReadClient {
         PostAsync("requests/" + Uri.EscapeDataString(id) + "/questions/" + Number(number) + "/delivery", command,
             LedgerReadJson.Default.CoordinationQuestionDeliveryCommand, LedgerReadJson.Default.CoordinationQuestion, token);
 
+    /// <summary>Records native queue or turn evidence for the original question attempt (recipient host).</summary>
+    public Task<CoordinationQuestion> QuestionPickupAsync(string id, int number, CoordinationQuestionPickupCommand command,
+        CancellationToken token = default) =>
+        PostAsync("requests/" + Uri.EscapeDataString(id) + "/questions/" + Number(number) + "/pickup", command,
+            LedgerReadJson.Default.CoordinationQuestionPickupCommand, LedgerReadJson.Default.CoordinationQuestion, token);
+
+    /// <summary>Reads open questions whose native Codex pickup can be verified by this host.</summary>
+    public Task<CoordinationQuestionPage> CodexQuestionsAwaitingPickupAsync(long afterOrder = 0, CancellationToken token = default) =>
+        GetAsync("api/coordination/v1/questions/codex/pickup" + DeliveryQuery(afterOrder, null, null),
+            LedgerReadJson.Default.CoordinationQuestionPage, token);
+
     /// <summary>Reads the questions, notices and answers this host has to deliver.</summary>
     public Task<CoordinationQuestionPage> QuestionsAsync(CancellationToken token = default, long afterOrder = 0) =>
         QuestionsAsync(afterOrder, null, null, token);

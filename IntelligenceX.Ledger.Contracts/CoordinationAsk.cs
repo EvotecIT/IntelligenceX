@@ -146,7 +146,17 @@ public sealed record CoordinationHelperOptions(string? Model = null, string? Eff
 /// helper-side send. A sending or uncertain delivery is never repeated.</summary>
 public sealed record CoordinationQuestion(string RequestId, long Generation, int Number, string Kind, string Text,
     DateTimeOffset AskedAtUtc, string State = "asked", string? Answer = null, DateTimeOffset? AnsweredAtUtc = null,
-    CoordinationDelivery? Delivery = null, CoordinationDelivery? AnswerDelivery = null, long Order = 0);
+    CoordinationDelivery? Delivery = null, CoordinationDelivery? AnswerDelivery = null, long Order = 0) {
+    /// <summary>Native requester-side input evidence, independent of send and answer state.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CoordinationQuestionPickup? Pickup { get; init; }
+}
+
+/// <summary>Exact question input observed in the Codex queue or in a native turn. Older direct receipts may lack a time.</summary>
+public sealed record CoordinationQuestionPickup(string State, DateTimeOffset? ObservedAtUtc, string? TurnId = null);
+
+/// <summary>Observation of the same attempt. An omitted turn ID records a matching native queue entry.</summary>
+public sealed record CoordinationQuestionPickupCommand(string AttemptId, string? TurnId = null);
 
 /// <summary>One send through a supported client. Stage is sending, submitted, uncertain or held.</summary>
 public sealed record CoordinationDelivery(string AttemptId, string Stage, string Host, string? EvidenceRef = null,
