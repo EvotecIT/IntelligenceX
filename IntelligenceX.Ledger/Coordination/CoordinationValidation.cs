@@ -72,7 +72,7 @@ public static class CoordinationValidation {
             (r.RequiredProvider is null || Id(r.RequiredProvider)) &&
             (r.MachineId is null || Id(r.MachineId)) && (r.WorkerId is null || Id(r.WorkerId)), "invalid-request");
         Require(r.TaskBrief is null || !string.IsNullOrWhiteSpace(r.TaskBrief) &&
-            Encoding.UTF8.GetByteCount(r.TaskBrief) <= CoordinationAsk.MaximumTaskBytes, "invalid-task-brief");
+            Encoding.UTF8.GetByteCount(r.TaskBrief) <= 8192, "invalid-task-brief");
         Require(r.Helper is not { } h || (h.Model is null || Id(h.Model)) && h.Effort is null or "low" or "medium" or "high" or "xhigh" or "max" or "ultra" &&
             h.Output is null or "text" or "review" or "visual-review" && (h.ContinuesRequestId is null || Id(h.ContinuesRequestId)) &&
             (h.ForkSessionId is null || Id(h.ForkSessionId)) &&

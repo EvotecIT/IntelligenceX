@@ -31,7 +31,7 @@ public sealed partial class CoordinationEngine {
     private CoordinationWork CreateAsk(CoordinationAsk ask, CoordinationPrincipal caller, CoordinationArchiveEntry? archived = null,
         string? previousResult = null, string? watchedReviewUrl = null, string? watchedBase = null) {
         Require(caller.Role == "client" && Id(caller.MachineId) && caller.RequesterId is null, "ask-role-denied");
-        Require(ask is not null && Id(ask.Id) && ask.Id.Length <= 120 && Id(ask.ReturnProvider) &&
+        Require(ask is not null && Id(ask.Id) && ask.Id.Length <= 120 && Text(ask.Task) && Id(ask.ReturnProvider) &&
             Id(ask.ReturnSessionId) && (ask.MachineId is null || Id(ask.MachineId)) && (ask.Provider is null || Id(ask.Provider)) &&
             (ask.Kind is null || Id(ask.Kind)) && (ask.Capability is null || Id(ask.Capability)) &&
             (ask.ReturnAddress is null || ask.ReturnAddress.Length is > 0 and <= 300 && !ask.ReturnAddress.Any(char.IsControl)) &&
@@ -40,8 +40,6 @@ public sealed partial class CoordinationEngine {
                 ask.Images.All(CoordinationImage.ValidId) && ask.Images.Distinct(StringComparer.Ordinal).Count() == ask.Images.Length) &&
             (previousResult is null || Encoding.UTF8.GetByteCount(previousResult) <= MaximumTextBytes) &&
             (ask.PullRequest is null || CoordinationAsk.PullRequestReference(ask.PullRequest) is not null), "invalid-ask");
-        Require(!string.IsNullOrWhiteSpace(ask.Task), "ask-task-required");
-        Require(Encoding.UTF8.GetByteCount(ask.Task) <= CoordinationAsk.MaximumTaskBytes, "ask-task-too-large");
         ask = ask with { Project = CoordinationProjects.ProjectKey(ask.Project) };
         Require(caller.AllowsProject(ask.Project), "project-not-authorized");
         // Only a visual review posts to a pull request; elsewhere the asker decides what to publish.

@@ -70,9 +70,6 @@ public sealed record CoordinationAsk(string Id, string Task, string Project, str
     string ReturnProvider, string ReturnSessionId, string? MachineId = null, string? Provider = null,
     string? Kind = null, string? Capability = null, string? ReturnAddress = null, string? Continues = null,
     string? Model = null, string? Effort = null, string? Output = null) {
-    /// <summary>Maximum UTF-8 bytes in the inline instructions of an ask or a help/review request.</summary>
-    public const int MaximumTaskBytes = 8192;
-
     /// <summary>Optional short title visible to Ledger work readers.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DisplayTitle { get; init; }

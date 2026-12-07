@@ -237,17 +237,6 @@ public sealed class CoordinationAskTests {
     }
 
     [Fact]
-    public void AskDistinguishesAnOversizedUtf8BriefFromOtherInvalidFields() {
-        var state = CreateState();
-        var engine = new CoordinationEngine(state, Now);
-        var brief = new string('é', CoordinationAsk.MaximumTaskBytes / 2);
-        Assert.Equal("ask-task-too-large", Assert.Throws<CoordinationConflictException>(() =>
-            engine.Ask(Ask("brief") with { Task = brief + "a" }, Sessions)).Message);
-        Assert.Empty(state.Work);
-        Assert.Equal(brief, engine.Ask(Ask("brief") with { Task = brief }, Sessions).Request.TaskBrief);
-    }
-
-    [Fact]
     public void AskRoutesByPolicyAndRejectsWhatPolicyDoesNotAllow() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);
