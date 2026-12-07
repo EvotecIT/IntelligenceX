@@ -7,12 +7,90 @@ using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Hosting;
+using IntelligenceX.Ledger.Mcp;
 using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
 
 public sealed class CoordinationHttpTests {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    [Fact]
+    public async Task LongBriefsReachTheTargetHostInBoundedAssignmentPages() {
+        var clientToken = new string('c', 32);
+        var hostToken = new string('h', 32);
+        // 64 KiB of UTF-8. Default JSON escaping expands these instructions to about 192 KiB per assignment.
+        var brief = new string('é', 32_768);
+        await WithService(new() {
+            InitialPolicy = new(1, [new("source", 1, 1, 4, 4096, ["source"]),
+                new("target", 16, 16, 32, 32768, ["test"], AllowedCreateProviders: ["codex"])]),
+            Principals = [new("source", "client", clientToken, ["sample"], "source"),
+                new("target", "host", hostToken, ["sample"], "target")]
+        }, async (endpoint, _, token) => {
+            using var sender = Client(endpoint, clientToken);
+            using var receiver = Client(endpoint, hostToken);
+            var tools = new AskTools(sender);
+            var accepted = await tools.Ask(brief, id: "long-12", project: "sample", branch: "main", commit: new('a', 40),
+                machine: "target", provider: "codex", capability: "test", sessionId: "source-chat", sessionProvider: "codex", token: token);
+            Assert.Equal(brief, accepted.Request.TaskBrief);
+
+            var received = new List<string>();
+            long after = 0;
+            for (var pageNumber = 0; pageNumber < 4; pageNumber++) {
+                var page = await receiver.AssignedAsync(token, after);
+                Assert.NotEmpty(page.Items);
+                foreach (var item in page.Items) {
+                    Assert.Equal(brief, item.Request.TaskBrief);
+                    received.Add(item.Request.Id);
+                }
+                if (pageNumber == 0) Assert.NotNull(page.NextOrder);
+                if (page.NextOrder is not { } cursor) break;
+                Assert.True(cursor > after);
+                after = cursor;
+            }
+            Assert.Equal(Enumerable.Range(0, 13).Select(index => $"long-{index:D2}"), received);
+        }, (_, state) => {
+            var now = DateTimeOffset.UtcNow;
+            var engine = new CoordinationEngine(state, now);
+            engine.ObserveHost(new("target", "target-boot", now, ["test"], CreatableProviders: ["codex"]),
+                new("target", "host", "unused", ["sample"], "target"));
+            var sender = new CoordinationPrincipal("source", "client", "unused", ["sample"], "source");
+            for (var index = 0; index < 12; index++) {
+                engine.Ask(new($"long-{index:D2}", brief, "sample", "main", new('a', 40), "codex", "source-chat",
+                    "target", "codex", Capability: "test"), sender);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task OfflineLongBriefArchiveImportsWithItsAnsweredQuestionsAndRetries() {
+        const string id = "offline-long";
+        var hostToken = new string('h', 32);
+        var clientToken = new string('c', 32);
+        var now = DateTimeOffset.UtcNow;
+        var brief = new string('&', 65_536);
+        var exchange = new string('&', 8192);
+        var request = new CoordinationRequest(id, "ask-" + id, "help", "test", "target", null, new(AgentSlots: 1),
+            new("sample", "main", new('a', 40), null, "ask", "ask"), [], 1, "ask", "codex", TaskBrief: brief);
+        var work = new CoordinationWork(request, "sender", 1, "cancelled", now, Machine: "target") { Origin = "ask" };
+        var questions = Enumerable.Range(1, 8).Select(number => new CoordinationQuestion(id, work.Generation, number,
+            "question", exchange, now, "resumed", exchange, now)).ToArray();
+        var entry = new CoordinationArchiveEntry(id, now, work, null, null, null, null, questions, [], null);
+        var import = new CoordinationImport(JsonSerializer.SerializeToElement(entry, LedgerJson.Options), null);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(import, LedgerReadJson.Default.CoordinationImport).Length > 1024 * 1024);
+        await WithService(new() {
+            InitialPolicy = new(1, [new("target", 1, 1, 4, 4096, ["test"])]),
+            Principals = [new("target", "host", hostToken, ["sample"], "target"), new("sender", "client", clientToken, ["sample"])]
+        }, async (endpoint, _, token) => {
+            using var host = Client(endpoint, hostToken);
+            using var sender = Client(endpoint, clientToken);
+            await host.ImportAsync(import, token);
+            await host.ImportAsync(import, token);
+            var retained = await sender.RequestAsync(id, token);
+            Assert.Equal(brief, retained.Work.Request.TaskBrief);
+            Assert.Equal(questions, retained.Questions);
+        });
+    }
 
     [Fact]
     public async Task RepositoryAliasResolvesToTheConfiguredProjectWithoutExtendingClientScope() {

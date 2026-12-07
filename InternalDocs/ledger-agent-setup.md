@@ -33,6 +33,13 @@ ask or wake gets the fallback text. An ask retried with its id may have arrived 
 names no fallback and says to retry with the same id; answers, reads and other commands also carry no fallback and are
 retried once the Ledger answers. A failure after the connection opened still returns `uncertain`, because the request may have arrived.
 
+An `ask` accepts up to 65,536 UTF-8 bytes (64 KiB) of inline task instructions. The MCP tool reports the actual byte count
+and limit before sending an oversized brief. For a longer brief, include the requested outcome in the ask and
+give the helper a readable file path or a repository, commit, and relative path for the full instructions.
+Update the Ledger writer and the machine's agent before upgrading the MCP client for longer briefs. Briefs over
+8 KiB share a 16 MiB budget of encoded text in the live scheduler. If that budget fills, existing asks can still
+be retried and shorter asks can still be submitted.
+
 ## 2. Build the kit (on the same operating system as the target)
 
 ```powershell

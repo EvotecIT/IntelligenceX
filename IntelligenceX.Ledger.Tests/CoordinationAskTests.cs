@@ -237,6 +237,35 @@ public sealed class CoordinationAskTests {
     }
 
     [Fact]
+    public void AskDistinguishesAnOversizedUtf8BriefFromOtherInvalidFields() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var brief = new string('é', CoordinationAsk.MaximumTaskBytes / 2);
+        Assert.Equal("ask-task-too-large", Assert.Throws<CoordinationConflictException>(() =>
+            engine.Ask(Ask("brief") with { Task = brief + "a" }, Sessions)).Message);
+        Assert.Empty(state.Work);
+        Assert.Equal(brief, engine.Ask(Ask("brief") with { Task = brief }, Sessions).Request.TaskBrief);
+    }
+
+    [Fact]
+    public void FullLongBriefStorageStillAllowsExactRetriesAndShortAsks() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var ask = Ask("long") with { Task = new string('&', 65_536) };
+        var original = engine.Ask(ask, Sessions);
+        for (var index = 0; index < 43; index++) {
+            var id = $"retained-{index}";
+            state.Work.Add(id, original with { State = "cancelled", Request = original.Request with { Id = id } });
+        }
+
+        Assert.Equal("long-task-brief-capacity", Assert.Throws<CoordinationConflictException>(() =>
+            engine.Ask(ask with { Id = "another-long" }, Sessions)).Message);
+        Assert.False(state.Work.ContainsKey("another-long"));
+        Assert.Equal(original.Order, engine.Ask(ask, Sessions).Order);
+        Assert.Equal("short", engine.Ask(Ask("short"), Sessions).Request.Id);
+    }
+
+    [Fact]
     public void AskRoutesByPolicyAndRejectsWhatPolicyDoesNotAllow() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);

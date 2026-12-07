@@ -44,7 +44,8 @@ public sealed partial class LedgerReadClient {
     public Task<LeaseReply> ApproveLeaseAsync(LeaseApproval approval, CancellationToken token = default) =>
         PostAsync("lease-approvals", approval, LedgerReadJson.Default.LeaseApproval, LedgerReadJson.Default.LeaseReply, token);
     public Task<CoordinationWork> SubmitAsync(CoordinationRequest request, bool apply = false, CancellationToken token = default) =>
-        PostAsync(apply ? "requests" : "requests/preview", request, LedgerReadJson.Default.CoordinationRequest, LedgerReadJson.Default.CoordinationWork, token);
+        PostAsync(apply ? "requests" : "requests/preview", request, LedgerReadJson.Default.CoordinationRequest,
+            LedgerReadJson.Default.CoordinationWork, token, LedgerJson.MaximumBatchBytes);
     public Task<CoordinationWork> AcceptAsync(string id, string resultRef, CancellationToken token = default) =>
         PostAsync("requests/" + Uri.EscapeDataString(id) + "/accept", new(resultRef), LedgerReadJson.Default.CoordinationAcceptance, LedgerReadJson.Default.CoordinationWork, token);
     public async Task<CoordinationWork> ReceiptAsync(string id, string stage, ExecutionReceipt receipt, CancellationToken token = default) {
@@ -65,7 +66,7 @@ public sealed partial class LedgerReadClient {
     /// body limit.</summary>
     public Task<CoordinationAcknowledgement> ImportAsync(CoordinationImport import, CancellationToken token = default) =>
         PostAsync("imports", import, LedgerReadJson.Default.CoordinationImport, LedgerReadJson.Default.CoordinationAcknowledgement, token,
-            LedgerJson.MaximumBatchBytes);
+            CoordinationImport.MaximumRequestBytes);
     public Task<CoordinationAcknowledgement> HostAsync(CoordinationHost host, CancellationToken token = default) =>
         PostAsync("hosts", host, LedgerReadJson.Default.CoordinationHost, LedgerReadJson.Default.CoordinationAcknowledgement, token);
     public Task<CoordinationAcknowledgement> WorkerAsync(CoordinationWorker worker, CancellationToken token = default) =>
@@ -144,6 +145,9 @@ public sealed record CoordinationAcknowledgement(bool Acknowledged, int? GrantSe
 /// <summary>A finished request a machine handled in its local store while the Ledger was unreachable: its archive entry
 /// as the local store wrote it, and the result content its result reference names.</summary>
 public sealed record CoordinationImport(JsonElement Entry, string? Content) {
+    /// <summary>Wire budget for an archived request, including a long brief and escaped question and result text.</summary>
+    public const int MaximumRequestBytes = 1536 * 1024;
+
     /// <summary>The ask's display title, kept with it so a retry with the same title still matches.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Title { get; init; }
