@@ -31,7 +31,7 @@ public sealed partial class CoordinationEngine {
     private CoordinationWork CreateAsk(CoordinationAsk ask, CoordinationPrincipal caller, CoordinationArchiveEntry? archived = null,
         string? previousResult = null, string? watchedReviewUrl = null, string? watchedBase = null) {
         Require(caller.Role == "client" && Id(caller.MachineId) && caller.RequesterId is null, "ask-role-denied");
-        Require(ask is not null && Id(ask.Id) && ask.Id.Length <= 120 && Text(ask.Task) && Id(ask.ReturnProvider) &&
+        Require(ask is not null && Id(ask.Id) && ask.Id.Length <= 120 && Id(ask.ReturnProvider) &&
             Id(ask.ReturnSessionId) && (ask.MachineId is null || Id(ask.MachineId)) && (ask.Provider is null || Id(ask.Provider)) &&
             (ask.Kind is null || Id(ask.Kind)) && (ask.Capability is null || Id(ask.Capability)) &&
             (ask.ReturnAddress is null || ask.ReturnAddress.Length is > 0 and <= 300 && !ask.ReturnAddress.Any(char.IsControl)) &&
@@ -42,6 +42,8 @@ public sealed partial class CoordinationEngine {
             (ask.PullRequest is null || CoordinationAsk.PullRequestReference(ask.PullRequest) is not null), "invalid-ask");
         // Only a visual review posts to a pull request; elsewhere the asker decides what to publish.
         Require(ask.PullRequest is null || ask.Output == "visual-review", "ask-pull-request-requires-visual-review");
+        Require(!string.IsNullOrWhiteSpace(ask.Task), "ask-task-required");
+        Require(Encoding.UTF8.GetByteCount(ask.Task) <= CoordinationAsk.MaximumTaskBytes, "ask-task-too-large");
         var pullRequest = CoordinationAsk.PullRequestReference(ask.PullRequest);
         bool Same(CoordinationWork work) => work.Requester == caller.Id && IsAsk(work) && work.Request.TaskBrief == ask.Task &&
             work.Request.ReturnTo is { } back && back.Provider == ask.ReturnProvider && back.SessionId == ask.ReturnSessionId &&
@@ -127,6 +129,7 @@ public sealed partial class CoordinationEngine {
         Request(request, caller);
         Require(!state.Goals.ContainsKey(goalId), "ask-goal-conflict");
         Require(state.Work.Values.Count(w => w.State == "queued") < state.Policy.MaximumQueued, "queue-full");
+        RequireLongTaskBriefCapacity(ask.Task);
         Require(state.Policy.Machines.Any(m => (request.MachineId is null || request.MachineId == m.Id) &&
             m.Capabilities.Contains(request.Capability) && Fits(request.Resources, m, new())), "no-capable-machine");
         var goal = new CoordinationGoal(goalId, caller.Id, 1, false, false, AskOrigin, ["result-delivered"], ControlRevision: 1);

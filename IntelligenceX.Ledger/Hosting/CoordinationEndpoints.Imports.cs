@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
+using Microsoft.AspNetCore.Mvc;
 
 namespace IntelligenceX.Ledger.Hosting;
 
@@ -32,5 +33,5 @@ internal static partial class CoordinationEndpoints {
             return Results.Ok(await store.ImportAsync(entry, import.Title, caller, () => {
                 if (entry.Work.ResultRef is not null) artifacts.Import(entry.Work, import.Content!);
             }, DateTimeOffset.UtcNow, ct));
-        });
+        }).WithMetadata(new RequestSizeLimitAttribute(CoordinationImport.MaximumRequestBytes));
 }

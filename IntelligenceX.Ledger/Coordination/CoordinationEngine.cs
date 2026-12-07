@@ -80,6 +80,7 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         }
         Require(state.Policy.Machines.Any(m => (request.MachineId is null || request.MachineId == m.Id) &&
             m.Capabilities.Contains(request.Capability) && Fits(request.Resources, m, new())), "no-capable-machine");
+        RequireLongTaskBriefCapacity(request.TaskBrief);
         var acceptedFromArchive = archivedIds.Length == 0 ? null : archivedIds.ToDictionary(ArchivedDependencyStage, _ => now);
         var work = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now, Stages: acceptedFromArchive);
         Put(work, "requested", caller.Id);
@@ -183,8 +184,9 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
             (include is null || include(w))).OrderBy(w => w.Order).ToArray();
         bool Pending(CoordinationWork w) => !Terminal.Contains(w.State) || w.Stages?.ContainsKey("accepted") != true ||
             state.Retirements.TryGetValue(w.Request.Id, out var retirement) && retirement.CompletedAtUtc is null;
-        return new(now, state.Policy.Revision, work.GroupBy(w => w.State).ToDictionary(g => g.Key, g => g.Count()),
-            state.Policy.Machines.Select(m => new MachineAdmission(m.Id, Used(m.Id), m, Fresh(m.Id))).ToArray(),
-            work.Where(Pending).Take(limit).ToArray(), work.Count(Pending) > limit);
+        var envelope = new CoordinationSummary(now, state.Policy.Revision,
+            work.GroupBy(w => w.State).ToDictionary(g => g.Key, g => g.Count()),
+            state.Policy.Machines.Select(m => new MachineAdmission(m.Id, Used(m.Id), m, Fresh(m.Id))).ToArray(), [], false);
+        return CoordinationWorkPages.CompleteSummary(envelope, work.Where(Pending), limit);
     }
 }
