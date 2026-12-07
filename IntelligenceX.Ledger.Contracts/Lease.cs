@@ -108,6 +108,8 @@ public sealed record LeaseClientSettings {
     public string? CertificateSha256 { get; init; }
     /// <inheritdoc cref="LedgerClientSettings.Fallback"/>
     public string? Fallback { get; init; }
+    /// <inheritdoc cref="LedgerClientSettings.AlternateEndpoints"/>
+    public string[]? AlternateEndpoints { get; init; }
 
     public static LeaseClientSettings Load(string path) {
         if (new FileInfo(path).Length > 65536) throw new InvalidDataException("Lease settings exceed their bound.");
@@ -119,7 +121,10 @@ public sealed record LeaseClientSettings {
         return value;
     }
 
-    internal LedgerClientSettings ReadSettings() => new() { Endpoint = Endpoint, ReadToken = ReadToken, CertificateSha256 = CertificateSha256, Fallback = Fallback };
+    internal LedgerClientSettings ReadSettings() => new() {
+        Endpoint = Endpoint, ReadToken = ReadToken, CertificateSha256 = CertificateSha256, Fallback = Fallback,
+        AlternateEndpoints = AlternateEndpoints
+    };
 }
 
 /// <summary>Latest reporter liveness and coverage, stored as one row rather than journal entries.</summary>
