@@ -10,6 +10,19 @@ namespace IntelligenceX.Ledger.Tests;
 
 public sealed class AskToolsTests {
     [Fact]
+    public async Task AnOversizedBriefReportsTheByteCountBeforeResolvingTheSessionOrSending() {
+        using var ledger = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)));
+        var oversized = new string('é', CoordinationAsk.MaximumTaskBytes / 2) + "a";
+
+        var refused = await Assert.ThrowsAsync<McpException>(() => new AskTools(ledger).Ask(oversized, sessionProvider: "unrecognized"));
+
+        using var result = JsonDocument.Parse(refused.Message);
+        Assert.Equal("ask-task-too-large", result.RootElement.GetProperty("error").GetString());
+        Assert.Equal(CoordinationAsk.MaximumTaskBytes + 1, result.RootElement.GetProperty("actualBytes").GetInt32());
+        Assert.Equal(CoordinationAsk.MaximumTaskBytes, result.RootElement.GetProperty("maxBytes").GetInt32());
+    }
+
+    [Fact]
     public void TheAskingSessionComesFromTheCallerOrTheEnvironment() {
         string? None(string _) => null;
         Assert.Equal(("codex", "01a1e9af-1b37"), AskTools.CurrentSession("01A1E9AF-1B37", null, None));

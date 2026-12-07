@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using ModelContextProtocol;
@@ -12,6 +13,8 @@ namespace IntelligenceX.Ledger.Mcp;
 [McpServerToolType]
 public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = null) {
     private readonly LocalRoute _local = localRoute ?? LocalRoute.None;
+    private static readonly string TaskLengthHint = $"Use up to {CoordinationAsk.MaximumTaskBytes} UTF-8 bytes. " +
+        "Put longer examples in a file the target machine can read and include its path or repository and commit.";
 
     [McpServerTool(Name = "ask", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Get work done on another machine, or by another agent on this one: Codex or Claude on a named machine (or any machine " +
@@ -40,13 +43,21 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         "A result that carries images names them as ledger-image:<id>; ask_images fetches them. " +
         "continues with a Claude ask (or a visual review) gives the new helper the earlier result and its images, for the next review round. " +
         "pullRequest (\"owner/name#123\" or its URL) with a visual review: the verdict, findings and images are also posted there as a comment.")]
-    public async Task<CoordinationWork> Ask(string task, string? machine = null, string? provider = null, string? kind = null,
+    public async Task<CoordinationWork> Ask([Description("Inline instructions, up to 8,192 UTF-8 bytes.")] string task,
+        string? machine = null, string? provider = null, string? kind = null,
         string? capability = null, string? id = null, string? project = null, string? branch = null, string? commit = null,
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, string? continues = null,
         string? model = null, string? effort = null, string? output = null, CancellationToken token = default,
         [Description("Optional short title visible in the shared Ledger work view.")] string? displayTitle = null,
         [Description("Local image files to send with the task.")] string[]? images = null,
         [Description("Pull request where a visual review posts its verdict and images.")] string? pullRequest = null) {
+        if (string.IsNullOrWhiteSpace(task))
+            throw new McpException(JsonSerializer.Serialize(new { outcome = "rejected", error = "ask-task-required",
+                hint = "Enter the task instructions." }));
+        var actualBytes = Encoding.UTF8.GetByteCount(task);
+        if (actualBytes > CoordinationAsk.MaximumTaskBytes)
+            throw new McpException(JsonSerializer.Serialize(new { outcome = "rejected", error = "ask-task-too-large",
+                actualBytes, maxBytes = CoordinationAsk.MaximumTaskBytes, hint = TaskLengthHint }));
         var (returnProvider, session) = CurrentSession(sessionId, sessionProvider);
         var target = Source(project, branch, commit, output, GitSource);
         // An uncertain outcome names the id, so a retry with it returns the ask the service may already have taken.
@@ -290,6 +301,8 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
 
     /// <summary>What to change for the rejections a caller can fix itself.</summary>
     private static readonly Dictionary<string, string> Hints = new(StringComparer.Ordinal) {
+        ["ask-task-required"] = "Enter the task instructions.",
+        ["ask-task-too-large"] = TaskLengthHint,
         ["invalid-checkpoint-project"] = "project is a repository name such as CanopyX.",
         ["invalid-checkpoint-branch"] = "branch is a branch name of at most 200 characters.",
         ["invalid-checkpoint-commit"] = "commit is the full 40- or 64-character SHA, not a short one.",
