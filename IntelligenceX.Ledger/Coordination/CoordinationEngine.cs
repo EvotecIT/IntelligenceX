@@ -12,10 +12,23 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
     internal string? LocalAskMachine { get; init; }
     internal string? ArchivedImportMachine { get; init; }
     internal IReadOnlyDictionary<string, string>? RepositoryAliases { get; init; }
+    internal bool RepositoryCatalogAvailable { get; init; } = true;
 
     private string RepositoryProjectKey(string project) {
         var key = CoordinationProjects.ProjectKey(project);
         return RepositoryAliases?.GetValueOrDefault(key) ?? key;
+    }
+
+    private bool MayShareRepository(string first, string second) {
+        var left = RepositoryProjectKey(first);
+        var right = RepositoryProjectKey(second);
+        if (left == right) return true;
+        if (RepositoryCatalogAvailable) return false;
+        // A missing catalog can leave an older qualified project and its legacy alias with different stored keys.
+        // Keep both on the same branch behind the existing reservation until identity can be established.
+        var leftQualified = CoordinationProjects.RepositoryOwner(left) is not null;
+        var rightQualified = CoordinationProjects.RepositoryOwner(right) is not null;
+        return leftQualified != rightQualified;
     }
     public List<CoordinationChange> Changes { get; } = [];
     private static readonly HashSet<string> Occupied = ["admitted", "submitted", "started", "question", "reconcile"];

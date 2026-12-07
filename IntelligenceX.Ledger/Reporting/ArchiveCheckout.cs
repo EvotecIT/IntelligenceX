@@ -118,6 +118,16 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
 
     internal async Task RestoreLinkedAsync(Guid identity, CancellationToken token) {
         var recovery = ObservedRecoveryPath(identity);
+        if (ArchiveCleanupStore.Contains(Root, recovery) && !SamePath(Root, recovery) &&
+            await IsExactLocationAsync(recovery, identity, token).ConfigureAwait(false) &&
+            await CommonDirectoryAsync(recovery, token).ConfigureAwait(false) is { } interruptedCommon) {
+            var holding = RecoveryPath(identity);
+            if (ArchiveCleanupStore.PathState(holding) == "directory-present") holding = Path.Combine(holding, Path.GetFileName(Root));
+            if (ArchiveCleanupStore.PathState(holding) == "absent")
+                await ReporterWorkspaceCache.GitAsync(interruptedCommon,
+                    ["--git-dir=" + interruptedCommon, "worktree", "move", "--", recovery, holding], token, GitTimeout).ConfigureAwait(false);
+            throw new InvalidDataException("The original path was recreated. The worktree remains recoverable. Check the recovery path before retrying.");
+        }
         if (await IsExactLocationAsync(Root, identity, token).ConfigureAwait(false) &&
             ArchiveCleanupStore.PathState(recovery) == "absent") return;
         if (!await VerifyRecoveryAsync(recovery, identity, token).ConfigureAwait(false) ||

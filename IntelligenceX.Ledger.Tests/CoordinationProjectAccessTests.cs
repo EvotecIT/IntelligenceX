@@ -207,6 +207,9 @@ public sealed class CoordinationProjectAccessTests {
         var aliased = mappedEngine.Submit(Build("legacy", "LegacyWidget"), mappedCaller);
         Assert.Equal("queued", aliased.State);
         Assert.Equal("branch-occupied", aliased.Reason);
+        var offlineEngine = new CoordinationEngine(state, now) { RepositoryCatalogAvailable = false };
+        var offline = offlineEngine.Submit(Build("legacy-offline", "LegacyWidget"), caller.WithAddedProjects(["LegacyWidget"]));
+        Assert.Equal("branch-occupied", offline.Reason);
         Assert.Equal("admitted", mappedEngine.Submit(Build("different-owner", "SecondOrg/Widget"), mappedCaller).State);
     }
 

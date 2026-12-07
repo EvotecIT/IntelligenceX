@@ -440,6 +440,8 @@ public sealed class ArchiveCleanupTests : IDisposable {
         // A restart after Git moved the checkout can reconstruct the receipt from its original registration identity.
         Assert.Equal("recycled", await job.Checkout!.RecycleLinkedAsync(job.WorktreeIdentity!.Value, new(token, () => { }, () => { })));
         Directory.CreateDirectory(worktree);
+        // Simulate a restore interrupted after Git selected the nested destination under a recreated directory.
+        await Git("worktree", "move", "--", recovery, worktree);
         await Assert.ThrowsAsync<InvalidDataException>(() => store.RestoreWorktreeAsync(id, job.RequestId, token));
         Assert.Equal("late write", File.ReadAllText(Path.Combine(recovery, "private.txt")));
         Directory.Delete(worktree);

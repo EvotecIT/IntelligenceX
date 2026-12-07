@@ -137,7 +137,7 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         var threadId = job.Target.ThreadId;
         await using var native = await CodexAppServer.OpenPrivateAsync(executable, token).ConfigureAwait(false);
         if (await HasNativeWorktreeAsync(native.CallAsync, threadId, checkout.Root, false, attempt).ConfigureAwait(false)) return "waiting-native-worktree";
-        if (await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false },
+        if (await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false, ["includeAttachedThreads"] = true },
                 async thread => {
                     if (UsesCheckout(thread, threadId, checkout.Root)) return true;
                     var owner = Guid.Parse(Field(thread, "id")!);

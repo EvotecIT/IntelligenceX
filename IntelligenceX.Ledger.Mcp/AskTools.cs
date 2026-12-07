@@ -54,16 +54,16 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         // An uncertain outcome names the id, so a retry with it returns the ask the service may already have taken.
         var askId = id ?? "ask-" + Guid.NewGuid().ToString("N");
         async Task<CoordinationWork> On(LedgerReadClient ledger, string? routedMachine) {
-            var source = checkout;
+            var sourceProject = project;
             if (verifyAlias) {
                 try {
                     if (await ledger.IsCheckoutProjectAsync(project!, checkout.Project!, token).ConfigureAwait(false))
-                        source = (project, checkout.Branch, checkout.Commit);
+                        sourceProject = checkout.Project;
                 } catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound) {
                     // Older writers cannot verify a bare alias. Keep the explicit-source rules for a different repository.
                 }
             }
-            var target = Source(project, branch, commit, output, () => source);
+            var target = Source(sourceProject, branch, commit, output, () => checkout);
             var uploaded = images is { Length: > 0 } ? await UploadAsync(ledger, images, token).ConfigureAwait(false) : null;
             return await ledger.AskAsync(new CoordinationAsk(askId, task, target.Project, target.Branch, target.Commit,
                 returnProvider, session, routedMachine, provider, kind, capability, sessionAddress, continues, model, effort, output) {

@@ -81,7 +81,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             var copy = JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.Serialize(state, Json), Json)!;
             copy.Policy.AllowedRepositoryOwners = state.Policy.AllowedRepositoryOwners.ToArray();
             return new CoordinationEngine(copy, now, configuredPrincipals) {
-                ArchivedDependencies = engine.ArchivedDependencies, RepositoryAliases = engine.RepositoryAliases
+                ArchivedDependencies = engine.ArchivedDependencies, RepositoryAliases = engine.RepositoryAliases,
+                RepositoryCatalogAvailable = engine.RepositoryCatalogAvailable
             }
                 .Submit(request!, caller, archived);
         }, now, token, null, request?.Dependencies);
@@ -209,7 +210,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                         new Dictionary<string, object?> { ["request"] = messageId }, cancellationToken: ct) is not null;
                 var engine = new CoordinationEngine(state, now, configuredPrincipals) {
                     ArchivedDependencies = archivedDependencies, LocalAskMachine = LocalAskMachine, ArchivedImportMachine = importedMachine,
-                    ThreadMessageIdRetired = messageRetired, RepositoryAliases = aliases?.Aliases
+                    ThreadMessageIdRetired = messageRetired, RepositoryAliases = aliases?.Aliases,
+                    RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null)
                 };
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));
                 var result = command(engine, state, archivedEntry);
