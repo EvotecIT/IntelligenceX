@@ -156,7 +156,11 @@ public sealed record CoordinationQuestion(string RequestId, long Generation, int
 public sealed record CoordinationQuestionPickup(string State, DateTimeOffset? ObservedAtUtc, string? TurnId = null);
 
 /// <summary>Observation of the same attempt. An omitted turn ID records a matching native queue entry.</summary>
-public sealed record CoordinationQuestionPickupCommand(string AttemptId, string? TurnId = null);
+public sealed record CoordinationQuestionPickupCommand(string AttemptId, string? TurnId = null) {
+    /// <summary>When the recipient host saw the input. May precede receipt submission after a connection outage.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? ObservedAtUtc { get; init; }
+}
 
 /// <summary>One send through a supported client. Stage is sending, submitted, uncertain or held.</summary>
 public sealed record CoordinationDelivery(string AttemptId, string Stage, string Host, string? EvidenceRef = null,

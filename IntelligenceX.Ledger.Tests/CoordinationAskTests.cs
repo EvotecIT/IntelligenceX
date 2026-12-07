@@ -326,6 +326,9 @@ public sealed class CoordinationAskTests {
         queued = nextSweep.RecordQuestionPickup("ask-1", 1, new("send-1"), PcHost);
         Assert.Equal(Now.AddMinutes(1), queued.Pickup!.ObservedAtUtc);
         Assert.Same(queued, engine.RecordQuestionPickup("ask-1", 1, new("send-1"), PcHost));
+        var afterReconnect = new CoordinationEngine(state, Now.AddMinutes(2));
+        Assert.Same(queued, afterReconnect.RecordQuestionPickup("ask-1", 1,
+            new("send-1") { ObservedAtUtc = Now.AddSeconds(30) }, PcHost));
         Assert.Equal("question-input-observed", Assert.Throws<CoordinationConflictException>(() =>
             engine.RecordQuestionDelivery("ask-1", 1, new("question", "send-1", "not-submitted", "stale"), PcHost)).Message);
         Assert.Empty(engine.QuestionsToDeliver(PcHost, 0).Items);
@@ -398,8 +401,12 @@ public sealed class CoordinationAskTests {
             Assert.Equal(question.Pickup, Assert.Single(exported.Questions).Pickup);
 
             var accepted = 0;
+            var legacy = exported with { Questions = [question with { Pickup = null }] };
+            await writer.ImportAsync(legacy, "Local ask", PcHost, () => accepted++, Now, default);
+            Assert.Null(Assert.Single((await writer.ArchivedAsync("local-1"))!.Questions).Pickup);
             await writer.ImportAsync(exported, "Local ask", PcHost, () => accepted++, Now, default);
             await writer.ImportAsync(exported, "Local ask", PcHost, () => accepted++, Now, default);
+            await writer.ImportAsync(legacy, "Local ask", PcHost, () => accepted++, Now, default);
             Assert.Equal(1, accepted);
             Assert.Equal(question.Pickup, Assert.Single((await writer.ArchivedAsync("local-1"))!.Questions).Pickup);
         } finally {

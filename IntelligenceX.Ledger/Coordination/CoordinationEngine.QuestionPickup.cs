@@ -35,17 +35,18 @@ public sealed partial class CoordinationEngine {
             OwnsCodexQuestion(found, work, caller), "question-pickup-owner-conflict");
         var question = state.Questions[key];
         Require(question.Delivery?.AttemptId == command.AttemptId && Id(command.AttemptId), "delivery-attempt-conflict");
-        Require(command.TurnId is null || Id(command.TurnId), "invalid-question-pickup");
+        var observedAt = command.ObservedAtUtc ?? now;
+        Require((command.TurnId is null || Id(command.TurnId)) && observedAt <= now.AddMinutes(5), "invalid-question-pickup");
         if (SteeredQuestionTurn(question.Delivery) is { } steeredTurn)
             Require(command.TurnId == steeredTurn, "question-pickup-conflict");
         var previous = question.Pickup;
         if (previous is { } known) {
             if (known.TurnId is not null && (command.TurnId is null || known.TurnId == command.TurnId) ||
-                command.TurnId is null && known.ObservedAtUtc >= now) return question;
+                command.TurnId is null && known.ObservedAtUtc >= observedAt) return question;
             Require(known.TurnId is null, "question-pickup-conflict");
         }
         Require(AwaitingCodexQuestionPickup(question), "delivery-needs-reconciliation");
-        var pickup = new CoordinationQuestionPickup(command.TurnId is null ? "queued" : "turn-observed", now, command.TurnId);
+        var pickup = new CoordinationQuestionPickup(command.TurnId is null ? "queued" : "turn-observed", observedAt, command.TurnId);
         question = WithPickup(question, pickup);
         state.Questions[key] = question;
         if (pickup.State != previous?.State)

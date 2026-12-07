@@ -42,12 +42,11 @@ public sealed partial class CoordinationStore {
 
     private static async Task<CoordinationArchiveEntry[]> LoadArchivedPickupsAsync(SQLiteAsyncSession db,
         IReadOnlyList<CoordinationArchiveEntry> entries, CancellationToken token) {
-        var requests = entries.Where(entry => entry.Questions.Length != 0).Select(entry => entry.RequestId).ToArray();
-        if (requests.Length == 0) return entries.ToArray();
-        var pickups = await ReadQuestionPickupsAsync(db, requests, token);
-        if (pickups.Count == 0) return entries.ToArray();
+        var requests = entries.Where(entry => entry.Questions is { Length: > 0 }).Select(entry => entry.RequestId).ToArray();
+        var pickups = requests.Length == 0 ? [] : await ReadQuestionPickupsAsync(db, requests, token);
         return entries.Select(entry => entry with {
-            Questions = entry.Questions.Select(question => WithQuestionPickup(question, pickups)).ToArray()
+            Questions = (entry.Questions ?? []).OfType<CoordinationQuestion>()
+                .Select(question => WithQuestionPickup(question, pickups)).ToArray()
         }).ToArray();
     }
 
