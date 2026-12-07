@@ -40,8 +40,10 @@ internal static partial class CoordinationEndpoints {
             ? await store.ExecuteAsync((engine, _) => engine.AuthenticateRequester(bearer), DateTimeOffset.UtcNow, context.RequestAborted)
             : configured.WithProjectPolicy(await store.ReadAsync(state => state.Policy, context.RequestAborted));
         if (principal is null) return false;
-        if (catalog is not null)
-            principal = principal with { RepositoryAliases = await catalog.RepositoryAliasesAsync(context.RequestAborted) };
+        if (catalog is not null) {
+            var aliases = await catalog.RepositoryAliasesAsync(context.RequestAborted);
+            principal = principal with { RepositoryAliases = aliases.Aliases, RepositoryCatalogAvailable = aliases.CatalogAvailable };
+        }
         context.Items[typeof(CoordinationPrincipal)] = principal;
         return true;
     }
@@ -174,7 +176,7 @@ internal static partial class CoordinationEndpoints {
 
     private static CoordinationRequest ResolveRequestProjects(CoordinationRequest request, CoordinationPrincipal caller) {
         WorkCheckpoint Resolve(WorkCheckpoint checkpoint) => checkpoint.Project is { } project
-            ? checkpoint with { Project = caller.ProjectKey(project) } : checkpoint;
+            ? checkpoint with { Project = caller.ProjectKeyForSubmission(project) } : checkpoint;
         if (request.Checkpoint is { } checkpoint) request = request with { Checkpoint = Resolve(checkpoint) };
         if (request.ReturnTo is { Candidate: { } candidate } recipient)
             request = request with { ReturnTo = recipient with { Candidate = Resolve(candidate) } };

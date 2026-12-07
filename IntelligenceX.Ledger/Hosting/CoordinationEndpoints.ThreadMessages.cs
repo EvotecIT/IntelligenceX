@@ -10,7 +10,7 @@ internal static partial class CoordinationEndpoints {
                 DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/messages", async (CoordinationThreadMessageRequest command, HttpContext http, CancellationToken ct) => {
             if (command.Project is not null)
-                command = command with { Project = Caller(http).ProjectKey(command.Project) };
+                command = command with { Project = Caller(http).ProjectKeyForSubmission(command.Project) };
             return Results.Ok(await store.ThreadMessageAsync(command.Id, (engine, retired) =>
                 engine.SendThreadMessage(command, Caller(http), retired), DateTimeOffset.UtcNow, ct));
         });

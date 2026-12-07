@@ -20,7 +20,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
         MaxDepth = 32,
         TypeInfoResolver = new DefaultJsonTypeInfoResolver {
-            Modifiers = { OmitQuestionPickupFromLegacyProjections }
+            Modifiers = { OmitQuestionPickupFromLegacyProjections, OmitRepositoryOwnersFromLegacyPolicy }
         }
     };
 
@@ -47,11 +47,17 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             CREATE TABLE IF NOT EXISTS coordination_question_pickups(
               request TEXT NOT NULL, number INTEGER NOT NULL, attempt TEXT NOT NULL, json TEXT NOT NULL,
               PRIMARY KEY(request,number));
+            CREATE TABLE IF NOT EXISTS coordination_repository_owners(
+              id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, json TEXT NOT NULL);
             """, cancellationToken: token);
-        await db.ExecuteNonQueryAsync("INSERT OR IGNORE INTO coordination_state(id,json) VALUES(1,@json)",
-            new Dictionary<string, object?> { ["json"] = JsonSerializer.Serialize(new CoordinationState {
-                Policy = initialPolicy, ResultDeliveryAttempts = []
-            }, Json) }, token);
+        await db.RunInTransactionAsync(async (tx, ct) => {
+            var inserted = await tx.ExecuteNonQueryAsync("INSERT OR IGNORE INTO coordination_state(id,json) VALUES(1,@json)",
+                new Dictionary<string, object?> { ["json"] = JsonSerializer.Serialize(new CoordinationState {
+                    Policy = initialPolicy, ResultDeliveryAttempts = []
+                }, Json) }, ct);
+            if (inserted > 0) await SaveRepositoryOwnersAsync(tx, initialPolicy, ct);
+            return inserted;
+        }, token);
         await ExecuteAsync((engine, _) => { engine.ValidateRequesterPrincipals(); return true; }, DateTimeOffset.UtcNow, token);
     }
 
@@ -72,6 +78,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         ExecuteAsync(request?.Id, (engine, state, archived) => {
             if (!preview) return engine.Submit(request!, caller, archived);
             var copy = JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.Serialize(state, Json), Json)!;
+            copy.Policy.AllowedRepositoryOwners = state.Policy.AllowedRepositoryOwners.ToArray();
             return new CoordinationEngine(copy, now, configuredPrincipals) { ArchivedDependencies = engine.ArchivedDependencies }
                 .Submit(request!, caller, archived);
         }, now, token, null, request?.Dependencies);
@@ -118,8 +125,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             await using var db = await _database.OpenSessionAsync(path, token);
             List<CoordinationArchiveEntry>? archived = null;
             var committed = await db.RunInTransactionAsync(async (tx, ct) => {
-                var value = (string)(await tx.ExecuteScalarAsync("SELECT json FROM coordination_state WHERE id=1", cancellationToken: ct))!;
-                var state = JsonSerializer.Deserialize<CoordinationState>(value, Json)!;
+                var (state, value) = await ReadProjectionAsync(tx, ct);
+                var policyRevision = state.Policy.Revision;
                 await LoadQuestionPickupsAsync(tx, state, ct);
                 var messageState = await tx.ExecuteScalarAsync("SELECT json FROM coordination_thread_messages WHERE id=1",
                     cancellationToken: ct) as string ?? "{}";
@@ -213,6 +220,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 var updated = JsonSerializer.Serialize(state, Json);
                 if (updated != value) await tx.ExecuteNonQueryAsync("UPDATE coordination_state SET json=@json WHERE id=1",
                     new Dictionary<string, object?> { ["json"] = updated }, ct);
+                if (state.Policy.Revision != policyRevision) await SaveRepositoryOwnersAsync(tx, state.Policy, ct);
                 var updatedMessages = JsonSerializer.Serialize(state.ThreadMessages, Json);
                 if (updatedMessages != messageState) await tx.ExecuteNonQueryAsync(
                     "INSERT OR REPLACE INTO coordination_thread_messages(id,json) VALUES(1,@json)",
@@ -281,10 +289,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         return CoordinationEngine.CodexArchiveGuardFor(state, caller, threadId);
     }
 
-    private static async Task<CoordinationState> ReadStateAsync(SQLiteAsyncSession db, CancellationToken token) {
-        var value = (string)(await db.ExecuteScalarAsync("SELECT json FROM coordination_state WHERE id=1", cancellationToken: token))!;
-        return JsonSerializer.Deserialize<CoordinationState>(value, Json)!;
-    }
+    private static async Task<CoordinationState> ReadStateAsync(SQLiteAsyncSession db, CancellationToken token) =>
+        (await ReadProjectionAsync(db, token)).State;
 
     /// <summary>One archived request, or null.</summary>
     public async Task<CoordinationArchiveEntry?> ArchivedAsync(string requestId, CancellationToken token = default) {

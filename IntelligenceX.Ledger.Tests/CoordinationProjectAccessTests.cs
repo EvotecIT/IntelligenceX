@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DBAClientX;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using Xunit;
@@ -7,6 +8,44 @@ namespace IntelligenceX.Ledger.Tests;
 
 public sealed class CoordinationProjectAccessTests {
     private const string Commit = "0123456789abcdef0123456789abcdef01234567";
+
+    [Fact]
+    public async Task OwnerGrantsSurviveRestartWithoutChangingTheLegacyPolicyProjection() {
+        var directory = LedgerTestPaths.NewDirectory("owner-policy");
+        var path = Path.Combine(directory, "coordination.sqlite");
+        var initial = new CoordinationPolicy(1, [new("machine", 1, 1, 2, 4096, ["build"])]) {
+            AllowedRepositoryOwners = ["ExampleOrg"]
+        };
+        var changed = initial with { Revision = 2, AllowedRepositoryOwners = ["SecondOrg"] };
+        var op = new CoordinationPrincipal("operator", "operator", "unused", []);
+        var clock = CoordinationLifecycleTests.Now;
+        Directory.CreateDirectory(directory);
+        try {
+            using (var store = new CoordinationStore(path, initial)) {
+                await store.InitializeAsync();
+                Assert.Equal(initial.AllowedRepositoryOwners, await store.ReadAsync(state => state.Policy.AllowedRepositoryOwners));
+                await store.ExecuteAsync((engine, _) => {
+                    engine.ReplacePolicy(changed, op, initial.Revision);
+                    return true;
+                }, clock);
+            }
+            using (var store = new CoordinationStore(path, initial)) {
+                await store.InitializeAsync();
+                Assert.Equal(changed.AllowedRepositoryOwners, await store.ReadAsync(state => state.Policy.AllowedRepositoryOwners));
+            }
+            using (var database = new SQLite()) {
+                await using var db = await database.OpenSessionAsync(path);
+                var legacyProjection = Assert.IsType<string>(await db.ExecuteScalarAsync("SELECT json FROM coordination_state WHERE id=1"));
+                using var legacy = JsonDocument.Parse(legacyProjection);
+                Assert.False(legacy.RootElement.GetProperty("policy").TryGetProperty("allowedRepositoryOwners", out _));
+                // A former writer can advance the policy. Its new revision cannot inherit the old owner grants.
+                await db.ExecuteNonQueryAsync("UPDATE coordination_state SET json=json_set(json,'$.policy.revision',3) WHERE id=1");
+            }
+            using var reopened = new CoordinationStore(path, initial);
+            await reopened.InitializeAsync();
+            Assert.Empty(await reopened.ReadAsync(state => state.Policy.AllowedRepositoryOwners));
+        } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
+    }
 
     [Fact]
     public async Task AProjectTheOperatorAddsIsUsableAtOnceWithoutARestart() {

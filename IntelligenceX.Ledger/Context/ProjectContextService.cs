@@ -17,7 +17,7 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _aliasGate = new(1, 1);
     private Snapshot? _snapshot;
-    private (DateTimeOffset LoadedAt, IReadOnlyDictionary<string, string> Aliases)? _aliases;
+    private (DateTimeOffset LoadedAt, RepositoryAliasSnapshot Snapshot)? _aliases;
     private readonly IReadOnlyDictionary<string, string>? _repositoryProjects;
 
     internal ProjectContextService(string? catalogPath, TimeProvider? timeProvider, IReadOnlyDictionary<string, string> repositoryProjects)
@@ -25,6 +25,7 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
 
     private sealed record Section(string Project, KnowledgeSource Source, string Revision, string Heading, string Text, int Line);
     private sealed record Snapshot(DateTimeOffset LoadedAt, ProjectCatalog Catalog, Section[] Sections, string[] Coverage);
+    internal sealed record RepositoryAliasSnapshot(IReadOnlyDictionary<string, string> Aliases, bool CatalogAvailable);
 
     /// <summary>Returns exact local labels. Labels carry no verdict or liveness policy.</summary>
     public async Task<IReadOnlyDictionary<string, WorkLabel>> LabelsAsync(CancellationToken token) {
@@ -41,19 +42,21 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
         return new(snapshot.LoadedAt, snapshot.Catalog.Projects.Select(project => View(snapshot, project, [])).ToArray(), coverage.ToArray());
     }
 
-    internal async Task<IReadOnlyDictionary<string, string>> RepositoryAliasesAsync(CancellationToken token) {
+    internal async Task<RepositoryAliasSnapshot> RepositoryAliasesAsync(CancellationToken token) {
         await _aliasGate.WaitAsync(token);
         try {
             var now = _time.GetUtcNow();
-            if (_aliases is { } cached && now >= cached.LoadedAt && now - cached.LoadedAt < RefreshInterval) return cached.Aliases;
+            if (_aliases is { } cached && now >= cached.LoadedAt && now - cached.LoadedAt < RefreshInterval) return cached.Snapshot;
             ProjectCatalog catalog;
+            var available = true;
             try { catalog = await ReadCatalogAsync(now, token); }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException) {
                 catalog = new();
+                available = false;
             }
-            var aliases = BuildRepositoryAliases(catalog);
-            _aliases = (now, aliases);
-            return aliases;
+            var snapshot = new RepositoryAliasSnapshot(BuildRepositoryAliases(catalog), available);
+            _aliases = (now, snapshot);
+            return snapshot;
         } finally { _aliasGate.Release(); }
     }
 

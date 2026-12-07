@@ -31,7 +31,7 @@ internal static partial class CoordinationEndpoints {
         app.MapPost(Prefix + "/pr-watches", async (CoordinationPrWatchRequest request, HttpContext http, CancellationToken ct) => {
             var caller = Caller(http);
             CoordinationValidation.Require(request.Repo is not null && request.Project is not null, "invalid-pr-watch");
-            var project = caller.ProjectKey(request.Repo);
+            var project = caller.ProjectKeyForSubmission(request.Repo);
             CoordinationValidation.Require(caller.AllowsProject(project) || caller.Role == "operator" &&
                 (CoordinationProjects.RepositoryOwner(project) is null || caller.HasConfiguredOwner(request.Repo)), "project-not-authorized");
             request = request with { Project = caller.ProjectKey(request.Project) };

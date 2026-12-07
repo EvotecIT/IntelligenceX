@@ -57,9 +57,21 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
     [System.Text.Json.Serialization.JsonIgnore]
     internal IReadOnlyDictionary<string, string>? RepositoryAliases { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool RepositoryCatalogAvailable { get; init; } = true;
+
     internal string ProjectKey(string project) {
         var key = CoordinationProjects.ProjectKey(project);
         return RepositoryAliases?.GetValueOrDefault(key) ?? key;
+    }
+
+    internal string ProjectKeyForSubmission(string project) {
+        var key = ProjectKey(project);
+        // A catalog-only mapping may already own the qualified repository's branch or request identity.
+        // Keep explicitly configured mappings usable while the directory is offline.
+        CoordinationValidation.Require(RepositoryCatalogAvailable || CoordinationProjects.RepositoryOwner(key) is null,
+            "project-directory-unavailable");
+        return key;
     }
 
     internal bool ExplicitlyAllowsProject(string project) => Projects.Any(grant =>
