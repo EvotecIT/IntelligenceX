@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using IntelligenceX.Ledger.Context;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Rules;
 
@@ -38,12 +39,7 @@ public sealed record LedgerSettings {
             throw new InvalidDataException("Invalid ledger settings.");
         settings.WorkCatalog?.Validate();
         settings.PullRequestMerges?.Validate();
-        if (settings.CoordinationRepositoryProjects is not { Count: <= 128 } ||
-            settings.CoordinationRepositoryProjects.Keys.Select(CoordinationProjects.ProjectKey).Distinct(StringComparer.Ordinal).Count() !=
-                settings.CoordinationRepositoryProjects.Count ||
-            settings.CoordinationRepositoryProjects.Any(pair => CoordinationProjects.GitHubProject(pair.Key) is null ||
-                !Coordination.CoordinationValidation.Id(pair.Value)))
-            throw new InvalidDataException("Invalid coordination repository aliases.");
+        _ = ProjectContextService.NormalizeRepositoryProjects(settings.CoordinationRepositoryProjects);
         var reporters = settings.ExpectedReporters.Values.SelectMany(x => x).ToArray();
         if (settings.ExpectedReporters.Values.Any(x => x.Length == 0) || reporters.Distinct(StringComparer.Ordinal).Count() != reporters.Length)
             throw new InvalidDataException("Expected reporter IDs must be globally unique and nonempty.");

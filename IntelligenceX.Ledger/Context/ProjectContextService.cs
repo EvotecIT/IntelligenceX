@@ -18,10 +18,24 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
     private readonly SemaphoreSlim _aliasGate = new(1, 1);
     private Snapshot? _snapshot;
     private (DateTimeOffset LoadedAt, RepositoryAliasSnapshot Snapshot)? _aliases;
-    private readonly IReadOnlyDictionary<string, string>? _repositoryProjects;
+    private readonly IReadOnlyDictionary<string, string> _repositoryProjects = new Dictionary<string, string>();
 
     internal ProjectContextService(string? catalogPath, TimeProvider? timeProvider, IReadOnlyDictionary<string, string> repositoryProjects)
-        : this(catalogPath, timeProvider) => _repositoryProjects = repositoryProjects;
+        : this(catalogPath, timeProvider) => _repositoryProjects = NormalizeRepositoryProjects(repositoryProjects);
+
+    internal static IReadOnlyDictionary<string, string> NormalizeRepositoryProjects(IReadOnlyDictionary<string, string>? configured) {
+        if (configured is not { Count: <= 128 })
+            throw new InvalidDataException("Invalid coordination repository aliases.");
+        var mappings = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (repository, project) in configured) {
+            if (CoordinationProjects.GitHubProject(repository) is not { } qualified || !DeclarationValidation.Identifier(project))
+                throw new InvalidDataException("Invalid coordination repository aliases.");
+            var key = qualified.ToLowerInvariant();
+            if (!mappings.TryAdd(key, project) && mappings[key] != project)
+                throw new InvalidDataException("Conflicting coordination repository aliases.");
+        }
+        return mappings;
+    }
 
     private sealed record Section(string Project, KnowledgeSource Source, string Revision, string Heading, string Text, int Line);
     private sealed record Snapshot(DateTimeOffset LoadedAt, ProjectCatalog Catalog, Section[] Sections, string[] Coverage);
@@ -55,19 +69,17 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
                 catalog = new();
                 available = false;
             }
-            var snapshot = new RepositoryAliasSnapshot(BuildRepositoryAliases(catalog), available,
-                (_repositoryProjects ?? new Dictionary<string, string>()).ToDictionary(
-                    pair => CoordinationProjects.ProjectKey(pair.Key), pair => pair.Value, StringComparer.Ordinal));
+            var snapshot = new RepositoryAliasSnapshot(BuildRepositoryAliases(catalog), available, _repositoryProjects);
             _aliases = (now, snapshot);
             return snapshot;
         } finally { _aliasGate.Release(); }
     }
 
     private IReadOnlyDictionary<string, string> BuildRepositoryAliases(ProjectCatalog catalog) {
-        var configured = _repositoryProjects ?? new Dictionary<string, string>();
+        var configured = _repositoryProjects;
         var mappings = configured.Concat(catalog.Projects
             .Where(project => project.Repository is { } repo &&
-                !configured.Keys.Contains(repo, StringComparer.OrdinalIgnoreCase) &&
+                !configured.ContainsKey(CoordinationProjects.ProjectKey(repo)) &&
                 !configured.Values.Contains(project.Id, StringComparer.Ordinal))
             .Select(project => new KeyValuePair<string, string>(project.Repository!, project.Id)))
             .Where(pair => CoordinationProjects.RepositoryOwner(pair.Key) is not null && DeclarationValidation.Identifier(pair.Value))

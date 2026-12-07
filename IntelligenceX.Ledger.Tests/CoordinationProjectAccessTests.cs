@@ -192,6 +192,7 @@ public sealed class CoordinationProjectAccessTests {
         }, prepare: settings => {
             var configured = settings with { CoordinationRepositoryProjects = new() {
                 ["AnotherOrg/ForeignProject"] = "MappedForeign", ["ExampleOrg/Widget"] = "LegacyWidget",
+                ["exampleorg/WIDGET.git"] = "LegacyWidget",
                 ["ExampleOrg/Shared"] = "Shared", ["AnotherOrg/Shared"] = "Shared"
             } };
             File.WriteAllText(Path.Combine(settings.DataDirectory, "settings.json"), JsonSerializer.Serialize(configured, LedgerJson.Options));

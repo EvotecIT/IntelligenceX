@@ -2,6 +2,7 @@ using System.Text.Json;
 using IntelligenceX.Ledger.Context;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
+using IntelligenceX.Ledger.Hosting;
 using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
@@ -100,6 +101,21 @@ public sealed class ProjectContextTests : IDisposable {
         Assert.Equal("project-directory-unavailable", rejected.Message);
         Assert.Equal("configured-project", offline.ProjectKeyForSubmission("Example/Static"));
         Assert.Equal("legacy", offline.ProjectKeyForSubmission("legacy"));
+    }
+
+    [Fact]
+    public void ConflictingRepositoryAliasesAreRejectedOnStartup() {
+        var settings = new LedgerSettings {
+            DataDirectory = _root, ReadToken = new('r', 32), WriteToken = new('w', 32),
+            ExpectedReporters = new() { ["machine"] = ["reporter"] },
+            CoordinationRepositoryProjects = new() { ["Owner/Repo"] = "First", ["owner/REPO.git"] = "Second" }
+        };
+        var file = Path.Combine(_root, "settings.json");
+        File.WriteAllText(file, JsonSerializer.Serialize(settings, LedgerJson.Options));
+
+        var error = Assert.Throws<InvalidDataException>(() => LedgerSettings.Load(file));
+
+        Assert.Equal("Conflicting coordination repository aliases.", error.Message);
     }
 
     [Fact]
