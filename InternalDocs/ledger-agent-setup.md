@@ -25,7 +25,8 @@ macOS. They hold tokens: never put them in Git, issues or shared folders.
 Set `alternateEndpoints` in the reporter, coordination, read, or lease client settings to try up to two other HTTPS
 addresses of the same writer. Use a single certificate pin for all configured routes. Clients switch addresses only
 when DNS, TCP connection, or TLS fails before the request can reach the writer. A lost response keeps its original
-delivery status and request ID. Configure the alternate addresses after updating the local clients.
+delivery status and request ID. Update the reporter and agent before editing `reporter.json`.
+Remove `alternateEndpoints` from that file before rolling either component back to an older version.
 
 Either file can also carry an optional `fallback`: up to 2,000 characters saying what to do when the Ledger can't be
 reached, such as another route to the same agents. When a client can't open a connection (the name doesn't resolve,

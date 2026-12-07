@@ -43,13 +43,15 @@ public sealed record LedgerClientSettings {
             throw new InvalidDataException("Invalid Ledger alternate endpoints.");
         if (primary.Scheme != "https" || CertificateSha256 is not { Length: 64 } || !CertificateSha256.All(Uri.IsHexDigit))
             throw new InvalidDataException("Ledger alternate endpoints require HTTPS and one shared certificate pin.");
-        var routes = new HashSet<Uri> { primary };
+        var distinct = new HashSet<Uri> { primary };
+        var routes = new List<Uri>(AlternateEndpoints.Length);
         foreach (var address in AlternateEndpoints) {
             if (!Uri.TryCreate(address, UriKind.Absolute, out var route) || route.Scheme != "https" ||
                 route.AbsolutePath != "/" || route.UserInfo.Length != 0 || route.Query.Length != 0 || route.Fragment.Length != 0 ||
-                !routes.Add(route))
+                !distinct.Add(route))
                 throw new InvalidDataException("Invalid or duplicate Ledger alternate endpoint.");
+            routes.Add(route);
         }
-        return [.. AlternateEndpoints.Select(address => new Uri(address))];
+        return routes.ToArray();
     }
 }
