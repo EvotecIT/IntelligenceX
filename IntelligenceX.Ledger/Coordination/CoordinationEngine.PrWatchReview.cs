@@ -48,7 +48,7 @@ public sealed partial class CoordinationEngine {
         var principal = configuredPrincipals?.FirstOrDefault(candidate => candidate.Id == entry.Owner &&
             candidate.Role == "client" && candidate.MachineId == entry.Machine);
         var caller = principal?.WithProjectPolicy(state.Policy);
-        if (caller?.AllowsRepository(request.Repo) == true)
+        if (caller is not null)
             caller = caller with { RepositoryAliases = new Dictionary<string, string>(StringComparer.Ordinal) {
                 [CoordinationProjects.ProjectKey(request.Repo)] = request.Project
             } };

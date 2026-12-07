@@ -122,7 +122,7 @@ public sealed partial class CoordinationEngine {
             if (!r.ReadOnly && !IsAsk(work) && state.Work.Values.Any(other => !other.Request.ReadOnly && !IsAsk(other) &&
                 (Occupied.Contains(other.State) || state.Retirements.TryGetValue(other.Request.Id, out var job) &&
                     !job.Evidence.ContainsKey("workspace-released")) &&
-                SameProject(other.Request.Checkpoint.Project, r.Checkpoint.Project) &&
+                RepositoryProjectKey(other.Request.Checkpoint.Project) == RepositoryProjectKey(r.Checkpoint.Project) &&
                 other.Request.Checkpoint.Branch == r.Checkpoint.Branch)) {
                 state.Work[r.Id] = work with { Reason = "branch-occupied" }; continue;
             }

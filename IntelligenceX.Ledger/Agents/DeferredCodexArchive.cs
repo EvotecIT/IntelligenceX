@@ -121,10 +121,10 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             !ArchiveCheckout.SamePath(job.Target.Worktree, checkout.Root) || job.Target.SourceRootId != NativeSourceRoot())
             return "held:checkout-identity-unconfirmed";
         var token = attempt.Token;
-        if (checkout.IsRemoved()) return "deleted";
         if (ArchiveCleanupStore.PathState(checkout.Root) == "absent" &&
-            ArchiveCleanupStore.PathState(checkout.RecoveryPath(identity)) == "directory-present")
+            ArchiveCleanupStore.PathState(checkout.ObservedRecoveryPath(identity)) != "absent")
             return await checkout.RecycleLinkedAsync(identity, attempt).ConfigureAwait(false);
+        if (checkout.IsRemoved()) return "deleted";
         var codexHome = CodexAuthStore.ResolveCodexHome();
         if (ArchiveCleanupStore.Contains(Path.Combine(codexHome, "worktrees"), checkout.Root)) return "waiting-native-worktree";
         if (ArchiveCleanupStore.PathState(checkout.Root) != "directory-present" ||
@@ -136,9 +136,13 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
 
         var threadId = job.Target.ThreadId;
         await using var native = await CodexAppServer.OpenPrivateAsync(executable, token).ConfigureAwait(false);
-        if (await HasNativeWorktreeAsync(native, threadId, attempt).ConfigureAwait(false)) return "waiting-native-worktree";
+        if (await HasNativeWorktreeAsync(native.CallAsync, threadId, checkout.Root, false, attempt).ConfigureAwait(false)) return "waiting-native-worktree";
         if (await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false },
-                thread => UsesCheckout(thread, threadId, checkout.Root), token, attempt.ReportProgress).ConfigureAwait(false))
+                async thread => {
+                    if (UsesCheckout(thread, threadId, checkout.Root)) return true;
+                    var owner = Guid.Parse(Field(thread, "id")!);
+                    return owner != threadId && await HasNativeWorktreeAsync(native.CallAsync, owner, checkout.Root, true, attempt).ConfigureAwait(false);
+                }, token, attempt.ReportProgress).ConfigureAwait(false))
             return "held:worktree-in-use";
         if (workspaceHeld(checkout.Root, token) || ClaudeUsesCheckout(checkout.Root, token)) return "held:worktree-in-use";
         attempt.ReportProgress();
@@ -163,18 +167,26 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             (session.State is AgentWorkState.Running or AgentWorkState.WaitingOnPerson || session.LastTurnOutcome == AgentTurnOutcome.Incomplete));
     }
 
-    private static async Task<bool> HasNativeWorktreeAsync(CodexAppServer native, Guid thread, DeferredArchiveAttempt attempt) {
+    internal static async Task<bool> HasNativeWorktreeAsync(Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
+        Guid thread, string checkout, bool includeUnmanaged,
+        DeferredArchiveAttempt attempt) {
         var parameters = Target(thread);
         parameters["limit"] = 100;
         var cursors = new HashSet<string>(StringComparer.Ordinal);
         while (true) {
-            var result = await native.CallAsync("thread/attachment/list", parameters, CallTimeout, attempt.Token).ConfigureAwait(false);
+            var result = await request("thread/attachment/list", parameters, CallTimeout, attempt.Token).ConfigureAwait(false);
             if (!result.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("Native Codex attachment ownership is unavailable.");
             foreach (var attachment in data.EnumerateArray()) {
                 if (Field(attachment, "attachmentType") is not { Length: > 0 } type)
                     throw new InvalidDataException("A native Codex attachment has no type.");
-                if (string.Equals(type, "worktree", StringComparison.OrdinalIgnoreCase)) return true;
+                if (type is not ("worktree" or "archived_worktree")) continue;
+                if (!ArchiveCleanupStore.TryNormalize(Field(attachment, "identityKey"), out var path))
+                    throw new InvalidDataException("A native Codex worktree attachment has an unavailable path.");
+                if (!ArchiveCleanupStore.Contains(checkout, path) && !ArchiveCleanupStore.Contains(path, checkout)) continue;
+                if (includeUnmanaged || type == "archived_worktree" || !attachment.TryGetProperty("payload", out var payload) ||
+                    payload.ValueKind != JsonValueKind.Object || !payload.TryGetProperty("managed", out var managed) ||
+                    managed.ValueKind != JsonValueKind.False) return true;
             }
             attempt.ReportProgress();
             if (!result.TryGetProperty("nextCursor", out var next) || next.ValueKind == JsonValueKind.Null) return false;
@@ -233,9 +245,14 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
     private static Task<bool> HasOtherChatAsync(CodexAppServer native, JsonObject filter, DeferredArchiveAttempt attempt) =>
         FindThreadAsync(native.CallAsync, filter, _ => true, attempt.Token, attempt.ReportProgress);
 
-    internal static async Task<bool> FindThreadAsync(
+    internal static Task<bool> FindThreadAsync(
         Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
-        JsonObject filter, Func<JsonElement, bool> matches, CancellationToken token, Action? historyProgress = null) {
+        JsonObject filter, Func<JsonElement, bool> matches, CancellationToken token, Action? historyProgress = null) =>
+        FindThreadAsync(request, filter, thread => Task.FromResult(matches(thread)), token, historyProgress);
+
+    private static async Task<bool> FindThreadAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
+        JsonObject filter, Func<JsonElement, Task<bool>> matches, CancellationToken token, Action? historyProgress = null) {
         filter["limit"] = 100;
         // A private server defaults to its configured provider. The owning chat and other checkout users can use different ones.
         filter["modelProviders"] = new JsonArray();
@@ -252,7 +269,12 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             if (!result.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array ||
                 !result.TryGetProperty("nextCursor", out var next))
                 throw new InvalidDataException("Codex archive status is unavailable.");
-            var found = data.EnumerateArray().Any(matches);
+            var found = false;
+            foreach (var thread in data.EnumerateArray()) {
+                if (!await matches(thread).ConfigureAwait(false)) continue;
+                found = true;
+                break;
+            }
             if (found || next.ValueKind == JsonValueKind.Null) {
                 historyProgress?.Invoke();
                 return found;

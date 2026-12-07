@@ -298,12 +298,15 @@ public sealed class CoordinationWakeTests {
     [Fact]
     public void ReviewWatchesShareOneReadOnlyRequestPerExactHeadAndBase() {
         var state = CreateState();
-        var reader = Sessions with { Id = "second-client" };
+        var reader = Sessions with { Id = "second-client", Projects = ["EvotecIT/Sample"] };
+        var mappedReader = reader with {
+            RepositoryAliases = new Dictionary<string, string>(StringComparer.Ordinal) { ["evotecit/sample"] = "sample" }
+        };
         var op = Sessions with { Id = "operator", Role = "operator" };
         var engine = new CoordinationEngine(state, Now, [Sessions, reader, op]);
         var watch = new CoordinationPrWatchRequest("review-one", "sample", "EvotecIT/Sample", 7, "codex", "Thread-A", Action: "review");
-        engine.WatchPullRequest(watch, Sessions);
-        engine.WatchPullRequest(watch with { Id = "review-two", SessionId = "Thread-B" }, reader);
+        engine.WatchPullRequest(watch, mappedReader);
+        engine.WatchPullRequest(watch with { Id = "review-two", SessionId = "Thread-B" }, Sessions);
         var observed = ReadyPull() with { HeadBranch = "feature/sample", HeadRepository = "EvotecIT/Sample", CheckCount = 1 };
         engine.WatchPullRequest(watch with { Id = "merge-awaiting-review", Action = "merge",
             Project = "evotecit/sample", ExpectedHead = observed.HeadSha }, op);
@@ -318,11 +321,12 @@ public sealed class CoordinationWakeTests {
         Assert.Equal("review", work.Request.Helper?.Output);
         Assert.Equal(observed.HeadSha, work.Request.Checkpoint.Commit);
         Assert.Contains(observed.BaseSha!, work.Request.TaskBrief!);
-        Assert.Equal(work.Request.Id, engine.PullRequestWatchStatus("review-two", reader).Review?.RequestId);
-        var receipt = engine.PullRequestReviewStatus("sample", "EvotecIT/Sample", 7, observed.HeadSha!, observed.BaseSha!, reader);
+        Assert.Equal(work.Request.Id, engine.PullRequestWatchStatus("review-one", mappedReader).Review?.RequestId);
+        Assert.Equal(work.Request.Id, engine.PullRequestWatchStatus("review-two", Sessions).Review?.RequestId);
+        var receipt = engine.PullRequestReviewStatus("sample", "EvotecIT/Sample", 7, observed.HeadSha!, observed.BaseSha!, mappedReader);
         Assert.Equal(work.Request.Id, receipt?.RequestId);
         Assert.Equal(work.Request.Id, engine.ReviewForMerge(observed)?.RequestId);
-        Assert.Null(engine.PullRequestReviewStatus("sample", "EvotecIT/Sample", 7, observed.HeadSha!, new('c', 40), reader));
+        Assert.Null(engine.PullRequestReviewStatus("sample", "EvotecIT/Sample", 7, observed.HeadSha!, new('c', 40), mappedReader));
         Assert.Null(engine.ClaimPullRequestMerge(observed, Now));
         Assert.Null(engine.ClaimPullRequestMerge(observed with { BaseSha = new('c', 40) }, Now));
     }

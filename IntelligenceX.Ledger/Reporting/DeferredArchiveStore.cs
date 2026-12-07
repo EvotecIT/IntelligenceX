@@ -50,11 +50,11 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             throw new InvalidDataException("Only the chat's exact linked Git worktree can be opted into deletion.");
 
         using var locked = Lock(thread);
-        if (Read(thread) is { } prior && (prior.Pending || prior.CleanupPending)) {
-            if (prior.Target.SourceRootId == target.SourceRootId && prior.TurnId == turnId && prior.Checkout == checkout &&
+        if (Read(thread) is { } prior && (prior.Pending || prior.CleanupPending || Recovery(prior) is { State: not "absent" })) {
+            if ((prior.Pending || prior.CleanupPending) && prior.Target.SourceRootId == target.SourceRootId && prior.TurnId == turnId && prior.Checkout == checkout &&
                 prior.Target.Worktree == target.Worktree && prior.Target.Scratch.SequenceEqual(target.Scratch) &&
                 prior.DeleteWorktree == deleteWorktree) return prior;
-            throw new InvalidDataException("This chat has a pending archive request. Check or cancel the exact request before replacing it.");
+            throw new InvalidDataException("This chat has a pending archive or a retained worktree. Check the existing receipt before replacing it.");
         }
         Guid? identity = null;
         if (checkout is { Linked: true }) {
@@ -102,7 +102,7 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
 
     internal async Task<DeferredArchiveRequest> RestoreWorktreeAsync(Guid thread, Guid request, CancellationToken token) {
         using var locked = Lock(thread);
-        if (Read(thread) is not { State: "archived", WorktreeCleanup: "recycled" or "restored", Checkout: { Linked: true } checkout,
+        if (Read(thread) is not { State: "archived", WorktreeCleanup: "recycled" or "restored" or "held:worktree-move-unconfirmed", Checkout: { Linked: true } checkout,
                 WorktreeIdentity: { } identity } job || job.RequestId != request)
             throw new InvalidDataException("An exact recycled worktree request is required.");
         if (job.WorktreeCleanup == "restored") return job;
@@ -114,7 +114,7 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
 
     private static ArchiveCleanupPath? Recovery(DeferredArchiveRequest job) {
         if (job.Checkout is not { Linked: true } checkout || job.WorktreeIdentity is not { } identity || !job.DeleteWorktree) return null;
-        var path = checkout.RecoveryPath(identity);
+        var path = checkout.ObservedRecoveryPath(identity);
         return new(path, ArchiveCleanupStore.PathState(path));
     }
 

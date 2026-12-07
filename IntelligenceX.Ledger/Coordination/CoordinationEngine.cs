@@ -11,6 +11,12 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         new Dictionary<string, CoordinationWork>(StringComparer.Ordinal);
     internal string? LocalAskMachine { get; init; }
     internal string? ArchivedImportMachine { get; init; }
+    internal IReadOnlyDictionary<string, string>? RepositoryAliases { get; init; }
+
+    private string RepositoryProjectKey(string project) {
+        var key = CoordinationProjects.ProjectKey(project);
+        return RepositoryAliases?.GetValueOrDefault(key) ?? key;
+    }
     public List<CoordinationChange> Changes { get; } = [];
     private static readonly HashSet<string> Occupied = ["admitted", "submitted", "started", "question", "reconcile"];
     private static readonly HashSet<string> Terminal = ["succeeded", "failed", "cancelled"];

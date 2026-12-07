@@ -69,6 +69,13 @@ internal static partial class CoordinationEndpoints {
         MapWakes(app, store);
         MapPrWatches(app, store, merges);
         MapThreadMessages(app, store);
+        app.MapGet(Prefix + "/requests/checkout-project", (string project, string repository, HttpContext http) => {
+            var caller = Caller(http);
+            var matches = CoordinationProjects.RepositoryOwner(repository) is not null &&
+                caller.RepositoryAliases?.TryGetValue(CoordinationProjects.ProjectKey(repository), out var mapped) == true &&
+                mapped == project && caller.AllowsProject(project);
+            return Results.Ok(new CoordinationAcknowledgement(matches));
+        });
         app.MapGet(Prefix + "/workers/{provider}/{sessionId}", async (string provider, string sessionId,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((e, _) =>
                 e.WorkerStatus(provider, sessionId, Caller(http)), DateTimeOffset.UtcNow, ct)));

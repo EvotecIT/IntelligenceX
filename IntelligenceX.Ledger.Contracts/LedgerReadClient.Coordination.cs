@@ -10,6 +10,10 @@ public sealed partial class LedgerReadClient {
     public static LedgerReadClient ForCoordination(CoordinationClientSettings settings) => new(settings.TransportSettings());
     public Task<CoordinationSummary> CoordinationStatusAsync(string project, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/summary?project=" + Uri.EscapeDataString(project), LedgerReadJson.Default.CoordinationSummary, token);
+    /// <summary>Confirms that a permitted catalog project identifies the caller's exact GitHub checkout.</summary>
+    public async Task<bool> IsCheckoutProjectAsync(string project, string repository, CancellationToken token = default) =>
+        (await GetAsync("api/coordination/v1/requests/checkout-project?project=" + Uri.EscapeDataString(project) +
+            "&repository=" + Uri.EscapeDataString(repository), LedgerReadJson.Default.CoordinationAcknowledgement, token).ConfigureAwait(false)).Acknowledged;
     public Task<CoordinationRequestView> RequestAsync(string id, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/requests/" + Uri.EscapeDataString(id), LedgerReadJson.Default.CoordinationRequestView, token);
     public Task<CoordinationWorkPage> AssignedAsync(CancellationToken token = default, long afterOrder = 0) =>

@@ -41,9 +41,19 @@ public sealed class CoordinationProjectAccessTests {
                 // A former writer can advance the policy. Its new revision cannot inherit the old owner grants.
                 await db.ExecuteNonQueryAsync("UPDATE coordination_state SET json=json_set(json,'$.policy.revision',3) WHERE id=1");
             }
-            using var reopened = new CoordinationStore(path, initial);
-            await reopened.InitializeAsync();
-            Assert.Empty(await reopened.ReadAsync(state => state.Policy.AllowedRepositoryOwners));
+            using (var reopened = new CoordinationStore(path, initial)) {
+                await reopened.InitializeAsync();
+                Assert.Empty(await reopened.ReadAsync(state => state.Policy.AllowedRepositoryOwners));
+            }
+            using (var database = new SQLite()) {
+                await using var db = await database.OpenSessionAsync(path);
+                await db.ExecuteNonQueryAsync("""
+                    UPDATE coordination_state SET json=json_set(json,'$.policy.allowedRepositoryOwners',json('["ThirdOrg"]')) WHERE id=1
+                    """);
+            }
+            using var migrated = new CoordinationStore(path, initial);
+            await migrated.InitializeAsync();
+            Assert.Equal(new[] { "ThirdOrg" }, await migrated.ReadAsync(state => state.Policy.AllowedRepositoryOwners));
         } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
     }
 
@@ -112,6 +122,9 @@ public sealed class CoordinationProjectAccessTests {
                 policy.Revision), token);
             Assert.Equal(["ExampleOrg", "SecondOrg"], policy.AllowedRepositoryOwners);
             Assert.Empty(policy.Projects);
+            Assert.True(await sessions.IsCheckoutProjectAsync("LegacyWidget", "exampleorg/widget", token));
+            Assert.False(await sessions.IsCheckoutProjectAsync("LegacyWidget", "SecondOrg/Widget", token));
+            Assert.False(await sessions.IsCheckoutProjectAsync("MappedForeign", "AnotherOrg/ForeignProject", token));
             var first = await sessions.AskAsync(Ask("ExampleOrg/Widget"), token);
             Assert.Equal("LegacyWidget", first.Request.Checkpoint.Project);
             var retry = await sessions.AskAsync(Ask("exampleORG/WIDGET"), token);
@@ -187,7 +200,14 @@ public sealed class CoordinationProjectAccessTests {
         var second = engine.Submit(Build("second", "exampleorg/widget"), caller);
         Assert.Equal("queued", second.State);
         Assert.Equal("branch-occupied", second.Reason);
-        Assert.Equal("admitted", engine.Submit(Build("different-owner", "SecondOrg/Widget"), caller).State);
+
+        var aliases = new Dictionary<string, string>(StringComparer.Ordinal) { ["exampleorg/widget"] = "LegacyWidget" };
+        var mappedEngine = new CoordinationEngine(state, now) { RepositoryAliases = aliases };
+        var mappedCaller = caller with { RepositoryAliases = aliases };
+        var aliased = mappedEngine.Submit(Build("legacy", "LegacyWidget"), mappedCaller);
+        Assert.Equal("queued", aliased.State);
+        Assert.Equal("branch-occupied", aliased.Reason);
+        Assert.Equal("admitted", mappedEngine.Submit(Build("different-owner", "SecondOrg/Widget"), mappedCaller).State);
     }
 
     [Fact]

@@ -355,6 +355,29 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
+    public async Task NativeAttachmentOwnershipMatchesTheExactCheckoutAcrossPages() {
+        var target = CreateDirectory("target-checkout");
+        var unrelated = CreateDirectory("unrelated-checkout");
+        var owner = Guid.NewGuid();
+        var attempt = new DeferredArchiveAttempt(CancellationToken.None, () => { }, () => { });
+        Task<JsonElement> Request(string method, JsonObject? parameters, TimeSpan timeout, CancellationToken token) {
+            Assert.Equal("thread/attachment/list", method);
+            Assert.Equal(owner.ToString("D"), parameters!["threadId"]!.GetValue<string>());
+            var isFirst = parameters["cursor"] is null;
+            var result = new {
+                data = new[] { new { attachmentType = "worktree", identityKey = isFirst ? unrelated : target,
+                    payload = new { managed = isFirst } } },
+                nextCursor = isFirst ? "next-page" : null
+            };
+            return Task.FromResult(JsonSerializer.SerializeToElement(result, LedgerJson.Options));
+        }
+
+        Assert.False(await DeferredCodexArchive.HasNativeWorktreeAsync(Request, owner, target, false, attempt));
+        Assert.True(await DeferredCodexArchive.HasNativeWorktreeAsync(Request, owner, target, true, attempt));
+        Assert.True(await DeferredCodexArchive.HasNativeWorktreeAsync(Request, owner, unrelated, false, attempt));
+    }
+
+    [Fact]
     public async Task WorktreeCleanupPreservesIgnoredFilesAndCanRestoreTheRecycledCheckout() {
         var token = CancellationToken.None;
         var repository = CreateDirectory("git-primary");
@@ -412,8 +435,14 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var recovery = brief.GetProperty("recovery").GetProperty("path").GetString()!;
         Assert.Equal("late write", File.ReadAllText(Path.Combine(recovery, "private.txt")));
         Assert.Equal("recycled", store.RequestWorktreeDeletion(id, job.RequestId).WorktreeCleanup);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.EnqueueAsync(id,
+            local with { WorkingDirectory = repository }, "a-new-turn", null, [], token));
         // A restart after Git moved the checkout can reconstruct the receipt from its original registration identity.
         Assert.Equal("recycled", await job.Checkout!.RecycleLinkedAsync(job.WorktreeIdentity!.Value, new(token, () => { }, () => { })));
+        Directory.CreateDirectory(worktree);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.RestoreWorktreeAsync(id, job.RequestId, token));
+        Assert.Equal("late write", File.ReadAllText(Path.Combine(recovery, "private.txt")));
+        Directory.Delete(worktree);
         Assert.Equal("restored", (await store.RestoreWorktreeAsync(id, job.RequestId, token)).WorktreeCleanup);
         Assert.Equal("late write", File.ReadAllText(ignored));
         Assert.False(Directory.Exists(recovery));

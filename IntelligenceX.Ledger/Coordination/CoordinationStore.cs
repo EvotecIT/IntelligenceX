@@ -12,6 +12,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     private readonly SemaphoreSlim _gate = new(1, 1);
     private FileStream? _writerLease;
     internal string? LocalAskMachine { get; init; }
+    internal Context.ProjectContextService? ProjectContext { get; init; }
 
     /// <summary>Called with the requests a command moved to the archive table, after it commits and before the next
     /// command starts.</summary>
@@ -79,7 +80,9 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             if (!preview) return engine.Submit(request!, caller, archived);
             var copy = JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.Serialize(state, Json), Json)!;
             copy.Policy.AllowedRepositoryOwners = state.Policy.AllowedRepositoryOwners.ToArray();
-            return new CoordinationEngine(copy, now, configuredPrincipals) { ArchivedDependencies = engine.ArchivedDependencies }
+            return new CoordinationEngine(copy, now, configuredPrincipals) {
+                ArchivedDependencies = engine.ArchivedDependencies, RepositoryAliases = engine.RepositoryAliases
+            }
                 .Submit(request!, caller, archived);
         }, now, token, null, request?.Dependencies);
 
@@ -120,12 +123,13 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,
         bool checkLegacyImport = false, bool includePrWatches = false) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
+        var aliases = ProjectContext is null ? null : await ProjectContext.RepositoryAliasesAsync(token);
         await _gate.WaitAsync(token);
         try {
             await using var db = await _database.OpenSessionAsync(path, token);
             List<CoordinationArchiveEntry>? archived = null;
             var committed = await db.RunInTransactionAsync(async (tx, ct) => {
-                var (state, value) = await ReadProjectionAsync(tx, ct);
+                var (state, value, migrateOwners) = await ReadProjectionAsync(tx, ct);
                 var policyRevision = state.Policy.Revision;
                 await LoadQuestionPickupsAsync(tx, state, ct);
                 var messageState = await tx.ExecuteScalarAsync("SELECT json FROM coordination_thread_messages WHERE id=1",
@@ -205,7 +209,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                         new Dictionary<string, object?> { ["request"] = messageId }, cancellationToken: ct) is not null;
                 var engine = new CoordinationEngine(state, now, configuredPrincipals) {
                     ArchivedDependencies = archivedDependencies, LocalAskMachine = LocalAskMachine, ArchivedImportMachine = importedMachine,
-                    ThreadMessageIdRetired = messageRetired
+                    ThreadMessageIdRetired = messageRetired, RepositoryAliases = aliases?.Aliases
                 };
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));
                 var result = command(engine, state, archivedEntry);
@@ -220,7 +224,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 var updated = JsonSerializer.Serialize(state, Json);
                 if (updated != value) await tx.ExecuteNonQueryAsync("UPDATE coordination_state SET json=@json WHERE id=1",
                     new Dictionary<string, object?> { ["json"] = updated }, ct);
-                if (state.Policy.Revision != policyRevision) await SaveRepositoryOwnersAsync(tx, state.Policy, ct);
+                if (migrateOwners || state.Policy.Revision != policyRevision) await SaveRepositoryOwnersAsync(tx, state.Policy, ct);
                 var updatedMessages = JsonSerializer.Serialize(state.ThreadMessages, Json);
                 if (updatedMessages != messageState) await tx.ExecuteNonQueryAsync(
                     "INSERT OR REPLACE INTO coordination_thread_messages(id,json) VALUES(1,@json)",

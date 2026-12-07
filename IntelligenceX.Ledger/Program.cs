@@ -85,8 +85,9 @@ public static class Program {
         var startup = new StartupProgress(settings.DataDirectory);
         startup.Report(new("opening-coordination"));
         var coordination = settings.CoordinationConfigPath is null ? null : CoordinationEndpoints.Load(settings.CoordinationConfigPath, settings);
+        var contextService = new ProjectContextService(settings.ProjectCatalogPath, null, settings.CoordinationRepositoryProjects);
         using var coordinationStore = coordination is null ? null : new CoordinationStore(
-            Path.Combine(settings.DataDirectory, "coordination.sqlite"), coordination.InitialPolicy, coordination.Principals);
+            Path.Combine(settings.DataDirectory, "coordination.sqlite"), coordination.InitialPolicy, coordination.Principals) { ProjectContext = contextService };
         if (coordinationStore is not null) await coordinationStore.InitializeAsync();
         // Session, machine, budget and repository reads need only the committed policy, not the command writer.
         async Task<CoordinationPolicy> ReadPolicy(CancellationToken ct) => coordinationStore is null
@@ -130,7 +131,6 @@ public static class Program {
         var runtime = new LedgerRuntime(store, settings, coordinationStore);
         if (coordinationStore is not null) builder.Services.AddHostedService(_ => new WakeWatcher(coordinationStore, readiness, merges, runtime));
         var app = builder.Build();
-        var contextService = new ProjectContextService(settings.ProjectCatalogPath, null, settings.CoordinationRepositoryProjects);
         app.Use(async (context, next) => {
             context.Response.Headers.CacheControl = "no-store";
             var header = context.Request.Headers.Authorization.ToString();

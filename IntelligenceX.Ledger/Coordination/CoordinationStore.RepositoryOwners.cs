@@ -13,7 +13,7 @@ public sealed partial class CoordinationStore {
             property.ShouldSerialize = static (_, _) => false;
     }
 
-    private static async Task<(CoordinationState State, string Json)> ReadProjectionAsync(
+    private static async Task<(CoordinationState State, string Json, bool MigrateOwners)> ReadProjectionAsync(
         SQLiteAsyncSession db, CancellationToken token) {
         var rows = await db.QueryAsListAsync("""
             SELECT s.json, o.revision, o.json FROM coordination_state s
@@ -24,9 +24,10 @@ public sealed partial class CoordinationStore {
             cancellationToken: token);
         var (projection, revision, owners) = rows.Single();
         var state = JsonSerializer.Deserialize<CoordinationState>(projection, Json)!;
-        if (owners is not null && revision == state.Policy.Revision)
-            state.Policy.AllowedRepositoryOwners = JsonSerializer.Deserialize<string[]>(owners, Json)!;
-        return (state, projection);
+        var currentOwners = owners is not null && revision == state.Policy.Revision;
+        if (currentOwners)
+            state.Policy.AllowedRepositoryOwners = JsonSerializer.Deserialize<string[]>(owners!, Json)!;
+        return (state, projection, !currentOwners && state.Policy.AllowedRepositoryOwners.Length > 0);
     }
 
     private static Task SaveRepositoryOwnersAsync(SQLiteAsyncSession db, CoordinationPolicy policy, CancellationToken token) =>

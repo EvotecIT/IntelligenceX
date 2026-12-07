@@ -48,10 +48,22 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         [Description("Local image files to send with the task.")] string[]? images = null,
         [Description("Pull request where a visual review posts its verdict and images.")] string? pullRequest = null) {
         var (returnProvider, session) = CurrentSession(sessionId, sessionProvider);
-        var target = Source(project, branch, commit, output, GitSource);
+        var checkout = GitSource();
+        var verifyAlias = project is not null && DeclarationValidation.Identifier(project) &&
+            CoordinationProjects.RepositoryOwner(checkout.Project) is not null && (branch is null || commit is null);
         // An uncertain outcome names the id, so a retry with it returns the ask the service may already have taken.
         var askId = id ?? "ask-" + Guid.NewGuid().ToString("N");
         async Task<CoordinationWork> On(LedgerReadClient ledger, string? routedMachine) {
+            var source = checkout;
+            if (verifyAlias) {
+                try {
+                    if (await ledger.IsCheckoutProjectAsync(project!, checkout.Project!, token).ConfigureAwait(false))
+                        source = (project, checkout.Branch, checkout.Commit);
+                } catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound) {
+                    // Older writers cannot verify a bare alias. Keep the explicit-source rules for a different repository.
+                }
+            }
+            var target = Source(project, branch, commit, output, () => source);
             var uploaded = images is { Length: > 0 } ? await UploadAsync(ledger, images, token).ConfigureAwait(false) : null;
             return await ledger.AskAsync(new CoordinationAsk(askId, task, target.Project, target.Branch, target.Commit,
                 returnProvider, session, routedMachine, provider, kind, capability, sessionAddress, continues, model, effort, output) {
