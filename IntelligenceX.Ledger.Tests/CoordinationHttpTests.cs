@@ -93,6 +93,33 @@ public sealed class CoordinationHttpTests {
     }
 
     [Fact]
+    public async Task RequestDetailReadsAFullEscapedQuestionHistoryOverTheOrdinaryResponseLimit() {
+        const string id = "long-detail";
+        var clientToken = new string('c', 32);
+        var now = DateTimeOffset.UtcNow;
+        var brief = new string('&', 65_536);
+        var exchange = new string('&', 8192);
+        var questions = Enumerable.Range(1, 64).Select(number => new CoordinationQuestion(id, 1, number,
+            "question", exchange, now, "resumed", exchange, now)).ToArray();
+        await WithService(new() {
+            InitialPolicy = new(1, [new("target", 1, 1, 4, 4096, ["test"], AllowedCreateProviders: ["codex"])]) {
+                Ask = new AskPolicy { MaximumQuestions = 64 }
+            },
+            Principals = [new("sender", "client", clientToken, ["sample"], "target")]
+        }, async (endpoint, _, token) => {
+            using var sender = Client(endpoint, clientToken);
+            var detail = await sender.RequestAsync(id, token);
+            Assert.Equal(brief, detail.Work.Request.TaskBrief);
+            Assert.Equal(questions, detail.Questions);
+            Assert.True(JsonSerializer.SerializeToUtf8Bytes(detail, LedgerJson.Options).Length > LedgerJson.MaximumResponseBytes);
+        }, (engine, state) => {
+            var sender = new CoordinationPrincipal("sender", "client", "unused", ["sample"], "target");
+            engine.Ask(new(id, brief, "sample", "main", new('a', 40), "codex", "requester", "target", "codex"), sender);
+            foreach (var question in questions) state.Questions.Add($"{id}#{question.Number}", question);
+        });
+    }
+
+    [Fact]
     public async Task RepositoryAliasResolvesToTheConfiguredProjectWithoutExtendingClientScope() {
         var allowedToken = new string('a', 32);
         var deniedToken = new string('b', 32);

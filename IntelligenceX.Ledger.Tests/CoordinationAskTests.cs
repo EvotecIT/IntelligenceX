@@ -1,4 +1,5 @@
 using DBAClientX;
+using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using Xunit;
@@ -263,6 +264,26 @@ public sealed class CoordinationAskTests {
         Assert.False(state.Work.ContainsKey("another-long"));
         Assert.Equal(original.Order, engine.Ask(ask, Sessions).Order);
         Assert.Equal("short", engine.Ask(Ask("short"), Sessions).Request.Id);
+    }
+
+    [Fact]
+    public void SummaryKeepsAllMachineMetadataWhenALongBriefDoesNotFit() {
+        var processors = Enumerable.Range(1_000_000, 1900).ToArray();
+        var machines = Enumerable.Range(0, 128).Select(index => new MachineCapacity($"host-{index}",
+            1, 1, 4, 4096, ["test"], BenchmarkProcessors: processors, AllowedCreateProviders: ["codex"])).ToArray();
+        var state = new CoordinationState { Policy = new(1, machines) };
+        var engine = new CoordinationEngine(state, Now);
+        var sender = Sessions with { MachineId = "host-0" };
+        var work = engine.Ask(Ask("long", "host-1") with { Task = new string('&', 65_536) }, sender);
+
+        var summary = engine.Summary("sample");
+
+        Assert.Equal(128, summary.Machines.Length);
+        Assert.Equal(1, summary.Counts["queued"]);
+        Assert.True(summary.Truncated);
+        Assert.Empty(summary.Items);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(summary, LedgerJson.Options).Length <= LedgerJson.MaximumResponseBytes);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(summary with { Items = [work] }, LedgerJson.Options).Length > LedgerJson.MaximumResponseBytes);
     }
 
     [Fact]

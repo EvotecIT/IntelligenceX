@@ -184,10 +184,9 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
             (include is null || include(w))).OrderBy(w => w.Order).ToArray();
         bool Pending(CoordinationWork w) => !Terminal.Contains(w.State) || w.Stages?.ContainsKey("accepted") != true ||
             state.Retirements.TryGetValue(w.Request.Id, out var retirement) && retirement.CompletedAtUtc is null;
-        var pending = work.Where(Pending);
-        var page = limit > 0 ? CoordinationWorkPages.Create(pending, limit) : null;
-        return new(now, state.Policy.Revision, work.GroupBy(w => w.State).ToDictionary(g => g.Key, g => g.Count()),
-            state.Policy.Machines.Select(m => new MachineAdmission(m.Id, Used(m.Id), m, Fresh(m.Id))).ToArray(),
-            page?.Items ?? [], page is null ? pending.Any() : page.NextOrder is not null);
+        var envelope = new CoordinationSummary(now, state.Policy.Revision,
+            work.GroupBy(w => w.State).ToDictionary(g => g.Key, g => g.Count()),
+            state.Policy.Machines.Select(m => new MachineAdmission(m.Id, Used(m.Id), m, Fresh(m.Id))).ToArray(), [], false);
+        return CoordinationWorkPages.CompleteSummary(envelope, work.Where(Pending), limit);
     }
 }
