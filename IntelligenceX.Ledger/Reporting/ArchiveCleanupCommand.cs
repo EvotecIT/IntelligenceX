@@ -10,40 +10,57 @@ namespace IntelligenceX.Ledger.Reporting;
 internal static class ArchiveCleanupCommand {
     internal const string Usage = """
         IntelligenceX.Ledger archive-cleanup ready --config <reporter-json-file> --thread <id> [--worktree <path>] [--scratch <path>...]
-        IntelligenceX.Ledger archive-cleanup enqueue --config <reporter-json-file> --thread <id> [--agent-config <agent.json>] [--worktree <path>] [--scratch <path>...]
+        IntelligenceX.Ledger archive-cleanup enqueue --thread <id> [--config <reporter-json-file>] [--agent-config <agent.json>] [--worktree <path>] [--scratch <path>...] [--delete-worktree true]
+        IntelligenceX.Ledger archive-cleanup brief --thread <id> [--config <reporter-json-file>]
         IntelligenceX.Ledger archive-cleanup status --config <reporter-json-file> --thread <id>
         IntelligenceX.Ledger archive-cleanup cancel --config <reporter-json-file> --thread <id> --request <id>
+        IntelligenceX.Ledger archive-cleanup delete-worktree --config <reporter-json-file> --thread <id> --request <id>
         """;
 
     internal static async Task<int> RunAsync(string[] args) {
-        if (args.Length < 6 || args[1] is not ("ready" or "status" or "enqueue" or "cancel") || args[2] != "--config" ||
-            args[4] != "--thread" || !Guid.TryParse(args[5], out var id) || id == Guid.Empty || (args.Length - 6) % 2 != 0)
+        if (args.Length < 4 || args[1] is not ("ready" or "brief" or "status" or "enqueue" or "cancel" or "delete-worktree") ||
+            args.Length % 2 != 0)
             return InvalidArguments();
 
-        string? worktree = null, agentConfig = null;
+        var action = args[1];
+        string? worktree = null, agentConfig = null, reporterConfig = null;
         var scratch = new List<string>();
-        Guid? requestId = null;
-        for (var i = 6; i < args.Length; i += 2) {
-            if (args[i] == "--worktree" && worktree is null) worktree = args[i + 1];
-            else if (args[1] == "enqueue" && args[i] == "--agent-config" && agentConfig is null) agentConfig = args[i + 1];
-            else if (args[i] == "--scratch") scratch.Add(args[i + 1]);
-            else if (args[i] == "--request" && requestId is null && Guid.TryParseExact(args[i + 1], "D", out var request)) requestId = request;
+        Guid? requestId = null, threadId = null;
+        var deleteWorktree = false;
+        for (var i = 2; i < args.Length; i += 2) {
+            var value = args[i + 1];
+            if (args[i] == "--config" && reporterConfig is null) reporterConfig = value;
+            else if (args[i] == "--thread" && threadId is null && Guid.TryParse(value, out var thread) && thread != Guid.Empty) threadId = thread;
+            else if (action is "enqueue" or "ready" && args[i] == "--worktree" && worktree is null) worktree = value;
+            else if (action == "enqueue" && args[i] == "--agent-config" && agentConfig is null) agentConfig = value;
+            else if (action == "enqueue" && args[i] == "--delete-worktree" && value == "true" && !deleteWorktree) deleteWorktree = true;
+            else if (action is "enqueue" or "ready" && args[i] == "--scratch") scratch.Add(value);
+            else if (action is "cancel" or "delete-worktree" && args[i] == "--request" && requestId is null &&
+                Guid.TryParseExact(value, "D", out var request) && request != Guid.Empty) requestId = request;
             else return InvalidArguments();
         }
+        if (threadId is not { } id || ((action is "cancel" or "delete-worktree") != requestId.HasValue)) return InvalidArguments();
 
         try {
-            var settings = JsonSerializer.Deserialize<ReporterSettings>(File.ReadAllText(args[3]), LedgerJson.Options)
+            if (reporterConfig is null) {
+                agentConfig ??= AgentHost.DefaultConfigPath();
+                reporterConfig = AgentHost.Load(agentConfig).ReporterConfig;
+            }
+            var settings = JsonSerializer.Deserialize<ReporterSettings>(File.ReadAllText(reporterConfig), LedgerJson.Options)
                 ?? throw new InvalidDataException("Missing local reporter configuration.");
             var deferred = new DeferredArchiveStore(settings);
-            if (args[1] == "cancel") {
-                if (args.Length != 8 || requestId is not { } exact) return InvalidArguments();
-                Console.WriteLine(JsonSerializer.Serialize(deferred.Cancel(id, exact), LedgerJson.Options));
+            if (requestId is { } exact) {
+                var job = action == "cancel" ? deferred.Cancel(id, exact) : deferred.RequestWorktreeDeletion(id, exact);
+                Console.WriteLine(JsonSerializer.Serialize(job, LedgerJson.Options));
                 return 0;
             }
-            if (requestId is not null) return InvalidArguments();
             var store = new ArchiveCleanupStore(settings);
-            if (args[1] == "status") {
-                if (args.Length != 6) return InvalidArguments();
+            if (action == "brief") {
+                if (deferred.Brief(id) is not { } brief) throw new InvalidDataException("No deferred archive for this chat.");
+                Console.WriteLine(JsonSerializer.Serialize(brief, LedgerJson.Options));
+                return 0;
+            }
+            if (action == "status") {
                 var (registration, receipt) = store.Read(id);
                 var scheduled = deferred.Status(id);
                 if (registration is null && scheduled is null) {
@@ -60,13 +77,13 @@ internal static class ArchiveCleanupCommand {
             var matching = observed.Sessions.Where(session => Guid.TryParse(session.Id, out var actualId) && actualId == id)
                 .Take(2).ToArray();
             if (matching.Length != 1) throw new InvalidDataException("The exact chat could not be resolved to one local Codex source.");
-            if (args[1] == "enqueue") {
+            if (action == "enqueue") {
                 if (matching[0].SourceRootId != DeferredCodexArchive.NativeSourceRoot())
                     throw new InvalidDataException("This chat is outside the Codex home used by the local archive worker.");
                 using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(35));
-                var executable = ConfiguredExecutable(args[3], settings.MachineId, agentConfig);
+                var executable = ConfiguredExecutable(reporterConfig, settings.MachineId, agentConfig);
                 var turn = await DeferredCodexArchive.CaptureTurnAsync(id, matching[0].WorkingDirectory, executable, budget.Token).ConfigureAwait(false);
-                var job = await deferred.EnqueueAsync(id, matching[0], turn, worktree, scratch, budget.Token).ConfigureAwait(false);
+                var job = await deferred.EnqueueAsync(id, matching[0], turn, worktree, scratch, budget.Token, deleteWorktree).ConfigureAwait(false);
                 Console.WriteLine(JsonSerializer.Serialize(job, LedgerJson.Options));
             } else {
                 var registered = store.Register(id, matching[0], worktree, scratch, DateTimeOffset.UtcNow);

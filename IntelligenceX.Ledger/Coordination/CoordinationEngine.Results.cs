@@ -95,7 +95,7 @@ public sealed partial class CoordinationEngine {
         Require(caller.Role == "client" && state.Work[id].Requester == caller.Id &&
             caller.WorkerId == result.ReturnTo.WorkerId && caller.MachineId == result.ReturnTo.MachineId &&
             MatchesRecipient(result.ReturnTo, out _, RootRequesterRecipient(state.Work[id].Requester, result.ReturnTo)) &&
-            (caller.RequesterId is not null || caller.Projects.Contains(result.Candidate.Project)) &&
+            (caller.RequesterId is not null || caller.AllowsProject(result.Candidate.Project)) &&
             resultRef == result.ResultRef && candidate is not null && SameCandidate(candidate, result.Candidate),
             "result-consumption-conflict");
         if (result.ConsumedAtUtc is not null) return result;

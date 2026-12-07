@@ -38,20 +38,16 @@ internal static partial class CoordinationEndpoints {
         // writer gate, so polling and heartbeats add no writer contention.
         var principal = configured is null
             ? await store.ExecuteAsync((engine, _) => engine.AuthenticateRequester(bearer), DateTimeOffset.UtcNow, context.RequestAborted)
-            : WithAddedProjects(configured, await store.ReadAsync(state => state.Policy.Projects, context.RequestAborted));
+            : configured.WithProjectPolicy(await store.ReadAsync(state => state.Policy, context.RequestAborted));
         if (principal is null) return false;
         context.Items[typeof(CoordinationPrincipal)] = principal;
         return true;
     }
 
-    internal static CoordinationPrincipal WithAddedProjects(CoordinationPrincipal principal, string[] added) =>
-        added.Length == 0 || added.All(principal.Projects.Contains) ? principal
-            : principal with { Projects = principal.Projects.Union(added, StringComparer.Ordinal).ToArray() };
-
     private static bool Visible(CoordinationWork work, CoordinationPrincipal p) => p.Role switch {
         "operator" => true,
         "host" => work.Machine == p.MachineId,
-        _ => work.Requester == p.Id && (p.RequesterId is not null || p.Projects.Contains(work.Request.Checkpoint.Project))
+        _ => work.Requester == p.Id && (p.RequesterId is not null || p.AllowsProject(work.Request.Checkpoint.Project))
     };
 
     internal static void Map(WebApplication app, CoordinationStore store, string dataDirectory,
@@ -64,11 +60,11 @@ internal static partial class CoordinationEndpoints {
         MapLifecycle(app, store, bound);
         var images = new CoordinationImageStore(Path.Combine(dataDirectory, "coordination-images"));
         MapImages(app, images);
-        MapAsk(app, store, artifacts, images);
+        MapAsk(app, store, artifacts, images, projects);
         MapImports(app, store, artifacts);
         MapWakes(app, store);
         MapPrWatches(app, store, projects, merges);
-        MapThreadMessages(app, store);
+        MapThreadMessages(app, store, projects);
         app.MapGet(Prefix + "/workers/{provider}/{sessionId}", async (string provider, string sessionId,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((e, _) =>
                 e.WorkerStatus(provider, sessionId, Caller(http)), DateTimeOffset.UtcNow, ct)));
@@ -145,14 +141,14 @@ internal static partial class CoordinationEndpoints {
             return Results.Ok(await store.ExecuteAsync((_, s) => s.Policy, DateTimeOffset.UtcNow, ct));
         });
         app.MapGet(Prefix + "/summary", async (string? project, HttpContext http, CancellationToken ct) => {
-            if (projects is not null && project?.Contains('/') == true)
-                project = await projects.ProjectForRepositoryAsync(project, ct) ?? project;
+            if (project is not null) project = await ResolveProjectAsync(project, Caller(http), projects, ct);
             return Results.Ok(await store.ExecuteAsync((e, s) => {
                 var p = Caller(http);
                 CoordinationValidation.Require(p.Role == "operator" || project is not null &&
-                    (p.Projects.Contains(project) || p.RequesterId is not null &&
+                    (p.AllowsProject(project) || p.RequesterId is not null &&
                         s.Work.Values.Any(w => w.Requester == p.Id && w.Request.Checkpoint.Project == project)), "project-required-or-denied");
-                return e.Summary(project, include: work => Visible(work, p));
+                return e.Summary(null, include: work => Visible(work, p) &&
+                    (project is null || p.ProjectKey(work.Request.Checkpoint.Project) == project));
             }, DateTimeOffset.UtcNow, ct));
         });
         app.MapGet(Prefix + "/changes", async (long? after, HttpContext http, CancellationToken ct) => {
@@ -170,4 +166,12 @@ internal static partial class CoordinationEndpoints {
         });
     }
 
+    private static async Task<string> ResolveProjectAsync(string project, CoordinationPrincipal caller,
+        Context.ProjectContextService? catalog, CancellationToken token) {
+        if (project.Contains('/') && catalog is not null &&
+            await catalog.ProjectForRepositoryAsync(project, token) is { } mapped &&
+            (CoordinationProjects.EvotecRepository(project) is not null || caller.ExplicitlyAllowsProject(mapped) || caller.Role == "operator"))
+            project = mapped;
+        return caller.ProjectKey(project);
+    }
 }

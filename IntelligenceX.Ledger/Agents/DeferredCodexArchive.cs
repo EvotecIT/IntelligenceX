@@ -16,7 +16,8 @@ internal sealed partial class AgentService {
         var archive = new DeferredCodexArchive(CodexCli.Resolve(_settings.CodexExecutable), async (thread, ct) =>
             (await _ledger.CodexArchiveGuardAsync(thread, ct).ConfigureAwait(false)).Pending ||
             await LocalCoordination.HasPendingCodexArchiveWorkAsync(_settings, thread, ct).ConfigureAwait(false));
-        await new DeferredArchiveStore(settings).SweepAsync(archive.ProcessAsync, DateTimeOffset.UtcNow, token).ConfigureAwait(false);
+        await new DeferredArchiveStore(settings).SweepAsync(archive.ProcessAsync, DateTimeOffset.UtcNow, token, archive.CleanupAsync)
+            .ConfigureAwait(false);
     }
 }
 
@@ -94,6 +95,33 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             return "waiting-for-writer";
         }
         return await ArchiveListedAsync(native.CallAsync, threadId, cwd, attempt).ConfigureAwait(false) ? "archived" : "archive-unconfirmed";
+    }
+
+    internal async Task<string> CleanupAsync(DeferredArchiveRequest job, DeferredArchiveAttempt attempt) {
+        if (!job.CleanupPending || job.Checkout is not { Linked: true } checkout ||
+            job.WorktreeIdentity is not { } identity ||
+            !ArchiveCheckout.SamePath(job.Target.Worktree, checkout.Root) || job.Target.SourceRootId != NativeSourceRoot())
+            return "held:checkout-identity-unconfirmed";
+        var token = attempt.Token;
+        if (checkout.IsRemoved()) return "deleted";
+        if (ArchiveCleanupStore.PathState(checkout.Root) != "directory-present" ||
+            ArchiveCleanupStore.PathState(checkout.GitDirectory) != "directory-present" ||
+            checkout.ReadDeletionIdentity() != identity ||
+            await ArchiveCheckout.CaptureAsync(checkout.Root, token).ConfigureAwait(false) != checkout)
+            return "held:checkout-changed";
+        if (await checkout.HoldAsync(attempt).ConfigureAwait(false) is { } hold) return "held:" + hold;
+
+        var threadId = job.Target.ThreadId;
+        await using var native = await CodexAppServer.OpenPrivateAsync(executable, token).ConfigureAwait(false);
+        if (await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false },
+                thread => UsesCheckout(thread, threadId, checkout.Root), token, attempt.ReportProgress).ConfigureAwait(false))
+            return "held:worktree-in-use";
+        if (await pendingLedgerWork(threadId, token).ConfigureAwait(false)) return "held:ledger-work-pending";
+        if (!await ArchiveListedAsync(native.CallAsync, threadId, job.Target.WorkingDirectory, attempt).ConfigureAwait(false))
+            return "held:archive-unconfirmed";
+        var turn = await LatestTurnAsync(native, Target(threadId), token).ConfigureAwait(false);
+        if (!IsCompleted(turn) || Field(turn, "id") != job.TurnId) return "held:archive-turn-changed";
+        return await checkout.RemoveLinkedAsync(identity, attempt).ConfigureAwait(false);
     }
 
     private static JsonObject Target(Guid threadId) => new() { ["threadId"] = threadId.ToString("D") };

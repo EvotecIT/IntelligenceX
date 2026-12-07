@@ -20,6 +20,8 @@ public sealed record CoordinationPolicy(long Revision, MachineCapacity[] Machine
     /// <summary>Repositories every coordination client, host and operator may work in, besides those their configuration
     /// lists. Added live by the operator (<c>ix ledger project add</c>); a repository is allowed only once someone adds it.</summary>
     public string[] Projects { get; set; } = [];
+    /// <summary>Allow repository names in the EvotecIT GitHub namespace for configured fleet principals.</summary>
+    public bool AllowEvotecRepositories { get; set; }
     public Dictionary<string, string> Priority { get; set; } = new(StringComparer.Ordinal) {
         ["benchmark"] = "normal", ["build"] = "normal", ["test"] = "normal"
     };

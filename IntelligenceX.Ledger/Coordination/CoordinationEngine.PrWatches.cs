@@ -25,7 +25,7 @@ public sealed partial class CoordinationEngine {
             request.SessionProvider is "codex" or "claude" && Id(request.SessionId) &&
             (request.SessionAddress is null || request.SessionAddress.Length is > 0 and <= 300 && !request.SessionAddress.Any(char.IsControl)) &&
             (request.Events is null || request.Events is { Length: > 0 and <= 5 } && request.Events.All(PrWatchEvents.Contains)), "invalid-pr-watch");
-        Require(caller.Role == "operator" || caller.Projects.Contains(request.Project, StringComparer.Ordinal), "project-not-authorized");
+        Require(caller.Role == "operator" || caller.AllowsProject(request.Project), "project-not-authorized");
         request = request with {
             Repo = request.Repo.ToLowerInvariant(),
             ExpectedHead = request.ExpectedHead?.ToLowerInvariant(),
@@ -48,7 +48,7 @@ public sealed partial class CoordinationEngine {
 
     internal CoordinationPrWatch PullRequestWatchStatus(string id, CoordinationPrincipal caller, bool cancel = false) {
         Require(state.PrWatches.TryGetValue(id, out var entry) &&
-            (caller.Role == "operator" || entry.Owner == caller.Id && caller.Projects.Contains(entry.Request.Project)), "pr-watch-not-found");
+            (caller.Role == "operator" || entry.Owner == caller.Id && caller.AllowsProject(entry.Request.Project)), "pr-watch-not-found");
         if (!cancel || entry.View.State == "cancelled")
             return entry.View.Review is { } review ? entry.View with { Review = ReviewOutcome(review) } : entry.View;
         Require(entry.View.Merge?.State != "sending", "pr-merge-already-started");

@@ -49,6 +49,32 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
     /// <summary>Assigned only by service authentication, never by configuration or a command body.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? RequesterId { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool AllowEvotecRepositories { get; init; }
+
+    internal bool ExplicitlyAllowsProject(string project) => Projects.Contains(project, StringComparer.Ordinal);
+
+    internal bool AllowsProject(string project) => ExplicitlyAllowsProject(project) ||
+        AllowEvotecRepositories && RequesterId is null && CoordinationProjects.RepositoryName(project);
+
+    internal string ProjectKey(string project) {
+        if (project is null) return project!;
+        if (!AllowEvotecRepositories || RequesterId is not null) return project;
+        if (CoordinationProjects.EvotecRepository(project) is { } repository) project = repository;
+        if (ExplicitlyAllowsProject(project) || !CoordinationProjects.RepositoryName(project)) return project;
+        var aliases = Projects.Where(candidate => candidate.Equals(project, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return aliases.Length == 1 ? aliases[0] : project.ToLowerInvariant();
+    }
+
+    internal CoordinationPrincipal WithProjectPolicy(CoordinationPolicy policy) {
+        var scoped = WithAddedProjects(policy.Projects);
+        return scoped.AllowEvotecRepositories == policy.AllowEvotecRepositories ? scoped
+            : scoped with { AllowEvotecRepositories = policy.AllowEvotecRepositories };
+    }
+
+    internal CoordinationPrincipal WithAddedProjects(string[] added) => added.All(Projects.Contains) ? this
+        : this with { Projects = Projects.Union(added, StringComparer.Ordinal).ToArray() };
 }
 
 /// <summary>Separate opt-in command credentials; Ledger observation credentials grant no command authority.</summary>

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
+using IntelligenceX.Ledger.Reporting;
 
 namespace IntelligenceX.Ledger.Agents;
 
@@ -12,6 +13,10 @@ namespace IntelligenceX.Ledger.Agents;
 /// answers through the supported clients, retires finished helpers, and records tokens for every turn it causes.
 /// Waiting is plain HTTP reads and app-server notifications; no model is ever used to wait or poll.</summary>
 public static class AgentHost {
+    internal static string DefaultConfigPath() => Path.Combine(OperatingSystem.IsWindows()
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IntelligenceX", "Ledger")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share", "intelligencex-ledger"), "agent.json");
+
     public static AgentSettings Load(string path) =>
         JsonSerializer.Deserialize<AgentSettings>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web) {
             UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
@@ -37,6 +42,7 @@ public static class AgentHost {
             using var stop = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
             using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; stop.Cancel(); });
+            var cleaning = Task.Run(() => new ScratchCleanupStore(settings).RunAsync(stop.Token), stop.Token);
             using var publisher = new SignInPublisher(settings.ReporterConfig);
             var publishing = publisher.RunAsync(stop.Token);
             var codexRefresh = new CodexRefreshIncident(settings.StateDirectory, publisher.Publish);
@@ -44,6 +50,7 @@ public static class AgentHost {
             await RunAsync(settings, settings.MachineId, stop.Token, publisher.Publish, codexRefresh).ConfigureAwait(false);
             await local.ConfigureAwait(false);
             try { await publishing.ConfigureAwait(false); } catch (OperationCanceledException) { }
+            try { await cleaning.ConfigureAwait(false); } catch (OperationCanceledException) { }
             return 0;
         }
     }

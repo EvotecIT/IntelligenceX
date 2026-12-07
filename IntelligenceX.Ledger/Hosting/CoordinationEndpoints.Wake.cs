@@ -31,6 +31,13 @@ internal static partial class CoordinationEndpoints {
         app.MapPost(Prefix + "/pr-watches", async (CoordinationPrWatchRequest request, HttpContext http, CancellationToken ct) => {
             var project = projects is not null && request.Repo is not null
                 ? await projects.ProjectForRepositoryAsync(request.Repo, ct) : null;
+            var caller = Caller(http);
+            var evotec = CoordinationProjects.EvotecRepository(request.Repo);
+            if (project is not null && evotec is null)
+                CoordinationValidation.Require(caller.ExplicitlyAllowsProject(project), "project-not-authorized");
+            project ??= caller.AllowEvotecRepositories ? evotec : null;
+            if (project is not null) project = caller.ProjectKey(project);
+            request = request with { Project = caller.ProjectKey(request.Project) };
             CoordinationValidation.Require(string.Equals(project ?? request.Repo, request.Project, StringComparison.Ordinal),
                 "pr-watch-repository-not-enrolled");
             CoordinationValidation.Require(request.Action != "merge" || merges?.EnabledFor(request.Repo) == true,
@@ -42,7 +49,7 @@ internal static partial class CoordinationEndpoints {
         app.MapGet(Prefix + "/pr-watches/review", async (string project, string repo, int number, string head, string baseCommit,
             HttpContext http, CancellationToken ct) =>
             Results.Ok(new PrWatchReviewLookup(await store.PrWatchAsync(
-                engine => engine.PullRequestReviewStatus(project, repo, number, head, baseCommit, Caller(http)), DateTimeOffset.UtcNow, ct))));
+                engine => engine.PullRequestReviewStatus(Caller(http).ProjectKey(project), repo, number, head, baseCommit, Caller(http)), DateTimeOffset.UtcNow, ct))));
         app.MapPost(Prefix + "/pr-watches/{id}/cancel", async (string id, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.PrWatchAsync(engine => engine.PullRequestWatchStatus(id, Caller(http), cancel: true), DateTimeOffset.UtcNow, ct)));
     }

@@ -82,7 +82,7 @@ public static class CoordinationValidation {
         Require(r.Helper?.Effort != "ultra" || r.RequiredProvider == "codex", "invalid-helper-options");
         Checkpoint(c);
         Require(!WatchedReviewSource.UsesBaseReference(c) || WatchedReviewSource.BaseCommit(r) is not null, "invalid-review-base-reference");
-        Require(caller.Projects.Contains(c!.Project, StringComparer.Ordinal), "project-not-authorized");
+        Require(caller.AllowsProject(c!.Project), "project-not-authorized");
         Require(r.Dependencies is { Length: <= 64 } && r.Dependencies.All(Id) && !r.Dependencies.Contains(r.Id) &&
             r.Dependencies.Distinct().Count() == r.Dependencies.Length, "invalid-dependencies");
         Require(r.Kind is not ("agent" or "handoff") || r.WorkerId is not null && r.Resources.AgentSlots > 0, "worker-required");

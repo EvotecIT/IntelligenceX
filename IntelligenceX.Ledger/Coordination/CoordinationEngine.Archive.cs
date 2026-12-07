@@ -77,7 +77,7 @@ public sealed partial class CoordinationEngine {
         Require(entry.Work.Machine is null || entry.Work.Machine == caller.MachineId, "import-machine-conflict");
         Require(entry.Work.Request.MachineId is null || entry.Work.Request.MachineId == caller.MachineId, "import-machine-conflict");
         // The same project scope as a submission: a host can't write history for a project its sessions may not ask about.
-        Require(caller.Projects.Contains(entry.Work.Request.Checkpoint.Project, StringComparer.Ordinal), "project-not-authorized");
+        Require(caller.AllowsProject(entry.Work.Request.Checkpoint.Project), "project-not-authorized");
         Require(Terminal.Contains(entry.Work.State), "import-not-finished");
         Require(!state.Work.ContainsKey(id), "import-conflict");
         if (archived is not null) {

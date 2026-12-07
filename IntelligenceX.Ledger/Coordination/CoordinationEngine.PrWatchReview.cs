@@ -10,7 +10,8 @@ public sealed partial class CoordinationEngine {
 
     internal PrWatchReview? PullRequestReviewStatus(string project, string repo, int number, string head, string baseCommit,
         CoordinationPrincipal caller) {
-        Require(caller.Role == "operator" || caller.Projects.Contains(project, StringComparer.Ordinal), "project-not-authorized");
+        Require(caller.Role == "operator" || caller.ExplicitlyAllowsProject(project) ||
+            CoordinationProjects.EvotecRepository(repo) is not null && caller.AllowsProject(project), "project-not-authorized");
         return FindReview(project, repo, number, head, baseCommit);
     }
 
@@ -31,9 +32,8 @@ public sealed partial class CoordinationEngine {
             return (null, "review-source-unavailable");
         var principal = configuredPrincipals?.FirstOrDefault(candidate => candidate.Id == entry.Owner &&
             candidate.Role == "client" && candidate.MachineId == entry.Machine);
-        if (principal is null || !principal.Projects.Contains(request.Project) && !state.Policy.Projects.Contains(request.Project))
-            return (null, "project-not-authorized");
-        var caller = principal with { Projects = principal.Projects.Union(state.Policy.Projects, StringComparer.Ordinal).ToArray() };
+        var caller = principal?.WithProjectPolicy(state.Policy);
+        if (caller is null || !caller.AllowsProject(request.Project)) return (null, "project-not-authorized");
         var id = ReviewId(request.Project, request.Repo, request.Number, head, baseCommit);
         var name = request.Repo + "#" + request.Number;
         var task = "Review " + name + " at head " + head + " against base commit " + baseCommit +

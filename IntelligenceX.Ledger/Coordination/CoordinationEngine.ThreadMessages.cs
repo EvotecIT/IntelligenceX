@@ -12,6 +12,7 @@ public sealed partial class CoordinationEngine {
         Require(caller.Role == "client" && Id(caller.MachineId) && caller.RequesterId is null, "message-role-denied");
         // Each refusal names the field to change, so a caller can correct it instead of guessing.
         Require(request is not null, "invalid-message");
+        request = request! with { Project = caller.ProjectKey(request.Project) };
         Require(Id(request!.Id) && request.Id.Length <= 120 && request.Id is not ("." or ".."), "invalid-message-id");
         Require(Id(request.Project), "invalid-message-project");
         Require(Id(request.Machine), "invalid-message-machine");
@@ -21,7 +22,7 @@ public sealed partial class CoordinationEngine {
             "invalid-message-sender");
         Require(Text(request.Text), "invalid-message-text");
         Require(request.Mode is "now" or "queue", "invalid-message-mode");
-        Require(caller.Projects.Contains(request.Project, StringComparer.Ordinal), "project-not-authorized");
+        Require(caller.AllowsProject(request.Project), "project-not-authorized");
         var session = request.SessionId.ToLowerInvariant();
         var origin = new CoordinationThreadMessageOrigin(request.Project, caller.MachineId!, request.SenderProvider,
             request.SenderSessionId.ToLowerInvariant(), request.Mode, replyTo);
@@ -60,7 +61,7 @@ public sealed partial class CoordinationEngine {
 
     internal CoordinationThreadMessageStatus ThreadMessageStatus(string id, CoordinationPrincipal caller) {
         Require(state.ThreadMessages.TryGetValue(id, out var message) && message.Message is { } origin &&
-            (caller.Role == "operator" || caller.Id == message.Owner && caller.Projects.Contains(origin.Project, StringComparer.Ordinal)),
+            (caller.Role == "operator" || caller.Id == message.Owner && caller.AllowsProject(origin.Project)),
             "message-not-found");
         return ThreadMessageView(message);
     }
@@ -69,7 +70,7 @@ public sealed partial class CoordinationEngine {
         Require(caller.Role == "host", "messages-role-denied");
         if (!MessageMachineEnabled(caller.MachineId)) return new([], null);
         var items = state.ThreadMessages.Values.Where(w => w.Order > afterOrder && w.State == "due" && w.MachineId == caller.MachineId &&
-            w.ExpiresAtUtc > now && caller.Projects.Contains(w.Message!.Project, StringComparer.Ordinal) &&
+            w.ExpiresAtUtc > now && caller.AllowsProject(w.Message!.Project) &&
             w.Delivery is null or { Stage: "held" }).OrderBy(w => w.Order).Take(17).ToArray();
         return new(items.Take(16).ToArray(), items.Length > 16 ? items[15].Order : null);
     }

@@ -130,7 +130,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         string? output, Func<(string? Project, string? Branch, string? Commit)> checkout) {
         static McpException Rejected(string error, string hint) =>
             new(JsonSerializer.Serialize(new { outcome = "rejected", error, hint }));
-        var named = project is null ? null : RepositoryName(project);
+        var named = project is null ? null : ProjectName(project);
         if (project is not null && named is null)
             throw Rejected("invalid-project", "Use the repository name, such as CanopyX, or owner/name.");
         var here = checkout();
@@ -146,12 +146,19 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         return (named, branch ?? DefaultBranch, commit ?? Unpinned);
     }
 
-    /// <summary>The repository name from <c>name</c>, <c>owner/name</c>, an HTTPS or SSH URL, with any <c>.git</c> removed.</summary>
-    internal static string? RepositoryName(string value) {
+    internal static string? ProjectName(string value) {
+        if (DeclarationValidation.Identifier(value)) return value;
         var name = value.Trim().TrimEnd('/');
+        foreach (var prefix in new[] { "https://github.com/", "ssh://git@github.com/", "git@github.com:" }) {
+            if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            name = name[prefix.Length..];
+            break;
+        }
         if (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-        name = name.Split('/', ':').Last();
-        return DeclarationValidation.Identifier(name) ? name : null;
+        if (CoordinationProjects.EvotecRepository(name) is { } repository) return repository;
+        // Keep a foreign owner attached until the service checks the explicit catalog grant.
+        return name.Split('/') is [var owner, var other] && owner is { Length: > 0 and <= 39 } &&
+            owner.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && CoordinationProjects.RepositoryName(other) ? name : null;
     }
 
     [McpServerTool(Name = "wake", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -259,7 +266,8 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
 
     private static (string? Project, string? Branch, string? Commit) GitSource() {
         var remote = Git("remote", "get-url", "origin");
-        var project = remote is null ? null : RepositoryName(remote);
+        // Never infer an organization project from the name of a fork or a local remote.
+        var project = remote is { } origin && !DeclarationValidation.Identifier(origin) ? ProjectName(origin) : null;
         var branch = Git("rev-parse", "--abbrev-ref", "HEAD");
         return (project, branch is null or "HEAD" ? null : branch, Git("rev-parse", "HEAD"));
     }

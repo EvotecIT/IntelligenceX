@@ -235,7 +235,7 @@ public sealed partial class CoordinationEngine {
         CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) {
         Require(table.TryGetValue(id, out var wake) && caller.Role == "host" && wake.MachineId == caller.MachineId,
             "wake-delivery-owner-conflict");
-        Require(wake.Message is null || caller.Projects.Contains(wake.Message.Project, StringComparer.Ordinal), "project-not-authorized");
+        Require(wake.Message is null || caller.AllowsProject(wake.Message.Project), "project-not-authorized");
         var nativeClaim = command.Stage == "sending" && command.EvidenceRef == CoordinationWakeDeliveryCommand.ClaudeNativeClaim;
         var claudeWake = wake.Provider == "claude" && wake.Message is null;
         Require(Id(command.AttemptId) && (command.EvidenceRef is null || Id(command.EvidenceRef)) &&

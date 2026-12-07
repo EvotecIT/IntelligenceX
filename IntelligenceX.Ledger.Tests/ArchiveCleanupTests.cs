@@ -355,6 +355,138 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
+    public async Task WorktreeDeletionWaitsForArchiveAndPreservesIgnoredFilesUntilExplicitRetry() {
+        var token = CancellationToken.None;
+        var repository = CreateDirectory("git-primary");
+        var worktree = Path.Combine(_root, "git-linked");
+        async Task Git(params string[] args) =>
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token));
+        await Git("init", "--initial-branch=main");
+        File.WriteAllText(Path.Combine(repository, ".gitignore"), "private.txt\n");
+        await Git("add", ".gitignore");
+        await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "-m", "Fixture");
+        await Git("worktree", "add", "--detach", worktree);
+
+        var local = NewChat() with { WorkingDirectory = worktree };
+        var id = Guid.Parse(local.Id);
+        var store = new DeferredArchiveStore(Settings());
+        var job = await store.EnqueueAsync(id, local, "completed-turn", null, [], token, deleteWorktree: true);
+        Assert.Throws<InvalidDataException>(() => store.RequestWorktreeDeletion(id, job.RequestId));
+        var ignored = Path.Combine(worktree, "private.txt");
+        File.WriteAllText(ignored, "unpublished data");
+        var cleanupCalls = 0;
+        Task<string> Cleanup(DeferredArchiveRequest archived, DeferredArchiveAttempt attempt) {
+            cleanupCalls++;
+            return archived.Checkout!.RemoveLinkedAsync(archived.WorktreeIdentity!.Value, attempt);
+        }
+        await store.SweepAsync((_, _) => Task.FromResult("archived"), ReadyAt, token, Cleanup);
+        Assert.Equal(0, cleanupCalls);
+        await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
+        var brief = JsonSerializer.SerializeToElement(store.Brief(id), LedgerJson.Options);
+        Assert.Equal("held:checkout-has-local-or-ignored-files", brief.GetProperty("cleanup").GetString());
+        Assert.Equal("unpublished data", File.ReadAllText(ignored));
+        File.Delete(ignored);
+
+        var tracked = Path.Combine(worktree, ".gitignore");
+        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--assume-unchanged", ".gitignore"], token));
+        File.AppendAllText(tracked, "# uncommitted\n");
+        store.RequestWorktreeDeletion(id, job.RequestId);
+        await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
+        brief = JsonSerializer.SerializeToElement(store.Brief(id), LedgerJson.Options);
+        Assert.Equal("held:checkout-has-hidden-index-paths", brief.GetProperty("cleanup").GetString());
+        Assert.Contains("# uncommitted", File.ReadAllText(tracked));
+        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--no-assume-unchanged", ".gitignore"], token));
+        File.WriteAllText(tracked, "private.txt\n");
+
+        Assert.Equal("queued", store.RequestWorktreeDeletion(id, job.RequestId).WorktreeCleanup);
+        await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
+        brief = JsonSerializer.SerializeToElement(store.Brief(id), LedgerJson.Options);
+        Assert.Equal("deleted", brief.GetProperty("cleanup").GetString());
+        Assert.Equal("absent", brief.GetProperty("worktree").GetString());
+        Assert.Equal("absent", brief.GetProperty("gitRegistration").GetString());
+        Assert.Equal(3, cleanupCalls);
+        Assert.True(File.Exists(Path.Combine(repository, ".gitignore")));
+    }
+
+    [Fact]
+    public async Task RecreatedWorktreeMustNotInheritAnEarlierDeletionOptIn() {
+        var token = CancellationToken.None;
+        var repository = CreateDirectory("git-primary");
+        var worktree = Path.Combine(_root, "git-linked");
+        async Task Git(params string[] args) =>
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token));
+        await Git("init", "--initial-branch=main");
+        await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
+        await Git("worktree", "add", "--detach", worktree);
+        var first = (await ArchiveCheckout.CaptureAsync(worktree, token))!;
+        var identity = first.SealDeletionIdentity();
+        await Git("worktree", "remove", "--", worktree);
+        await Git("worktree", "add", "--detach", worktree);
+        Assert.Equal(first, await ArchiveCheckout.CaptureAsync(worktree, token));
+        Assert.Equal("held:checkout-changed", await first.RemoveLinkedAsync(identity, new(token, () => { }, () => { })));
+        Assert.True(Directory.Exists(worktree));
+    }
+
+    [Fact]
+    public void ScratchDeletionIsOptInAndLeavesAnExactReceiptAcrossWorkerRestarts() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var ticket = store.Allocate();
+        var contents = Path.Combine(Directory.CreateDirectory(Path.Combine(ticket.Path, "nested")).FullName, "artifact.txt");
+        File.WriteAllText(contents, "disposable");
+        var unrelated = CreateDirectory("unregistered");
+        store.Sweep(CancellationToken.None);
+        Assert.True(File.Exists(contents));
+        Assert.Throws<InvalidDataException>(() => store.Apply(Guid.NewGuid(), "delete"));
+        Assert.Equal("queued", store.Apply(ticket.Id, "delete").State);
+
+        var restarted = new ScratchCleanupStore(settings);
+        restarted.Sweep(CancellationToken.None);
+        Assert.Equal("deleted", restarted.Apply(ticket.Id, "status").State);
+        Assert.False(Directory.Exists(ticket.Path));
+        Assert.True(Directory.Exists(unrelated));
+    }
+
+    [Fact]
+    public void RecreatedScratchPathMustNotInheritAnEarlierDeletionOptIn() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate();
+        File.Delete(Path.Combine(ticket.Path, ".ix-ledger-scratch"));
+        Directory.Delete(ticket.Path);
+        Directory.CreateDirectory(ticket.Path);
+        var sentinel = Path.Combine(ticket.Path, "unrelated");
+        File.WriteAllText(sentinel, "keep");
+        store.Apply(ticket.Id, "delete");
+        store.Sweep(CancellationToken.None);
+        Assert.Equal("scratch-identity-changed", store.Apply(ticket.Id, "status").Reason);
+        Assert.Equal("keep", File.ReadAllText(sentinel));
+    }
+
+    [Fact]
+    public void ScratchCleanupRetainsGitDataAndCanBeCancelled() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate();
+        var marker = Path.Combine(Directory.CreateDirectory(Path.Combine(ticket.Path, "repository")).FullName, ".git");
+        File.WriteAllText(marker, "gitdir: other data");
+        var sentinel = Path.Combine(ticket.Path, "preserve");
+        File.WriteAllText(sentinel, "still here");
+        store.Apply(ticket.Id, "delete");
+        store.Sweep(CancellationToken.None);
+        var held = store.Apply(ticket.Id, "status");
+        Assert.Equal("held", held.State);
+        Assert.Equal("git-checkout-present", held.Reason);
+        Assert.Equal("still here", File.ReadAllText(sentinel));
+        Assert.True(File.Exists(marker));
+        Assert.Equal("cancelled", store.Apply(ticket.Id, "cancel").State);
+    }
+
+    private AgentSettings ScratchSettings() => new() {
+        MachineId = "fixture", ReporterConfig = Path.Combine(_root, "reporter.json"),
+        CoordinationConfig = Path.Combine(_root, "coordination.json"), StateDirectory = Path.Combine(_root, "state"),
+        WorkspaceRoot = CreateDirectory("workspaces"), Capabilities = []
+    };
+
+    [Fact]
     public async Task DeferredArchiveCancellationIsBoundToOneRegistration() {
         var local = NewChat() with { WorkingDirectory = CreateDirectory("non-repository") };
         var id = Guid.Parse(local.Id);
@@ -576,5 +708,11 @@ public sealed class ArchiveCleanupTests : IDisposable {
         store.Observe([session], _archives, now, now);
     }
 
-    public void Dispose() => Directory.Delete(_root, recursive: true);
+    public void Dispose() {
+        var objects = Path.Combine(_root, "git-primary", ".git", "objects");
+        if (OperatingSystem.IsWindows() && Directory.Exists(objects))
+            foreach (var file in Directory.EnumerateFiles(objects, "*", SearchOption.AllDirectories))
+                File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+        Directory.Delete(_root, recursive: true);
+    }
 }

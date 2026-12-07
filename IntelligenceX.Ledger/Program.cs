@@ -59,6 +59,7 @@ public static class Program {
         if (args.Length == 4 && args[0] == "notify" && args[1] == "--config")
             return await LocalReporter.RunNotifyChainAsync(args[2], args[3]);
         if (args.Length > 0 && args[0] == "archive-cleanup") return await ArchiveCleanupCommand.RunAsync(args);
+        if (args.Length > 0 && args[0] == "cleanup") return ScratchCleanupCommand.Run(args);
         if (args is ["codex-queue", "--thread", var thread] && Guid.TryParseExact(thread, "D", out var threadId))
             return await Agents.CodexQueueReader.PrintAsync(threadId);
         if (LeaseApprovalCommand.Matches(args)) return await LeaseApprovalCommand.RunAsync(args);
@@ -71,7 +72,7 @@ public static class Program {
                 "       IntelligenceX.Ledger agent-enroll --service <service-json-file> --machine <id> --out <folder> [--local] [--apply]\n" +
                 "       IntelligenceX.Ledger backup --config <local-json-file> --out <new-backup-path>\n" +
                 "       IntelligenceX.Ledger restore --config <local-json-file> --from <backup-path>\n" +
-                "       IntelligenceX.Ledger compact --config <local-json-file>\n" + LeaseApprovalCommand.Usage + "\n" + ArchiveCleanupCommand.Usage);
+                "       IntelligenceX.Ledger compact --config <local-json-file>\n" + LeaseApprovalCommand.Usage + "\n" + ArchiveCleanupCommand.Usage + "\n" + ScratchCleanupCommand.Usage);
             return 2;
         }
         if (args[0] == "report") ReportPriority(ProcessPriority.EnsureNormal());
