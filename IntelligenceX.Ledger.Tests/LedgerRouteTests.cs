@@ -101,6 +101,28 @@ public sealed class LedgerRouteTests {
     }
 
     [Fact]
+    public async Task ThreeStalledHandshakesStayUnreachableAndCallerCancellationStaysCancellation() {
+        using var first = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        using var second = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        using var third = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        foreach (var endpoint in new[] { first, second, third }) endpoint.Start();
+        static string Address(System.Net.Sockets.TcpListener listener) => $"https://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/";
+        using var ledger = LedgerReadClient.ForCoordination(new(Address(first), Token, new string('a', 64)) {
+            AlternateEndpoints = [Address(second), Address(third)]
+        });
+
+        var failure = await Assert.ThrowsAsync<LedgerUnreachableException>(() => ledger.HostAsync(Observation()));
+        Assert.Equal("connect-timeout", failure.Reason);
+        Assert.True(first.Pending());
+        Assert.True(second.Pending());
+        Assert.True(third.Pending());
+
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ledger.HostAsync(Observation(), cancellation.Token));
+        Assert.True(cancellation.IsCancellationRequested);
+    }
+
+    [Fact]
     public void AlternateEndpointsNeedTheSameExplicitPinAndUseOnlyHttpsOrigins() {
         var settings = new LedgerClientSettings {
             Endpoint = "https://ledger.example/", ReadToken = Token, AlternateEndpoints = ["https://backup.example/"]

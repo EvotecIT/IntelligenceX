@@ -46,6 +46,9 @@ public sealed partial class LedgerReadClient : IDisposable {
         }
         var endpoint = new Uri(settings.Endpoint);
         var alternateRoutes = settings.AlternateRoutes(endpoint);
+        // SocketsHttpHandler bounds both TCP and TLS with its own cancellation source. Even three setup attempts
+        // leave time under the 15-second command deadline while the caller's cancellation remains independent.
+        if (alternateRoutes.Length > 0) handler.ConnectTimeout = TimeSpan.FromSeconds(3);
         var transport = alternateRoutes.Length == 0 ? (HttpMessageHandler)handler : new LedgerRouteHandler(endpoint, alternateRoutes, handler);
         var client = new HttpClient(transport) { BaseAddress = endpoint, Timeout = timeout };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.ReadToken);

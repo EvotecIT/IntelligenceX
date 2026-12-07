@@ -36,6 +36,12 @@ internal sealed class LedgerRouteHandler(Uri primary, Uri[] alternate, HttpMessa
                     error.InnerException is ConnectFailure)) {
                 // A failed DNS lookup, connection attempt or TLS handshake has sent no command. A timeout after
                 // connecting, a dropped response, and all HTTP statuses keep the original attempt's disposition.
+            } catch (OperationCanceledException error) when (!token.IsCancellationRequested && error.InnerException is TimeoutException) {
+                // Inside HttpClient's handler, this shape is SocketsHttpHandler's own connection setup timeout.
+                // Cancellation of the whole request has cancelled token and skips this catch.
+                if (attempt + 1 == _routes.Length)
+                    throw new HttpRequestException(HttpRequestError.ConnectionError, "Ledger connection setup timed out.",
+                        new ConnectFailure(SocketError.TimedOut));
             } finally {
                 // The caller owns the repeatable content. A failed connection has not started writing it.
                 candidate.Content = null;
