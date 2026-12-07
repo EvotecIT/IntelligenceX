@@ -15,7 +15,9 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
     private static readonly TimeSpan DirectoryFreshness = TimeSpan.FromMinutes(10);
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _aliasGate = new(1, 1);
     private Snapshot? _snapshot;
+    private (DateTimeOffset LoadedAt, IReadOnlyDictionary<string, string> Aliases)? _aliases;
     private readonly IReadOnlyDictionary<string, string>? _repositoryProjects;
 
     internal ProjectContextService(string? catalogPath, TimeProvider? timeProvider, IReadOnlyDictionary<string, string> repositoryProjects)
@@ -39,23 +41,36 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
         return new(snapshot.LoadedAt, snapshot.Catalog.Projects.Select(project => View(snapshot, project, [])).ToArray(), coverage.ToArray());
     }
 
-    internal async Task<string?> ProjectForRepositoryAsync(string repository, CancellationToken token) {
-        if (_repositoryProjects?.FirstOrDefault(pair =>
-            pair.Key.Equals(repository, StringComparison.OrdinalIgnoreCase)).Value is { } configured) return configured;
-        var snapshot = await LoadAsync(token);
-        var matches = snapshot.Catalog.Projects.Where(project =>
-            string.Equals(project.Repository, repository, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        return matches.Length == 1 ? matches[0].Id : null;
+    internal async Task<IReadOnlyDictionary<string, string>> RepositoryAliasesAsync(CancellationToken token) {
+        await _aliasGate.WaitAsync(token);
+        try {
+            var now = _time.GetUtcNow();
+            if (_aliases is { } cached && now >= cached.LoadedAt && now - cached.LoadedAt < RefreshInterval) return cached.Aliases;
+            ProjectCatalog catalog;
+            try { catalog = await ReadCatalogAsync(now, token); }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException) {
+                catalog = new();
+            }
+            var aliases = BuildRepositoryAliases(catalog);
+            _aliases = (now, aliases);
+            return aliases;
+        } finally { _aliasGate.Release(); }
     }
 
-    internal async Task<string?> RepositoryForProjectAsync(string id, CancellationToken token) {
-        var configured = _repositoryProjects?.Where(pair => pair.Value == id)
-            .Select(pair => pair.Key).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
-        if (configured is { Length: > 0 }) return configured.Length == 1 ? configured[0] : null;
-        var snapshot = await LoadAsync(token);
-        var matches = snapshot.Catalog.Projects.Where(project => project.Id == id && project.Repository is not null).Take(2).ToArray();
-        if (matches.Length != 1 || matches[0].Repository is not { } repository) return null;
-        return await ProjectForRepositoryAsync(repository, token) == id ? repository : null;
+    private IReadOnlyDictionary<string, string> BuildRepositoryAliases(ProjectCatalog catalog) {
+        var configured = _repositoryProjects ?? new Dictionary<string, string>();
+        var mappings = configured.Concat(catalog.Projects
+            .Where(project => project.Repository is { } repo &&
+                !configured.Keys.Contains(repo, StringComparer.OrdinalIgnoreCase))
+            .Select(project => new KeyValuePair<string, string>(project.Repository!, project.Id)))
+            .Where(pair => CoordinationProjects.RepositoryOwner(pair.Key) is not null && DeclarationValidation.Identifier(pair.Value))
+            .Select(pair => (Repository: CoordinationProjects.ProjectKey(pair.Key), Project: pair.Value))
+            .Distinct().ToArray();
+        var uniqueProjects = mappings.GroupBy(pair => pair.Project, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        return mappings.GroupBy(pair => pair.Repository, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1 && uniqueProjects.Contains(group.First().Project))
+            .ToDictionary(group => group.Key, group => group.Single().Project, StringComparer.Ordinal);
     }
 
     /// <summary>Returns one project with optional bounded supporting excerpts.</summary>
@@ -140,12 +155,8 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
             if (_snapshot is { } cached && now >= cached.LoadedAt && now - cached.LoadedAt < RefreshInterval) return cached;
             if (catalogPath is null) return _snapshot = new(now, new(), [], ["project-directory-not-enrolled"]);
             ProjectCatalog catalog;
-            try {
-                ValidateFile(catalogPath, MaximumCatalogBytes);
-                catalog = JsonSerializer.Deserialize<ProjectCatalog>(await ReadBoundedAsync(catalogPath, MaximumCatalogBytes, token), LedgerJson.Options)
-                    ?? throw new InvalidDataException("Project catalog is missing.");
-                Validate(catalog, now);
-            } catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException) {
+            try { catalog = await ReadCatalogAsync(now, token); }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException) {
                 return _snapshot = new(now, new(), [], ["project-directory-unavailable"]);
             }
             var sections = new List<Section>();
@@ -171,6 +182,16 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
             }
             return _snapshot = new(now, catalog, sections.ToArray(), coverage.ToArray());
         } finally { _gate.Release(); }
+    }
+
+    private async Task<ProjectCatalog> ReadCatalogAsync(DateTimeOffset now, CancellationToken token) {
+        if (catalogPath is null) return new();
+        ValidateFile(catalogPath, MaximumCatalogBytes);
+        var catalog = JsonSerializer.Deserialize<ProjectCatalog>(
+            await ReadBoundedAsync(catalogPath, MaximumCatalogBytes, token), LedgerJson.Options)
+            ?? throw new InvalidDataException("Project catalog is missing.");
+        Validate(catalog, now);
+        return catalog;
     }
 
     private static async Task<byte[]> ReadBoundedAsync(string path, int maximumBytes, CancellationToken token) {

@@ -69,6 +69,8 @@ internal sealed class ScratchCleanupStore(AgentSettings settings) {
                 Save(View(id, "queued", "The owning Ledger agent will verify and delete this scratch directory.")),
             ("delete", "held-claimed") =>
                 Save(View(id, "deleting", "The owning Ledger agent will retry the claimed directory.")),
+            ("delete", "held-finalizing") =>
+                Save(View(id, "finalizing", "The owning Ledger agent will verify the remaining empty directory.")),
             ("cancel", "queued" or "held") =>
                 Save(View(id, "cancelled", "The directory is retained. Request delete again when it can be removed.")),
             _ => prior
@@ -93,7 +95,7 @@ internal sealed class ScratchCleanupStore(AgentSettings settings) {
             try {
                 using var locked = Lock(id);
                 var job = Read(id);
-                if (job.State is "queued" or "claiming" or "deleting") Delete(job, token);
+                if (job.State is "queued" or "claiming" or "deleting" or "finalizing") Delete(job, token);
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) {
                 AgentService.Log("scratch-cleanup-ticket-unavailable", id.ToString("N"));
             }
@@ -106,11 +108,14 @@ internal sealed class ScratchCleanupStore(AgentSettings settings) {
         var retiring = Retiring(id);
         var pathState = ArchiveCleanupStore.PathState(target);
         var retiringState = ArchiveCleanupStore.PathState(retiring);
-        var claimed = job.State is "claiming" or "deleting";
+        var finalizing = job.State == "finalizing";
+        var claimed = job.State is "deleting" or "finalizing" ||
+            job.State == "claiming" && retiringState == "directory-present";
         if (pathState is not ("directory-present" or "absent") || retiringState is not ("directory-present" or "absent") ||
             pathState == "directory-present" && retiringState == "directory-present" ||
             job.State == "queued" && retiringState != "absent") {
-            Save(View(id, claimed ? "held-claimed" : "held", "Inspect the exact directory and request delete again.", "path-identity-unconfirmed"));
+            Save(View(id, finalizing ? "held-finalizing" : claimed ? "held-claimed" : "held",
+                "Inspect the exact directory and request delete again.", "path-identity-unconfirmed"));
             return;
         }
 
@@ -126,20 +131,24 @@ internal sealed class ScratchCleanupStore(AgentSettings settings) {
                 Directory.Move(target, retiring);
                 claimed = true;
             }
-            if (ArchiveCleanupStore.PathState(retiring) == "directory-present") {
+            if (!finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present") {
                 Save(View(id, "deleting", "Ledger is removing the claimed scratch directory."));
-                VerifyMarker(retiring, id);
                 Inspect(retiring, token);
-                Remove(retiring, token);
+                ScratchDirectoryRemoval.Apply(retiring, id, Marker, finalizing: false, token);
+                Save(View(id, "finalizing", "Ledger is removing the identity marker and the empty directory."));
+                finalizing = true;
             }
+            if (finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present")
+                ScratchDirectoryRemoval.Apply(retiring, id, Marker, finalizing: true, token);
             if (ArchiveCleanupStore.PathState(target) != "absent" || ArchiveCleanupStore.PathState(retiring) != "absent")
                 throw new InvalidDataException("removal-unconfirmed");
             Save(View(id, "deleted", "No further action."));
         } catch (InvalidDataException error) {
-            Save(View(id, claimed ? "held-claimed" : "held", "Inspect the exact directory and resolve the hold before retrying.", error.Message));
+            Save(View(id, finalizing ? "held-finalizing" : claimed ? "held-claimed" : "held",
+                "Inspect the exact directory and resolve the hold before retrying.", error.Message));
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
             var canRetry = claimed || ArchiveCleanupStore.PathState(retiring) == "directory-present";
-            Save(View(id, canRetry ? "deleting" : "held", canRetry
+            Save(View(id, finalizing ? "finalizing" : canRetry ? "deleting" : "held", canRetry
                 ? "Ledger will retry the claimed directory."
                 : "Close any process using the directory, then request delete again.", "filesystem-busy"));
         }
@@ -155,22 +164,6 @@ internal sealed class ScratchCleanupStore(AgentSettings settings) {
                 throw new InvalidDataException("git-checkout-present");
             if (attributes.HasFlag(FileAttributes.Directory)) Inspect(entry, token, depth + 1);
         }
-    }
-
-    private static void Remove(string path, CancellationToken token, int depth = 0) {
-        CheckDirectory(path, depth);
-        foreach (var entry in Directory.EnumerateFileSystemEntries(path)) {
-            token.ThrowIfCancellationRequested();
-            if (depth == 0 && Path.GetFileName(entry) == Marker) continue;
-            var attributes = File.GetAttributes(entry);
-            if (attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException("linked-content");
-            if (Path.GetFileName(entry).Equals(".git", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("git-checkout-present");
-            if (attributes.HasFlag(FileAttributes.Directory)) Remove(entry, token, depth + 1);
-            else File.Delete(entry);
-        }
-        if (depth == 0) File.Delete(Path.Combine(path, Marker));
-        Directory.Delete(path, recursive: false);
     }
 
     private static void VerifyMarker(string path, Guid id) {

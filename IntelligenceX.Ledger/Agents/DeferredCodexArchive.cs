@@ -116,6 +116,8 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         if (await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false },
                 thread => UsesCheckout(thread, threadId, checkout.Root), token, attempt.ReportProgress).ConfigureAwait(false))
             return "held:worktree-in-use";
+        if (await CodexArchiveLocalWork.HoldAsync(CodexAuthStore.ResolveCodexHome(), threadId, token).ConfigureAwait(false) is { } localHold)
+            return "held:" + localHold;
         if (await pendingLedgerWork(threadId, token).ConfigureAwait(false)) return "held:ledger-work-pending";
         if (!await ArchiveListedAsync(native.CallAsync, threadId, job.Target.WorkingDirectory, attempt).ConfigureAwait(false))
             return "held:archive-unconfirmed";

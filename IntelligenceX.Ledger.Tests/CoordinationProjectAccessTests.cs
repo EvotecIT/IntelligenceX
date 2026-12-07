@@ -55,6 +55,7 @@ public sealed class CoordinationProjectAccessTests {
         }, async (endpoint, _, token) => {
             using var sessions = LedgerReadClient.ForCoordination(new(endpoint, clientToken));
             using var op = LedgerReadClient.ForCoordination(new(endpoint, operatorToken));
+            using var mappedClient = LedgerReadClient.ForCoordination(new(endpoint, foreignToken));
             CoordinationAsk Ask(string project) => new("same-intent", "Check the build.", project, "main", Commit, "codex",
                 "requester-thread", "synthetic-machine");
 
@@ -63,6 +64,7 @@ public sealed class CoordinationProjectAccessTests {
             var before = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(
                 () => sessions.AskAsync(Ask("ExampleOrg/Widget"), token));
             Assert.Equal("project-not-authorized", before.ErrorCode);
+            var existing = await mappedClient.AskAsync(Ask("LegacyWidget") with { Id = "legacy-before-owner" }, token);
             var invalid = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() => op.SetPolicyValueAsync(
                 new("allowedRepositoryOwners", JsonSerializer.SerializeToElement(new[] { "*" }), policy.Revision), token));
             Assert.Equal("invalid-repository-owner-policy", invalid.ErrorCode);
@@ -72,10 +74,15 @@ public sealed class CoordinationProjectAccessTests {
             Assert.Equal(["ExampleOrg", "SecondOrg"], policy.AllowedRepositoryOwners);
             Assert.Empty(policy.Projects);
             var first = await sessions.AskAsync(Ask("ExampleOrg/Widget"), token);
-            Assert.Equal("exampleorg/widget", first.Request.Checkpoint.Project);
+            Assert.Equal("LegacyWidget", first.Request.Checkpoint.Project);
             var retry = await sessions.AskAsync(Ask("exampleORG/WIDGET"), token);
             Assert.Equal(first.Request.Id, retry.Request.Id);
             Assert.Equal(first.Order, retry.Order);
+            var sameExisting = await mappedClient.AskAsync(Ask("exampleORG/WIDGET") with { Id = existing.Request.Id }, token);
+            Assert.Equal(existing.Order, sameExisting.Order);
+            Assert.Equal(existing.Request.Checkpoint.Project, sameExisting.Request.Checkpoint.Project);
+            Assert.Equal(existing.Request.Id,
+                Assert.Single((await mappedClient.CoordinationStatusAsync("ExampleOrg/Widget", token)).Items).Request.Id);
             var other = await sessions.AskAsync(Ask("SecondOrg/Widget") with { Id = "other-allowed" }, token);
             Assert.Equal("secondorg/widget", other.Request.Checkpoint.Project);
             Assert.Equal(first.Request.Id, Assert.Single((await sessions.CoordinationStatusAsync("ExampleOrg/Widget", token)).Items).Request.Id);
@@ -101,10 +108,9 @@ public sealed class CoordinationProjectAccessTests {
             var watchDenied = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() => sessions.WatchPullRequestAsync(
                 new("foreign-watch", "MappedForeign", mappedRepo, 1, "codex", "requester-thread"), token));
             Assert.Equal("project-not-authorized", watchDenied.ErrorCode);
-            using var mappedClient = LedgerReadClient.ForCoordination(new(endpoint, foreignToken));
-            Assert.Equal("exampleorg/widget", (await mappedClient.AskAsync(Ask("ExampleOrg/Widget") with { Id = "mapped-allowed-owner" }, token))
+            Assert.Equal("LegacyWidget", (await mappedClient.AskAsync(Ask("ExampleOrg/Widget") with { Id = "mapped-allowed-owner" }, token))
                 .Request.Checkpoint.Project);
-            Assert.Equal("exampleorg/widget", (await mappedClient.AskAsync(Ask("LegacyWidget") with { Id = "known-project-alias" }, token))
+            Assert.Equal("LegacyWidget", (await mappedClient.AskAsync(Ask("LegacyWidget") with { Id = "known-project-alias" }, token))
                 .Request.Checkpoint.Project);
             Assert.Equal("exampleorg/widget", (await mappedClient.WatchPullRequestAsync(
                 watch with { Id = "legacy-project-watch", Project = "LegacyWidget" }, token)).Repo);

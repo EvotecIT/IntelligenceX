@@ -135,10 +135,6 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
             throw Rejected("invalid-project", "Use an enrolled project ID or a GitHub owner/name.");
         var here = checkout();
         var current = here.Project;
-        if (named is not null && DeclarationValidation.Identifier(named) &&
-            CoordinationProjects.RepositoryOwner(current) is not null &&
-            named.Equals(current!.Split('/')[1], StringComparison.OrdinalIgnoreCase))
-            current = named;
         if (named is null || string.Equals(named, current, StringComparison.OrdinalIgnoreCase)) {
             current ??= named ?? throw Rejected("project-required",
                 "This session isn't in a Git checkout with an origin remote. Pass project (and commit for a review).");
@@ -156,17 +152,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         return CoordinationProjects.RepositoryOwner(name) is not null ? name : OriginProject(name);
     }
 
-    internal static string? OriginProject(string? remote) {
-        if (string.IsNullOrWhiteSpace(remote)) return null;
-        var name = remote.Trim().TrimEnd('/');
-        foreach (var prefix in new[] { "https://github.com/", "ssh://git@github.com/", "git@github.com:" }) {
-            if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-            name = name[prefix.Length..];
-            if (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-            return CoordinationProjects.RepositoryOwner(name) is not null ? name : null;
-        }
-        return null;
-    }
+    internal static string? OriginProject(string? remote) => CoordinationProjects.GitHubOrigin(remote);
 
     [McpServerTool(Name = "wake", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Wake this session once, then end your turn; do not poll or watch. ci: \"owner/repo#123\" wakes it when the checks on that " +

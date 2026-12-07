@@ -37,7 +37,7 @@ public sealed class AskToolsTests {
     public void ThisCheckoutFillsWhatTheCallerLeftOut() {
         Assert.Equal(("ExampleOrg/LocalRepo", "feature/x", Here), AskTools.Source(null, null, null, null, Checkout));
         Assert.Equal(("ExampleOrg/LocalRepo", "main", Here), AskTools.Source("exampleorg/localrepo", "main", null, null, Checkout));
-        Assert.Equal(("LocalRepo", "feature/x", Here), AskTools.Source("LocalRepo", null, null, null, Checkout));
+        Assert.Equal(("LocalRepo", AskTools.DefaultBranch, AskTools.Unpinned), AskTools.Source("LocalRepo", null, null, null, Checkout));
         Assert.Equal(("ExampleOrg/LocalRepo", "main", new string('b', 40)), AskTools.Source("exampleorg/localrepo", "main", new('b', 40), null, Checkout));
         Assert.Equal(("SecondOrg/LocalRepo", AskTools.DefaultBranch, AskTools.Unpinned),
             AskTools.Source("SecondOrg/LocalRepo", null, null, null, Checkout));

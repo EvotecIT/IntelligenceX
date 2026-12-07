@@ -4,15 +4,14 @@ using IntelligenceX.Ledger.Coordination;
 namespace IntelligenceX.Ledger.Hosting;
 
 internal static partial class CoordinationEndpoints {
-    private static void MapAsk(WebApplication app, CoordinationStore store, CoordinationArtifactStore artifacts, CoordinationImageStore images,
-        Context.ProjectContextService? projects) {
+    private static void MapAsk(WebApplication app, CoordinationStore store, CoordinationArtifactStore artifacts, CoordinationImageStore images) {
         // Archived requests keep their ids: a retry gets the archived work back, a different ask with the id is rejected.
         app.MapPost(Prefix + "/ask", async (CoordinationAsk ask, HttpContext http, CancellationToken ct) => {
             CoordinationValidation.Require(ask is not null && CoordinationValidation.Id(ask.Id), "invalid-ask");
             CoordinationValidation.Require(ask.Images is null || ask.Images.Length <= CoordinationImage.MaximumPerMessage &&
                 ask.Images.All(CoordinationImage.ValidId), "invalid-ask-images");
             if (ask.Project is not null)
-                ask = ask with { Project = await ResolveProjectAsync(ask.Project, Caller(http), projects, ct) };
+                ask = ask with { Project = Caller(http).ProjectKey(ask.Project) };
             // A new ask's images have to be here already, so its helper never starts with a picture it can't fetch. A retry of an
             // ask the service already took returns that work even after its images have aged out.
             var known = await store.ExecuteAsync((_, state) => state.Work.ContainsKey(ask.Id), DateTimeOffset.UtcNow, ct) ||

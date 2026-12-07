@@ -104,7 +104,7 @@ internal sealed class LocalCoordination : IAsyncDisposable {
         return new Snapshot(new CoordinationPolicy(1, [machine]), projects) { Bootstrap = true };
     }
 
-    /// <summary>The project names (the repository name of the origin remote, as the ask tools send it) of the Git checkouts
+    /// <summary>The project identities (the origin repository and its unambiguous local alias) of the Git checkouts
     /// directly under the roots. Reads each checkout's .git/config; a checkout without an origin is left out.</summary>
     internal static string[] CheckedOutProjects(IEnumerable<string> roots) {
         var projects = new SortedSet<string>(StringComparer.Ordinal);
@@ -119,7 +119,10 @@ internal sealed class LocalCoordination : IAsyncDisposable {
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
         }
-        return projects.ToArray();
+        return projects.Concat(projects.Where(project => CoordinationProjects.RepositoryOwner(project) is not null)
+            .GroupBy(project => project[(project.IndexOf('/') + 1)..], StringComparer.Ordinal)
+            .Where(group => group.Count() == 1).Select(group => group.Key)).Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>The reporter's <c>repositoryRoots</c>, the folders it scans for checkouts. Empty when it has none.</summary>
@@ -141,6 +144,7 @@ internal sealed class LocalCoordination : IAsyncDisposable {
             var url = line[(equals + 1)..].Trim();
             // Git allows a quoted value.
             if (url.Length >= 2 && url[0] == '"' && url[^1] == '"') url = url[1..^1];
+            if (CoordinationProjects.GitHubOrigin(url) is { } repository) return CoordinationProjects.ProjectKey(repository);
             url = url.TrimEnd('/');
             if (url.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) url = url[..^4];
             var name = url.Split('/', ':', '\\').Last();

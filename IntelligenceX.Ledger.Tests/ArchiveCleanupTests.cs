@@ -388,6 +388,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         File.Delete(ignored);
 
         var tracked = Path.Combine(worktree, ".gitignore");
+        var originalTrackedBytes = File.ReadAllBytes(tracked);
         Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--assume-unchanged", ".gitignore"], token));
         File.AppendAllText(tracked, "# uncommitted\n");
         store.RequestWorktreeDeletion(id, job.RequestId);
@@ -396,7 +397,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("held:checkout-has-hidden-index-paths", brief.GetProperty("cleanup").GetString());
         Assert.Contains("# uncommitted", File.ReadAllText(tracked));
         Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--no-assume-unchanged", ".gitignore"], token));
-        File.WriteAllText(tracked, "private.txt\n");
+        File.WriteAllBytes(tracked, originalTrackedBytes);
 
         Assert.Equal("queued", store.RequestWorktreeDeletion(id, job.RequestId).WorktreeCleanup);
         await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
@@ -442,9 +443,41 @@ public sealed class ArchiveCleanupTests : IDisposable {
 
         var restarted = new ScratchCleanupStore(settings);
         restarted.Sweep(CancellationToken.None);
-        Assert.Equal("deleted", restarted.Apply(ticket.Id, "status").State);
+        var outcome = restarted.Apply(ticket.Id, "status");
+        Assert.True(outcome.State == "deleted", outcome.State + ": " + outcome.Reason);
         Assert.False(Directory.Exists(ticket.Path));
         Assert.True(Directory.Exists(unrelated));
+    }
+
+    [Fact]
+    public void ScratchCleanupRecoversAClaimBeforeRenameAndPreservesFilesAfterMarkerRemoval() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        void SetState(ScratchCleanupReceipt receipt, string state) {
+            var file = Path.Combine(settings.StateDirectory, "scratch-cleanup", receipt.Id.ToString("N") + ".json");
+            File.WriteAllText(file, JsonSerializer.Serialize(receipt with { State = state }, LedgerJson.Options));
+        }
+
+        var beforeRename = store.Allocate();
+        File.WriteAllText(Path.Combine(beforeRename.Path, "artifact"), "disposable");
+        SetState(beforeRename, "claiming");
+        store.Sweep(CancellationToken.None);
+        Assert.Equal("deleted", store.Apply(beforeRename.Id, "status").State);
+
+        var finalizing = store.Allocate();
+        var retiring = finalizing.Path + ".retiring";
+        Directory.Move(finalizing.Path, retiring);
+        File.Delete(Path.Combine(retiring, ".ix-ledger-scratch"));
+        var lateFile = Path.Combine(retiring, "arrived-late");
+        File.WriteAllText(lateFile, "preserve");
+        SetState(finalizing, "finalizing");
+        store.Sweep(CancellationToken.None);
+        Assert.Equal("held-finalizing", store.Apply(finalizing.Id, "status").State);
+        Assert.Equal("preserve", File.ReadAllText(lateFile));
+        File.Delete(lateFile);
+        Assert.Equal("finalizing", store.Apply(finalizing.Id, "delete").State);
+        store.Sweep(CancellationToken.None);
+        Assert.Equal("deleted", store.Apply(finalizing.Id, "status").State);
     }
 
     [Fact]

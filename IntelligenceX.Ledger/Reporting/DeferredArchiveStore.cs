@@ -124,6 +124,9 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             "checkout-publication-unconfirmed" => "Verify that origin still contains the registered commit.",
             "checkout-has-local-changes" => "Preserve the local changes, then check the registration again.",
             "archived" when job.CleanupPending => "Ledger will check and remove the opted-in worktree.",
+            "archived" when job.WorktreeCleanup == "deleted" && (worktree != "absent" || registration != "absent") =>
+                "The worktree path or Git registration reappeared. Inspect the new checkout independently.",
+            "archived" when job.WorktreeCleanup == "deleted" => "No further action.",
             "archived" when job.WorktreeCleanup?.StartsWith("held:", StringComparison.Ordinal) == true =>
                 "Resolve the hold, then retry with archive-cleanup delete-worktree and this request ID.",
             "archived" when worktree == "directory-present" && job.WorktreeIdentity is null =>

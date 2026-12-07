@@ -53,7 +53,16 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
     [System.Text.Json.Serialization.JsonIgnore]
     internal string[] AllowedRepositoryOwners { get; init; } = [];
 
-    internal bool ExplicitlyAllowsProject(string project) => Projects.Contains(project, StringComparer.Ordinal);
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyDictionary<string, string>? RepositoryAliases { get; init; }
+
+    internal string ProjectKey(string project) {
+        var key = CoordinationProjects.ProjectKey(project);
+        return RepositoryAliases?.GetValueOrDefault(key) ?? key;
+    }
+
+    internal bool ExplicitlyAllowsProject(string project) => Projects.Any(grant =>
+        string.Equals(ProjectKey(grant), ProjectKey(project), StringComparison.Ordinal));
 
     internal bool HasConfiguredOwner(string? repository) =>
         CoordinationProjects.RepositoryOwner(repository) is { } owner &&
@@ -61,7 +70,8 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
 
     internal bool AllowsRepository(string? repository) => RequesterId is null && HasConfiguredOwner(repository);
 
-    internal bool AllowsProject(string project) => ExplicitlyAllowsProject(project) || AllowsRepository(project);
+    internal bool AllowsProject(string project) => ExplicitlyAllowsProject(project) || AllowsRepository(project) ||
+        RepositoryAliases?.Any(pair => pair.Value == project && AllowsRepository(pair.Key)) == true;
 
     internal CoordinationPrincipal WithProjectPolicy(CoordinationPolicy policy) {
         var scoped = WithAddedProjects(policy.Projects);

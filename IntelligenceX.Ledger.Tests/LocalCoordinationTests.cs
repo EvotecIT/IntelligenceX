@@ -152,11 +152,12 @@ public sealed class LocalCoordinationTests {
                 RepositoryRoots = [repositories]
             };
             Directory.CreateDirectory(Path.GetDirectoryName(settings.CoordinationConfig)!);
-            Assert.Equal(["sample", "second"], LocalCoordination.CheckedOutProjects(settings.RepositoryRoots));
+            string[] discovered = ["sample", "second", "synthetic/sample", "synthetic/second"];
+            Assert.Equal(discovered, LocalCoordination.CheckedOutProjects(settings.RepositoryRoots));
             Assert.Null(await LocalCoordination.StartAsync(settings with { RepositoryRoots = [Path.Combine(root, "missing")] }, CancellationToken.None));
             // Without its own roots the agent reads the reporter's.
             File.WriteAllText(settings.ReporterConfig, JsonSerializer.Serialize(new { repositoryRoots = new[] { repositories } }));
-            Assert.Equal(["sample", "second"], LocalCoordination.Bootstrap(settings with { RepositoryRoots = null })!.Projects);
+            Assert.Equal(discovered, LocalCoordination.Bootstrap(settings with { RepositoryRoots = null })!.Projects);
             // A Ledger that answered and refused this host ends the bootstrap policy, with nothing cached.
             var refused = settings with { StateDirectory = Path.Combine(root, "refused-state") };
             LocalCoordination.CloseBootstrap(refused);
@@ -169,14 +170,14 @@ public sealed class LocalCoordinationTests {
             try {
                 Assert.NotNull(local);
                 Assert.Equal("local", (await Ask(asks, "sample", "claude")).Route);
-                Assert.Equal("local", (await Ask(asks, "second", "codex")).Route);
+                Assert.Equal("local", (await Ask(asks, "synthetic/second", "codex")).Route);
                 Assert.Equal("project-not-authorized", Refusal(await Assert.ThrowsAsync<McpException>(() => Ask(asks, "unpublished", "codex"))));
                 Assert.Equal("unreachable", Outcome(await Assert.ThrowsAsync<McpException>(() => Ask(asks, "sample", "codex", "other-machine"))));
                 Assert.False(local!.Stale(settings));
 
                 // The Ledger's first policy, with the same projects but only Codex: applied in place.
                 LocalCoordination.Cache(settings, Policy with { Machines = [Policy.Machines[0] with { AllowedCreateProviders = ["codex"] }] },
-                    ["sample", "second"]);
+                    discovered);
                 Assert.False(local.Stale(settings));
                 await local.RefreshPolicyAsync(settings, CancellationToken.None);
                 Assert.Equal("ask-provider-unavailable", Refusal(await Assert.ThrowsAsync<McpException>(() => Ask(asks, "sample", "claude"))));

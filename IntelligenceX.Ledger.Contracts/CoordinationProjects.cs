@@ -14,6 +14,19 @@ public static class CoordinationProjects {
     /// <summary>Uses the same case for qualified GitHub identities while keeping explicit project IDs exact.</summary>
     public static string ProjectKey(string value) => RepositoryOwner(value) is not null ? value.ToLowerInvariant() : value;
 
+    /// <summary>Reads an exact GitHub repository from a supported origin remote.</summary>
+    public static string? GitHubOrigin(string? remote) {
+        if (string.IsNullOrWhiteSpace(remote)) return null;
+        var name = remote.Trim().TrimEnd('/');
+        foreach (var prefix in new[] { "https://github.com/", "ssh://git@github.com/", "git@github.com:" }) {
+            if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            name = name[prefix.Length..];
+            if (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+            return RepositoryOwner(name) is not null ? name : null;
+        }
+        return null;
+    }
+
     /// <summary>Whether the value is a single GitHub repository name.</summary>
     public static bool RepositoryName(string? value) => value is { Length: > 0 and <= 100 } && value is not ("." or "..") &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');

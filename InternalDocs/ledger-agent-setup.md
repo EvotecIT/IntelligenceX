@@ -201,11 +201,11 @@ ix ledger policy set allowedRepositoryOwners '["ExampleOrg","SecondOrg"]' --conf
 ```
 
 The list defaults to empty. Configured fleet agents can use `owner/repo` for repositories under the listed GitHub
-owners without a per-repository entry. The owner stays part of the project identity. Short project IDs still require
-explicit grants. For listed owners, qualified references use the same key on the writer and offline agents,
-including when a catalog alias exists. Separately enrolled requesters retain their scopes. GitHub operations still use the worker's own
-permissions, and direct merge configuration remains repository-specific. Update the writer and local coordination
-agents before enabling the policy.
+owners without a per-repository entry. Qualified references keep the owner unless an unambiguous catalog mapping
+assigns an existing project ID. The mapping keeps requests and watches on the same project when owner access changes.
+An unmapped short name still needs an explicit project grant. Separately enrolled requesters retain their scopes.
+GitHub operations use the worker's own permissions, and direct merge configuration remains repository-specific.
+Update the writer and local coordination agents before enabling the policy.
 
 ## Schedule a Codex chat archive
 

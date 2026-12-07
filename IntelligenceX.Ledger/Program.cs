@@ -136,7 +136,7 @@ public static class Program {
             var header = context.Request.Headers.Authorization.ToString();
             var bearer = header.StartsWith("Bearer ", StringComparison.Ordinal) ? header[7..] : "";
             if (CoordinationEndpoints.OwnsRoute(context.Request.Path)) {
-                if (coordination is null || !await CoordinationEndpoints.AuthenticateAsync(context, bearer, coordination, coordinationStore!)) {
+                if (coordination is null || !await CoordinationEndpoints.AuthenticateAsync(context, bearer, coordination, coordinationStore!, contextService)) {
                     context.Response.StatusCode = 401; return;
                 }
             } else {
@@ -193,7 +193,7 @@ public static class Program {
         Catalog.WorkCatalogEndpoints.Map(app, catalog, runtime);
         if (coordinationStore is not null) {
             CoordinationEndpoints.Map(app, coordinationStore, settings.DataDirectory, (link, ct) => store.RecordLinksAsync([link], ct),
-                (machine, ct) => LeaseEndpoints.HelperLoadHoldAsync(store, settings, machine, ct), contextService, merges);
+                (machine, ct) => LeaseEndpoints.HelperLoadHoldAsync(store, settings, machine, ct), merges);
         }
         app.MapGet(prefix + "/policy", async (CancellationToken ct) => Results.Ok(await ReadPolicy(ct)));
         app.MapPost(prefix + "/events", async (LedgerEvent[] events, CancellationToken ct) => {
