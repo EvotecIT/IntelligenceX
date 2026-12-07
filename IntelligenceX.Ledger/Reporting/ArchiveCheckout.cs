@@ -69,25 +69,55 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
 
     internal string ObservedRecoveryPath(Guid identity) {
         var recovery = RecoveryPath(identity);
-        if (ArchiveCleanupStore.PathState(GitDirectory) != "directory-present") return recovery;
-        var pointer = new FileInfo(Path.Combine(GitDirectory, "gitdir"));
-        if (!pointer.Exists || pointer.Length > 16_384 || pointer.Attributes.HasFlag(FileAttributes.ReparsePoint)) return recovery;
-        var value = File.ReadAllText(pointer.FullName).TrimEnd('\r', '\n');
-        if (value.Length == 0) return recovery;
-        var registered = Path.GetFullPath(value, GitDirectory);
+        if (RegisteredGitFile() is not { } registered) return RecoveryCheckout(identity) ?? recovery;
         var name = Path.GetFileName(Root);
         // Git interprets a newly created destination directory as a parent. These are the only alternate paths that
         // our move or restore can select; the registration must point to the exact candidate before we use it.
         foreach (var candidate in new[] { Path.Combine(recovery, name), Path.Combine(Root, Path.GetFileName(recovery)), Path.Combine(Root, name) })
             if (SamePath(registered, Path.Combine(candidate, ".git"))) return candidate;
-        return recovery;
+        return RecoveryCheckout(identity) ?? recovery;
     }
 
-    internal async Task<string> RecycleLinkedAsync(Guid identity, DeferredArchiveAttempt attempt) {
+    private string? RegisteredGitFile() {
+        if (ArchiveCleanupStore.PathState(GitDirectory) != "directory-present") return null;
+        var value = ReadGitPointer(Path.Combine(GitDirectory, "gitdir"));
+        return value is null ? null : Path.GetFullPath(value, GitDirectory);
+    }
+
+    private static string? ReadGitPointer(string path) {
+        var file = new FileInfo(path);
+        if (!file.Exists || file.Length is <= 0 or > 16_384 || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+        var value = File.ReadAllText(file.FullName).TrimEnd('\r', '\n');
+        return value.Length > 0 && !value.Any(char.IsControl) ? value : null;
+    }
+
+    internal string? RecoveryCheckout(Guid identity) {
+        if (ReadDeletionIdentity() != identity) return null;
+        var recovery = RecoveryPath(identity);
+        var candidates = new[] { recovery, Path.Combine(recovery, Path.GetFileName(Root)),
+            Path.Combine(Root, Path.GetFileName(recovery)), Path.Combine(Root, Path.GetFileName(Root)) };
+        var registered = RegisteredGitFile();
+        var exact = candidates.Where(path => PointsToWorktree(path) &&
+            (SamePath(registered, Path.Combine(path, ".git")) || SamePath(registered, Path.Combine(Root, ".git")) &&
+                ArchiveCleanupStore.PathState(Root) == "absent")).ToArray();
+        return exact.Length == 1 ? exact[0] : null;
+    }
+
+    private bool PointsToWorktree(string path) {
+        if (ArchiveCleanupStore.PathState(path) != "directory-present" ||
+            ReadGitPointer(Path.Combine(path, ".git")) is not { } marker ||
+            !marker.StartsWith("gitdir: ", StringComparison.Ordinal)) return false;
+        var pointer = marker[8..];
+        return pointer.Length > 0 && (SamePath(Path.GetFullPath(pointer, path), GitDirectory) ||
+            SamePath(Path.GetFullPath(pointer, Root), GitDirectory));
+    }
+
+    internal async Task<string> RecycleLinkedAsync(Guid identity, DeferredArchiveAttempt attempt,
+        Func<CancellationToken, Task<bool>>? workspaceInUse = null) {
         var token = attempt.Token;
         var recovery = ObservedRecoveryPath(identity);
         if (ArchiveCleanupStore.PathState(Root) == "absent" && ArchiveCleanupStore.PathState(recovery) == "directory-present")
-            return await VerifyRecoveryAsync(recovery, identity, token).ConfigureAwait(false) ? "recycled" : "held:worktree-move-unconfirmed";
+            return await VerifyMoveAsync(recovery, identity, workspaceInUse, token).ConfigureAwait(false);
         if (ArchiveCleanupStore.PathState(recovery) != "absent") return "held:worktree-recovery-conflict";
         if (!Linked || ReadDeletionIdentity() != identity || await CaptureAsync(Root, token).ConfigureAwait(false) != this)
             return "held:checkout-changed";
@@ -107,13 +137,27 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         attempt.ReportProgress();
         if (ReadDeletionIdentity() != identity || await CaptureAsync(Root, token).ConfigureAwait(false) != this)
             return "held:checkout-changed";
+        if (workspaceInUse is not null && await workspaceInUse(token).ConfigureAwait(false)) return "held:worktree-in-use";
         token.ThrowIfCancellationRequested();
+        attempt.RecordMoving?.Invoke();
         // A shell may still write files after the final check. Move the entire checkout with its Git registration so
         // those bytes and any new detached commits remain recoverable, even if the Git process is interrupted.
         await ReporterWorkspaceCache.GitAsync(commonDirectory, ["--git-dir=" + commonDirectory, "worktree", "move", "--", Root, recovery],
             token, GitTimeout).ConfigureAwait(false);
-        return await VerifyRecoveryAsync(ObservedRecoveryPath(identity), identity, token).ConfigureAwait(false)
-            ? "recycled" : "held:worktree-move-unconfirmed";
+        return await VerifyMoveAsync(ObservedRecoveryPath(identity), identity, workspaceInUse, token).ConfigureAwait(false);
+    }
+
+    private async Task<string> VerifyMoveAsync(string recovery, Guid identity, Func<CancellationToken, Task<bool>>? workspaceInUse,
+        CancellationToken token) {
+        if (!await VerifyRecoveryAsync(recovery, identity, token).ConfigureAwait(false)) return "held:worktree-move-unconfirmed";
+        // Native attachment lookups cannot lock a path. Return the exact checkout if an owner appeared during the move.
+        if (workspaceInUse is null || !await workspaceInUse(token).ConfigureAwait(false)) return "recycled";
+        try {
+            await RestoreLinkedAsync(identity, token).ConfigureAwait(false);
+            return "held:worktree-in-use";
+        } catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) {
+            return "held:worktree-move-unconfirmed";
+        }
     }
 
     internal async Task RestoreLinkedAsync(Guid identity, CancellationToken token) {
@@ -128,14 +172,22 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
                     ["--git-dir=" + interruptedCommon, "worktree", "move", "--", recovery, holding], token, GitTimeout).ConfigureAwait(false);
             throw new InvalidDataException("The original path was recreated. The worktree remains recoverable. Check the recovery path before retrying.");
         }
-        if (await IsExactLocationAsync(Root, identity, token).ConfigureAwait(false) &&
-            ArchiveCleanupStore.PathState(recovery) == "absent") return;
+        if (await IsExactLocationAsync(Root, identity, token).ConfigureAwait(false) && RecoveryCheckout(identity) is null) return;
+        // Git can stop after its rename and before updating the registration. Move back only if both links still
+        // identify this registration, there is exactly one recovery checkout, and the original path is free.
+        if (SamePath(RegisteredGitFile(), Path.Combine(Root, ".git")) && RecoveryCheckout(identity) is { } interrupted &&
+            ArchiveCleanupStore.PathState(Root) == "absent") {
+            token.ThrowIfCancellationRequested();
+            Directory.Move(interrupted, Root);
+            if (await IsExactLocationAsync(Root, identity, token).ConfigureAwait(false)) return;
+            throw new InvalidDataException("The directory was returned but Git could not confirm the original worktree registration.");
+        }
         if (!await VerifyRecoveryAsync(recovery, identity, token).ConfigureAwait(false) ||
             await CommonDirectoryAsync(recovery, token).ConfigureAwait(false) is not { } common)
             throw new InvalidDataException("The original path and the exact recovery worktree could not be verified.");
         await ReporterWorkspaceCache.GitAsync(common, ["--git-dir=" + common, "worktree", "move", "--", recovery, Root],
             token, GitTimeout).ConfigureAwait(false);
-        if (await IsExactLocationAsync(Root, identity, token).ConfigureAwait(false) && ArchiveCleanupStore.PathState(recovery) == "absent") return;
+        if (await IsExactLocationAsync(Root, identity, token).ConfigureAwait(false) && RecoveryCheckout(identity) is null) return;
         var nested = Path.Combine(Root, Path.GetFileName(recovery));
         if (ArchiveCleanupStore.PathState(recovery) == "absent" && await IsExactLocationAsync(nested, identity, token).ConfigureAwait(false))
             await ReporterWorkspaceCache.GitAsync(common, ["--git-dir=" + common, "worktree", "move", "--", nested, recovery],

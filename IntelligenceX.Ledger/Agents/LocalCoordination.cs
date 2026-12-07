@@ -26,17 +26,13 @@ internal sealed class LocalCoordination : IAsyncDisposable {
     private readonly string _folder;
 
     private readonly string _clientFile;
-    private readonly string[] _projects;
-    private readonly IReadOnlyDictionary<string, string>? _repositoryAliases;
-    private readonly bool _bootstrap;
+    private readonly Snapshot _scopes;
     private int _disposed;
 
     private LocalCoordination(WebApplication app, CoordinationStore store, string folder, string clientFile, Snapshot snapshot,
         string endpoint, string hostToken) {
         _app = app;
-        _projects = snapshot.Projects;
-        _repositoryAliases = snapshot.RepositoryAliases;
-        _bootstrap = snapshot.Bootstrap;
+        _scopes = snapshot;
         _clientFile = clientFile;
         _store = store;
         _folder = folder;
@@ -77,7 +73,8 @@ internal sealed class LocalCoordination : IAsyncDisposable {
 
     /// <summary>The policy and projects the Ledger last gave this host, or the built-in bootstrap policy
     /// (<see cref="Bootstrap"/> true), which is never cached.</summary>
-    internal sealed record Snapshot(CoordinationPolicy Policy, string[] Projects, Dictionary<string, string>? RepositoryAliases = null) {
+    internal sealed record Snapshot(CoordinationPolicy Policy, string[] Projects, Dictionary<string, string>? RepositoryAliases = null,
+        Dictionary<string, string>? ExplicitRepositoryProjects = null) {
         internal bool Bootstrap { get; init; }
     }
 
@@ -176,18 +173,20 @@ internal sealed class LocalCoordination : IAsyncDisposable {
             return;
         }
         if (ack.Projects is not { } projects) return;
-        if (Cached(settings) is { } cached && cached.Policy.Revision == revision &&
-            cached.Projects.SequenceEqual(projects) && SameAliases(cached.RepositoryAliases, ack.RepositoryAliases)) return;
+        var cached = Cached(settings);
+        var sameGrants = cached is not null && cached.Policy.Revision == revision && cached.Projects.SequenceEqual(projects) &&
+            SameAliases(cached.ExplicitRepositoryProjects, ack.ExplicitRepositoryProjects);
+        if (sameGrants && (ack.RepositoryAliases is null || SameAliases(cached!.RepositoryAliases, ack.RepositoryAliases))) return;
 
         var policy = await ledger.HostPolicyAsync(token).ConfigureAwait(false);
         // Apply projects and aliases together with the policy revision that authorized them.
-        if (policy.Revision == revision) Cache(settings, policy, projects, ack.RepositoryAliases);
+        if (policy.Revision == revision) Cache(settings, policy, projects, ack.RepositoryAliases, ack.ExplicitRepositoryProjects);
     }
 
     internal static void Cache(AgentSettings settings, CoordinationPolicy policy, string[] projects,
-        Dictionary<string, string>? aliases = null) {
+        Dictionary<string, string>? aliases = null, Dictionary<string, string>? explicitRepositoryProjects = null) {
         Directory.CreateDirectory(Folder(settings));
-        LocalFiles.WriteAtomic(PolicyFile(settings), JsonSerializer.Serialize(new Snapshot(policy, projects, aliases), Json));
+        LocalFiles.WriteAtomic(PolicyFile(settings), JsonSerializer.Serialize(new Snapshot(policy, projects, aliases, explicitRepositoryProjects), Json));
     }
 
     private static bool SameAliases(IReadOnlyDictionary<string, string>? first, IReadOnlyDictionary<string, string>? second) =>
@@ -216,10 +215,10 @@ internal sealed class LocalCoordination : IAsyncDisposable {
         var canonicalAliases = snapshot.Bootstrap ? null : snapshot.RepositoryAliases;
         var principals = new[] {
             new CoordinationPrincipal(settings.MachineId + "-host", "host", tokens.Host, snapshot.Projects, settings.MachineId) {
-                RepositoryAliases = canonicalAliases
+                RepositoryAliases = canonicalAliases, ExplicitRepositoryProjects = snapshot.ExplicitRepositoryProjects
             },
             new CoordinationPrincipal(settings.MachineId + "-sessions", "client", tokens.Sessions, snapshot.Projects, settings.MachineId) {
-                RepositoryAliases = canonicalAliases
+                RepositoryAliases = canonicalAliases, ExplicitRepositoryProjects = snapshot.ExplicitRepositoryProjects
             }
         };
         var store = new CoordinationStore(Path.Combine(folder, "coordination.sqlite"), LocalPolicy(snapshot.Policy, settings, 1), principals) {
@@ -291,9 +290,10 @@ internal sealed class LocalCoordination : IAsyncDisposable {
     internal bool Stale(AgentSettings settings) => Current(settings) is not { } snapshot || Differs(snapshot, settings);
 
     private bool Differs(Snapshot snapshot, AgentSettings settings) => !snapshot.Policy.Machines.Any(m => m.Id == settings.MachineId) ||
-        !snapshot.Projects.Order(StringComparer.Ordinal).SequenceEqual(_projects.Order(StringComparer.Ordinal), StringComparer.Ordinal) ||
-        !SameAliases(_repositoryAliases, snapshot.RepositoryAliases) ||
-        (_repositoryAliases?.Count > 0 && snapshot.Bootstrap != _bootstrap);
+        !snapshot.Projects.Order(StringComparer.Ordinal).SequenceEqual(_scopes.Projects.Order(StringComparer.Ordinal), StringComparer.Ordinal) ||
+        !SameAliases(_scopes.RepositoryAliases, snapshot.RepositoryAliases) ||
+        !SameAliases(_scopes.ExplicitRepositoryProjects, snapshot.ExplicitRepositoryProjects) ||
+        (_scopes.RepositoryAliases?.Count > 0 && snapshot.Bootstrap != _scopes.Bootstrap);
 
     /// <summary>Brings the local policy up to the current one when it changed. A policy that needs a restart (other projects,
     /// or no entry for this machine) isn't applied here, so the principals never keep wider scopes than the policy; the

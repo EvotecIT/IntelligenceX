@@ -49,6 +49,10 @@ public sealed class AskToolsTests {
     [Fact]
     public void ThisCheckoutFillsWhatTheCallerLeftOut() {
         Assert.Equal(("ExampleOrg/LocalRepo", "feature/x", Here), AskTools.Source(null, null, null, null, Checkout));
+        Assert.Equal(("ExampleOrg/LocalRepo", "feature/x", Here), AskTools.Source("ExampleOrg/LocalRepo.GIT", null, null, "review", Checkout));
+        Assert.Equal("tools.git", AskTools.ProjectName("tools.git"));
+        Assert.Equal("exampleorg/localrepo", CoordinationProjects.ProjectKey("ExampleOrg/LocalRepo.GIT"));
+        Assert.Null(CoordinationProjects.GitHubProject("ExampleOrg/LocalRepo.git.git"));
         Assert.Equal(("ExampleOrg/LocalRepo", "main", Here), AskTools.Source("exampleorg/localrepo", "main", null, null, Checkout));
         Assert.Equal(("LocalRepo", AskTools.DefaultBranch, AskTools.Unpinned), AskTools.Source("LocalRepo", null, null, null, Checkout));
         Assert.Equal(("ExampleOrg/LocalRepo", "main", new string('b', 40)), AskTools.Source("exampleorg/localrepo", "main", new('b', 40), null, Checkout));

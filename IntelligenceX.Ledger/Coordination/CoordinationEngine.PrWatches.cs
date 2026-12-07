@@ -33,7 +33,10 @@ public sealed partial class CoordinationEngine {
             Events = (request.Events ?? PrWatchEvents).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
         };
         if (state.PrWatches.TryGetValue(request.Id, out var existing)) {
-            Require(existing.Owner == caller.Id && existing.Machine == caller.MachineId && Same(existing.Request, request), "pr-watch-id-conflict");
+            var sameProject = caller.ProjectKey(existing.Request.Project) == caller.ProjectKey(request.Project) ||
+                request.Project == request.Repo && caller.HasExplicitRepositoryMapping(request.Repo, existing.Request.Project);
+            Require(existing.Owner == caller.Id && existing.Machine == caller.MachineId && sameProject &&
+                Same(existing.Request with { Project = request.Project }, request), "pr-watch-id-conflict");
             return existing.View;
         }
         Require(state.PrWatches.Values.Count(entry => entry.Owner == caller.Id && entry.View.State == "watching") <

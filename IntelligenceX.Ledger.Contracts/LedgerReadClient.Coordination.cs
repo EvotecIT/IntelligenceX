@@ -150,6 +150,9 @@ public sealed record CoordinationAcknowledgement(bool Acknowledged, int? GrantSe
     /// <summary>Exact repository-to-project mappings authorized for the authenticated host's local store.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, string>? RepositoryAliases { get; init; }
+    /// <summary>Configured forward mappings for explicit grants that do not imply canonical repository identity.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? ExplicitRepositoryProjects { get; init; }
 }
 
 /// <summary>A finished request a machine handled in its local store while the Ledger was unreachable: its archive entry

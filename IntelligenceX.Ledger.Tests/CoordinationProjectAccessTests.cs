@@ -99,7 +99,7 @@ public sealed class CoordinationProjectAccessTests {
             Principals = [
                 new("sessions", "client", clientToken, ["sample"], "synthetic-machine"),
                 new("operator", "operator", operatorToken, ["sample"]),
-                new("mapped-client", "client", foreignToken, ["MappedForeign", "LegacyWidget"], "synthetic-machine")
+                new("mapped-client", "client", foreignToken, ["MappedForeign", "LegacyWidget", "Shared"], "synthetic-machine")
             ]
         }, async (endpoint, _, token) => {
             using var sessions = LedgerReadClient.ForCoordination(new(endpoint, clientToken));
@@ -170,6 +170,19 @@ public sealed class CoordinationProjectAccessTests {
                 .Request.Checkpoint.Project);
             Assert.Null((await mappedClient.PullRequestReviewStatusAsync("MappedForeign", mappedRepo, 1, Commit, new('a', 40), token)).Review);
 
+            // Two configured forward mappings keep the explicit grant without conflating the repositories.
+            Assert.Equal("exampleorg/shared", (await mappedClient.AskAsync(Ask("ExampleOrg/Shared") with { Id = "shared-first" }, token))
+                .Request.Checkpoint.Project);
+            Assert.Equal("anotherorg/shared", (await mappedClient.AskAsync(Ask("AnotherOrg/Shared") with { Id = "shared-second" }, token))
+                .Request.Checkpoint.Project);
+            Assert.True(await mappedClient.IsCheckoutProjectAsync("Shared", "AnotherOrg/Shared", token));
+            Assert.False(await sessions.IsCheckoutProjectAsync("Shared", "ExampleOrg/Shared", token));
+            Assert.Equal("project-not-authorized", (await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
+                sessions.AskAsync(Ask("AnotherOrg/Shared") with { Id = "shared-other-owner" }, token))).ErrorCode);
+            Assert.Equal("anotherorg/shared", (await mappedClient.WatchPullRequestAsync(watch with {
+                Id = "shared-review", Project = "Shared", Repo = "AnotherOrg/Shared"
+            }, token)).Repo);
+
             await op.SetPolicyValueAsync(new("allowedRepositoryOwners", JsonSerializer.SerializeToElement(new[] { "SecondOrg" }),
                 policy.Revision), token);
             var revoked = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(
@@ -177,7 +190,8 @@ public sealed class CoordinationProjectAccessTests {
             Assert.Equal("project-not-authorized", revoked.ErrorCode);
         }, prepare: settings => {
             var configured = settings with { CoordinationRepositoryProjects = new() {
-                ["AnotherOrg/ForeignProject"] = "MappedForeign", ["ExampleOrg/Widget"] = "LegacyWidget"
+                ["AnotherOrg/ForeignProject"] = "MappedForeign", ["ExampleOrg/Widget"] = "LegacyWidget",
+                ["ExampleOrg/Shared"] = "Shared", ["AnotherOrg/Shared"] = "Shared"
             } };
             File.WriteAllText(Path.Combine(settings.DataDirectory, "settings.json"), JsonSerializer.Serialize(configured, LedgerJson.Options));
         });
@@ -204,6 +218,7 @@ public sealed class CoordinationProjectAccessTests {
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal) { ["exampleorg/widget"] = "LegacyWidget" };
         var mappedEngine = new CoordinationEngine(state, now) { RepositoryAliases = aliases };
         var mappedCaller = caller with { RepositoryAliases = aliases };
+        Assert.Equal("exampleorg/widget", mappedEngine.Submit(Build("first", "ExampleOrg/Widget"), mappedCaller).Request.Checkpoint.Project);
         var aliased = mappedEngine.Submit(Build("legacy", "LegacyWidget"), mappedCaller);
         Assert.Equal("queued", aliased.State);
         Assert.Equal("branch-occupied", aliased.Reason);

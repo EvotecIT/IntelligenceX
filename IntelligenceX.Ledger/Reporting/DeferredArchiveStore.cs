@@ -12,10 +12,11 @@ internal sealed record DeferredArchiveRequest(Guid RequestId, ArchiveCleanupRegi
     public Guid? WorktreeIdentity { get; init; }
     internal bool Pending => State is not ("cancelled" or "checkpoint-changed" or "archived");
     internal bool MayHaveSent => State is "submitting" or "archive-unconfirmed";
-    internal bool CleanupPending => State == "archived" && DeleteWorktree && WorktreeCleanup is "queued" or "waiting-native-worktree";
+    internal bool CleanupPending => State == "archived" && DeleteWorktree && WorktreeCleanup is "queued" or "moving" or "waiting-native-worktree";
 }
 
-internal readonly record struct DeferredArchiveAttempt(CancellationToken Token, Action RecordSending, Action ReportProgress);
+internal readonly record struct DeferredArchiveAttempt(CancellationToken Token, Action RecordSending, Action ReportProgress,
+    Action? RecordMoving = null);
 
 /// <summary>One opt-in archive request per native chat on the machine that owns it.</summary>
 internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvider? clock = null) {
@@ -76,7 +77,9 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             throw new InvalidDataException("The exact archive request was not found.");
         if (job.State == "cancelled") return job;
         if (job.CleanupPending) {
-            job = job with { WorktreeCleanup = "cancelled", RetryAtUtc = null };
+            var retained = job.Checkout is { } checkout && job.WorktreeIdentity is { } identity &&
+                checkout.RecoveryCheckout(identity) is not null;
+            job = job with { WorktreeCleanup = retained ? "held:worktree-move-unconfirmed" : "cancelled", RetryAtUtc = null };
             Save(job);
             return job;
         }
@@ -102,7 +105,8 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
 
     internal async Task<DeferredArchiveRequest> RestoreWorktreeAsync(Guid thread, Guid request, CancellationToken token) {
         using var locked = Lock(thread);
-        if (Read(thread) is not { State: "archived", WorktreeCleanup: "recycled" or "restored" or "held:worktree-move-unconfirmed", Checkout: { Linked: true } checkout,
+        if (Read(thread) is not { State: "archived", WorktreeCleanup: "recycled" or "restored" or "moving" or "cancelled" or "held:worktree-move-unconfirmed",
+                Checkout: { Linked: true } checkout,
                 WorktreeIdentity: { } identity } job || job.RequestId != request)
             throw new InvalidDataException("An exact recycled worktree request is required.");
         if (job.WorktreeCleanup == "restored") return job;
@@ -113,8 +117,9 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
     }
 
     private static ArchiveCleanupPath? Recovery(DeferredArchiveRequest job) {
-        if (job.Checkout is not { Linked: true } checkout || job.WorktreeIdentity is not { } identity || !job.DeleteWorktree) return null;
-        var path = checkout.ObservedRecoveryPath(identity);
+        if (job.Checkout is not { Linked: true } checkout || job.WorktreeIdentity is not { } identity ||
+            !job.DeleteWorktree || job.WorktreeCleanup == "restored") return null;
+        var path = checkout.RecoveryCheckout(identity) ?? checkout.RecoveryPath(identity);
         return new(path, ArchiveCleanupStore.PathState(path));
     }
 
@@ -147,7 +152,7 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             "archived" when job.WorktreeCleanup == "recycled" => "The recovery worktree remains registered. Use archive-cleanup restore-worktree with this request ID to restore it.",
             "archived" when job.WorktreeCleanup == "restored" => "The worktree was restored.",
             "archived" when job.WorktreeCleanup == "held:worktree-move-unconfirmed" && recovery is { State: "directory-present" } =>
-                "The directory was retained at the recovery path. Verify Git's worktree registration before retrying.",
+                "The directory was retained at the recovery path. Use archive-cleanup restore-worktree with this request ID.",
             "archived" when job.WorktreeCleanup == "deleted" && (worktree != "absent" || registration != "absent") =>
                 "The worktree path or Git registration reappeared. Inspect the new checkout independently.",
             "archived" when job.WorktreeCleanup == "deleted" => "No further action.",
@@ -188,12 +193,16 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
                 using var idle = new CancellationTokenSource(AttemptIdleTimeout, clock ?? TimeProvider.System);
                 using var attemptStop = CancellationTokenSource.CreateLinkedTokenSource(token, idle.Token);
                 var mayHaveSent = job.MayHaveSent;
+                var moving = job.WorktreeCleanup == "moving";
                 string state;
                 try {
                     var attempt = new DeferredArchiveAttempt(attemptStop.Token, () => {
                         Save(job with { State = "submitting" });
                         mayHaveSent = true;
-                    }, () => idle.CancelAfter(AttemptIdleTimeout));
+                    }, () => idle.CancelAfter(AttemptIdleTimeout), () => {
+                        Save(job with { WorktreeCleanup = "moving" });
+                        moving = true;
+                    });
                     if (job.CleanupPending && cleanup is not null) {
                         var result = await cleanup(job, attempt).ConfigureAwait(false);
                         Save(job with { WorktreeCleanup = result,
@@ -204,7 +213,8 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
                 } catch (Exception error) when (!token.IsCancellationRequested && error is IOException or TimeoutException or HttpRequestException or
                     OperationCanceledException or JsonException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Net.WebSockets.WebSocketException) {
                     if (job.CleanupPending) {
-                        Save(job with { RetryAtUtc = DateTimeOffset.UtcNow.AddMinutes(1) });
+                        Save(job with { WorktreeCleanup = moving ? "moving" : job.WorktreeCleanup,
+                            RetryAtUtc = DateTimeOffset.UtcNow.AddMinutes(1) });
                         continue;
                     }
                     state = mayHaveSent ? "archive-unconfirmed" : "archive-check-unavailable";

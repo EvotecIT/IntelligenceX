@@ -58,6 +58,9 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
     internal IReadOnlyDictionary<string, string>? RepositoryAliases { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyDictionary<string, string>? ExplicitRepositoryProjects { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
     internal bool RepositoryCatalogAvailable { get; init; } = true;
 
     internal string ProjectKey(string project) {
@@ -69,7 +72,8 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
         var key = ProjectKey(project);
         // A catalog-only mapping may already own the qualified repository's branch or request identity.
         // Keep explicitly configured mappings usable while the directory is offline.
-        CoordinationValidation.Require(RepositoryCatalogAvailable || CoordinationProjects.RepositoryOwner(key) is null,
+        CoordinationValidation.Require(RepositoryCatalogAvailable || CoordinationProjects.RepositoryOwner(key) is null ||
+            ExplicitRepositoryProjects?.ContainsKey(key) == true,
             "project-directory-unavailable");
         return key;
     }
@@ -84,7 +88,13 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
     internal bool AllowsRepository(string? repository) => RequesterId is null && HasConfiguredOwner(repository);
 
     internal bool AllowsProject(string project) => ExplicitlyAllowsProject(project) || AllowsRepository(project) ||
+        ExplicitRepositoryProjects?.TryGetValue(CoordinationProjects.ProjectKey(project), out var legacy) == true &&
+            Projects.Contains(legacy, StringComparer.Ordinal) ||
         RepositoryAliases?.Any(pair => pair.Value == project && AllowsRepository(pair.Key)) == true;
+
+    internal bool HasExplicitRepositoryMapping(string repository, string project) =>
+        ExplicitRepositoryProjects?.GetValueOrDefault(CoordinationProjects.ProjectKey(repository)) == project &&
+        Projects.Contains(project, StringComparer.Ordinal);
 
     internal CoordinationPrincipal WithProjectPolicy(CoordinationPolicy policy) {
         var scoped = WithAddedProjects(policy.Projects);

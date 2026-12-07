@@ -12,6 +12,7 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
     internal string? LocalAskMachine { get; init; }
     internal string? ArchivedImportMachine { get; init; }
     internal IReadOnlyDictionary<string, string>? RepositoryAliases { get; init; }
+    internal IReadOnlyDictionary<string, string>? ExplicitRepositoryProjects { get; init; }
     internal bool RepositoryCatalogAvailable { get; init; } = true;
 
     private string RepositoryProjectKey(string project) {
@@ -23,12 +24,14 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         var left = RepositoryProjectKey(first);
         var right = RepositoryProjectKey(second);
         if (left == right) return true;
-        if (RepositoryCatalogAvailable) return false;
-        // A missing catalog can leave an older qualified project and its legacy alias with different stored keys.
-        // Keep both on the same branch behind the existing reservation until identity can be established.
         var leftQualified = CoordinationProjects.RepositoryOwner(left) is not null;
         var rightQualified = CoordinationProjects.RepositoryOwner(right) is not null;
-        return leftQualified != rightQualified;
+        if (leftQualified == rightQualified) return false;
+        // A legacy bare reservation may cover several explicitly mapped repositories. Distinct qualified repositories
+        // remain distinct. Without the directory, hold an unresolved mixed pair behind the existing reservation.
+        var repository = leftQualified ? left : right;
+        var legacy = leftQualified ? right : left;
+        return !RepositoryCatalogAvailable || ExplicitRepositoryProjects?.GetValueOrDefault(repository) == legacy;
     }
     public List<CoordinationChange> Changes { get; } = [];
     private static readonly HashSet<string> Occupied = ["admitted", "submitted", "started", "question", "reconcile"];
@@ -72,16 +75,17 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
     public CoordinationWork Submit(CoordinationRequest request, CoordinationPrincipal caller, CoordinationArchiveEntry? archived = null) {
         Require(caller.Role == "client", "submit-role-denied");
         Request(request, caller);
-        request = request with { Checkpoint = NormalizeProject(request.Checkpoint) };
-        if (request.ReturnTo is { Candidate: { } candidate } recipient)
-            request = request with { ReturnTo = recipient with { Candidate = NormalizeProject(candidate) } };
+
         // Forking another session's conversation is resolved by the service from an earlier ask, never supplied.
         Require(request.Helper?.ForkSessionId is null, "invalid-helper-options");
         // An archived request keeps its id: an identical retry gets the archived work back, anything else is rejected.
         if (state.Work.TryGetValue(request.Id, out var existing) || archived?.RequestId == request.Id && (existing = archived.Work) is not null) {
-            Require(existing.Requester == caller.Id && Same(existing.Request, request), "request-id-conflict");
+            Require(existing.Requester == caller.Id &&
+                Same(ResolveRequestProjects(existing.Request, caller.ProjectKey), ResolveRequestProjects(request, caller.ProjectKey)),
+                "request-id-conflict");
             return existing;
         }
+        request = ResolveRequestProjects(request, caller.ProjectKeyForSubmission);
         RequireRequesterScope(caller, request.GoalId, request.AuthorizationRef, request.Checkpoint);
         Require(state.Goals.TryGetValue(request.GoalId, out var goal) &&
             ControlRevision(goal) == request.ControlRevision && !goal.Stopped && !goal.Paused && !goal.Accepted &&
@@ -110,8 +114,13 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         return state.Work[request.Id];
     }
 
-    private static WorkCheckpoint NormalizeProject(WorkCheckpoint checkpoint) =>
-        checkpoint with { Project = CoordinationProjects.ProjectKey(checkpoint.Project) };
+    private static CoordinationRequest ResolveRequestProjects(CoordinationRequest request, Func<string, string> projectKey) {
+        WorkCheckpoint Resolve(WorkCheckpoint checkpoint) => checkpoint with { Project = projectKey(checkpoint.Project) };
+        request = request with { Checkpoint = Resolve(request.Checkpoint) };
+        if (request.ReturnTo is { Candidate: { } candidate } recipient)
+            request = request with { ReturnTo = recipient with { Candidate = Resolve(candidate) } };
+        return request;
+    }
 
     public void ObserveHost(CoordinationHost host, CoordinationPrincipal caller) {
         Require(caller.Role == "host" && caller.MachineId == host.MachineId && Id(host.BootId) &&

@@ -100,7 +100,8 @@ internal static partial class ScratchDirectoryRemoval {
         try {
             var entries = new List<(string Name, byte Type)>();
             while (true) {
-                var entry = ReadDir(cursor);
+                var entry = Darwin && RuntimeInformation.ProcessArchitecture == Architecture.X64
+                    ? ReadDirMacX64(cursor) : ReadDir(cursor);
                 if (entry == IntPtr.Zero) {
                     if (Marshal.GetLastPInvokeError() != 0) throw UnixError();
                     return entries;
@@ -143,6 +144,9 @@ internal static partial class ScratchDirectoryRemoval {
     private static extern IntPtr FdOpenDir(int fd);
     [DllImport("libc", EntryPoint = "readdir", SetLastError = true)]
     private static extern IntPtr ReadDir(IntPtr directory);
+    // Intel macOS uses the suffixed export for the 64-bit dirent layout. Darwin arm64 uses that layout for readdir.
+    [DllImport("libc", EntryPoint = "readdir$INODE64", SetLastError = true)]
+    private static extern IntPtr ReadDirMacX64(IntPtr directory);
     [DllImport("libc", EntryPoint = "closedir")]
     private static extern int CloseDir(IntPtr directory);
     [DllImport("libc", EntryPoint = "fstatfs", SetLastError = true)]

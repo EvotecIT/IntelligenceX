@@ -220,6 +220,9 @@ The list defaults to empty. Configured fleet agents can use `owner/repo` for rep
 owners without a per-repository entry. Qualified references keep the owner unless an unambiguous catalog mapping
 assigns an existing project ID. The mapping keeps requests and watches on the same project when owner access changes.
 An unmapped short name still needs an explicit project grant. Separately enrolled requesters retain their scopes.
+Before upgrading a bare-project enrollment, configure its repository mapping or grant the applicable owner so an ask
+that infers its repository from the checkout remains authorized. An explicit bare project with an explicit branch and
+commit still uses its existing grant.
 GitHub operations use the worker's own permissions, and direct merge configuration remains repository-specific.
 Update the writer and local coordination agents before enabling the policy.
 
@@ -267,8 +270,10 @@ stay under the owning app's lifecycle. Ledger verifies removal once the director
 For an external worktree, Git moves the entire checkout to a same-volume recovery path. The original workspace is
 removed from use while the recovery registration keeps its files and Git history. `brief` reports `recycled` and shows
 the retained path. Restore it with `archive-cleanup restore-worktree --thread <chat-id> --request <request-id>`.
-An interrupted move with an unconfirmed Git registration reports the recovery path for inspection. Recovery data still
-uses disk space, and the recovery worktree can still hold its branch checked out.
+Ledger checks for local owners immediately before and after the move. If a chat attaches during the move, Ledger
+returns the exact checkout when its original path is free. The native attachment lookup does not reserve the path.
+An interrupted move reports the recovery path and keeps the restore operation available. Recovery data still uses disk
+space, and the recovery worktree can still hold its branch checked out.
 
 Both the Ledger writer and the owning agent need the version that provides the archive guard. While the writer or
 an existing machine-local coordination store is unreachable, the request waits. An active PR watch on the chat

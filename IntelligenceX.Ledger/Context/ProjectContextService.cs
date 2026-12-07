@@ -25,7 +25,8 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
 
     private sealed record Section(string Project, KnowledgeSource Source, string Revision, string Heading, string Text, int Line);
     private sealed record Snapshot(DateTimeOffset LoadedAt, ProjectCatalog Catalog, Section[] Sections, string[] Coverage);
-    internal sealed record RepositoryAliasSnapshot(IReadOnlyDictionary<string, string> Aliases, bool CatalogAvailable);
+    internal sealed record RepositoryAliasSnapshot(IReadOnlyDictionary<string, string> Aliases, bool CatalogAvailable,
+        IReadOnlyDictionary<string, string> ExplicitRepositoryProjects);
 
     /// <summary>Returns exact local labels. Labels carry no verdict or liveness policy.</summary>
     public async Task<IReadOnlyDictionary<string, WorkLabel>> LabelsAsync(CancellationToken token) {
@@ -54,7 +55,9 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
                 catalog = new();
                 available = false;
             }
-            var snapshot = new RepositoryAliasSnapshot(BuildRepositoryAliases(catalog), available);
+            var snapshot = new RepositoryAliasSnapshot(BuildRepositoryAliases(catalog), available,
+                (_repositoryProjects ?? new Dictionary<string, string>()).ToDictionary(
+                    pair => CoordinationProjects.ProjectKey(pair.Key), pair => pair.Value, StringComparer.Ordinal));
             _aliases = (now, snapshot);
             return snapshot;
         } finally { _aliasGate.Release(); }

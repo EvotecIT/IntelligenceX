@@ -42,7 +42,10 @@ internal static partial class CoordinationEndpoints {
         if (principal is null) return false;
         if (catalog is not null) {
             var aliases = await catalog.RepositoryAliasesAsync(context.RequestAborted);
-            principal = principal with { RepositoryAliases = aliases.Aliases, RepositoryCatalogAvailable = aliases.CatalogAvailable };
+            principal = principal with {
+                RepositoryAliases = aliases.Aliases, RepositoryCatalogAvailable = aliases.CatalogAvailable,
+                ExplicitRepositoryProjects = aliases.ExplicitRepositoryProjects
+            };
         }
         context.Items[typeof(CoordinationPrincipal)] = principal;
         return true;
@@ -71,9 +74,9 @@ internal static partial class CoordinationEndpoints {
         MapThreadMessages(app, store);
         app.MapGet(Prefix + "/requests/checkout-project", (string project, string repository, HttpContext http) => {
             var caller = Caller(http);
-            var matches = CoordinationProjects.RepositoryOwner(repository) is not null &&
-                (caller.RepositoryAliases ?? bootstrapCheckoutAliases)?.TryGetValue(CoordinationProjects.ProjectKey(repository), out var mapped) == true &&
-                mapped == project && caller.AllowsProject(repository);
+            var matches = CoordinationProjects.RepositoryOwner(repository) is not null && caller.AllowsProject(repository) &&
+                ((caller.RepositoryAliases ?? bootstrapCheckoutAliases)?.GetValueOrDefault(CoordinationProjects.ProjectKey(repository)) == project ||
+                    caller.HasExplicitRepositoryMapping(repository, project));
             return Results.Ok(new CoordinationAcknowledgement(matches));
         });
         app.MapGet(Prefix + "/workers/{provider}/{sessionId}", async (string provider, string sessionId,
@@ -87,11 +90,9 @@ internal static partial class CoordinationEndpoints {
             await store.ExecuteAsync((_, s) => s.Goals.TryGetValue(id, out var goal) &&
                 (goal.Owner == Caller(http).Id || Caller(http).Role == "operator") ? Results.Ok(goal) : Results.NotFound(), DateTimeOffset.UtcNow, ct));
         app.MapPost(Prefix + "/requests", async (CoordinationRequest request, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.SubmitAsync(ResolveRequestProjects(request, Caller(http)),
-                Caller(http), preview: false, DateTimeOffset.UtcNow, ct)));
+            Results.Ok(await store.SubmitAsync(request, Caller(http), preview: false, DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/preview", async (CoordinationRequest request, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.SubmitAsync(ResolveRequestProjects(request, Caller(http)),
-                Caller(http), preview: true, DateTimeOffset.UtcNow, ct)));
+            Results.Ok(await store.SubmitAsync(request, Caller(http), preview: true, DateTimeOffset.UtcNow, ct)));
         app.MapGet(Prefix + "/requests", async (long? afterOrder, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((e, s) => {
                 var p = Caller(http);
@@ -133,7 +134,11 @@ internal static partial class CoordinationEndpoints {
                 e.ObserveHost(host! with { LoadHold = hold }, caller);
                 return new CoordinationAcknowledgement(true, state.Policy.GrantSeconds) {
                     Ask = state.Policy.Ask, RenewsActiveGrants = true, PolicyRevision = state.Policy.Revision, Projects = caller.Projects,
-                    RepositoryAliases = caller.RepositoryAliases?.Where(pair => caller.AllowsProject(pair.Key))
+                    RepositoryAliases = caller.RepositoryCatalogAvailable
+                        ? caller.RepositoryAliases?.Where(pair => caller.AllowsProject(pair.Key))
+                            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal) : null,
+                    ExplicitRepositoryProjects = caller.ExplicitRepositoryProjects?
+                        .Where(pair => caller.HasExplicitRepositoryMapping(pair.Key, pair.Value))
                         .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
                 };
             }, DateTimeOffset.UtcNow, ct));
@@ -184,12 +189,4 @@ internal static partial class CoordinationEndpoints {
         });
     }
 
-    private static CoordinationRequest ResolveRequestProjects(CoordinationRequest request, CoordinationPrincipal caller) {
-        WorkCheckpoint Resolve(WorkCheckpoint checkpoint) => checkpoint.Project is { } project
-            ? checkpoint with { Project = caller.ProjectKeyForSubmission(project) } : checkpoint;
-        if (request.Checkpoint is { } checkpoint) request = request with { Checkpoint = Resolve(checkpoint) };
-        if (request.ReturnTo is { Candidate: { } candidate } recipient)
-            request = request with { ReturnTo = recipient with { Candidate = Resolve(candidate) } };
-        return request;
-    }
 }

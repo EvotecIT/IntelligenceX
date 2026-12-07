@@ -172,7 +172,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     internal static string? ProjectName(string value) {
         if (DeclarationValidation.Identifier(value)) return value;
         var name = value.Trim().TrimEnd('/');
-        return CoordinationProjects.RepositoryOwner(name) is not null ? name : OriginProject(name);
+        return CoordinationProjects.GitHubProject(name) ?? OriginProject(name);
     }
 
     internal static string? OriginProject(string? remote) => CoordinationProjects.GitHubOrigin(remote);

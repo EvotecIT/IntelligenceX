@@ -83,6 +83,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             copy.Policy.AllowedRepositoryOwners = state.Policy.AllowedRepositoryOwners.ToArray();
             return new CoordinationEngine(copy, now, configuredPrincipals) {
                 ArchivedDependencies = engine.ArchivedDependencies, RepositoryAliases = engine.RepositoryAliases,
+                ExplicitRepositoryProjects = engine.ExplicitRepositoryProjects,
                 RepositoryCatalogAvailable = engine.RepositoryCatalogAvailable
             }
                 .Submit(request!, caller, archived);
@@ -212,6 +213,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 var engine = new CoordinationEngine(state, now, configuredPrincipals) {
                     ArchivedDependencies = archivedDependencies, LocalAskMachine = LocalAskMachine, ArchivedImportMachine = importedMachine,
                     ThreadMessageIdRetired = messageRetired, RepositoryAliases = aliases?.Aliases ?? LocalRepositoryAliases,
+                    ExplicitRepositoryProjects = aliases?.ExplicitRepositoryProjects,
                     RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null)
                 };
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));

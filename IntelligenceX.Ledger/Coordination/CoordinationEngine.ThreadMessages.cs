@@ -27,12 +27,15 @@ public sealed partial class CoordinationEngine {
         var origin = new CoordinationThreadMessageOrigin(request.Project, caller.MachineId!, request.SenderProvider,
             request.SenderSessionId.ToLowerInvariant(), request.Mode, replyTo);
         if (state.ThreadMessages.TryGetValue(request.Id, out var existing)) {
-            Require(existing.Owner == caller.Id && existing.Message == origin && existing.MachineId == request.Machine &&
+            Require(existing.Owner == caller.Id && existing.Message is { } previous &&
+                caller.ProjectKey(previous.Project) == caller.ProjectKey(origin.Project) &&
+                previous with { Project = origin.Project } == origin && existing.MachineId == request.Machine &&
                 existing.Provider == request.Provider && existing.SessionId == session && existing.Prompt == request.Text,
                 "message-id-conflict");
             return ThreadMessageView(existing);
         }
         Require(!idRetired, "message-id-retired");
+        origin = origin with { Project = caller.ProjectKeyForSubmission(origin.Project) };
         Require(state.ThreadMessages.Values.Count(w => w.Owner == caller.Id && !WakeClosed(w)) <
             state.Policy.Ask.MaximumWakes, "message-limit-reached");
         var refusal = MessageMachineEnabled(request.Machine)

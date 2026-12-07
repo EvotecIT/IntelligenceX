@@ -9,8 +9,11 @@ public sealed partial class CoordinationEngine {
         : review;
 
     internal PrWatchReview? PullRequestReviewStatus(string project, string repo, int number, string head, string baseCommit,
-        CoordinationPrincipal caller) {
+        CoordinationPrincipal caller, bool exactProjectOnly = false) {
         Require(caller.Role == "operator" || caller.AllowsProject(project), "project-not-authorized");
+        if (exactProjectOnly)
+            return state.PrReviews.TryGetValue(ReviewId(project, repo, number, head, baseCommit), out var retained)
+                ? ReviewOutcome(retained) : null;
         var matches = FindReviews(project, repo, number, head, baseCommit);
         return matches.Length == 1 ? matches[0] : null;
     }
@@ -51,7 +54,7 @@ public sealed partial class CoordinationEngine {
         if (caller is not null)
             caller = caller with { RepositoryAliases = new Dictionary<string, string>(StringComparer.Ordinal) {
                 [CoordinationProjects.ProjectKey(request.Repo)] = request.Project
-            } };
+            }, ExplicitRepositoryProjects = ExplicitRepositoryProjects };
         if (caller is null || !caller.AllowsProject(request.Project)) return (null, "project-not-authorized");
         var id = ReviewId(request.Project, request.Repo, request.Number, head, baseCommit);
         var name = request.Repo + "#" + request.Number;

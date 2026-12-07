@@ -155,6 +155,9 @@ public sealed class LocalCoordinationTests {
             Assert.Equal("LegacyWidget", work.Request.Checkpoint.Project);
             Assert.Equal("project-not-authorized", Refusal(await Assert.ThrowsAsync<McpException>(() => Ask(asks, "SecondOrg/Widget", "codex"))));
             Assert.False(local.Stale(settings));
+            await LocalCoordination.CachePolicyAsync(settings, ledger, ack with { RepositoryAliases = null }, token);
+            Assert.Equal(alias, Assert.Single(LocalCoordination.Cached(settings)!.RepositoryAliases!));
+            Assert.False(local.Stale(settings));
             await LocalCoordination.CachePolicyAsync(settings, ledger, ack with { RepositoryAliases = [] }, token);
             Assert.True(local.Stale(settings));
         }, prepare: settings => {

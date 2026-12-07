@@ -121,30 +121,41 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             !ArchiveCheckout.SamePath(job.Target.Worktree, checkout.Root) || job.Target.SourceRootId != NativeSourceRoot())
             return "held:checkout-identity-unconfirmed";
         var token = attempt.Token;
-        if (ArchiveCleanupStore.PathState(checkout.Root) == "absent" &&
-            ArchiveCleanupStore.PathState(checkout.ObservedRecoveryPath(identity)) != "absent")
-            return await checkout.RecycleLinkedAsync(identity, attempt).ConfigureAwait(false);
-        if (checkout.IsRemoved()) return "deleted";
+        var rootState = ArchiveCleanupStore.PathState(checkout.Root);
+        var registrationState = ArchiveCleanupStore.PathState(checkout.GitDirectory);
         var codexHome = CodexAuthStore.ResolveCodexHome();
-        if (ArchiveCleanupStore.Contains(Path.Combine(codexHome, "worktrees"), checkout.Root)) return "waiting-native-worktree";
-        if (ArchiveCleanupStore.PathState(checkout.Root) != "directory-present" ||
-            ArchiveCleanupStore.PathState(checkout.GitDirectory) != "directory-present" ||
+        var recovering = rootState == "absent" &&
+            ArchiveCleanupStore.PathState(checkout.ObservedRecoveryPath(identity)) != "absent";
+        if (!recovering && rootState == "absent" && registrationState == "absent") return "deleted";
+        if (job.WorktreeCleanup == "waiting-native-worktree" ||
+            ArchiveCleanupStore.Contains(Path.Combine(codexHome, "worktrees"), checkout.Root)) {
+            // The app may remove the directory and registration in separate steps. Once the app owns cleanup, keep
+            // observing even if its attachment no longer appears. A replacement registration still holds the receipt.
+            return rootState is "absent" or "directory-present" && registrationState is "absent" or "directory-present" &&
+                (registrationState == "absent" || checkout.ReadDeletionIdentity() == identity)
+                ? "waiting-native-worktree" : "held:checkout-changed";
+        }
+        if (!recovering && (rootState != "directory-present" || registrationState != "directory-present" ||
             checkout.ReadDeletionIdentity() != identity ||
-            await ArchiveCheckout.CaptureAsync(checkout.Root, token).ConfigureAwait(false) != checkout)
+            await ArchiveCheckout.CaptureAsync(checkout.Root, token).ConfigureAwait(false) != checkout))
             return "held:checkout-changed";
-        if (await checkout.HoldAsync(attempt).ConfigureAwait(false) is { } hold) return "held:" + hold;
 
         var threadId = job.Target.ThreadId;
         await using var native = await CodexAppServer.OpenPrivateAsync(executable, token).ConfigureAwait(false);
-        if (await HasNativeWorktreeAsync(native.CallAsync, threadId, checkout.Root, false, attempt).ConfigureAwait(false)) return "waiting-native-worktree";
-        if (await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false, ["includeAttachedThreads"] = true },
+        async Task<bool> WorkspaceInUse(CancellationToken ct) {
+            if (workspaceHeld(checkout.Root, ct) || ClaudeUsesCheckout(checkout.Root, ct) ||
+                !await ArchiveListedAsync(native.CallAsync, threadId, job.Target.WorkingDirectory, attempt).ConfigureAwait(false)) return true;
+            return await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false, ["includeAttachedThreads"] = true },
                 async thread => {
                     if (UsesCheckout(thread, threadId, checkout.Root)) return true;
                     var owner = Guid.Parse(Field(thread, "id")!);
                     return owner != threadId && await HasNativeWorktreeAsync(native.CallAsync, owner, checkout.Root, true, attempt).ConfigureAwait(false);
-                }, token, attempt.ReportProgress).ConfigureAwait(false))
-            return "held:worktree-in-use";
-        if (workspaceHeld(checkout.Root, token) || ClaudeUsesCheckout(checkout.Root, token)) return "held:worktree-in-use";
+                }, ct, attempt.ReportProgress).ConfigureAwait(false);
+        }
+
+        if (recovering) return await checkout.RecycleLinkedAsync(identity, attempt, WorkspaceInUse).ConfigureAwait(false);
+        if (await checkout.HoldAsync(attempt).ConfigureAwait(false) is { } hold) return "held:" + hold;
+        if (await HasNativeWorktreeAsync(native.CallAsync, threadId, checkout.Root, false, attempt).ConfigureAwait(false)) return "waiting-native-worktree";
         attempt.ReportProgress();
         if (await CodexArchiveLocalWork.HoldAsync(codexHome, threadId, token).ConfigureAwait(false) is { } localHold)
             return "held:" + localHold;
@@ -153,7 +164,7 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             return "held:archive-unconfirmed";
         var turn = await LatestTurnAsync(native, Target(threadId), token).ConfigureAwait(false);
         if (!IsCompleted(turn) || Field(turn, "id") != job.TurnId) return "held:archive-turn-changed";
-        return await checkout.RecycleLinkedAsync(identity, attempt).ConfigureAwait(false);
+        return await checkout.RecycleLinkedAsync(identity, attempt, WorkspaceInUse).ConfigureAwait(false);
     }
 
     private static bool ClaudeUsesCheckout(string checkout, CancellationToken token) {
@@ -189,7 +200,9 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
                     managed.ValueKind != JsonValueKind.False) return true;
             }
             attempt.ReportProgress();
-            if (!result.TryGetProperty("nextCursor", out var next) || next.ValueKind == JsonValueKind.Null) return false;
+            if (!result.TryGetProperty("nextCursor", out var next))
+                throw new InvalidDataException("Native Codex attachment ownership could not be fully checked.");
+            if (next.ValueKind == JsonValueKind.Null) return false;
             if (next.ValueKind != JsonValueKind.String || next.GetString() is not { Length: > 0 } cursor || !cursors.Add(cursor))
                 throw new InvalidDataException("Native Codex attachment ownership could not be fully checked.");
             parameters["cursor"] = cursor;

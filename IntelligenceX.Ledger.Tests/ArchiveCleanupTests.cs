@@ -375,6 +375,10 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.False(await DeferredCodexArchive.HasNativeWorktreeAsync(Request, owner, target, false, attempt));
         Assert.True(await DeferredCodexArchive.HasNativeWorktreeAsync(Request, owner, target, true, attempt));
         Assert.True(await DeferredCodexArchive.HasNativeWorktreeAsync(Request, owner, unrelated, false, attempt));
+        Task<JsonElement> MissingCursor(string method, JsonObject? parameters, TimeSpan timeout, CancellationToken token) =>
+            Task.FromResult(JsonSerializer.SerializeToElement(new { data = Array.Empty<object>() }));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            DeferredCodexArchive.HasNativeWorktreeAsync(MissingCursor, owner, target, true, attempt));
     }
 
     [Fact]
@@ -450,6 +454,108 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.False(Directory.Exists(recovery));
         Assert.Equal(3, cleanupCalls);
         Assert.True(File.Exists(Path.Combine(repository, ".gitignore")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACancelledMoveWithNoReceiptKeepsItsExactWorktreeRestorable(bool interruptedRegistration) {
+        var token = CancellationToken.None;
+        var repository = CreateDirectory("git-primary");
+        var worktree = Path.Combine(_root, "git-linked");
+        async Task Git(params string[] args) =>
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+        await Git("init", "--initial-branch=main");
+        await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
+        await Git("worktree", "add", "--detach", worktree);
+        var local = NewChat() with { WorkingDirectory = worktree };
+        var id = Guid.Parse(local.Id);
+        var store = new DeferredArchiveStore(Settings());
+        var job = await store.EnqueueAsync(id, local, "completed-turn", null, [], token, deleteWorktree: true);
+        await store.SweepAsync((_, _) => Task.FromResult("archived"), ReadyAt, token);
+        var recovery = job.Checkout!.RecoveryPath(job.WorktreeIdentity!.Value);
+        Directory.CreateDirectory(recovery);
+        var nestedRecovery = Path.Combine(recovery, Path.GetFileName(worktree));
+        await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token,
+            async (_, attempt) => {
+                attempt.RecordMoving!();
+                if (interruptedRegistration) Directory.Move(worktree, nestedRecovery);
+                else await Git("worktree", "move", "--", worktree, recovery);
+                File.WriteAllText(Path.Combine(nestedRecovery, "late.txt"), "preserve");
+                throw new IOException("Stopped before recording recovery");
+            });
+        var restarted = new DeferredArchiveStore(Settings());
+        Assert.Equal("held:worktree-move-unconfirmed", restarted.Cancel(id, job.RequestId).WorktreeCleanup);
+        if (!interruptedRegistration)
+            await Git("worktree", "move", "--", nestedRecovery, worktree);
+        Assert.Equal("restored", (await restarted.RestoreWorktreeAsync(id, job.RequestId, token)).WorktreeCleanup);
+        Assert.Equal("preserve", File.ReadAllText(Path.Combine(worktree, "late.txt")));
+        Assert.Equal(job.Checkout, await ArchiveCheckout.CaptureAsync(worktree, token));
+        Assert.False(Directory.Exists(nestedRecovery));
+        Assert.True(Directory.Exists(recovery));
+        var again = await restarted.EnqueueAsync(id, local, "next-turn", null, [], token);
+        Assert.NotEqual(job.RequestId, again.RequestId);
+    }
+
+    [Fact]
+    public async Task WorktreeMoveChecksOwnershipBeforeSendingAndRestoresAfterALateAttachment() {
+        var token = CancellationToken.None;
+        var repository = CreateDirectory("git-primary");
+        var worktree = Path.Combine(_root, "git-linked");
+        async Task Git(params string[] args) =>
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+        await Git("init", "--initial-branch=main");
+        await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
+        await Git("worktree", "add", "--detach", worktree);
+        var checkout = (await ArchiveCheckout.CaptureAsync(worktree, token))!;
+        var identity = checkout.SealDeletionIdentity();
+        var sends = 0;
+        var attempt = new DeferredArchiveAttempt(token, () => { }, () => { }, () => sends++);
+        Assert.Equal("held:worktree-in-use", await checkout.RecycleLinkedAsync(identity, attempt, _ => Task.FromResult(true)));
+        Assert.Equal(0, sends);
+        Assert.True(Directory.Exists(worktree));
+
+        var checks = 0;
+        var recovery = checkout.RecoveryPath(identity);
+        Task<bool> LateOwner(CancellationToken _) {
+            if (++checks == 1) return Task.FromResult(false);
+            Assert.False(Directory.Exists(worktree));
+            File.WriteAllText(Path.Combine(recovery, "late.txt"), "keep the new bytes");
+            return Task.FromResult(true);
+        }
+        Assert.Equal("held:worktree-in-use", await checkout.RecycleLinkedAsync(identity, attempt, LateOwner));
+        Assert.Equal(1, sends);
+        Assert.Equal(2, checks);
+        Assert.Equal("keep the new bytes", File.ReadAllText(Path.Combine(worktree, "late.txt")));
+        Assert.Equal(checkout, await ArchiveCheckout.CaptureAsync(worktree, token));
+        Assert.False(Directory.Exists(recovery));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NativeCleanupKeepsPollingUntilBothWorktreePathsAreAbsent(bool checkoutFirst) {
+        var token = CancellationToken.None;
+        var repository = CreateDirectory("git-primary");
+        var worktree = Path.Combine(_root, "git-linked");
+        async Task Git(params string[] args) =>
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+        await Git("init", "--initial-branch=main");
+        await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
+        await Git("worktree", "add", "--detach", worktree);
+        var local = NewChat() with { WorkingDirectory = worktree, SourceRootId = DeferredCodexArchive.NativeSourceRoot() };
+        var id = Guid.Parse(local.Id);
+        var store = new DeferredArchiveStore(Settings());
+        var job = await store.EnqueueAsync(id, local, "completed-turn", null, [], token, deleteWorktree: true);
+        var processing = job with { State = "archived", WorktreeCleanup = "waiting-native-worktree" };
+        var first = checkoutFirst ? worktree : job.Checkout!.GitDirectory;
+        var second = checkoutFirst ? job.Checkout!.GitDirectory : worktree;
+        var archive = new DeferredCodexArchive("unused", (_, _) => Task.FromResult(false), (_, _) => false);
+        var attempt = new DeferredArchiveAttempt(token, () => { }, () => { });
+        Directory.Move(first, Path.Combine(_root, "removed-first"));
+        Assert.Equal("waiting-native-worktree", await archive.CleanupAsync(processing, attempt));
+        Directory.Move(second, Path.Combine(_root, "removed-second"));
+        Assert.Equal("deleted", await archive.CleanupAsync(processing, attempt));
     }
 
     [Fact]
