@@ -286,10 +286,17 @@ internal sealed class LocalCoordination : IAsyncDisposable {
     }
 
     private string ExportedFile => Path.Combine(_folder, "exported.json");
+    private string PickupExportedFile => Path.Combine(_folder, "pickup-exported.json");
 
     private Dictionary<string, string> Exported() => File.Exists(ExportedFile)
         ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(ExportedFile), Json) ?? new(StringComparer.Ordinal)
         : new(StringComparer.Ordinal);
+
+    private HashSet<string> PickupExported() => File.Exists(PickupExportedFile)
+        ? JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(PickupExportedFile), Json) ?? []
+        : [];
+
+    private static bool HasPickup(CoordinationArchiveEntry entry) => entry.Questions.Any(question => question.Pickup is not null);
 
     /// <summary>Outcomes after which the Ledger holds the id itself, so its record answers for it.</summary>
     private static bool Transferred(string outcome) => outcome is "imported" or "import-conflict";
@@ -298,8 +305,10 @@ internal sealed class LocalCoordination : IAsyncDisposable {
     private async Task<bool> HoldsUnsentAsync() {
         if (await _store.ReadAsync(state => state.Work.Count).ConfigureAwait(false) > 0) return true;
         var done = Exported();
+        var pickups = PickupExported();
         return (await ArchiveAsync(CancellationToken.None).ConfigureAwait(false))
-            .Any(entry => !done.TryGetValue(entry.RequestId, out var outcome) || !Transferred(outcome));
+            .Any(entry => !done.TryGetValue(entry.RequestId, out var outcome) || !Transferred(outcome) ||
+                HasPickup(entry) && !pickups.Contains(entry.RequestId));
     }
 
     /// <summary>The whole local archive, oldest first. The store reads at most 10,000 entries at a time.</summary>
@@ -321,9 +330,12 @@ internal sealed class LocalCoordination : IAsyncDisposable {
     /// transport failure, since the Ledger is still unreachable.</summary>
     internal async Task<int> ExportAsync(LedgerReadClient ledger, CancellationToken token) {
         var done = Exported();
+        var pickups = PickupExported();
         var imported = 0;
         foreach (var entry in await ArchiveAsync(token).ConfigureAwait(false)) {
-            if (done.ContainsKey(entry.RequestId)) continue;
+            var hasPickup = HasPickup(entry);
+            if (done.TryGetValue(entry.RequestId, out var previous) &&
+                (!hasPickup || !Transferred(previous) || pickups.Contains(entry.RequestId))) continue;
             var content = entry.Work.ResultRef is { } resultRef ? _artifacts.ReadResult(resultRef)?.Content : null;
             // The images the ask and its result name go first, under the same content ids, so the Ledger's copy reads whole.
             // Until they are there, the request isn't recorded and the next pass tries it again.
@@ -336,6 +348,14 @@ internal sealed class LocalCoordination : IAsyncDisposable {
                 outcome = "imported";
                 imported++;
             } catch (CoordinationCommandRejectedException error) {
+                if (error.ErrorCode == "invalid-import" && hasPickup) {
+                    try {
+                        await ledger.CodexQuestionsAwaitingPickupAsync(token: token).ConfigureAwait(false);
+                    } catch (HttpRequestException unsupported) when (unsupported.StatusCode == System.Net.HttpStatusCode.NotFound) {
+                        // Keep this archive for a writer that can preserve its evidence.
+                        continue;
+                    }
+                }
                 outcome = error.ErrorCode;
                 AgentService.Log("local-import-rejected", entry.RequestId + " " + error.ErrorCode);
             } catch (InvalidDataException) {
@@ -345,6 +365,10 @@ internal sealed class LocalCoordination : IAsyncDisposable {
             }
             done[entry.RequestId] = outcome;
             LocalFiles.WriteAtomic(ExportedFile, JsonSerializer.Serialize(done, Json));
+            if (hasPickup) {
+                pickups.Add(entry.RequestId);
+                LocalFiles.WriteAtomic(PickupExportedFile, JsonSerializer.Serialize(pickups, Json));
+            }
         }
         return imported;
     }

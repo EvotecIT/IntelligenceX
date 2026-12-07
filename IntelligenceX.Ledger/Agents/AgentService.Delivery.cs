@@ -10,7 +10,7 @@ internal sealed class DeliveryUncertainException(string message, Exception inner
 /// <summary>A delivery receipt not yet recorded in the Ledger. Written before the send (as uncertain, which is what a
 /// crash during the send means) and again with the send's outcome, then removed once the Ledger has it.</summary>
 internal sealed record PendingReceipt(string Kind, string RequestId, long Generation, int Number, string AttemptId, string Stage, string Evidence,
-    DateTimeOffset? QueueSendStartedAtUtc = null);
+    DateTimeOffset? QueueSendStartedAtUtc = null, DateTimeOffset? QuestionSendStartedAtUtc = null);
 
 internal sealed partial class AgentService {
     /// <summary>Delivers one helper result to the asking session on this machine, exactly once.</summary>
@@ -35,15 +35,22 @@ internal sealed partial class AgentService {
         var attempt = "question-" + LocalFiles.Hash(id, question.Number, question.Delivery?.AttemptId)[..32];
         var pending = Unsent(new("question", id, question.Generation, question.Number, attempt, "uncertain", "delivery-interrupted"));
         await _ledger.QuestionDeliveryAsync(id, question.Number, new("question", attempt, "sending"), stop).ConfigureAwait(false);
+        if (question.Kind == "question" && item.ReturnTo.Provider == "codex")
+            pending = pending with { QuestionSendStartedAtUtc = DateTimeOffset.UtcNow };
         SaveReceipt(pending);
-        var text = question.Kind == "notice"
+        var (stage, evidence) = await SendToSessionAsync(id, item.ReturnTo, QuestionDeliveryText(item), stop).ConfigureAwait(false);
+        await RecordReceiptAsync(pending with { Stage = stage, Evidence = evidence }, stop).ConfigureAwait(false);
+        Log("question-delivered", id + "#" + question.Number + " " + stage);
+    }
+
+    private static string QuestionDeliveryText(CoordinationQuestionItem item) {
+        var question = item.Question;
+        var id = question.RequestId;
+        return question.Kind == "notice"
             ? "Notice about your ask " + id + ": " + question.Text
             : "Question " + question.Number + " from the helper working on your ask " + id + " (" + item.HelperProvider + " on " +
               item.HelperMachine + "):\n\n" + question.Text + "\n\nAnswer with the ask_answer tool (requestId " + id + ", number " +
               question.Number + "). The helper waits for your answer.";
-        var (stage, evidence) = await SendToSessionAsync(id, item.ReturnTo, text, stop).ConfigureAwait(false);
-        await RecordReceiptAsync(pending with { Stage = stage, Evidence = evidence }, stop).ConfigureAwait(false);
-        Log("question-delivered", id + "#" + question.Number + " " + stage);
     }
 
     /// <summary>Delivers one due wake into its session on this machine, exactly once: the reason it fired, then the
@@ -169,7 +176,9 @@ internal sealed partial class AgentService {
             QueueSendStartedAtUtc = r.QueueSendStartedAtUtc
         }, stop),
         "message" => _ledger.ThreadMessageDeliveryAsync(r.RequestId, new(r.AttemptId, r.Stage, r.Evidence), stop),
-        _ => _ledger.QuestionDeliveryAsync(r.RequestId, r.Number, new("question", r.AttemptId, r.Stage, r.Evidence), stop)
+        _ => _ledger.QuestionDeliveryAsync(r.RequestId, r.Number, new("question", r.AttemptId, r.Stage, r.Evidence) {
+            SendStartedAtUtc = r.QuestionSendStartedAtUtc
+        }, stop)
     };
 
     /// <summary>Records receipts an earlier pass (or process) couldn't. A receipt the Ledger rejects (its delivery was never

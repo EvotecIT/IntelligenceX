@@ -146,7 +146,21 @@ public sealed record CoordinationHelperOptions(string? Model = null, string? Eff
 /// helper-side send. A sending or uncertain delivery is never repeated.</summary>
 public sealed record CoordinationQuestion(string RequestId, long Generation, int Number, string Kind, string Text,
     DateTimeOffset AskedAtUtc, string State = "asked", string? Answer = null, DateTimeOffset? AnsweredAtUtc = null,
-    CoordinationDelivery? Delivery = null, CoordinationDelivery? AnswerDelivery = null, long Order = 0);
+    CoordinationDelivery? Delivery = null, CoordinationDelivery? AnswerDelivery = null, long Order = 0) {
+    /// <summary>Native requester-side input evidence, independent of send and answer state.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CoordinationQuestionPickup? Pickup { get; init; }
+}
+
+/// <summary>Exact question input observed in the Codex queue or in a native turn. Older direct receipts may lack a time.</summary>
+public sealed record CoordinationQuestionPickup(string State, DateTimeOffset? ObservedAtUtc, string? TurnId = null);
+
+/// <summary>Observation of the same attempt. An omitted turn ID records a matching native queue entry.</summary>
+public sealed record CoordinationQuestionPickupCommand(string AttemptId, string? TurnId = null) {
+    /// <summary>When the recipient host saw the input. May precede receipt submission after a connection outage.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? ObservedAtUtc { get; init; }
+}
 
 /// <summary>One send through a supported client. Stage is sending, submitted, uncertain or held.</summary>
 public sealed record CoordinationDelivery(string AttemptId, string Stage, string Host, string? EvidenceRef = null,
@@ -164,7 +178,11 @@ public sealed record CoordinationAnswerCommand(string Text);
 
 /// <summary>Starts (Stage "sending") or records (submitted, uncertain, held, not-submitted) one question-side or
 /// answer-side delivery. Target is "question" for the requester side and "answer" for the helper side.</summary>
-public sealed record CoordinationQuestionDeliveryCommand(string Target, string AttemptId, string Stage, string? EvidenceRef = null);
+public sealed record CoordinationQuestionDeliveryCommand(string Target, string AttemptId, string Stage, string? EvidenceRef = null) {
+    /// <summary>For a Codex question receipt, the attempt start on the same host clock as native turn history.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? SendStartedAtUtc { get; init; }
+}
 
 /// <summary>One question, notice or answer that the calling host has to deliver. Target "question" goes to the requester
 /// (ReturnTo); target "answer" goes into the helper session this host runs.</summary>

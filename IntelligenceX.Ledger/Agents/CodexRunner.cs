@@ -358,16 +358,28 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             id.GetString() == threadId && thread.TryGetProperty("turns", out var turns) ? turns : default;
     }
 
-    /// <summary>Returns the native turn that took the exact wake input after this delivery became eligible.</summary>
-    internal static string? WakePickupTurn(JsonElement turns, string text, DateTimeOffset since, bool usingWriterClock = false) {
+    /// <summary>Reads exact inputs from the local queue without resuming or taking ownership of the thread.</summary>
+    internal async Task<HashSet<string>> ReadQueuedInputsAsync(Guid threadId, IReadOnlySet<string> expected, CancellationToken token) {
+        var matches = new HashSet<string>(StringComparer.Ordinal);
+        await using var server = await CodexAppServer.OpenPrivateAsync(Executable, token).ConfigureAwait(false);
+        await CodexQueueReader.ReadOneAsync(server.CallAsync, threadId, token, text => {
+            if (expected.Contains(text)) matches.Add(text);
+        }).ConfigureAwait(false);
+        return matches;
+    }
+
+    /// <summary>Returns the native turn that took the exact input after this delivery became eligible.</summary>
+    internal static string? WakePickupTurn(JsonElement turns, string text, DateTimeOffset since, bool usingWriterClock = false,
+        bool exactText = false, string? expectedTurnId = null) {
         if (turns.ValueKind != JsonValueKind.Array) return null;
         // Legacy receipts lack a sender timestamp. Allow clock skew while keeping a boundary to reject old exact replays.
         const long legacyClockSkewSeconds = 5 * 60;
         var cutoff = usingWriterClock ? since.AddSeconds(-legacyClockSkewSeconds) : since;
         var turnCutoff = cutoff.ToUnixTimeSeconds();
-        var expected = text.Trim();
+        var expected = exactText ? text : text.Trim();
         foreach (var turn in turns.EnumerateArray()) {
             if (!turn.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
+                expectedTurnId is not null && id.GetString() != expectedTurnId ||
                 !turn.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) continue;
             var newTurn = turn.TryGetProperty("startedAt", out var started) && started.ValueKind == JsonValueKind.Number &&
                 started.TryGetInt64(out var when) && when >= turnCutoff;
@@ -377,7 +389,8 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                     content.GetArrayLength() != 1 || !content[0].TryGetProperty("type", out var partType) ||
                     partType.GetString() != "text" || !content[0].TryGetProperty("text", out var value) ||
                     value.ValueKind != JsonValueKind.String) continue;
-                if (string.Equals(value.GetString()?.Trim(), expected, StringComparison.Ordinal) &&
+                var input = value.GetString();
+                if (string.Equals(exactText ? input : input?.Trim(), expected, StringComparison.Ordinal) &&
                     (newTurn || UserMessageAtOrAfter(item, cutoff))) return id.GetString();
             }
         }

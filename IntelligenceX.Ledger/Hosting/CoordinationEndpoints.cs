@@ -104,7 +104,9 @@ internal static partial class CoordinationEndpoints {
             }, DateTimeOffset.UtcNow, ct) ??
             // A finished request that moved to the archive still answers, read-only.
             (await store.ArchivedAsync(id, ct) is { } entry && Visible(entry.Work, Caller(http))
-                ? Results.Ok(new CoordinationRequestView(entry.Work, entry.Binding, entry.Result, entry.Retirement) { Questions = entry.Questions })
+                ? Results.Ok(new CoordinationRequestView(entry.Work, entry.Binding, entry.Result, entry.Retirement) {
+                    Questions = entry.Questions.Select(question => CoordinationEngine.ProjectQuestionPickup(question, entry.Work)).ToArray()
+                })
                 : Results.NotFound()));
         app.MapPost(Prefix + "/requests/{id}/receipts/{stage}", async (string id, string stage, ExecutionReceipt receipt, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((e, _) => {
