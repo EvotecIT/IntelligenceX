@@ -12,9 +12,9 @@ public sealed partial class CoordinationEngine {
         Require(caller.Role == "client" && Id(caller.MachineId) && caller.RequesterId is null, "message-role-denied");
         // Each refusal names the field to change, so a caller can correct it instead of guessing.
         Require(request is not null, "invalid-message");
-        request = request! with { Project = caller.ProjectKey(request.Project) };
+        request = request! with { Project = CoordinationProjects.ProjectKey(request.Project) };
         Require(Id(request!.Id) && request.Id.Length <= 120 && request.Id is not ("." or ".."), "invalid-message-id");
-        Require(Id(request.Project), "invalid-message-project");
+        Require(ProjectId(request.Project), "invalid-message-project");
         Require(Id(request.Machine), "invalid-message-machine");
         Require(request.Provider is "codex" or "claude", "invalid-message-provider");
         Require(Guid.TryParseExact(request.SessionId, "D", out _), "invalid-message-session");

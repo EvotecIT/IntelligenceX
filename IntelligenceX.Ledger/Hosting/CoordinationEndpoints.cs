@@ -76,9 +76,11 @@ internal static partial class CoordinationEndpoints {
             await store.ExecuteAsync((_, s) => s.Goals.TryGetValue(id, out var goal) &&
                 (goal.Owner == Caller(http).Id || Caller(http).Role == "operator") ? Results.Ok(goal) : Results.NotFound(), DateTimeOffset.UtcNow, ct));
         app.MapPost(Prefix + "/requests", async (CoordinationRequest request, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.SubmitAsync(request, Caller(http), preview: false, DateTimeOffset.UtcNow, ct)));
+            Results.Ok(await store.SubmitAsync(await ResolveRequestProjectsAsync(request, Caller(http), projects, ct),
+                Caller(http), preview: false, DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/preview", async (CoordinationRequest request, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.SubmitAsync(request, Caller(http), preview: true, DateTimeOffset.UtcNow, ct)));
+            Results.Ok(await store.SubmitAsync(await ResolveRequestProjectsAsync(request, Caller(http), projects, ct),
+                Caller(http), preview: true, DateTimeOffset.UtcNow, ct)));
         app.MapGet(Prefix + "/requests", async (long? afterOrder, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((e, s) => {
                 var p = Caller(http);
@@ -148,7 +150,7 @@ internal static partial class CoordinationEndpoints {
                     (p.AllowsProject(project) || p.RequesterId is not null &&
                         s.Work.Values.Any(w => w.Requester == p.Id && w.Request.Checkpoint.Project == project)), "project-required-or-denied");
                 return e.Summary(null, include: work => Visible(work, p) &&
-                    (project is null || p.ProjectKey(work.Request.Checkpoint.Project) == project));
+                    (project is null || CoordinationProjects.ProjectKey(work.Request.Checkpoint.Project) == project));
             }, DateTimeOffset.UtcNow, ct));
         });
         app.MapGet(Prefix + "/changes", async (long? after, HttpContext http, CancellationToken ct) => {
@@ -168,10 +170,28 @@ internal static partial class CoordinationEndpoints {
 
     private static async Task<string> ResolveProjectAsync(string project, CoordinationPrincipal caller,
         Context.ProjectContextService? catalog, CancellationToken token) {
-        if (project.Contains('/') && catalog is not null &&
-            await catalog.ProjectForRepositoryAsync(project, token) is { } mapped &&
-            (CoordinationProjects.EvotecRepository(project) is not null || caller.ExplicitlyAllowsProject(mapped) || caller.Role == "operator"))
-            project = mapped;
-        return caller.ProjectKey(project);
+        // Qualified keys for configured owners also work in the offline store, which has no catalog.
+        // Resolve legacy catalog aliases independently of a caller's grants, then authorize the resolved key.
+        if (catalog is not null) {
+            if (CoordinationProjects.RepositoryOwner(project) is not null) {
+                if (!caller.HasConfiguredOwner(project) && await catalog.ProjectForRepositoryAsync(project, token) is { } mapped)
+                    project = mapped;
+            } else if (caller.Role == "operator" || caller.ExplicitlyAllowsProject(project)) {
+                var repository = await catalog.RepositoryForProjectAsync(project, token);
+                if (repository is not null && caller.HasConfiguredOwner(repository)) project = repository;
+            }
+        }
+        return CoordinationProjects.ProjectKey(project);
+    }
+
+    private static async Task<CoordinationRequest> ResolveRequestProjectsAsync(CoordinationRequest request, CoordinationPrincipal caller,
+        Context.ProjectContextService? catalog, CancellationToken token) {
+        async Task<WorkCheckpoint> Resolve(WorkCheckpoint checkpoint) => checkpoint with {
+            Project = await ResolveProjectAsync(checkpoint.Project, caller, catalog, token)
+        };
+        if (request.Checkpoint is { } checkpoint) request = request with { Checkpoint = await Resolve(checkpoint) };
+        if (request.ReturnTo is { Candidate: { } candidate } recipient)
+            request = request with { ReturnTo = recipient with { Candidate = await Resolve(candidate) } };
+        return request;
     }
 }

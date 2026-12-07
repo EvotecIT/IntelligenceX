@@ -29,16 +29,12 @@ internal static partial class CoordinationEndpoints {
 
     private static void MapPrWatches(WebApplication app, CoordinationStore store, Context.ProjectContextService? projects, PrWatchMergeExecutor? merges) {
         app.MapPost(Prefix + "/pr-watches", async (CoordinationPrWatchRequest request, HttpContext http, CancellationToken ct) => {
-            var project = projects is not null && request.Repo is not null
-                ? await projects.ProjectForRepositoryAsync(request.Repo, ct) : null;
             var caller = Caller(http);
-            var evotec = CoordinationProjects.EvotecRepository(request.Repo);
-            if (project is not null && evotec is null)
-                CoordinationValidation.Require(caller.ExplicitlyAllowsProject(project), "project-not-authorized");
-            project ??= caller.AllowEvotecRepositories ? evotec : null;
-            if (project is not null) project = caller.ProjectKey(project);
-            request = request with { Project = caller.ProjectKey(request.Project) };
-            CoordinationValidation.Require(string.Equals(project ?? request.Repo, request.Project, StringComparison.Ordinal),
+            CoordinationValidation.Require(request.Repo is not null && request.Project is not null, "invalid-pr-watch");
+            var project = await ResolveProjectAsync(request.Repo, caller, projects, ct);
+            CoordinationValidation.Require(caller.Role == "operator" || caller.AllowsProject(project), "project-not-authorized");
+            request = request with { Project = await ResolveProjectAsync(request.Project, caller, projects, ct) };
+            CoordinationValidation.Require(string.Equals(project, request.Project, StringComparison.Ordinal),
                 "pr-watch-repository-not-enrolled");
             CoordinationValidation.Require(request.Action != "merge" || merges?.EnabledFor(request.Repo) == true,
                 "pr-merge-not-configured");
@@ -47,9 +43,15 @@ internal static partial class CoordinationEndpoints {
         app.MapGet(Prefix + "/pr-watches/{id}", async (string id, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.PrWatchAsync(engine => engine.PullRequestWatchStatus(id, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapGet(Prefix + "/pr-watches/review", async (string project, string repo, int number, string head, string baseCommit,
-            HttpContext http, CancellationToken ct) =>
-            Results.Ok(new PrWatchReviewLookup(await store.PrWatchAsync(
-                engine => engine.PullRequestReviewStatus(Caller(http).ProjectKey(project), repo, number, head, baseCommit, Caller(http)), DateTimeOffset.UtcNow, ct))));
+            HttpContext http, CancellationToken ct) => {
+            var caller = Caller(http);
+            var key = await ResolveProjectAsync(project, caller, projects, ct);
+            return Results.Ok(new PrWatchReviewLookup(await store.PrWatchAsync(
+                engine => engine.PullRequestReviewStatus(key, repo, number, head, baseCommit, caller) ??
+                    (key != project && CoordinationProjects.RepositoryOwner(project) is null
+                        ? engine.PullRequestReviewStatus(project, repo, number, head, baseCommit, caller) : null),
+                DateTimeOffset.UtcNow, ct)));
+        });
         app.MapPost(Prefix + "/pr-watches/{id}/cancel", async (string id, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.PrWatchAsync(engine => engine.PullRequestWatchStatus(id, Caller(http), cancel: true), DateTimeOffset.UtcNow, ct)));
     }

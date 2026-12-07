@@ -41,7 +41,7 @@ public sealed class CoordinationProjectAccessTests {
     }
 
     [Fact]
-    public async Task OrganizationAccessAcceptsNewEvotecRepositoryAliasesAndKeepsForeignOwnersOut() {
+    public async Task ConfiguredOwnersGrantOnlyQualifiedRepositoriesAndKeepOtherOwnersOut() {
         var clientToken = new string('s', 32);
         var operatorToken = new string('o', 32);
         var foreignToken = new string('f', 32);
@@ -50,7 +50,7 @@ public sealed class CoordinationProjectAccessTests {
             Principals = [
                 new("sessions", "client", clientToken, ["sample"], "synthetic-machine"),
                 new("operator", "operator", operatorToken, ["sample"]),
-                new("mapped-client", "client", foreignToken, ["MappedForeign"], "synthetic-machine")
+                new("mapped-client", "client", foreignToken, ["MappedForeign", "LegacyWidget"], "synthetic-machine")
             ]
         }, async (endpoint, _, token) => {
             using var sessions = LedgerReadClient.ForCoordination(new(endpoint, clientToken));
@@ -59,18 +59,34 @@ public sealed class CoordinationProjectAccessTests {
                 "requester-thread", "synthetic-machine");
 
             var policy = await op.PolicyAsync(token);
-            policy = await op.SetPolicyValueAsync(new("allowEvotecRepositories", JsonSerializer.SerializeToElement(true),
+            Assert.Empty(policy.AllowedRepositoryOwners);
+            var before = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(
+                () => sessions.AskAsync(Ask("ExampleOrg/Widget"), token));
+            Assert.Equal("project-not-authorized", before.ErrorCode);
+            var invalid = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() => op.SetPolicyValueAsync(
+                new("allowedRepositoryOwners", JsonSerializer.SerializeToElement(new[] { "*" }), policy.Revision), token));
+            Assert.Equal("invalid-repository-owner-policy", invalid.ErrorCode);
+
+            policy = await op.SetPolicyValueAsync(new("allowedRepositoryOwners", JsonSerializer.SerializeToElement(new[] { "ExampleOrg", "SecondOrg" }),
                 policy.Revision), token);
-            Assert.True(policy.AllowEvotecRepositories);
+            Assert.Equal(["ExampleOrg", "SecondOrg"], policy.AllowedRepositoryOwners);
             Assert.Empty(policy.Projects);
-            var first = await sessions.AskAsync(Ask("EvotecIT/TierBridge"), token);
-            Assert.Equal("tierbridge", first.Request.Checkpoint.Project);
-            var retry = await sessions.AskAsync(Ask("TIERBRIDGE"), token);
+            var first = await sessions.AskAsync(Ask("ExampleOrg/Widget"), token);
+            Assert.Equal("exampleorg/widget", first.Request.Checkpoint.Project);
+            var retry = await sessions.AskAsync(Ask("exampleORG/WIDGET"), token);
             Assert.Equal(first.Request.Id, retry.Request.Id);
             Assert.Equal(first.Order, retry.Order);
-            Assert.Equal(first.Request.Id, Assert.Single((await sessions.CoordinationStatusAsync("EvotecIT/TierBridge", token)).Items).Request.Id);
+            var other = await sessions.AskAsync(Ask("SecondOrg/Widget") with { Id = "other-allowed" }, token);
+            Assert.Equal("secondorg/widget", other.Request.Checkpoint.Project);
+            Assert.Equal(first.Request.Id, Assert.Single((await sessions.CoordinationStatusAsync("ExampleOrg/Widget", token)).Items).Request.Id);
+            var watch = new CoordinationPrWatchRequest("approved-owner-watch", "ExampleOrg/Widget", "exampleorg/WIDGET", 1,
+                "codex", "requester-thread");
+            Assert.Equal("exampleorg/widget", (await sessions.WatchPullRequestAsync(watch, token)).Repo);
+            var mismatched = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
+                sessions.WatchPullRequestAsync(watch with { Id = "different-owner-watch", Project = "SecondOrg/Widget" }, token));
+            Assert.Equal("pr-watch-repository-not-enrolled", mismatched.ErrorCode);
 
-            foreach (var project in new[] { "other-owner/TierBridge", "EvotecIT-extra/TierBridge", "EvotecIT/../TierBridge" }) {
+            foreach (var project in new[] { "OtherOwner/Widget", "ExampleOrg-extra/Widget", "ExampleOrg/../Widget", "Widget", "MappedForeign" }) {
                 var rejected = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(
                     () => sessions.AskAsync(Ask(project) with { Id = "foreign" }, token));
                 Assert.Equal("project-not-authorized", rejected.ErrorCode);
@@ -86,11 +102,25 @@ public sealed class CoordinationProjectAccessTests {
                 new("foreign-watch", "MappedForeign", mappedRepo, 1, "codex", "requester-thread"), token));
             Assert.Equal("project-not-authorized", watchDenied.ErrorCode);
             using var mappedClient = LedgerReadClient.ForCoordination(new(endpoint, foreignToken));
+            Assert.Equal("exampleorg/widget", (await mappedClient.AskAsync(Ask("ExampleOrg/Widget") with { Id = "mapped-allowed-owner" }, token))
+                .Request.Checkpoint.Project);
+            Assert.Equal("exampleorg/widget", (await mappedClient.AskAsync(Ask("LegacyWidget") with { Id = "known-project-alias" }, token))
+                .Request.Checkpoint.Project);
+            Assert.Equal("exampleorg/widget", (await mappedClient.WatchPullRequestAsync(
+                watch with { Id = "legacy-project-watch", Project = "LegacyWidget" }, token)).Repo);
             Assert.Equal("MappedForeign", (await mappedClient.AskAsync(Ask(mappedRepo) with { Id = "foreign-explicit" }, token))
                 .Request.Checkpoint.Project);
             Assert.Null((await mappedClient.PullRequestReviewStatusAsync("MappedForeign", mappedRepo, 1, Commit, new('a', 40), token)).Review);
+
+            await op.SetPolicyValueAsync(new("allowedRepositoryOwners", JsonSerializer.SerializeToElement(new[] { "SecondOrg" }),
+                policy.Revision), token);
+            var revoked = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(
+                () => sessions.AskAsync(Ask("ExampleOrg/NewRepo") with { Id = "revoked-owner" }, token));
+            Assert.Equal("project-not-authorized", revoked.ErrorCode);
         }, prepare: settings => {
-            var configured = settings with { CoordinationRepositoryProjects = new() { ["AnotherOrg/ForeignProject"] = "MappedForeign" } };
+            var configured = settings with { CoordinationRepositoryProjects = new() {
+                ["AnotherOrg/ForeignProject"] = "MappedForeign", ["ExampleOrg/Widget"] = "LegacyWidget"
+            } };
             File.WriteAllText(Path.Combine(settings.DataDirectory, "settings.json"), JsonSerializer.Serialize(configured, LedgerJson.Options));
         });
     }
@@ -99,7 +129,7 @@ public sealed class CoordinationProjectAccessTests {
     public void MixedCaseOrganizationAliasesShareExistingBranchExclusion() {
         var now = CoordinationLifecycleTests.Now;
         var state = new CoordinationState {
-            Policy = new(1, [new("machine", 2, 2, 4, 4096, ["build"])]) { AllowEvotecRepositories = true }
+            Policy = new(1, [new("machine", 2, 2, 4, 4096, ["build"])]) { AllowedRepositoryOwners = ["ExampleOrg", "SecondOrg"] }
         };
         var caller = new CoordinationPrincipal("client", "client", "unused", [], "machine").WithProjectPolicy(state.Policy);
         var host = new CoordinationPrincipal("host", "host", "unused", [], "machine");
@@ -108,10 +138,11 @@ public sealed class CoordinationProjectAccessTests {
         var goal = engine.SetGoal(new("task", "", 0, false, false, "authorized", ["built"]), caller, 0);
         CoordinationRequest Build(string id, string project) => new(id, goal.Id, "build", "build", "machine", null,
             new(BuildSlots: 1), new(project, "main", Commit, null, "checkpoint", "build"), [], goal.ControlRevision, "authorized");
-        Assert.Equal("admitted", engine.Submit(Build("first", "TierBridge"), caller).State);
-        var second = engine.Submit(Build("second", "tierbridge"), caller);
+        Assert.Equal("admitted", engine.Submit(Build("first", "ExampleOrg/Widget"), caller).State);
+        var second = engine.Submit(Build("second", "exampleorg/widget"), caller);
         Assert.Equal("queued", second.State);
         Assert.Equal("branch-occupied", second.Reason);
+        Assert.Equal("admitted", engine.Submit(Build("different-owner", "SecondOrg/Widget"), caller).State);
     }
 
     [Fact]

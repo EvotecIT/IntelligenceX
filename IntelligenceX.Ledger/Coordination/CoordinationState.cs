@@ -51,26 +51,22 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
     internal string? RequesterId { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
-    internal bool AllowEvotecRepositories { get; init; }
+    internal string[] AllowedRepositoryOwners { get; init; } = [];
 
     internal bool ExplicitlyAllowsProject(string project) => Projects.Contains(project, StringComparer.Ordinal);
 
-    internal bool AllowsProject(string project) => ExplicitlyAllowsProject(project) ||
-        AllowEvotecRepositories && RequesterId is null && CoordinationProjects.RepositoryName(project);
+    internal bool HasConfiguredOwner(string? repository) =>
+        CoordinationProjects.RepositoryOwner(repository) is { } owner &&
+        AllowedRepositoryOwners.Contains(owner, StringComparer.OrdinalIgnoreCase);
 
-    internal string ProjectKey(string project) {
-        if (project is null) return project!;
-        if (!AllowEvotecRepositories || RequesterId is not null) return project;
-        if (CoordinationProjects.EvotecRepository(project) is { } repository) project = repository;
-        if (ExplicitlyAllowsProject(project) || !CoordinationProjects.RepositoryName(project)) return project;
-        var aliases = Projects.Where(candidate => candidate.Equals(project, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        return aliases.Length == 1 ? aliases[0] : project.ToLowerInvariant();
-    }
+    internal bool AllowsRepository(string? repository) => RequesterId is null && HasConfiguredOwner(repository);
+
+    internal bool AllowsProject(string project) => ExplicitlyAllowsProject(project) || AllowsRepository(project);
 
     internal CoordinationPrincipal WithProjectPolicy(CoordinationPolicy policy) {
         var scoped = WithAddedProjects(policy.Projects);
-        return scoped.AllowEvotecRepositories == policy.AllowEvotecRepositories ? scoped
-            : scoped with { AllowEvotecRepositories = policy.AllowEvotecRepositories };
+        return scoped.AllowedRepositoryOwners.Length == 0 && policy.AllowedRepositoryOwners.Length == 0 ? scoped
+            : scoped with { AllowedRepositoryOwners = policy.AllowedRepositoryOwners };
     }
 
     internal CoordinationPrincipal WithAddedProjects(string[] added) => added.All(Projects.Contains) ? this

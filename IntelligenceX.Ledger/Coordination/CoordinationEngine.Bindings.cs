@@ -12,7 +12,10 @@ public sealed partial class CoordinationEngine {
     /// <summary>Compares project, branch and commit identity across request and host checkpoints.
     /// Recovery references and pull-request annotations can differ for the same source candidate.</summary>
     internal static bool SameCandidate(WorkCheckpoint a, WorkCheckpoint b) =>
-        a.Project == b.Project && a.Branch == b.Branch && a.Commit == b.Commit;
+        SameProject(a.Project, b.Project) && a.Branch == b.Branch && a.Commit == b.Commit;
+
+    private static bool SameProject(string a, string b) =>
+        CoordinationProjects.ProjectKey(a) == CoordinationProjects.ProjectKey(b);
 
     private bool HasCurrentHostBoot(CoordinationWorker worker) => Id(worker.BootId) &&
         state.Hosts.TryGetValue(worker.MachineId, out var host) && worker.BootId == host.BootId;

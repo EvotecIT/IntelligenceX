@@ -53,6 +53,9 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
     public CoordinationWork Submit(CoordinationRequest request, CoordinationPrincipal caller, CoordinationArchiveEntry? archived = null) {
         Require(caller.Role == "client", "submit-role-denied");
         Request(request, caller);
+        request = request with { Checkpoint = NormalizeProject(request.Checkpoint) };
+        if (request.ReturnTo is { Candidate: { } candidate } recipient)
+            request = request with { ReturnTo = recipient with { Candidate = NormalizeProject(candidate) } };
         // Forking another session's conversation is resolved by the service from an earlier ask, never supplied.
         Require(request.Helper?.ForkSessionId is null, "invalid-helper-options");
         // An archived request keeps its id: an identical retry gets the archived work back, anything else is rejected.
@@ -68,13 +71,13 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         Require(goal.Owner == caller.Id || request.ReturnTo?.ParentRequestId is not null, "goal-owner-conflict");
         var resolved = request.Dependencies.Select(id => state.Work.GetValueOrDefault(id) ?? ArchivedDependencies.GetValueOrDefault(id)).ToArray();
         Require(resolved.All(work => work is not null), "dependency-not-found");
-        Require(resolved.All(work => work!.Request.Checkpoint.Project == request.Checkpoint.Project), "dependency-project-conflict");
+        Require(resolved.All(work => SameProject(work!.Request.Checkpoint.Project, request.Checkpoint.Project)), "dependency-project-conflict");
         var archivedIds = request.Dependencies.Where(id => !state.Work.ContainsKey(id)).ToArray();
         Require(archivedIds.All(id => DependencyAccepted(ArchivedDependencies[id])), "dependency-not-accepted");
         Require(state.Work.Values.Count(w => w.State == "queued") < state.Policy.MaximumQueued, "queue-full");
         if (request.Checkpoint.PredecessorRequest is { } predecessor) {
             Require(state.Work.TryGetValue(predecessor, out var previous) && Terminal.Contains(previous.State) &&
-                previous.Requester == caller.Id && previous.Request.Checkpoint.Project == request.Checkpoint.Project &&
+                previous.Requester == caller.Id && SameProject(previous.Request.Checkpoint.Project, request.Checkpoint.Project) &&
                 previous.Request.Checkpoint.Branch == request.Checkpoint.Branch && previous.Request.Checkpoint.Commit == request.Checkpoint.Commit,
                 "predecessor-not-reconciled");
         }
@@ -86,6 +89,9 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         Schedule();
         return state.Work[request.Id];
     }
+
+    private static WorkCheckpoint NormalizeProject(WorkCheckpoint checkpoint) =>
+        checkpoint with { Project = CoordinationProjects.ProjectKey(checkpoint.Project) };
 
     public void ObserveHost(CoordinationHost host, CoordinationPrincipal caller) {
         Require(caller.Role == "host" && caller.MachineId == host.MachineId && Id(host.BootId) &&

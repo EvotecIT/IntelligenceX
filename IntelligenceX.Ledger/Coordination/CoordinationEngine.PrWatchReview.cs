@@ -11,7 +11,7 @@ public sealed partial class CoordinationEngine {
     internal PrWatchReview? PullRequestReviewStatus(string project, string repo, int number, string head, string baseCommit,
         CoordinationPrincipal caller) {
         Require(caller.Role == "operator" || caller.ExplicitlyAllowsProject(project) ||
-            CoordinationProjects.EvotecRepository(repo) is not null && caller.AllowsProject(project), "project-not-authorized");
+            caller.AllowsRepository(repo) && SameProject(project, repo), "project-not-authorized");
         return FindReview(project, repo, number, head, baseCommit);
     }
 

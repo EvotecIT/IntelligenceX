@@ -192,14 +192,20 @@ Ledger reads the live target branch tip for the overview, watch events, reviews,
 
 A merge watch requires at least one observed check and satisfies GitHub's branch requirements. It waits for an approved exact-revision result when a review watch applies or a review is already recorded for that candidate. A merge watch on its own can proceed without a Ledger review. Register a review watch first when the workflow calls for one.
 
-Use `coordinationRepositoryProjects` to map a repository such as `EvotecIT/OfficeIMO` to a coordination ID such as `OfficeIMO` when the knowledge catalog uses a different ID. The mapping resolves the repository name before checking the caller's existing project authorization.
+Use `coordinationRepositoryProjects` to map a repository such as `ExampleOrg/Widget` to an explicitly granted project ID such as `Widget`.
 
-On a trusted fleet, an operator can run `ix ledger policy set allowEvotecRepositories true --config <operator.json>`.
-Configured fleet agents can then use any GitHub repository under `EvotecIT`, including new repositories, without
-adding it to `projects`. Pass `EvotecIT/TierBridge` or `TierBridge`. A short repository name refers to the EvotecIT
-organization. Existing explicit project IDs and catalog mappings continue to work. Separately enrolled requesters
-keep their existing scopes. GitHub operations still use the worker's own GitHub permissions, and direct merge
-configuration remains repository-specific. Update the writer and local coordination agents before enabling the policy.
+On a trusted fleet, an operator can set `allowedRepositoryOwners` in the coordination policy. For example:
+
+```text
+ix ledger policy set allowedRepositoryOwners '["ExampleOrg","SecondOrg"]' --config <operator.json>
+```
+
+The list defaults to empty. Configured fleet agents can use `owner/repo` for repositories under the listed GitHub
+owners without a per-repository entry. The owner stays part of the project identity. Short project IDs still require
+explicit grants. For listed owners, qualified references use the same key on the writer and offline agents,
+including when a catalog alias exists. Separately enrolled requesters retain their scopes. GitHub operations still use the worker's own
+permissions, and direct merge configuration remains repository-specific. Update the writer and local coordination
+agents before enabling the policy.
 
 ## Schedule a Codex chat archive
 

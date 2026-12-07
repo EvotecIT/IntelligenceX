@@ -48,6 +48,16 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
         return matches.Length == 1 ? matches[0].Id : null;
     }
 
+    internal async Task<string?> RepositoryForProjectAsync(string id, CancellationToken token) {
+        var configured = _repositoryProjects?.Where(pair => pair.Value == id)
+            .Select(pair => pair.Key).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        if (configured is { Length: > 0 }) return configured.Length == 1 ? configured[0] : null;
+        var snapshot = await LoadAsync(token);
+        var matches = snapshot.Catalog.Projects.Where(project => project.Id == id && project.Repository is not null).Take(2).ToArray();
+        if (matches.Length != 1 || matches[0].Repository is not { } repository) return null;
+        return await ProjectForRepositoryAsync(repository, token) == id ? repository : null;
+    }
+
     /// <summary>Returns one project with optional bounded supporting excerpts.</summary>
     public async Task<ProjectContextView?> ProjectAsync(string id, string? query, CancellationToken token = default) {
         var snapshot = await LoadAsync(token);

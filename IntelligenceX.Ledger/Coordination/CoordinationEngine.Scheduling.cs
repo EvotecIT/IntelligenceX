@@ -122,7 +122,8 @@ public sealed partial class CoordinationEngine {
             if (!r.ReadOnly && !IsAsk(work) && state.Work.Values.Any(other => !other.Request.ReadOnly && !IsAsk(other) &&
                 (Occupied.Contains(other.State) || state.Retirements.TryGetValue(other.Request.Id, out var job) &&
                     !job.Evidence.ContainsKey("workspace-released")) &&
-                SameBranchScope(other.Request.Checkpoint, r.Checkpoint))) {
+                SameProject(other.Request.Checkpoint.Project, r.Checkpoint.Project) &&
+                other.Request.Checkpoint.Branch == r.Checkpoint.Branch)) {
                 state.Work[r.Id] = work with { Reason = "branch-occupied" }; continue;
             }
             var candidates = state.Policy.Machines.Where(m => m.Enabled && (r.MachineId is null || m.Id == r.MachineId) &&
@@ -151,11 +152,6 @@ public sealed partial class CoordinationEngine {
                 Reason = needsWorker && assignee is null ? "worker-creation-required" : null }, "admitted", "service");
         }
     }
-
-    private bool SameBranchScope(WorkCheckpoint first, WorkCheckpoint second) => first.Branch == second.Branch &&
-        (first.Project == second.Project || state.Policy.AllowEvotecRepositories &&
-            CoordinationProjects.RepositoryName(first.Project) && CoordinationProjects.RepositoryName(second.Project) &&
-            string.Equals(first.Project, second.Project, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Records one independently observed execution stage. A verified terminal result can establish
     /// execution identity while earlier submission and start receipts remain unknown.</summary>

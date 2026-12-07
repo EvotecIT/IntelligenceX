@@ -9,7 +9,7 @@ internal static partial class CoordinationEndpoints {
             Results.Ok(await store.ExecuteAsync((engine, _) => engine.ThreadMessagesToDeliver(Caller(http), Math.Max(0, afterOrder ?? 0)),
                 DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/messages", async (CoordinationThreadMessageRequest command, HttpContext http, CancellationToken ct) => {
-            if (command.Project?.Contains('/') == true)
+            if (command.Project is not null)
                 command = command with { Project = await ResolveProjectAsync(command.Project, Caller(http), projects, ct) };
             return Results.Ok(await store.ThreadMessageAsync(command.Id, (engine, retired) =>
                 engine.SendThreadMessage(command, Caller(http), retired), DateTimeOffset.UtcNow, ct));

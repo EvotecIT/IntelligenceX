@@ -11,7 +11,7 @@ internal static partial class CoordinationEndpoints {
             CoordinationValidation.Require(ask is not null && CoordinationValidation.Id(ask.Id), "invalid-ask");
             CoordinationValidation.Require(ask.Images is null || ask.Images.Length <= CoordinationImage.MaximumPerMessage &&
                 ask.Images.All(CoordinationImage.ValidId), "invalid-ask-images");
-            if (ask.Project?.Contains('/') == true)
+            if (ask.Project is not null)
                 ask = ask with { Project = await ResolveProjectAsync(ask.Project, Caller(http), projects, ct) };
             // A new ask's images have to be here already, so its helper never starts with a picture it can't fetch. A retry of an
             // ask the service already took returns that work even after its images have aged out.

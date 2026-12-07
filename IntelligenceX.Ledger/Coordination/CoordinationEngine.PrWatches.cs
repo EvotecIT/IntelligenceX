@@ -19,7 +19,7 @@ public sealed partial class CoordinationEngine {
         Require((request?.Action == "merge" || request?.NotifyOwnerOnBaseChange == true ? caller.Role == "operator" : caller.Role == "client") &&
             Id(caller.MachineId) && caller.RequesterId is null, "pr-watch-role-denied");
         Require(request is not null && Id(request.Id) && request.Id.Length <= 100 && request.Id is not ("." or ".." or "review") &&
-            Id(request.Project) && request.Repo is not null && RepoName.IsMatch(request.Repo) && request.Number > 0 &&
+            ProjectId(request.Project) && request.Repo is not null && RepoName.IsMatch(request.Repo) && request.Number > 0 &&
             (request.Action == "merge" ? CommitSha(request.ExpectedHead) : request.Action is "notify" or "review" && request.ExpectedHead is null) &&
             (!request.NotifyOwnerOnBaseChange || request.Action != "review") &&
             request.SessionProvider is "codex" or "claude" && Id(request.SessionId) &&

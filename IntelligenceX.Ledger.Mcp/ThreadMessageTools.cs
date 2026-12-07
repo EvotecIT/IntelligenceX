@@ -35,8 +35,7 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
             id, "message_reply", token);
     }
 
-    // A Ledger project key is kept as given; anything else (owner/name or a clone URL, the forms ask takes) becomes the
-    // repository name the service authorizes.
+    // Keep an explicit project ID as written and pass qualified repository identities to the service.
     internal static string Project(string? project) =>
         DeclarationValidation.Identifier(project) ? project! : AskTools.ProjectName(project ?? "") ?? project ?? "";
 

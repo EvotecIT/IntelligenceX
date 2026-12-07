@@ -132,11 +132,15 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
             new(JsonSerializer.Serialize(new { outcome = "rejected", error, hint }));
         var named = project is null ? null : ProjectName(project);
         if (project is not null && named is null)
-            throw Rejected("invalid-project", "Use the repository name, such as CanopyX, or owner/name.");
+            throw Rejected("invalid-project", "Use an enrolled project ID or a GitHub owner/name.");
         var here = checkout();
-        if (named is null || string.Equals(named, here.Project, StringComparison.OrdinalIgnoreCase)) {
-            // The checkout's own spelling, since the service matches project names exactly.
-            var current = here.Project ?? named ?? throw Rejected("project-required",
+        var current = here.Project;
+        if (named is not null && DeclarationValidation.Identifier(named) &&
+            CoordinationProjects.RepositoryOwner(current) is not null &&
+            named.Equals(current!.Split('/')[1], StringComparison.OrdinalIgnoreCase))
+            current = named;
+        if (named is null || string.Equals(named, current, StringComparison.OrdinalIgnoreCase)) {
+            current ??= named ?? throw Rejected("project-required",
                 "This session isn't in a Git checkout with an origin remote. Pass project (and commit for a review).");
             return (current, branch ?? here.Branch ?? "main", commit ?? here.Commit ?? throw Rejected("commit-required",
                 "This checkout has no commit. Pass commit."));
@@ -149,16 +153,19 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     internal static string? ProjectName(string value) {
         if (DeclarationValidation.Identifier(value)) return value;
         var name = value.Trim().TrimEnd('/');
+        return CoordinationProjects.RepositoryOwner(name) is not null ? name : OriginProject(name);
+    }
+
+    internal static string? OriginProject(string? remote) {
+        if (string.IsNullOrWhiteSpace(remote)) return null;
+        var name = remote.Trim().TrimEnd('/');
         foreach (var prefix in new[] { "https://github.com/", "ssh://git@github.com/", "git@github.com:" }) {
             if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
             name = name[prefix.Length..];
-            break;
+            if (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+            return CoordinationProjects.RepositoryOwner(name) is not null ? name : null;
         }
-        if (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-        if (CoordinationProjects.EvotecRepository(name) is { } repository) return repository;
-        // Keep a foreign owner attached until the service checks the explicit catalog grant.
-        return name.Split('/') is [var owner, var other] && owner is { Length: > 0 and <= 39 } &&
-            owner.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && CoordinationProjects.RepositoryName(other) ? name : null;
+        return null;
     }
 
     [McpServerTool(Name = "wake", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -267,7 +274,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     private static (string? Project, string? Branch, string? Commit) GitSource() {
         var remote = Git("remote", "get-url", "origin");
         // Never infer an organization project from the name of a fork or a local remote.
-        var project = remote is { } origin && !DeclarationValidation.Identifier(origin) ? ProjectName(origin) : null;
+        var project = OriginProject(remote);
         var branch = Git("rev-parse", "--abbrev-ref", "HEAD");
         return (project, branch is null or "HEAD" ? null : branch, Git("rev-parse", "HEAD"));
     }

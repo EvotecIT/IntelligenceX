@@ -37,7 +37,7 @@ public sealed partial class CoordinationEngine {
                 ask.Images.All(CoordinationImage.ValidId) && ask.Images.Distinct(StringComparer.Ordinal).Count() == ask.Images.Length) &&
             (previousResult is null || Encoding.UTF8.GetByteCount(previousResult) <= MaximumTextBytes) &&
             (ask.PullRequest is null || CoordinationAsk.PullRequestReference(ask.PullRequest) is not null), "invalid-ask");
-        ask = ask with { Project = caller.ProjectKey(ask.Project) };
+        ask = ask with { Project = CoordinationProjects.ProjectKey(ask.Project) };
         Require(caller.AllowsProject(ask.Project), "project-not-authorized");
         // Only a visual review posts to a pull request; elsewhere the asker decides what to publish.
         Require(ask.PullRequest is null || ask.Output == "visual-review", "ask-pull-request-requires-visual-review");
@@ -47,7 +47,7 @@ public sealed partial class CoordinationEngine {
             (work.Request.MachineId == ask.MachineId || ask.MachineId is null && (ask.Continues is not null ||
                 work.Stages?.ContainsKey(LocalSelectorPreserved) != true && work.Request.MachineId == caller.MachineId &&
                 (LocalAskMachine == caller.MachineId || archived?.Work == work && ArchivedImportMachine == caller.MachineId))) &&
-            caller.ProjectKey(work.Request.Checkpoint.Project) == ask.Project &&
+            SameProject(work.Request.Checkpoint.Project, ask.Project) &&
             work.Request.Checkpoint.Branch == ask.Branch && work.Request.Checkpoint.Commit == ask.Commit &&
             work.Request.Checkpoint.PullRequest == watchedReviewUrl &&
             (ask.Provider is null || work.Request.RequiredProvider == ask.Provider) &&

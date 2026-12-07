@@ -6,7 +6,7 @@ using Xunit;
 namespace IntelligenceX.Ledger.Tests;
 
 public sealed class CheckpointValidationTests {
-    private static readonly WorkCheckpoint Valid = new("CanopyX", "main", new('a', 40), null, "ask", "ask");
+    private static readonly WorkCheckpoint Valid = new("Widget", "main", new('a', 40), null, "ask", "ask");
 
     private static string Rejection(WorkCheckpoint checkpoint) =>
         Assert.Throws<CoordinationConflictException>(() => CoordinationValidation.Checkpoint(checkpoint)).Message;
@@ -15,7 +15,8 @@ public sealed class CheckpointValidationTests {
     [Fact]
     public void ARefusedCheckpointNamesTheField() {
         CoordinationValidation.Checkpoint(Valid);
-        Assert.Equal("invalid-checkpoint-project", Rejection(Valid with { Project = "EvotecIT/CanopyX" }));
+        CoordinationValidation.Checkpoint(Valid with { Project = "ExampleOrg/Widget" });
+        Assert.Equal("invalid-checkpoint-project", Rejection(Valid with { Project = "ExampleOrg/../Widget" }));
         Assert.Equal("invalid-checkpoint-branch", Rejection(Valid with { Branch = "" }));
         Assert.Equal("invalid-checkpoint-commit", Rejection(Valid with { Commit = "abc1234" }));
         Assert.Equal("invalid-checkpoint-pull-request", Rejection(Valid with { PullRequest = "http://example.com/1" }));
