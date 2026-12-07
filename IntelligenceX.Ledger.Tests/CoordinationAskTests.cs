@@ -1,4 +1,5 @@
 using DBAClientX;
+using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using Xunit;
@@ -234,6 +235,55 @@ public sealed class CoordinationAskTests {
             (work.Request.ReturnTo!.Provider, work.Request.ReturnTo.SessionId, work.Request.ReturnTo.Address));
         Assert.Equal("invalid-ask", Assert.Throws<CoordinationConflictException>(() =>
             engine.Ask(Ask("bad") with { ReturnAddress = "line\nbreak" }, Sessions)).Message);
+    }
+
+    [Fact]
+    public void AskDistinguishesAnOversizedUtf8BriefFromOtherInvalidFields() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var brief = new string('é', CoordinationAsk.MaximumTaskBytes / 2);
+        Assert.Equal("ask-task-too-large", Assert.Throws<CoordinationConflictException>(() =>
+            engine.Ask(Ask("brief") with { Task = brief + "a" }, Sessions)).Message);
+        Assert.Empty(state.Work);
+        Assert.Equal(brief, engine.Ask(Ask("brief") with { Task = brief }, Sessions).Request.TaskBrief);
+    }
+
+    [Fact]
+    public void FullLongBriefStorageStillAllowsExactRetriesAndShortAsks() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var ask = Ask("long") with { Task = new string('&', 65_536) };
+        var original = engine.Ask(ask, Sessions);
+        for (var index = 0; index < 43; index++) {
+            var id = $"retained-{index}";
+            state.Work.Add(id, original with { State = "cancelled", Request = original.Request with { Id = id } });
+        }
+
+        Assert.Equal("long-task-brief-capacity", Assert.Throws<CoordinationConflictException>(() =>
+            engine.Ask(ask with { Id = "another-long" }, Sessions)).Message);
+        Assert.False(state.Work.ContainsKey("another-long"));
+        Assert.Equal(original.Order, engine.Ask(ask, Sessions).Order);
+        Assert.Equal("short", engine.Ask(Ask("short"), Sessions).Request.Id);
+    }
+
+    [Fact]
+    public void SummaryKeepsAllMachineMetadataWhenALongBriefDoesNotFit() {
+        var processors = Enumerable.Range(1_000_000, 1900).ToArray();
+        var machines = Enumerable.Range(0, 128).Select(index => new MachineCapacity($"host-{index}",
+            1, 1, 4, 4096, ["test"], BenchmarkProcessors: processors, AllowedCreateProviders: ["codex"])).ToArray();
+        var state = new CoordinationState { Policy = new(1, machines) };
+        var engine = new CoordinationEngine(state, Now);
+        var sender = Sessions with { MachineId = "host-0" };
+        var work = engine.Ask(Ask("long", "host-1") with { Task = new string('&', 65_536) }, sender);
+
+        var summary = engine.Summary("sample");
+
+        Assert.Equal(128, summary.Machines.Length);
+        Assert.Equal(1, summary.Counts["queued"]);
+        Assert.True(summary.Truncated);
+        Assert.Empty(summary.Items);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(summary, LedgerJson.Options).Length <= LedgerJson.MaximumResponseBytes);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(summary with { Items = [work] }, LedgerJson.Options).Length > LedgerJson.MaximumResponseBytes);
     }
 
     [Fact]

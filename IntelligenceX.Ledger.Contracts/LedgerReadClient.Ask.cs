@@ -5,7 +5,8 @@ public sealed partial class LedgerReadClient {
 
     /// <summary>Creates the goal and help request for one ask in a single call.</summary>
     public Task<CoordinationWork> AskAsync(CoordinationAsk ask, CancellationToken token = default) =>
-        PostAsync("ask", ask, LedgerReadJson.Default.CoordinationAsk, LedgerReadJson.Default.CoordinationWork, token);
+        PostAsync("ask", ask, LedgerReadJson.Default.CoordinationAsk, LedgerReadJson.Default.CoordinationWork, token,
+            LedgerJson.MaximumBatchBytes);
 
     /// <summary>Asks for this session to be woken once: when a pull request's checks finish, or after a delay.</summary>
     public Task<CoordinationWake> WakeAsync(CoordinationWakeRequest wake, CancellationToken token = default) =>

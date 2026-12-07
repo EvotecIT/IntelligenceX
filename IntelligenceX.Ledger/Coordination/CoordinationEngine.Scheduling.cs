@@ -71,8 +71,8 @@ public sealed partial class CoordinationEngine {
             (work.Request.WorkerId is null || state.Workers.TryGetValue(work.Request.WorkerId, out var worker) &&
                 worker.MachineId == machine.Id) && machine.Capabilities.Contains(work.Request.Capability) &&
             Fits(work.Request.Resources, machine, new()) && QueuedDispatchHold(work) is null)
-            .OrderBy(work => work.Order).Take(17).ToArray();
-        return new(page.Take(16).ToArray(), page.Length > 16 ? page[15].Order : null);
+            .OrderBy(work => work.Order);
+        return CoordinationWorkPages.Create(page);
     }
 
     public void Schedule() {

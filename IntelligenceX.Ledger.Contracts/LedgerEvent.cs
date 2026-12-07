@@ -107,6 +107,8 @@ public sealed record PullRequestLinks(string[] Ids, bool Complete, DateTimeOffse
 public static class LedgerJson {
     public const int MaximumBatchBytes = 1024 * 1024;
     public const int MaximumBatchEvents = 100;
+    /// <summary>Ordinary Ledger response byte limit, including coordination summaries and pages.</summary>
+    public const int MaximumResponseBytes = 2 * 1024 * 1024;
     public static JsonSerializerOptions Options { get; } = new(JsonSerializerDefaults.Web) {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         MaxDepth = 16

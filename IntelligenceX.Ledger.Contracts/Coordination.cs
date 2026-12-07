@@ -50,7 +50,7 @@ public sealed record WorkCheckpoint(string Project, string Branch, string Commit
 /// and have no retirement job.
 /// Another assignment is eligible only after the previous assignment is terminal and its result consumed.
 /// The default false retains disposable-helper assignment and historical ownership safeguards.
-/// TaskBrief optionally supplies plain task instructions for help/review, bounded to 8192 UTF-8 bytes
+/// TaskBrief optionally supplies plain task instructions for help/review, bounded by <see cref="CoordinationAsk.MaximumTaskBytes"/>
 /// and containing non-whitespace when supplied. Null preserves legacy requests.
 /// Helper optionally sets the helper's model, effort, output shape and the session a follow-up forks.</summary>
 public sealed record CoordinationRequest(string Id, string GoalId, string Kind, string Capability,

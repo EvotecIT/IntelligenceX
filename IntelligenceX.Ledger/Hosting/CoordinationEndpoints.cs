@@ -97,8 +97,8 @@ internal static partial class CoordinationEndpoints {
                 var p = Caller(http);
                 var page = s.Work.Values.Where(w => w.Order > Math.Max(0, afterOrder ?? 0) && Visible(w, p) &&
                     (p.Role != "host" || w.State is "admitted" or "submitted" or "started" or "question" or "reconcile"))
-                    .OrderBy(w => w.Order).Take(17).ToArray();
-                return new CoordinationWorkPage(page.Take(16).ToArray(), page.Length > 16 ? page[15].Order : null);
+                    .OrderBy(w => w.Order);
+                return CoordinationWorkPages.Create(page);
             }, DateTimeOffset.UtcNow, ct)));
         app.MapGet(Prefix + "/requests/review-candidates", async (long? afterOrder, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((engine, _) => engine.ReviewCandidates(Caller(http), afterOrder ?? 0),

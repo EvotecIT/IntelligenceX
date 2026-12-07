@@ -22,10 +22,10 @@ public sealed class CoordinationTaskBriefTests {
         string? brief = input switch {
             "omitted" or "null" => null,
             "plain-text" => "Review the current candidate.\nReturn the findings and verification. Résumé.",
-            "ascii-limit" => new('a', 8192),
-            "ascii-over-limit" => new('a', 8193),
-            "utf8-limit" => new('é', 4096),
-            "utf8-over-limit" => new string('é', 4096) + "a",
+            "ascii-limit" => new('a', 65_536),
+            "ascii-over-limit" => new('a', 65_537),
+            "utf8-limit" => new('é', 32_768),
+            "utf8-over-limit" => new string('é', 32_768) + "a",
             "empty" => "",
             "whitespace" => " \t\r\n\u2003",
             _ => throw new ArgumentOutOfRangeException(nameof(input))
