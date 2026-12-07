@@ -99,34 +99,40 @@ internal sealed class LocalCoordination : IAsyncDisposable {
     /// No other machine, no build, test or benchmark capacity, and the principals carry only those projects. Null when no
     /// checkout is found. It is never written to the cache, so the Ledger's first policy replaces it.</summary>
     internal static Snapshot? Bootstrap(AgentSettings settings) {
-        var projects = CheckedOutProjects(settings.RepositoryRoots ?? ReporterRoots(settings.ReporterConfig));
+        var (projects, aliases) = CheckedOutProjects(settings.RepositoryRoots ?? ReporterRoots(settings.ReporterConfig));
         if (projects.Length == 0 || settings.Capabilities.Length == 0) return null;
         var machine = new MachineCapacity(settings.MachineId, AgentSlots: 2, BuildSlots: 0, CpuUnits: 1, MemoryMiB: 1,
             settings.Capabilities, AllowedCreateProviders: ["codex", "claude"]);
-        return new Snapshot(new CoordinationPolicy(1, [machine]), projects) { Bootstrap = true };
+        return new Snapshot(new CoordinationPolicy(1, [machine]), projects, aliases) { Bootstrap = true };
     }
 
     /// <summary>The project identities (the origin repository and its unambiguous local alias) of the Git checkouts
     /// directly under the roots. Reads each checkout's .git/config; a checkout without an origin is left out.</summary>
-    internal static string[] CheckedOutProjects(IEnumerable<string> roots) {
+    private static (string[] Projects, Dictionary<string, string> Aliases) CheckedOutProjects(IEnumerable<string> roots) {
         var projects = new SortedSet<string>(StringComparer.Ordinal);
+        var truncated = false;
         foreach (var root in roots.Where(Directory.Exists)) {
             IEnumerable<string> children;
             try { children = Directory.EnumerateDirectories(root).ToArray(); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
             foreach (var child in children) {
-                if (projects.Count >= 400) break;
+                if (projects.Count >= 400) {
+                    truncated = true;
+                    break;
+                }
                 var config = Path.Combine(child, ".git", "config");
                 try { if (File.Exists(config) && OriginName(File.ReadAllLines(config)) is { } name) projects.Add(name); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
         }
-        var aliases = projects.Where(project => CoordinationProjects.RepositoryOwner(project) is not null)
-            .GroupBy(project => project[(project.IndexOf('/') + 1)..], StringComparer.OrdinalIgnoreCase)
-            .Where(group => group.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
-            .SelectMany(group => group.Select(repo => repo[(repo.IndexOf('/') + 1)..]));
-        return projects.Select(CoordinationProjects.ProjectKey).Concat(aliases).Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal).ToArray();
+        var aliases = truncated ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : projects.Where(project => CoordinationProjects.RepositoryOwner(project) is not null)
+                .GroupBy(project => project[(project.IndexOf('/') + 1)..], StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
+                .ToDictionary(group => CoordinationProjects.ProjectKey(group.First()), group => group.Key, StringComparer.Ordinal);
+        // Keep the qualified origins and legacy bare enrollment. The mapping proves a checkout match only during bootstrap.
+        return (projects.Select(CoordinationProjects.ProjectKey).Concat(aliases.Values).Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal).ToArray(), aliases);
     }
 
     /// <summary>The reporter's <c>repositoryRoots</c>, the folders it scans for checkouts. Empty when it has none.</summary>
@@ -206,16 +212,18 @@ internal sealed class LocalCoordination : IAsyncDisposable {
         var folder = Folder(settings);
         Directory.CreateDirectory(folder);
         var tokens = Tokens(Path.Combine(folder, "principals.json"));
+        // Only the writer's mappings canonicalize stored identities. A local checkout must retain its qualified origin.
+        var canonicalAliases = snapshot.Bootstrap ? null : snapshot.RepositoryAliases;
         var principals = new[] {
             new CoordinationPrincipal(settings.MachineId + "-host", "host", tokens.Host, snapshot.Projects, settings.MachineId) {
-                RepositoryAliases = snapshot.RepositoryAliases
+                RepositoryAliases = canonicalAliases
             },
             new CoordinationPrincipal(settings.MachineId + "-sessions", "client", tokens.Sessions, snapshot.Projects, settings.MachineId) {
-                RepositoryAliases = snapshot.RepositoryAliases
+                RepositoryAliases = canonicalAliases
             }
         };
         var store = new CoordinationStore(Path.Combine(folder, "coordination.sqlite"), LocalPolicy(snapshot.Policy, settings, 1), principals) {
-            LocalAskMachine = settings.MachineId, LocalRepositoryAliases = snapshot.RepositoryAliases
+            LocalAskMachine = settings.MachineId, LocalRepositoryAliases = canonicalAliases
         };
         WebApplication? app = null;
         try {
@@ -263,7 +271,7 @@ internal sealed class LocalCoordination : IAsyncDisposable {
                 context.Response.StatusCode = 400;
             }
         });
-        CoordinationEndpoints.Map(app, store, folder);
+        CoordinationEndpoints.Map(app, store, folder, bootstrapCheckoutAliases: snapshot.Bootstrap ? snapshot.RepositoryAliases : null);
         await app.StartAsync(token).ConfigureAwait(false);
         var endpoint = "http://127.0.0.1:" + settings.LocalCoordinationPort.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/";
         // The sessions' client file sits beside the Ledger's, where the ask tools look for it.
@@ -278,13 +286,14 @@ internal sealed class LocalCoordination : IAsyncDisposable {
     /// <summary>True when the store must restart to match its policy: the host has other projects than the store's
     /// principals were created with (those scopes are fixed for the life of the store), or the policy no longer has this
     /// machine, in which case the store doesn't start again. So does having no policy at all: a cache file that can't be
-    /// read, or a bootstrap policy whose checkouts are gone or that the Ledger ended. When the Ledger's first policy keeps
-    /// the same projects, <see cref="RefreshPolicyAsync"/> replaces the bootstrap policy in place.</summary>
+    /// read, or a bootstrap policy whose checkouts are gone or that the Ledger ended. Changing authorized mappings or
+    /// replacing bootstrap checkout evidence also requires a restart.</summary>
     internal bool Stale(AgentSettings settings) => Current(settings) is not { } snapshot || Differs(snapshot, settings);
 
     private bool Differs(Snapshot snapshot, AgentSettings settings) => !snapshot.Policy.Machines.Any(m => m.Id == settings.MachineId) ||
         !snapshot.Projects.Order(StringComparer.Ordinal).SequenceEqual(_projects.Order(StringComparer.Ordinal), StringComparer.Ordinal) ||
-        !SameAliases(_repositoryAliases, snapshot.RepositoryAliases);
+        !SameAliases(_repositoryAliases, snapshot.RepositoryAliases) ||
+        (_repositoryAliases?.Count > 0 && snapshot.Bootstrap != _bootstrap);
 
     /// <summary>Brings the local policy up to the current one when it changed. A policy that needs a restart (other projects,
     /// or no entry for this machine) isn't applied here, so the principals never keep wider scopes than the policy; the
