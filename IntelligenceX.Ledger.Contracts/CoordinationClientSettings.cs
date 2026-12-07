@@ -6,6 +6,8 @@ namespace IntelligenceX.Ledger.Contracts;
 public sealed record CoordinationClientSettings(string Endpoint, string Token, string? CertificateSha256 = null) {
     /// <inheritdoc cref="LedgerClientSettings.Fallback"/>
     public string? Fallback { get; init; }
+    /// <inheritdoc cref="LedgerClientSettings.AlternateEndpoints"/>
+    public string[]? AlternateEndpoints { get; init; }
 
     /// <summary>The machine a local store serves. Set only in the client file an agent writes for its local store.</summary>
     public string? MachineId { get; init; }
@@ -17,7 +19,10 @@ public sealed record CoordinationClientSettings(string Endpoint, string Token, s
         value.TransportSettings().Validate();
         return value;
     }
-    public LedgerClientSettings TransportSettings() => new() { Endpoint = Endpoint, ReadToken = Token, CertificateSha256 = CertificateSha256, Fallback = Fallback };
+    public LedgerClientSettings TransportSettings() => new() {
+        Endpoint = Endpoint, ReadToken = Token, CertificateSha256 = CertificateSha256, Fallback = Fallback,
+        AlternateEndpoints = AlternateEndpoints
+    };
 }
 
 public sealed record CoordinationGoalCommand(CoordinationGoal Goal, long ExpectedRevision);
