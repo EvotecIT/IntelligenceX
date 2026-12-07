@@ -1,7 +1,9 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Reporting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -74,6 +76,28 @@ public sealed class LedgerRouteTests {
         });
 
         Assert.True((await ledger.HostAsync(Observation())).Acknowledged);
+    }
+
+    [Fact]
+    public async Task ReporterJsonCanReachTheSameWriterViaTheAlternate() {
+        using var rejectedCertificate = Certificate();
+        using var writerCertificate = Certificate();
+        var writerRequests = 0;
+        await using var rejected = await RunAsync(rejectedCertificate, _ => throw new InvalidOperationException("Wrong pin"));
+        await using var writer = await RunAsync(writerCertificate, async context => {
+            var observation = await context.Request.ReadFromJsonAsync<CoordinationHost>();
+            Assert.Equal("worker", observation!.MachineId);
+            Assert.Equal("Bearer " + Token, context.Request.Headers.Authorization);
+            Interlocked.Increment(ref writerRequests);
+            await context.Response.WriteAsJsonAsync(new CoordinationAcknowledgement(true));
+        });
+        using var reporter = LocalReporter.CreateClient(new() {
+            Endpoint = rejected.Urls.Single(), Token = Token, CertificateSha256 = Pin(writerCertificate),
+            AlternateEndpoints = [writer.Urls.Single()], MachineId = "worker", ReporterId = "test", SpoolDirectory = "."
+        });
+        using var response = await reporter.PostAsJsonAsync("api/coordination/v1/hosts", Observation());
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, writerRequests);
     }
 
     [Fact]

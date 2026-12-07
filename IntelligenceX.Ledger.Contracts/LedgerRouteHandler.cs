@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Net.Sockets;
 
 namespace IntelligenceX.Ledger.Contracts;
@@ -12,7 +13,7 @@ internal sealed class LedgerRouteHandler(Uri primary, Uri[] alternate, HttpMessa
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
         var original = request.RequestUri;
-        if (original is null || !primary.IsBaseOf(original) || request.Content is not (null or ByteArrayContent))
+        if (original is null || !primary.IsBaseOf(original) || request.Content is not (null or ByteArrayContent or JsonContent))
             return await base.SendAsync(request, token).ConfigureAwait(false);
 
         var preferred = Volatile.Read(ref _preferred);
@@ -36,7 +37,7 @@ internal sealed class LedgerRouteHandler(Uri primary, Uri[] alternate, HttpMessa
                 // A failed DNS lookup, connection attempt or TLS handshake has sent no command. A timeout after
                 // connecting, a dropped response, and all HTTP statuses keep the original attempt's disposition.
             } finally {
-                // The caller owns the buffered content and may reuse it for the next address.
+                // The caller owns the repeatable content. A failed connection has not started writing it.
                 candidate.Content = null;
             }
         }
