@@ -26,6 +26,8 @@ internal static partial class ScratchDirectoryRemoval {
             }
             var name = Path.GetFileName(path);
             using var directory = UnixHandle(OpenAt(Descriptor(parent), name, DirectoryFlags));
+            var mount = UnixMountIdentity(directory);
+            if (mount != UnixMountIdentity(parent)) throw new InvalidDataException("mounted-scratch-content");
             var identity = OpenAt(Descriptor(directory), marker, NoFollow | (Darwin ? 0x1000004 : 0x80800));
             if (identity >= 0) {
                 using var stream = new FileStream(UnixHandle(identity), FileAccess.Read);
@@ -39,14 +41,14 @@ internal static partial class ScratchDirectoryRemoval {
                 if (identity >= 0) Unlink(directory, marker, 0);
                 Unlink(parent, name, AtRemoveDirectory);
             } else {
-                RemoveUnixContents(directory, marker, token, 0);
+                RemoveUnixContents(directory, mount, marker, token, 0);
             }
         } finally {
             while (parents.TryPop(out var parent)) parent.Dispose();
         }
     }
 
-    private static void RemoveUnixContents(SafeFileHandle directory, string marker, CancellationToken token, int depth) {
+    private static void RemoveUnixContents(SafeFileHandle directory, long mount, string marker, CancellationToken token, int depth) {
         if (depth > MaximumDepth) throw new InvalidDataException("directory-too-deep");
         var entries = UnixEntries(directory);
         CheckEntries(entries.Select(entry => entry.Name));
@@ -58,12 +60,31 @@ internal static partial class ScratchDirectoryRemoval {
                 Unlink(directory, name, 0);
             } else if (type == DirectoryEntry) {
                 using var child = UnixHandle(OpenAt(Descriptor(directory), name, DirectoryFlags));
-                RemoveUnixContents(child, marker, token, depth + 1);
+                if (UnixMountIdentity(child) != mount) throw new InvalidDataException("mounted-scratch-content");
+                RemoveUnixContents(child, mount, marker, token, depth + 1);
                 Unlink(directory, name, AtRemoveDirectory);
             } else {
                 throw new InvalidDataException(type == LinkEntry ? "linked-content" : "unsupported-scratch-entry");
             }
         }
+    }
+
+    private static long UnixMountIdentity(SafeFileHandle directory) {
+        if (!Darwin) {
+            foreach (var line in File.ReadLines("/proc/self/fdinfo/" + Descriptor(directory)))
+                if (line.StartsWith("mnt_id:", StringComparison.Ordinal) && long.TryParse(line.AsSpan(7).Trim(), out var id))
+                    return id;
+            throw new InvalidDataException("scratch-mount-identity-unavailable");
+        }
+
+        // Darwin's 64-bit statfs ABI places fsid_t after the block sizes and five 64-bit counts.
+        const int fileSystemIdOffset = 48;
+        const int statFsBufferSize = 4096;
+        var buffer = Marshal.AllocHGlobal(statFsBufferSize);
+        try {
+            if (FStatFs(Descriptor(directory), buffer) != 0) throw UnixError();
+            return Marshal.ReadInt64(buffer, fileSystemIdOffset);
+        } finally { Marshal.FreeHGlobal(buffer); }
     }
 
     private static List<(string Name, byte Type)> UnixEntries(SafeFileHandle directory) {
@@ -124,4 +145,6 @@ internal static partial class ScratchDirectoryRemoval {
     private static extern IntPtr ReadDir(IntPtr directory);
     [DllImport("libc", EntryPoint = "closedir")]
     private static extern int CloseDir(IntPtr directory);
+    [DllImport("libc", EntryPoint = "fstatfs", SetLastError = true)]
+    private static extern int FStatFs(int fd, IntPtr buffer);
 }
