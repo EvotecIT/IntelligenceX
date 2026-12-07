@@ -119,6 +119,35 @@ public sealed class CoordinationHttpTests {
         });
     }
 
+    [Theory]
+    [InlineData(180_000)]
+    [InlineData(400_000)]
+    public async Task APreviouslyAcceptedLargeAssignmentGetsItsOwnPageWithAContinuation(int addressLength) {
+        var tokenValue = new string('h', 32);
+        var address = new string('&', addressLength);
+        var now = DateTimeOffset.UtcNow;
+        var candidate = new WorkCheckpoint("sample", "main", new('a', 40), null, "checkpoint", "build");
+        var recipient = new CoordinationReturnBinding("sender", "target", "claude", "chat", candidate);
+        await WithService(new() {
+            InitialPolicy = new(1, [new("target", 2, 1, 4, 4096, ["test"])]),
+            Principals = [new("target", "host", tokenValue, ["sample"], "target")]
+        }, async (endpoint, _, token) => {
+            using var host = Client(endpoint, tokenValue);
+            var first = await host.AssignedAsync(token);
+            Assert.Equal(address, Assert.Single(first.Items).Request.ReturnTo!.Address);
+            Assert.Equal(1, first.NextOrder);
+            var last = await host.AssignedAsync(token, first.NextOrder!.Value);
+            Assert.Equal("second", Assert.Single(last.Items).Request.Id);
+            Assert.Null(last.NextOrder);
+        }, (_, state) => {
+            var first = new CoordinationRequest("first", "goal", "help", "test", "target", "worker", new(AgentSlots: 1),
+                candidate, [], 1, "authorization", ReturnTo: recipient with { Address = address });
+            var second = first with { Id = "second", ReturnTo = recipient };
+            state.Work.Add("first", new(first, "client", 1, "admitted", now, Machine: "target"));
+            state.Work.Add("second", new(second, "client", 2, "admitted", now, Machine: "target"));
+        });
+    }
+
     [Fact]
     public async Task RepositoryAliasResolvesToTheConfiguredProjectWithoutExtendingClientScope() {
         var allowedToken = new string('a', 32);

@@ -6,22 +6,22 @@ using System.Text.Json.Serialization.Metadata;
 namespace IntelligenceX.Ledger.Contracts;
 
 public sealed partial class LedgerReadClient {
-    // A detail read carries the full history. Sixty-four maximum-sized question/answer pairs can occupy 6 MiB escaped.
-    private const int MaximumRequestDetailBytes = 8 * 1024 * 1024;
+    // Full question history and a single previously admitted assignment can exceed the ordinary response budget after JSON escaping.
+    private const int MaximumCoordinationRecordBytes = 8 * 1024 * 1024;
     /// <summary>Uses the same bounded transport with a separately enrolled coordination principal.</summary>
     public static LedgerReadClient ForCoordination(CoordinationClientSettings settings) => new(settings.TransportSettings());
     public Task<CoordinationSummary> CoordinationStatusAsync(string project, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/summary?project=" + Uri.EscapeDataString(project), LedgerReadJson.Default.CoordinationSummary, token);
     public Task<CoordinationRequestView> RequestAsync(string id, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/requests/" + Uri.EscapeDataString(id), LedgerReadJson.Default.CoordinationRequestView, token,
-            maximumBytes: MaximumRequestDetailBytes);
+            maximumBytes: MaximumCoordinationRecordBytes);
     public Task<CoordinationWorkPage> AssignedAsync(CancellationToken token = default, long afterOrder = 0) =>
         GetAsync("api/coordination/v1/requests?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            LedgerReadJson.Default.CoordinationWorkPage, token);
+            LedgerReadJson.Default.CoordinationWorkPage, token, maximumBytes: MaximumCoordinationRecordBytes);
     /// <summary>Reads queued review candidates that this enrolled host may prepare, without admitting work.</summary>
     public Task<CoordinationWorkPage> ReviewCandidatesAsync(CancellationToken token = default, long afterOrder = 0) =>
         GetAsync("api/coordination/v1/requests/review-candidates?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            LedgerReadJson.Default.CoordinationWorkPage, token);
+            LedgerReadJson.Default.CoordinationWorkPage, token, maximumBytes: MaximumCoordinationRecordBytes);
     public Task<CoordinationChanges> ChangesAsync(long after, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/changes?after=" + after, LedgerReadJson.Default.CoordinationChanges, token);
     public Task<CoordinationGoal> GoalAsync(string id, CancellationToken token = default) =>

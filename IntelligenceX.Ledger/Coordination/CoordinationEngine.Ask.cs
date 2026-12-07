@@ -40,10 +40,10 @@ public sealed partial class CoordinationEngine {
                 ask.Images.All(CoordinationImage.ValidId) && ask.Images.Distinct(StringComparer.Ordinal).Count() == ask.Images.Length) &&
             (previousResult is null || Encoding.UTF8.GetByteCount(previousResult) <= MaximumTextBytes) &&
             (ask.PullRequest is null || CoordinationAsk.PullRequestReference(ask.PullRequest) is not null), "invalid-ask");
-        Require(!string.IsNullOrWhiteSpace(ask.Task), "ask-task-required");
-        Require(Encoding.UTF8.GetByteCount(ask.Task) <= CoordinationAsk.MaximumTaskBytes, "ask-task-too-large");
         // Only a visual review posts to a pull request; elsewhere the asker decides what to publish.
         Require(ask.PullRequest is null || ask.Output == "visual-review", "ask-pull-request-requires-visual-review");
+        Require(!string.IsNullOrWhiteSpace(ask.Task), "ask-task-required");
+        Require(Encoding.UTF8.GetByteCount(ask.Task) <= CoordinationAsk.MaximumTaskBytes, "ask-task-too-large");
         var pullRequest = CoordinationAsk.PullRequestReference(ask.PullRequest);
         bool Same(CoordinationWork work) => work.Requester == caller.Id && IsAsk(work) && work.Request.TaskBrief == ask.Task &&
             work.Request.ReturnTo is { } back && back.Provider == ask.ReturnProvider && back.SessionId == ask.ReturnSessionId &&
