@@ -51,6 +51,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
               PRIMARY KEY(request,number));
             CREATE TABLE IF NOT EXISTS coordination_repository_owners(
               id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_branch_repository_identities(
+              id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             """, cancellationToken: token);
         await db.RunInTransactionAsync(async (tx, ct) => {
             var inserted = await tx.ExecuteNonQueryAsync("INSERT OR IGNORE INTO coordination_state(id,json) VALUES(1,@json)",
@@ -81,6 +83,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             if (!preview) return engine.Submit(request!, caller, archived);
             var copy = JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.Serialize(state, Json), Json)!;
             copy.Policy.AllowedRepositoryOwners = state.Policy.AllowedRepositoryOwners.ToArray();
+            copy.BranchRepositoryIdentities = new(state.BranchRepositoryIdentities, StringComparer.Ordinal);
             return new CoordinationEngine(copy, now, configuredPrincipals) {
                 ArchivedDependencies = engine.ArchivedDependencies, RepositoryAliases = engine.RepositoryAliases,
                 ExplicitRepositoryProjects = engine.ExplicitRepositoryProjects,
@@ -134,6 +137,9 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             var committed = await db.RunInTransactionAsync(async (tx, ct) => {
                 var (state, value, migrateOwners) = await ReadProjectionAsync(tx, ct);
                 var policyRevision = state.Policy.Revision;
+                var branchIdentitiesJson = await tx.ExecuteScalarAsync("SELECT json FROM coordination_branch_repository_identities WHERE id=1",
+                    cancellationToken: ct) as string ?? "{}";
+                state.BranchRepositoryIdentities = JsonSerializer.Deserialize<Dictionary<string, string>>(branchIdentitiesJson, Json)!;
                 await LoadQuestionPickupsAsync(tx, state, ct);
                 var messageState = await tx.ExecuteScalarAsync("SELECT json FROM coordination_thread_messages WHERE id=1",
                     cancellationToken: ct) as string ?? "{}";
@@ -154,18 +160,22 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                             SELECT request,json_extract(json,'$.work.state'),json_extract(json,'$.work.resultRef'),
                               CASE WHEN json_extract(json,'$.work.request.readOnly') = 1
                                 THEN json_extract(json,'$.work.request.checkpoint.pullRequest') END,
-                              json_extract(json,'$.work.request.checkpoint.nextActionRef')
+                              json_extract(json,'$.work.request.checkpoint.nextActionRef'),
+                              json_extract(json,'$.work.request.checkpoint.project')
                             FROM coordination_archive
                             WHERE request IN (SELECT value FROM json_each(@reviews))
                             """, row => (Id: row.GetString(0), State: row.GetString(1),
                                 Result: row.IsDBNull(2) ? null : row.GetString(2),
                                 Url: row.IsDBNull(3) ? null : row.GetString(3),
-                                Reference: row.IsDBNull(4) ? null : row.GetString(4)),
+                                Reference: row.IsDBNull(4) ? null : row.GetString(4),
+                                Project: row.IsDBNull(5) ? null : row.GetString(5)),
                             new Dictionary<string, object?> { ["reviews"] = JsonSerializer.Serialize(archivedIds) }, cancellationToken: ct);
                         foreach (var archivedReview in storedReviewRows) {
                             if (!state.PrReviews.TryGetValue(archivedReview.Id, out var review)) continue;
-                            if (archivedReview.Reference == WatchedReviewSource.Reference(review.BaseCommit) && archivedReview.Url is { } url)
+                            if (archivedReview.Reference == WatchedReviewSource.Reference(review.BaseCommit) && archivedReview.Url is { } url) {
                                 state.ArchivedPrReviewTargets[archivedReview.Id] = url;
+                                if (archivedReview.Project is { } project) state.ArchivedPrReviewProjects[archivedReview.Id] = project;
+                            }
                             if (review.State is not ("succeeded" or "failed" or "cancelled"))
                                 state.PrReviews[archivedReview.Id] = review with { State = archivedReview.State, ResultRef = archivedReview.Result };
                         }
@@ -216,6 +226,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     ExplicitRepositoryProjects = aliases?.ExplicitRepositoryProjects,
                     RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null)
                 };
+                engine.PreserveBranchRepositoryIdentities();
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));
                 var result = command(engine, state, archivedEntry);
                 if (askTitle is not null) {
@@ -230,6 +241,12 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 if (updated != value) await tx.ExecuteNonQueryAsync("UPDATE coordination_state SET json=@json WHERE id=1",
                     new Dictionary<string, object?> { ["json"] = updated }, ct);
                 if (migrateOwners || state.Policy.Revision != policyRevision) await SaveRepositoryOwnersAsync(tx, state.Policy, ct);
+                var branchIdentities = JsonSerializer.Serialize(state.BranchRepositoryIdentities, Json);
+                if (branchIdentities != branchIdentitiesJson)
+                    await tx.ExecuteNonQueryAsync("""
+                        INSERT INTO coordination_branch_repository_identities(id,json) VALUES(1,@json)
+                        ON CONFLICT(id) DO UPDATE SET json=excluded.json
+                        """, new Dictionary<string, object?> { ["json"] = branchIdentities }, ct);
                 var updatedMessages = JsonSerializer.Serialize(state.ThreadMessages, Json);
                 if (updatedMessages != messageState) await tx.ExecuteNonQueryAsync(
                     "INSERT OR REPLACE INTO coordination_thread_messages(id,json) VALUES(1,@json)",

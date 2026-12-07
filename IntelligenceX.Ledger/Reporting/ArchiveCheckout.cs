@@ -95,12 +95,21 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         if (ReadDeletionIdentity() != identity) return null;
         var recovery = RecoveryPath(identity);
         var candidates = new[] { recovery, Path.Combine(recovery, Path.GetFileName(Root)),
-            Path.Combine(Root, Path.GetFileName(recovery)), Path.Combine(Root, Path.GetFileName(Root)) };
+            Path.Combine(Root, Path.GetFileName(recovery)), Path.Combine(Root, Path.GetFileName(Root)), Root };
         var registered = RegisteredGitFile();
+        var registeringOriginal = SamePath(registered, Path.Combine(Root, ".git")) && ArchiveCleanupStore.PathState(Root) == "absent";
+        var interruptedRestore = InterruptedRestoreSource(identity, registered) is not null;
         var exact = candidates.Where(path => PointsToWorktree(path) &&
-            (SamePath(registered, Path.Combine(path, ".git")) || SamePath(registered, Path.Combine(Root, ".git")) &&
-                ArchiveCleanupStore.PathState(Root) == "absent")).ToArray();
+            (!SamePath(path, Root) && (SamePath(registered, Path.Combine(path, ".git")) ||
+                registeringOriginal && ArchiveCleanupStore.Contains(recovery, path)) ||
+                interruptedRestore && ArchiveCleanupStore.Contains(Root, path))).ToArray();
         return exact.Length == 1 ? exact[0] : null;
+    }
+
+    private string? InterruptedRestoreSource(Guid identity, string? registered) {
+        var recovery = RecoveryPath(identity);
+        return new[] { recovery, Path.Combine(recovery, Path.GetFileName(Root)) }.FirstOrDefault(candidate =>
+            SamePath(registered, Path.Combine(candidate, ".git")) && ArchiveCleanupStore.PathState(candidate) == "absent");
     }
 
     private bool PointsToWorktree(string path) {
@@ -162,6 +171,16 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
 
     internal async Task RestoreLinkedAsync(Guid identity, CancellationToken token) {
         var recovery = ObservedRecoveryPath(identity);
+        if (RecoveryCheckout(identity) is { } movedBack && ArchiveCleanupStore.Contains(Root, movedBack) &&
+            InterruptedRestoreSource(identity, RegisteredGitFile()) is { } previous) {
+            // The interrupted restore left the registration at the old recovery path. Return the exact checkout there
+            // without replacing anything, then let Git complete a restore when the original path is available.
+            token.ThrowIfCancellationRequested();
+            Directory.Move(movedBack, previous);
+            if (!await IsExactLocationAsync(previous, identity, token).ConfigureAwait(false) || !SamePath(movedBack, Root))
+                throw new InvalidDataException("The worktree was retained at its recovery path. Verify the registration and original directory before retrying.");
+            recovery = previous;
+        }
         if (ArchiveCleanupStore.Contains(Root, recovery) && !SamePath(Root, recovery) &&
             await IsExactLocationAsync(recovery, identity, token).ConfigureAwait(false) &&
             await CommonDirectoryAsync(recovery, token).ConfigureAwait(false) is { } interruptedCommon) {
@@ -218,8 +237,8 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
             !ArchiveCleanupStore.Contains(Root, directory) ? directory : null;
     }
 
-    internal bool IsRemoved() => ArchiveCleanupStore.PathState(Root) == "absent" &&
-        ArchiveCleanupStore.PathState(GitDirectory) == "absent";
+    internal bool IsRemoved() => ArchiveCleanupStore.PathState(GitDirectory) == "absent" &&
+        ArchiveCleanupStore.PathState(Root) == "absent" && ArchiveCleanupStore.PathState(GitDirectory) == "absent";
 
     internal async Task<string?> HoldAsync(DeferredArchiveAttempt attempt) {
         var token = attempt.Token;

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DBAClientX;
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Context;
 using IntelligenceX.Ledger.Coordination;
 using Xunit;
 
@@ -226,6 +227,42 @@ public sealed class CoordinationProjectAccessTests {
         var offline = offlineEngine.Submit(Build("legacy-offline", "LegacyWidget"), caller.WithAddedProjects(["LegacyWidget"]));
         Assert.Equal("branch-occupied", offline.Reason);
         Assert.Equal("admitted", mappedEngine.Submit(Build("different-owner", "SecondOrg/Widget"), mappedCaller).State);
+    }
+
+    [Fact]
+    public async Task RemovingAnAliasAcrossRestartRetainsTheOccupiedBranchesRepositoryIdentity() {
+        var directory = LedgerTestPaths.NewDirectory("branch-repository");
+        var path = Path.Combine(directory, "coordination.sqlite");
+        var now = CoordinationLifecycleTests.Now;
+        var policy = new CoordinationPolicy(1, [new("machine", 2, 2, 4, 4096, ["build"])]) {
+            AllowedRepositoryOwners = ["ExampleOrg", "SecondOrg"]
+        };
+        var caller = new CoordinationPrincipal("client", "client", "unused", ["LegacyWidget"], "machine").WithProjectPolicy(policy);
+        var host = new CoordinationPrincipal("host", "host", "unused", [], "machine");
+        CoordinationRequest Build(string id, string project) => new(id, "task", "build", "build", "machine", null,
+            new(BuildSlots: 1), new(project, "main", Commit, null, "checkpoint", "build"), [], 1, "authorized");
+        try {
+            using (var store = new CoordinationStore(path, policy) {
+                ProjectContext = new ProjectContextService(null, null, new Dictionary<string, string> { ["ExampleOrg/Widget"] = "LegacyWidget" })
+            }) {
+                await store.InitializeAsync();
+                var work = await store.ExecuteAsync((engine, _) => {
+                    engine.ObserveHost(new("machine", "boot", now, ["build"]), host);
+                    engine.SetGoal(new("task", "", 0, false, false, "authorized", ["built"]), caller, 0);
+                    return engine.Submit(Build("legacy-build", "LegacyWidget"), caller);
+                }, now);
+                Assert.Equal("admitted", work.State);
+            }
+
+            using var restarted = new CoordinationStore(path, policy);
+            await restarted.InitializeAsync();
+            var competing = await restarted.ExecuteAsync((engine, _) =>
+                engine.Submit(Build("qualified-build", "ExampleOrg/Widget"), caller), now.AddSeconds(1));
+            Assert.Equal("branch-occupied", competing.Reason);
+            var independent = await restarted.ExecuteAsync((engine, _) =>
+                engine.Submit(Build("other-owner", "SecondOrg/Widget"), caller), now.AddSeconds(2));
+            Assert.Equal("admitted", independent.State);
+        } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
     }
 
     [Fact]

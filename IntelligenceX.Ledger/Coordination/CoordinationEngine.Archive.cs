@@ -51,8 +51,11 @@ public sealed partial class CoordinationEngine {
 
     private void Archive(CoordinationWork work) {
         var id = work.Request.Id;
-        if (WatchedReviewSource.BaseCommit(work.Request) is not null && work.Request.Checkpoint.PullRequest is { } reviewUrl)
+        if (WatchedReviewSource.BaseCommit(work.Request) is not null && work.Request.Checkpoint.PullRequest is { } reviewUrl) {
             state.ArchivedPrReviewTargets[id] = reviewUrl;
+            state.ArchivedPrReviewProjects[id] = work.Request.Checkpoint.Project;
+        }
+        state.BranchRepositoryIdentities.Remove(id);
         var questions = state.Questions.Where(pair => pair.Value.RequestId == id).ToArray();
         state.Usage.TryGetValue(id, out var usage);
         state.Goals.TryGetValue(work.Request.GoalId, out var goal);

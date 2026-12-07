@@ -51,7 +51,8 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             throw new InvalidDataException("Only the chat's exact linked Git worktree can be opted into deletion.");
 
         using var locked = Lock(thread);
-        if (Read(thread) is { } prior && (prior.Pending || prior.CleanupPending || Recovery(prior) is { State: not "absent" })) {
+        if (Read(thread) is { } prior && (prior.Pending || prior.CleanupPending ||
+            prior.WorktreeCleanup is "recycled" or "held:worktree-move-unconfirmed" || Recovery(prior) is { State: not "absent" })) {
             if ((prior.Pending || prior.CleanupPending) && prior.Target.SourceRootId == target.SourceRootId && prior.TurnId == turnId && prior.Checkout == checkout &&
                 prior.Target.Worktree == target.Worktree && prior.Target.Scratch.SequenceEqual(target.Scratch) &&
                 prior.DeleteWorktree == deleteWorktree) return prior;

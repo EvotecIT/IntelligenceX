@@ -14,7 +14,7 @@ public sealed partial class CoordinationEngine {
         if (exactProjectOnly)
             return state.PrReviews.TryGetValue(ReviewId(project, repo, number, head, baseCommit), out var retained)
                 ? ReviewOutcome(retained) : null;
-        var matches = FindReviews(project, repo, number, head, baseCommit);
+        var matches = FindReviews(project, repo, number, head, baseCommit, caller);
         return matches.Length == 1 ? matches[0] : null;
     }
 
@@ -27,13 +27,19 @@ public sealed partial class CoordinationEngine {
         state.Work.TryGetValue(review.RequestId, out var work) && WatchedReviewSource.BaseCommit(work.Request) is not null
             ? work.Request.Checkpoint.PullRequest : state.ArchivedPrReviewTargets.GetValueOrDefault(review.RequestId);
 
-    private PrWatchReview[] FindReviews(string project, string repo, int number, string head, string baseCommit) {
+    private PrWatchReview[] FindReviews(string project, string repo, int number, string head, string baseCommit,
+        CoordinationPrincipal? caller = null) {
         var id = ReviewId(project, repo, number, head, baseCommit);
         var url = ReviewUrl(repo, number);
         return state.PrReviews.Where(pair => SameReviewCandidate(pair.Value, head, baseCommit) &&
-            (pair.Key == id || string.Equals(ReviewTarget(pair.Value), url, StringComparison.OrdinalIgnoreCase)))
+            (pair.Key == id || string.Equals(ReviewTarget(pair.Value), url, StringComparison.OrdinalIgnoreCase) &&
+                (caller is null || caller.Role == "operator" || ReviewProject(pair.Value) is { } owner && caller.AllowsProject(owner))))
             .Select(pair => ReviewOutcome(pair.Value)).ToArray();
     }
+
+    private string? ReviewProject(PrWatchReview review) =>
+        state.Work.TryGetValue(review.RequestId, out var work) ? work.Request.Checkpoint.Project :
+            state.ArchivedPrReviewProjects.GetValueOrDefault(review.RequestId);
 
     private static bool SameReviewCandidate(PrWatchReview review, string head, string baseCommit) =>
         review.HeadCommit.Equals(head, StringComparison.OrdinalIgnoreCase) &&
@@ -43,11 +49,7 @@ public sealed partial class CoordinationEngine {
         bool ready, string head, string baseCommit) {
         if (entry.Request.Action != "review") return (null, null);
         var request = entry.Request;
-        var previous = FindReviews(request.Project, request.Repo, request.Number, head, baseCommit);
-        if (previous.Length != 0) return previous.Length == 1 ? (previous[0], null) : (null, "review-scope-ambiguous");
-        if (!ready) return (null, null);
-        if (!request.Repo.Equals(read.HeadRepository, StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(read.HeadBranch))
-            return (null, "review-source-unavailable");
+
         var principal = configuredPrincipals?.FirstOrDefault(candidate => candidate.Id == entry.Owner &&
             candidate.Role == "client" && candidate.MachineId == entry.Machine);
         var caller = principal?.WithProjectPolicy(state.Policy);
@@ -56,6 +58,11 @@ public sealed partial class CoordinationEngine {
                 [CoordinationProjects.ProjectKey(request.Repo)] = request.Project
             }, ExplicitRepositoryProjects = ExplicitRepositoryProjects };
         if (caller is null || !caller.AllowsProject(request.Project)) return (null, "project-not-authorized");
+        var previous = FindReviews(request.Project, request.Repo, request.Number, head, baseCommit, caller);
+        if (previous.Length != 0) return previous.Length == 1 ? (previous[0], null) : (null, "review-scope-ambiguous");
+        if (!ready) return (null, null);
+        if (!request.Repo.Equals(read.HeadRepository, StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(read.HeadBranch))
+            return (null, "review-source-unavailable");
         var id = ReviewId(request.Project, request.Repo, request.Number, head, baseCommit);
         var name = request.Repo + "#" + request.Number;
         var task = "Review " + name + " at head " + head + " against base commit " + baseCommit +

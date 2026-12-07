@@ -126,14 +126,18 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         var codexHome = CodexAuthStore.ResolveCodexHome();
         var recovering = rootState == "absent" &&
             ArchiveCleanupStore.PathState(checkout.ObservedRecoveryPath(identity)) != "absent";
-        if (!recovering && rootState == "absent" && registrationState == "absent") return "deleted";
+        if (!recovering && registrationState == "absent" && checkout.IsRemoved()) return "deleted";
         if (job.WorktreeCleanup == "waiting-native-worktree" ||
             ArchiveCleanupStore.Contains(Path.Combine(codexHome, "worktrees"), checkout.Root)) {
             // The app may remove the directory and registration in separate steps. Once the app owns cleanup, keep
             // observing even if its attachment no longer appears. A replacement registration still holds the receipt.
-            return rootState is "absent" or "directory-present" && registrationState is "absent" or "directory-present" &&
-                (registrationState == "absent" || checkout.ReadDeletionIdentity() == identity)
-                ? "waiting-native-worktree" : "held:checkout-changed";
+            if (rootState is not ("absent" or "directory-present") || registrationState is not ("absent" or "directory-present"))
+                return "held:checkout-changed";
+            var observedIdentity = registrationState == "directory-present" ? checkout.ReadDeletionIdentity() : null;
+            if (observedIdentity == identity) return "waiting-native-worktree";
+            if (observedIdentity is not null || ArchiveCleanupStore.PathState(checkout.GitDirectory) != "absent")
+                return "held:checkout-changed";
+            return !recovering && checkout.IsRemoved() ? "deleted" : "waiting-native-worktree";
         }
         if (!recovering && (rootState != "directory-present" || registrationState != "directory-present" ||
             checkout.ReadDeletionIdentity() != identity ||

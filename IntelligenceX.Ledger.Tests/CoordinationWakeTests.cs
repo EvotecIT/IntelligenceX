@@ -325,6 +325,9 @@ public sealed class CoordinationWakeTests {
         Assert.Equal(work.Request.Id, engine.PullRequestWatchStatus("review-two", Sessions).Review?.RequestId);
         var receipt = engine.PullRequestReviewStatus("sample", "EvotecIT/Sample", 7, observed.HeadSha!, observed.BaseSha!, mappedReader);
         Assert.Equal(work.Request.Id, receipt?.RequestId);
+        var unrelatedProject = reader with { Projects = ["other-project"] };
+        Assert.Null(engine.PullRequestReviewStatus("other-project", "EvotecIT/Sample", 7,
+            observed.HeadSha!, observed.BaseSha!, unrelatedProject));
         Assert.Equal(work.Request.Id, engine.ReviewForMerge(observed)?.RequestId);
         Assert.Null(engine.PullRequestReviewStatus("sample", "EvotecIT/Sample", 7, observed.HeadSha!, new('c', 40), mappedReader));
         Assert.Null(engine.ClaimPullRequestMerge(observed, Now));

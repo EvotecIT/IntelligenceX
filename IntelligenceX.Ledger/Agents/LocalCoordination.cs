@@ -180,7 +180,15 @@ internal sealed class LocalCoordination : IAsyncDisposable {
 
         var policy = await ledger.HostPolicyAsync(token).ConfigureAwait(false);
         // Apply projects and aliases together with the policy revision that authorized them.
-        if (policy.Revision == revision) Cache(settings, policy, projects, ack.RepositoryAliases, ack.ExplicitRepositoryProjects);
+        if (policy.Revision != revision) return;
+        // A missing catalog is not a revocation. Keep only the previously verified mappings the new grants still cover.
+        var aliases = ack.RepositoryAliases ?? cached?.RepositoryAliases?.Where(pair =>
+                (projects.Contains(pair.Value, StringComparer.Ordinal) ||
+                    CoordinationProjects.RepositoryOwner(pair.Key) is { } owner &&
+                    policy.AllowedRepositoryOwners.Contains(owner, StringComparer.OrdinalIgnoreCase)) &&
+                (ack.ExplicitRepositoryProjects?.GetValueOrDefault(pair.Key) is not { } configured || configured == pair.Value))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        Cache(settings, policy, projects, aliases, ack.ExplicitRepositoryProjects);
     }
 
     internal static void Cache(AgentSettings settings, CoordinationPolicy policy, string[] projects,

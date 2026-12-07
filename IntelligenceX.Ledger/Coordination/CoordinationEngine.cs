@@ -15,14 +15,30 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
     internal IReadOnlyDictionary<string, string>? ExplicitRepositoryProjects { get; init; }
     internal bool RepositoryCatalogAvailable { get; init; } = true;
 
-    private string RepositoryProjectKey(string project) {
-        var key = CoordinationProjects.ProjectKey(project);
-        return RepositoryAliases?.GetValueOrDefault(key) ?? key;
+    internal void PreserveBranchRepositoryIdentities() {
+        foreach (var id in state.BranchRepositoryIdentities.Keys.Where(id => !state.Work.ContainsKey(id)).ToArray())
+            state.BranchRepositoryIdentities.Remove(id);
+        foreach (var work in state.Work.Values.Where(work => !work.Request.ReadOnly && !IsAsk(work)))
+            RememberBranchRepository(work.Request.Id, work.Request.Checkpoint.Project);
     }
 
-    private bool MayShareRepository(string first, string second) {
-        var left = RepositoryProjectKey(first);
-        var right = RepositoryProjectKey(second);
+    private void RememberBranchRepository(string id, string project) {
+        if (state.BranchRepositoryIdentities.ContainsKey(id)) return;
+        if (QualifiedBranchRepository(CoordinationProjects.ProjectKey(project)) is { } repository)
+            state.BranchRepositoryIdentities[id] = repository;
+    }
+
+    private string? QualifiedBranchRepository(string key) => CoordinationProjects.RepositoryOwner(key) is not null ? key
+        : RepositoryAliases?.FirstOrDefault(pair => pair.Value == key).Key;
+
+    private string BranchRepository(CoordinationWork work) {
+        var key = CoordinationProjects.ProjectKey(work.Request.Checkpoint.Project);
+        return state.BranchRepositoryIdentities.GetValueOrDefault(work.Request.Id) ?? QualifiedBranchRepository(key) ?? key;
+    }
+
+    private bool MayShareRepository(CoordinationWork first, CoordinationWork second) {
+        var left = BranchRepository(first);
+        var right = BranchRepository(second);
         if (left == right) return true;
         var leftQualified = CoordinationProjects.RepositoryOwner(left) is not null;
         var rightQualified = CoordinationProjects.RepositoryOwner(right) is not null;
@@ -85,6 +101,7 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
                 "request-id-conflict");
             return existing;
         }
+        var requestedProject = request.Checkpoint.Project;
         request = ResolveRequestProjects(request, caller.ProjectKeyForSubmission);
         RequireRequesterScope(caller, request.GoalId, request.AuthorizationRef, request.Checkpoint);
         Require(state.Goals.TryGetValue(request.GoalId, out var goal) &&
@@ -109,6 +126,7 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         RequireLongTaskBriefCapacity(request.TaskBrief);
         var acceptedFromArchive = archivedIds.Length == 0 ? null : archivedIds.ToDictionary(ArchivedDependencyStage, _ => now);
         var work = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now, Stages: acceptedFromArchive);
+        if (!request.ReadOnly) RememberBranchRepository(request.Id, requestedProject);
         Put(work, "requested", caller.Id);
         Schedule();
         return state.Work[request.Id];

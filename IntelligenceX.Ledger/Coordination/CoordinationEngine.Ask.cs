@@ -66,7 +66,10 @@ public sealed partial class CoordinationEngine {
             Require(Same(existing), "request-id-conflict");
             return existing;
         }
-        ask = ask with { Project = caller.ProjectKeyForSubmission(ask.Project) };
+        // A qualified owner grant can still create an isolated helper while the directory is offline. Preserve its
+        // repository identity when there is no alias; an ask never claims the requester's writable branch reservation.
+        ask = ask with { Project = caller.AllowsRepository(ask.Project)
+            ? caller.ProjectKey(ask.Project) : caller.ProjectKeyForSubmission(ask.Project) };
         // A session already enrolled under another worker id keeps it, so the result can be delivered to that worker.
         var returnWorker = state.Workers.Values.FirstOrDefault(w => w.MachineId == caller.MachineId && w.Provider == ask.ReturnProvider &&
             w.SessionId == ask.ReturnSessionId)?.Id ?? ask.ReturnProvider + "-" + ask.ReturnSessionId;

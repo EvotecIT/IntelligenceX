@@ -444,7 +444,13 @@ public sealed class ArchiveCleanupTests : IDisposable {
         // A restart after Git moved the checkout can reconstruct the receipt from its original registration identity.
         Assert.Equal("recycled", await job.Checkout!.RecycleLinkedAsync(job.WorktreeIdentity!.Value, new(token, () => { }, () => { })));
         Directory.CreateDirectory(worktree);
-        // Simulate a restore interrupted after Git selected the nested destination under a recreated directory.
+        var nestedRestore = Path.Combine(worktree, Path.GetFileName(recovery));
+        // A filesystem-only move simulates a stop before Git changes the registration.
+        Directory.Move(recovery, nestedRestore);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.RestoreWorktreeAsync(id, job.RequestId, token));
+        Assert.False(Directory.Exists(nestedRestore));
+        Assert.Equal("late write", File.ReadAllText(Path.Combine(recovery, "private.txt")));
+        // Also cover Git updating the nested destination's registration before the restore stops.
         await Git("worktree", "move", "--", recovery, worktree);
         await Assert.ThrowsAsync<InvalidDataException>(() => store.RestoreWorktreeAsync(id, job.RequestId, token));
         Assert.Equal("late write", File.ReadAllText(Path.Combine(recovery, "private.txt")));
@@ -457,9 +463,11 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ACancelledMoveWithNoReceiptKeepsItsExactWorktreeRestorable(bool interruptedRegistration) {
+    [InlineData(true, "pending")]
+    [InlineData(false, "pending")]
+    [InlineData(false, "already-restored")]
+    [InlineData(false, "interrupted-restore")]
+    public async Task ACancelledMoveWithNoReceiptKeepsItsExactWorktreeRestorable(bool interruptedRegistration, string restore) {
         var token = CancellationToken.None;
         var repository = CreateDirectory("git-primary");
         var worktree = Path.Combine(_root, "git-linked");
@@ -486,8 +494,8 @@ public sealed class ArchiveCleanupTests : IDisposable {
             });
         var restarted = new DeferredArchiveStore(Settings());
         Assert.Equal("held:worktree-move-unconfirmed", restarted.Cancel(id, job.RequestId).WorktreeCleanup);
-        if (!interruptedRegistration)
-            await Git("worktree", "move", "--", nestedRecovery, worktree);
+        if (restore == "already-restored") await Git("worktree", "move", "--", nestedRecovery, worktree);
+        if (restore == "interrupted-restore") Directory.Move(nestedRecovery, worktree);
         Assert.Equal("restored", (await restarted.RestoreWorktreeAsync(id, job.RequestId, token)).WorktreeCleanup);
         Assert.Equal("preserve", File.ReadAllText(Path.Combine(worktree, "late.txt")));
         Assert.Equal(job.Checkout, await ArchiveCheckout.CaptureAsync(worktree, token));
