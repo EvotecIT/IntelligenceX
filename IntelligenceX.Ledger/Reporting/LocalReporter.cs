@@ -21,6 +21,8 @@ public sealed record ReporterSettings {
     public required string SpoolDirectory { get; init; }
     public long MaximumSpoolBytes { get; init; } = 64 * 1024 * 1024;
     public string? CertificateSha256 { get; init; }
+    /// <inheritdoc cref="LedgerClientSettings.AlternateEndpoints"/>
+    public string[]? AlternateEndpoints { get; init; }
     public string? EvidenceFile { get; init; }
     public Dictionary<string, string> AccountByRoot { get; init; } = [];
     public bool GitHub { get; init; }
@@ -58,6 +60,14 @@ public static class LocalReporter {
             endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0 ||
             settings.Token.Length < 32 || settings.MaximumSpoolBytes < 1024 * 1024)
             throw new InvalidDataException("Invalid reporter transport configuration.");
+        if (settings.AlternateEndpoints is { Length: > 0 }) {
+            var transport = new LedgerClientSettings {
+                Endpoint = settings.Endpoint, ReadToken = settings.Token, CertificateSha256 = settings.CertificateSha256,
+                AlternateEndpoints = settings.AlternateEndpoints
+            };
+            transport.Validate();
+            return LedgerReadClient.Create(transport, TimeSpan.FromSeconds(15), pooled: true, checkCertificateLifetime: true);
+        }
         var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
         if (settings.CertificateSha256 is { } pin) handler.ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
             certificate is not null && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow &&

@@ -22,6 +22,12 @@ Copy both files privately to the machine's `coordination` folder next to its rep
 (`%LOCALAPPDATA%\IntelligenceX\Ledger\coordination` or `~/.local/share/intelligencex-ledger/coordination`), mode 600 on
 macOS. They hold tokens: never put them in Git, issues or shared folders.
 
+Set `alternateEndpoints` in the reporter, coordination, read, or lease client settings to try up to two other HTTPS
+addresses of the same writer. Use a single certificate pin for all configured routes. Clients switch addresses only
+when DNS, TCP connection, or TLS fails before the request can reach the writer. A lost response keeps its original
+delivery status and request ID. Update the reporter and agent before editing `reporter.json` and restart the agent
+afterwards so it loads the new routes. Remove `alternateEndpoints` from that file before rolling either component back.
+
 Either file can also carry an optional `fallback`: up to 2,000 characters saying what to do when the Ledger can't be
 reached, such as another route to the same agents. When a client can't open a connection (the name doesn't resolve,
 the connection is refused, the host doesn't answer within five seconds, or the TLS handshake or certificate pin
