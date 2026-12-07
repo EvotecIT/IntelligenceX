@@ -5,6 +5,13 @@ namespace IntelligenceX.Ledger.Coordination;
 
 public sealed partial class CoordinationEngine {
     private const string CodexQuestionTurnPrefix = "codex-turn-";
+    internal Dictionary<string, CoordinationQuestion> QuestionPickupChanges { get; } = new(StringComparer.Ordinal);
+
+    private CoordinationQuestion WithPickup(CoordinationQuestion question, CoordinationQuestionPickup pickup) {
+        question = question with { Pickup = pickup };
+        QuestionPickupChanges[QuestionKey(question.RequestId, question.Number)] = question;
+        return question;
+    }
 
     internal CoordinationQuestionPage CodexQuestionsAwaitingPickup(CoordinationPrincipal caller, long afterOrder) {
         Require(caller is { Role: "host", MachineId.Length: > 0 }, "questions-role-denied");
@@ -31,15 +38,18 @@ public sealed partial class CoordinationEngine {
         Require(command.TurnId is null || Id(command.TurnId), "invalid-question-pickup");
         if (SteeredQuestionTurn(question.Delivery) is { } steeredTurn)
             Require(command.TurnId == steeredTurn, "question-pickup-conflict");
-        if (question.Pickup is { } known) {
-            if (command.TurnId is null || known.TurnId == command.TurnId) return question;
+        var previous = question.Pickup;
+        if (previous is { } known) {
+            if (known.TurnId is not null && (command.TurnId is null || known.TurnId == command.TurnId) ||
+                command.TurnId is null && known.ObservedAtUtc >= now) return question;
             Require(known.TurnId is null, "question-pickup-conflict");
         }
         Require(AwaitingCodexQuestionPickup(question), "delivery-needs-reconciliation");
         var pickup = new CoordinationQuestionPickup(command.TurnId is null ? "queued" : "turn-observed", now, command.TurnId);
-        question = question with { Pickup = pickup };
+        question = WithPickup(question, pickup);
         state.Questions[key] = question;
-        Note(id, "question-" + pickup.State, caller.Id, question.Generation, key);
+        if (pickup.State != previous?.State)
+            Note(id, "question-" + pickup.State, caller.Id, question.Generation, key);
         return question;
     }
 

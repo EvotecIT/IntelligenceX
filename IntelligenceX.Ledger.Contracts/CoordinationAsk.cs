@@ -174,7 +174,11 @@ public sealed record CoordinationAnswerCommand(string Text);
 
 /// <summary>Starts (Stage "sending") or records (submitted, uncertain, held, not-submitted) one question-side or
 /// answer-side delivery. Target is "question" for the requester side and "answer" for the helper side.</summary>
-public sealed record CoordinationQuestionDeliveryCommand(string Target, string AttemptId, string Stage, string? EvidenceRef = null);
+public sealed record CoordinationQuestionDeliveryCommand(string Target, string AttemptId, string Stage, string? EvidenceRef = null) {
+    /// <summary>For a Codex question receipt, the attempt start on the same host clock as native turn history.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? SendStartedAtUtc { get; init; }
+}
 
 /// <summary>One question, notice or answer that the calling host has to deliver. Target "question" goes to the requester
 /// (ReturnTo); target "answer" goes into the helper session this host runs.</summary>

@@ -216,16 +216,19 @@ public sealed partial class CoordinationEngine {
         } else {
             Require(command.Stage is "submitted" or "uncertain" or "not-submitted" && command.EvidenceRef is not null,
                 "invalid-delivery-stage");
-            if (current is not null && current.AttemptId == command.AttemptId && current.Stage == command.Stage) return question;
+            if (current is not null && current.AttemptId == command.AttemptId && current.Stage == command.Stage &&
+                !(current.EvidenceRef == "delivery-unconfirmed" && command.SendStartedAtUtc is not null)) return question;
             Require(current is { Stage: "sending" or "uncertain" } && current.AttemptId == command.AttemptId &&
                 current.Host == caller.Id, "delivery-attempt-conflict");
             next = command.Stage == "not-submitted" ? null :
-                new(command.AttemptId, command.Stage, caller.Id, command.EvidenceRef, current.AtUtc);
+                new(command.AttemptId, command.Stage, caller.Id, command.EvidenceRef,
+                    !answerSide && question.Kind == "question" && work.Request.ReturnTo?.Provider == "codex"
+                        ? command.SendStartedAtUtc : null);
         }
         question = answerSide ? question with { AnswerDelivery = next } : question with { Delivery = next };
         var observedTurn = !answerSide && question.Kind == "question" && work.Request.ReturnTo?.Provider == "codex" &&
             question.Pickup?.TurnId is null ? CodexQuestionTurn(next, CodexQuestionTurnPrefix) : null;
-        if (observedTurn is not null) question = question with { Pickup = new("turn-observed", now, observedTurn) };
+        if (observedTurn is not null) question = WithPickup(question, new("turn-observed", now, observedTurn));
         if (answerSide && next?.Stage == "submitted") {
             question = question with { State = "resumed" };
             if (work.State == "question")

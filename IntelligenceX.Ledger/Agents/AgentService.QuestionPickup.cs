@@ -33,8 +33,7 @@ internal sealed partial class AgentService {
             } catch (Exception error) when (QuestionPickupReadUnavailable(error)) {
                 Log("question-queue-read-held", group.Key + " " + error.GetType().Name);
             }
-            foreach (var candidate in candidates.Where(candidate => candidate.TurnId is null &&
-                queued.Contains(candidate.Text) && candidate.Item.Question.Pickup is null))
+            foreach (var candidate in candidates.Where(candidate => candidate.TurnId is null && queued.Contains(candidate.Text)))
                 await SaveQuestionPickupAsync(candidate.Item.Question, null, stop).ConfigureAwait(false);
 
             var withoutQueueMatch = candidates.Where(candidate => candidate.TurnId is not null || !queued.Contains(candidate.Text)).ToArray();
@@ -48,7 +47,7 @@ internal sealed partial class AgentService {
             }
             foreach (var candidate in withoutQueueMatch) {
                 var question = candidate.Item.Question;
-                var sentAt = question.Delivery?.AtUtc;
+                var sentAt = question.Delivery?.EvidenceRef == "delivery-unconfirmed" ? null : question.Delivery?.AtUtc;
                 if (CodexRunner.WakePickupTurn(turns, candidate.Text, sentAt ?? question.AskedAtUtc,
                     usingWriterClock: sentAt is null, exactText: true, expectedTurnId: candidate.TurnId) is { } turn)
                     await SaveQuestionPickupAsync(question, turn, stop).ConfigureAwait(false);
