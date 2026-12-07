@@ -12,7 +12,7 @@ internal sealed record DeferredArchiveRequest(Guid RequestId, ArchiveCleanupRegi
     public Guid? WorktreeIdentity { get; init; }
     internal bool Pending => State is not ("cancelled" or "checkpoint-changed" or "archived");
     internal bool MayHaveSent => State is "submitting" or "archive-unconfirmed";
-    internal bool CleanupPending => State == "archived" && DeleteWorktree && WorktreeCleanup == "queued";
+    internal bool CleanupPending => State == "archived" && DeleteWorktree && WorktreeCleanup is "queued" or "waiting-native-worktree";
 }
 
 internal readonly record struct DeferredArchiveAttempt(CancellationToken Token, Action RecordSending, Action ReportProgress);
@@ -94,10 +94,28 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             throw new InvalidDataException("A verified archive request for the exact linked worktree is required.");
         if (job.WorktreeIdentity is null)
             throw new InvalidDataException("This archive has no original worktree identity. Ask Ledger to observe the retained path.");
-        if (job.CleanupPending || job.WorktreeCleanup == "deleted") return job;
+        if (job.CleanupPending || job.WorktreeCleanup is "deleted" or "recycled") return job;
         job = job with { DeleteWorktree = true, WorktreeCleanup = "queued", RetryAtUtc = null };
         Save(job);
         return job;
+    }
+
+    internal async Task<DeferredArchiveRequest> RestoreWorktreeAsync(Guid thread, Guid request, CancellationToken token) {
+        using var locked = Lock(thread);
+        if (Read(thread) is not { State: "archived", WorktreeCleanup: "recycled" or "restored", Checkout: { Linked: true } checkout,
+                WorktreeIdentity: { } identity } job || job.RequestId != request)
+            throw new InvalidDataException("An exact recycled worktree request is required.");
+        if (job.WorktreeCleanup == "restored") return job;
+        await checkout.RestoreLinkedAsync(identity, token).ConfigureAwait(false);
+        job = job with { WorktreeCleanup = "restored", RetryAtUtc = null };
+        Save(job);
+        return job;
+    }
+
+    private static ArchiveCleanupPath? Recovery(DeferredArchiveRequest job) {
+        if (job.Checkout is not { Linked: true } checkout || job.WorktreeIdentity is not { } identity || !job.DeleteWorktree) return null;
+        var path = checkout.RecoveryPath(identity);
+        return new(path, ArchiveCleanupStore.PathState(path));
     }
 
     internal object? Status(Guid thread) {
@@ -108,7 +126,7 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             ArchiveCleanupStore.PathState(target))).ToArray();
         ArchiveCleanupPath? gitRegistration = job.ArchivedAtUtc is not null && job.Checkout is { Linked: true } checkout
             ? new(checkout.GitDirectory, ArchiveCleanupStore.PathState(checkout.GitDirectory)) : null;
-        return new { request = job, worktree, gitRegistration, scratch };
+        return new { request = job, worktree, gitRegistration, recovery = Recovery(job), scratch };
     }
 
     internal object? Brief(Guid thread) {
@@ -116,6 +134,7 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
         var worktree = job.Target.Worktree is { } path ? ArchiveCleanupStore.PathState(path) : "not-registered";
         var registration = job.Checkout is { Linked: true } checkout
             ? ArchiveCleanupStore.PathState(checkout.GitDirectory) : "not-registered";
+        var recovery = Recovery(job);
         var next = job.State switch {
             "waiting-for-writer" => "Close the owning Codex app when finished. Ledger will retry.",
             "waiting-for-turn" or "waiting-for-descendants" or "waiting-for-goal" or "waiting-for-queue" or "waiting-for-ledger" =>
@@ -123,7 +142,12 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             "archive-unconfirmed" => "Ledger will recheck Codex for an archive receipt.",
             "checkout-publication-unconfirmed" => "Verify that origin still contains the registered commit.",
             "checkout-has-local-changes" => "Preserve the local changes, then check the registration again.",
-            "archived" when job.CleanupPending => "Ledger will check and remove the opted-in worktree.",
+            "archived" when job.WorktreeCleanup == "waiting-native-worktree" => "The owning Codex app manages this worktree. Ledger will check when it removes the checkout.",
+            "archived" when job.CleanupPending => "Ledger will check and recycle the opted-in worktree.",
+            "archived" when job.WorktreeCleanup == "recycled" => "The recovery worktree remains registered. Use archive-cleanup restore-worktree with this request ID to restore it.",
+            "archived" when job.WorktreeCleanup == "restored" => "The worktree was restored.",
+            "archived" when job.WorktreeCleanup == "held:worktree-move-unconfirmed" && recovery is { State: "directory-present" } =>
+                "The directory was retained at the recovery path. Verify Git's worktree registration before retrying.",
             "archived" when job.WorktreeCleanup == "deleted" && (worktree != "absent" || registration != "absent") =>
                 "The worktree path or Git registration reappeared. Inspect the new checkout independently.",
             "archived" when job.WorktreeCleanup == "deleted" => "No further action.",
@@ -138,7 +162,7 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             _ => "Check archive-cleanup status for the current hold."
         };
         return new { id = job.RequestId, thread, machine = job.Target.Machine, state = job.State,
-            worktree, gitRegistration = registration, cleanup = job.WorktreeCleanup, next };
+            worktree, gitRegistration = registration, recovery, cleanup = job.WorktreeCleanup, next };
     }
 
     internal async Task SweepAsync(Func<DeferredArchiveRequest, DeferredArchiveAttempt, Task<string>> process,
@@ -172,7 +196,8 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
                     }, () => idle.CancelAfter(AttemptIdleTimeout));
                     if (job.CleanupPending && cleanup is not null) {
                         var result = await cleanup(job, attempt).ConfigureAwait(false);
-                        Save(job with { WorktreeCleanup = result, RetryAtUtc = null });
+                        Save(job with { WorktreeCleanup = result,
+                            RetryAtUtc = result == "waiting-native-worktree" ? now.AddMinutes(5) : null });
                         continue;
                     }
                     state = await process(job, attempt).ConfigureAwait(false);

@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Reporting;
 using IntelligenceX.OpenAI.Auth;
+using IntelligenceX.Telemetry.Agents;
 using IntelligenceX.Telemetry.Usage;
 
 namespace IntelligenceX.Ledger.Agents;
@@ -15,14 +16,31 @@ internal sealed partial class AgentService {
         if (settings is null || settings.MachineId != _machineId) return;
         var archive = new DeferredCodexArchive(CodexCli.Resolve(_settings.CodexExecutable), async (thread, ct) =>
             (await _ledger.CodexArchiveGuardAsync(thread, ct).ConfigureAwait(false)).Pending ||
-            await LocalCoordination.HasPendingCodexArchiveWorkAsync(_settings, thread, ct).ConfigureAwait(false));
+            await LocalCoordination.HasPendingCodexArchiveWorkAsync(_settings, thread, ct).ConfigureAwait(false),
+            (path, ct) => WorkspaceHeld(_settings.StateDirectory, path, ct) ||
+                WorkspaceHeld(Path.Combine(LocalCoordination.Folder(_settings), "agent"), path, ct));
         await new DeferredArchiveStore(settings).SweepAsync(archive.ProcessAsync, DateTimeOffset.UtcNow, token, archive.CleanupAsync)
             .ConfigureAwait(false);
+    }
+
+    private static bool WorkspaceHeld(string stateDirectory, string workspace, CancellationToken token) {
+        var folder = Path.Combine(stateDirectory, "runs");
+        if (!Directory.Exists(folder)) return false;
+        foreach (var file in Directory.EnumerateFiles(folder, "*.json")) {
+            token.ThrowIfCancellationRequested();
+            if (file.EndsWith(".tokens.json", StringComparison.Ordinal)) continue;
+            if (LocalFiles.ReadShared(file) is not { } json) continue;
+            var run = JsonSerializer.Deserialize<RunRecord>(json) ?? throw new InvalidDataException("A Ledger workspace receipt is unavailable.");
+            if (!run.Retired && (ArchiveCleanupStore.Contains(workspace, run.Workspace) ||
+                ArchiveCleanupStore.Contains(run.Workspace, workspace))) return true;
+        }
+        return false;
     }
 }
 
 /// <summary>Archives through Codex on the owning machine. Only a definite writer refusal permits another attempt.</summary>
-internal sealed class DeferredCodexArchive(string executable, Func<Guid, CancellationToken, Task<bool>> pendingLedgerWork) {
+internal sealed class DeferredCodexArchive(string executable, Func<Guid, CancellationToken, Task<bool>> pendingLedgerWork,
+    Func<string, CancellationToken, bool> workspaceHeld) {
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(4);
 
     internal static string NativeSourceRoot() => SourceRootRecord.CreateStableId(
@@ -104,6 +122,11 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             return "held:checkout-identity-unconfirmed";
         var token = attempt.Token;
         if (checkout.IsRemoved()) return "deleted";
+        if (ArchiveCleanupStore.PathState(checkout.Root) == "absent" &&
+            ArchiveCleanupStore.PathState(checkout.RecoveryPath(identity)) == "directory-present")
+            return await checkout.RecycleLinkedAsync(identity, attempt).ConfigureAwait(false);
+        var codexHome = CodexAuthStore.ResolveCodexHome();
+        if (ArchiveCleanupStore.Contains(Path.Combine(codexHome, "worktrees"), checkout.Root)) return "waiting-native-worktree";
         if (ArchiveCleanupStore.PathState(checkout.Root) != "directory-present" ||
             ArchiveCleanupStore.PathState(checkout.GitDirectory) != "directory-present" ||
             checkout.ReadDeletionIdentity() != identity ||
@@ -113,17 +136,52 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
 
         var threadId = job.Target.ThreadId;
         await using var native = await CodexAppServer.OpenPrivateAsync(executable, token).ConfigureAwait(false);
+        if (await HasNativeWorktreeAsync(native, threadId, attempt).ConfigureAwait(false)) return "waiting-native-worktree";
         if (await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false },
                 thread => UsesCheckout(thread, threadId, checkout.Root), token, attempt.ReportProgress).ConfigureAwait(false))
             return "held:worktree-in-use";
-        if (await CodexArchiveLocalWork.HoldAsync(CodexAuthStore.ResolveCodexHome(), threadId, token).ConfigureAwait(false) is { } localHold)
+        if (workspaceHeld(checkout.Root, token) || ClaudeUsesCheckout(checkout.Root, token)) return "held:worktree-in-use";
+        attempt.ReportProgress();
+        if (await CodexArchiveLocalWork.HoldAsync(codexHome, threadId, token).ConfigureAwait(false) is { } localHold)
             return "held:" + localHold;
         if (await pendingLedgerWork(threadId, token).ConfigureAwait(false)) return "held:ledger-work-pending";
         if (!await ArchiveListedAsync(native.CallAsync, threadId, job.Target.WorkingDirectory, attempt).ConfigureAwait(false))
             return "held:archive-unconfirmed";
         var turn = await LatestTurnAsync(native, Target(threadId), token).ConfigureAwait(false);
         if (!IsCompleted(turn) || Field(turn, "id") != job.TurnId) return "held:archive-turn-changed";
-        return await checkout.RemoveLinkedAsync(identity, attempt).ConfigureAwait(false);
+        return await checkout.RecycleLinkedAsync(identity, attempt).ConfigureAwait(false);
+    }
+
+    private static bool ClaudeUsesCheckout(string checkout, CancellationToken token) {
+        var roots = LocalAgentWorkStateService.DiscoverRoots().Where(root => root.ProviderId == "claude" && root.SourceKind == UsageSourceKind.LocalLogs);
+        var snapshot = LocalAgentWorkStateService.ReadLocal(roots, cancellationToken: token,
+            options: new AgentWorkOptions { ActiveWithin = null, LocalSourcesOnly = true });
+        if (snapshot.Diagnostics.Any(diagnostic => diagnostic.Code == "unreadable-source"))
+            throw new InvalidDataException("Local Claude workspace coverage is unavailable.");
+        return snapshot.Sessions.Any(session => !session.IsArchived && session.WorkingDirectory is { } path &&
+            ArchiveCleanupStore.TryNormalize(path, out var normalized, allowRootOrUnc: true) && ArchiveCleanupStore.Contains(checkout, normalized) &&
+            (session.State is AgentWorkState.Running or AgentWorkState.WaitingOnPerson || session.LastTurnOutcome == AgentTurnOutcome.Incomplete));
+    }
+
+    private static async Task<bool> HasNativeWorktreeAsync(CodexAppServer native, Guid thread, DeferredArchiveAttempt attempt) {
+        var parameters = Target(thread);
+        parameters["limit"] = 100;
+        var cursors = new HashSet<string>(StringComparer.Ordinal);
+        while (true) {
+            var result = await native.CallAsync("thread/attachment/list", parameters, CallTimeout, attempt.Token).ConfigureAwait(false);
+            if (!result.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("Native Codex attachment ownership is unavailable.");
+            foreach (var attachment in data.EnumerateArray()) {
+                if (Field(attachment, "attachmentType") is not { Length: > 0 } type)
+                    throw new InvalidDataException("A native Codex attachment has no type.");
+                if (string.Equals(type, "worktree", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            attempt.ReportProgress();
+            if (!result.TryGetProperty("nextCursor", out var next) || next.ValueKind == JsonValueKind.Null) return false;
+            if (next.ValueKind != JsonValueKind.String || next.GetString() is not { Length: > 0 } cursor || !cursors.Add(cursor))
+                throw new InvalidDataException("Native Codex attachment ownership could not be fully checked.");
+            parameters["cursor"] = cursor;
+        }
     }
 
     private static JsonObject Target(Guid threadId) => new() { ["threadId"] = threadId.ToString("D") };

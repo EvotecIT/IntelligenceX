@@ -15,14 +15,16 @@ internal static class ArchiveCleanupCommand {
         IntelligenceX.Ledger archive-cleanup status --config <reporter-json-file> --thread <id>
         IntelligenceX.Ledger archive-cleanup cancel --config <reporter-json-file> --thread <id> --request <id>
         IntelligenceX.Ledger archive-cleanup delete-worktree --config <reporter-json-file> --thread <id> --request <id>
+        IntelligenceX.Ledger archive-cleanup restore-worktree --config <reporter-json-file> --thread <id> --request <id>
         """;
 
     internal static async Task<int> RunAsync(string[] args) {
-        if (args.Length < 4 || args[1] is not ("ready" or "brief" or "status" or "enqueue" or "cancel" or "delete-worktree") ||
+        if (args.Length < 4 || args[1] is not ("ready" or "brief" or "status" or "enqueue" or "cancel" or "delete-worktree" or "restore-worktree") ||
             args.Length % 2 != 0)
             return InvalidArguments();
 
         var action = args[1];
+        var needsRequest = action is "cancel" or "delete-worktree" or "restore-worktree";
         string? worktree = null, agentConfig = null, reporterConfig = null;
         var scratch = new List<string>();
         Guid? requestId = null, threadId = null;
@@ -35,11 +37,11 @@ internal static class ArchiveCleanupCommand {
             else if (action == "enqueue" && args[i] == "--agent-config" && agentConfig is null) agentConfig = value;
             else if (action == "enqueue" && args[i] == "--delete-worktree" && value == "true" && !deleteWorktree) deleteWorktree = true;
             else if (action is "enqueue" or "ready" && args[i] == "--scratch") scratch.Add(value);
-            else if (action is "cancel" or "delete-worktree" && args[i] == "--request" && requestId is null &&
+            else if (needsRequest && args[i] == "--request" && requestId is null &&
                 Guid.TryParseExact(value, "D", out var request) && request != Guid.Empty) requestId = request;
             else return InvalidArguments();
         }
-        if (threadId is not { } id || ((action is "cancel" or "delete-worktree") != requestId.HasValue)) return InvalidArguments();
+        if (threadId is not { } id || needsRequest != requestId.HasValue) return InvalidArguments();
 
         try {
             if (reporterConfig is null) {
@@ -50,7 +52,12 @@ internal static class ArchiveCleanupCommand {
                 ?? throw new InvalidDataException("Missing local reporter configuration.");
             var deferred = new DeferredArchiveStore(settings);
             if (requestId is { } exact) {
-                var job = action == "cancel" ? deferred.Cancel(id, exact) : deferred.RequestWorktreeDeletion(id, exact);
+                using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                var job = action switch {
+                    "cancel" => deferred.Cancel(id, exact),
+                    "restore-worktree" => await deferred.RestoreWorktreeAsync(id, exact, budget.Token).ConfigureAwait(false),
+                    _ => deferred.RequestWorktreeDeletion(id, exact)
+                };
                 Console.WriteLine(JsonSerializer.Serialize(job, LedgerJson.Options));
                 return 0;
             }

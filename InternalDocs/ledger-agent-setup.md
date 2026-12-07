@@ -246,17 +246,22 @@ Optional `--worktree` and `--scratch` arguments register exact paths to observe 
 linked worktree. Check `brief` first for the machine, request ID, archive state, path and Git registration states, any
 deletion hold, and the next action. Use `status` for the full receipt.
 
-Worktree deletion is a separate opt-in. Pass `--delete-worktree true` when enqueuing, or request it after Ledger
+Worktree cleanup is a separate opt-in. Pass `--delete-worktree true` when enqueuing, or request it after Ledger
 verifies an archive. Use the same command to retry after resolving a cleanup hold.
 
 ```text
 IntelligenceX.Ledger archive-cleanup delete-worktree --thread <chat-id> --request <request-id>
 ```
 
-The owning agent confirms the archive and the original linked Git checkout, checks for other chat or Ledger work,
-and verifies that the commit is published and the checkout has no modifications, untracked files, or ignored files.
-Git removes the worktree without force. The receipt confirms both the directory and the Git registration are
-absent. When a check cannot prove deletion is safe, the receipt gives the exact hold.
+The owning agent confirms the archive and the original linked Git checkout. It checks other local chat and Ledger
+work, publication of the registered commit, and tracked, untracked and ignored files. Codex-managed worktrees
+stay under the owning app's lifecycle. Ledger verifies removal once the directory and Git registration are both absent.
+
+For an external worktree, Git moves the entire checkout to a same-volume recovery path. The original workspace is
+removed from use while the recovery registration keeps its files and Git history. `brief` reports `recycled` and shows
+the retained path. Restore it with `archive-cleanup restore-worktree --thread <chat-id> --request <request-id>`.
+An interrupted move with an unconfirmed Git registration reports the recovery path for inspection. Recovery data still
+uses disk space, and the recovery worktree can still hold its branch checked out.
 
 Both the Ledger writer and the owning agent need the version that provides the archive guard. While the writer or
 an existing machine-local coordination store is unreachable, the request waits. An active PR watch on the chat
