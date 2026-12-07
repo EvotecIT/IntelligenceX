@@ -1,3 +1,4 @@
+using DBAClientX;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using Xunit;
@@ -269,11 +270,23 @@ public sealed class CoordinationAskTests {
         Assert.Empty(engine.QuestionsToDeliver(PcHost, 0).Items);
         Assert.Equal("delivery-needs-reconciliation", Assert.Throws<CoordinationConflictException>(() =>
             engine.RecordQuestionDelivery("ask-1", 1, new("question", "send-2", "sending"), PcHost)).Message);
-        engine.RecordQuestionDelivery("ask-1", 1, new("question", "send-1", "submitted", "codex-turn-1"), PcHost);
+        var senderClock = Now.AddSeconds(-12);
+        var delivered = engine.RecordQuestionDelivery("ask-1", 1,
+            new("question", "send-1", "submitted", "codex-turn-1") { SendStartedAtUtc = senderClock }, PcHost);
+        Assert.Equal(("turn-observed", "1"), (delivered.Pickup!.State, delivered.Pickup!.TurnId));
+        Assert.Equal(senderClock, delivered.Delivery!.AtUtc);
 
         Assert.Equal("answer-owner-conflict", Assert.Throws<CoordinationConflictException>(() =>
             engine.Answer("ask-1", 1, new("16.2"), new("someone", "client", "unused", ["sample"], "pc"))).Message);
         engine.Answer("ask-1", 1, new("Xcode 16.2"), Sessions);
+        // A saved receipt from before pickup tracking still identifies the native turn.
+        state.Questions["ask-1#1"] = state.Questions["ask-1#1"] with {
+            Pickup = null, Delivery = delivered.Delivery with { AtUtc = null }
+        };
+        var legacyPickup = Assert.Single(engine.QuestionsFor("ask-1")).Pickup;
+        Assert.Equal(("turn-observed", "1"), (legacyPickup!.State, legacyPickup.TurnId));
+        Assert.Null(legacyPickup.ObservedAtUtc);
+        Assert.Empty(engine.CodexQuestionsAwaitingPickup(PcHost, 0).Items);
         var answer = Assert.Single(engine.QuestionsToDeliver(MacHost, 0).Items);
         Assert.Equal(("answer", "Xcode 16.2"), (answer.Target, answer.Question.Answer));
         engine.RecordQuestionDelivery("ask-1", 1, new("answer", "answer-1", "sending"), MacHost);
@@ -284,6 +297,139 @@ public sealed class CoordinationAskTests {
         engine.Receipt("ask-1", "terminal", receipt with { ResultRef = "result-1", Succeeded = true, ExclusionVerified = true }, MacHost);
         Assert.Equal("intent", state.ResultOutbox["ask-1"].State);
         Assert.Contains("ask-1", state.Retirements.Keys);
+    }
+
+    [Fact]
+    public void QueuedQuestionPickupUsesTheSameAttemptAndLeavesTheAnswerIndependent() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var work = engine.Ask(Ask(), Sessions);
+        StartHelper(engine, work);
+        engine.RaiseQuestion("ask-1", new(work.Generation, work.GrantId!, "boot", "Which branch?"), MacHost);
+        engine.RecordQuestionDelivery("ask-1", 1, new("question", "send-1", "sending"), PcHost);
+        Assert.Empty(engine.CodexQuestionsAwaitingPickup(PcHost, 0).Items);
+        engine.RecordQuestionDelivery("ask-1", 1, new("question", "send-1", "uncertain", "codex-queued-for-holder"), PcHost);
+        var pending = Assert.Single(engine.CodexQuestionsAwaitingPickup(PcHost, 0).Items);
+        Assert.Equal("requester-thread", pending.ReturnTo.SessionId);
+        Assert.Empty(engine.CodexQuestionsAwaitingPickup(MacHost, 0).Items);
+        Assert.Empty(engine.QuestionsToDeliver(PcHost, 0).Items);
+        Assert.Equal("question-pickup-owner-conflict", Assert.Throws<CoordinationConflictException>(() =>
+            engine.RecordQuestionPickup("ask-1", 1, new("send-1"), MacHost)).Message);
+        Assert.Equal("delivery-attempt-conflict", Assert.Throws<CoordinationConflictException>(() =>
+            engine.RecordQuestionPickup("ask-1", 1, new("other-attempt"), PcHost)).Message);
+
+        var queued = engine.RecordQuestionPickup("ask-1", 1, new("send-1"), PcHost);
+        Assert.Equal(("asked", "uncertain", "queued"), (queued.State, queued.Delivery?.Stage, queued.Pickup?.State));
+        Assert.Null(queued.Answer);
+        Assert.Same(queued, engine.RecordQuestionPickup("ask-1", 1, new("send-1"), PcHost));
+        var nextSweep = new CoordinationEngine(state, Now.AddMinutes(1));
+        queued = nextSweep.RecordQuestionPickup("ask-1", 1, new("send-1"), PcHost);
+        Assert.Equal(Now.AddMinutes(1), queued.Pickup!.ObservedAtUtc);
+        Assert.Same(queued, engine.RecordQuestionPickup("ask-1", 1, new("send-1"), PcHost));
+        var afterReconnect = new CoordinationEngine(state, Now.AddMinutes(2));
+        Assert.Same(queued, afterReconnect.RecordQuestionPickup("ask-1", 1,
+            new("send-1") { ObservedAtUtc = Now.AddSeconds(30) }, PcHost));
+        Assert.Equal("question-input-observed", Assert.Throws<CoordinationConflictException>(() =>
+            engine.RecordQuestionDelivery("ask-1", 1, new("question", "send-1", "not-submitted", "stale"), PcHost)).Message);
+        Assert.Empty(engine.QuestionsToDeliver(PcHost, 0).Items);
+
+        var answered = engine.Answer("ask-1", 1, new("main"), Sessions);
+        Assert.Equal("answered", answered.State);
+        Assert.Equal(queued.Pickup, answered.Pickup);
+        Assert.Single(engine.CodexQuestionsAwaitingPickup(PcHost, 0).Items);
+        var observed = engine.RecordQuestionPickup("ask-1", 1, new("send-1", "exact-turn"), PcHost);
+        Assert.Equal(("turn-observed", "exact-turn"), (observed.Pickup!.State, observed.Pickup!.TurnId));
+        Assert.Equal(("answered", "main"), (observed.State, observed.Answer));
+        Assert.Same(observed, engine.RecordQuestionPickup("ask-1", 1, new("send-1"), PcHost));
+        Assert.Empty(engine.CodexQuestionsAwaitingPickup(PcHost, 0).Items);
+        Assert.Equal("question", state.Work["ask-1"].State);
+        Assert.Single(engine.Changes, change => change.Stage == "question-queued");
+        Assert.Single(engine.Changes, change => change.Stage == "question-turn-observed");
+        Assert.Single(engine.Changes, change => change.Stage == "question-answered");
+    }
+
+    [Fact]
+    public async Task PickupSurvivesWriterRestartWithoutChangingTheLegacyQuestionPayload() {
+        var root = Path.Combine(Path.GetTempPath(), "ix-ledger-tests", Guid.NewGuid().ToString("N"));
+        var dbPath = Path.Combine(root, "coordination.db");
+        var policy = CreateState().Policy;
+        try {
+            using (var store = new CoordinationStore(dbPath, policy)) {
+                await store.InitializeAsync();
+                await store.ExecuteAsync((engine, _) => {
+                    Observe(engine, Now);
+                    var work = engine.Ask(Ask(), Sessions);
+                    StartHelper(engine, work);
+                    engine.RaiseQuestion("ask-1", new(work.Generation, work.GrantId!, "boot", "Which branch?"), MacHost);
+                    engine.RecordQuestionDelivery("ask-1", 1, new("question", "send-1", "sending"), PcHost);
+                    engine.RecordQuestionDelivery("ask-1", 1, new("question", "send-1", "uncertain", "codex-queued-for-holder"), PcHost);
+                    return engine.RecordQuestionPickup("ask-1", 1, new("send-1", "native-turn"), PcHost);
+                }, Now);
+            }
+            await using (var db = await new SQLite().OpenSessionAsync(dbPath)) {
+                var legacy = Assert.IsType<string>(await db.ExecuteScalarAsync("SELECT json FROM coordination_state WHERE id=1"));
+                Assert.DoesNotContain("\"pickup\"", legacy, StringComparison.Ordinal);
+            }
+            using var reopened = new CoordinationStore(dbPath, policy);
+            await reopened.InitializeAsync();
+            var question = await reopened.ExecuteAsync((engine, _) => Assert.Single(engine.QuestionsFor("ask-1")), Now);
+            Assert.Equal(("turn-observed", "native-turn"), (question.Pickup!.State, question.Pickup.TurnId));
+        } finally {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task PickupEvidenceSurvivesLocalArchiveExportAndAnIdenticalImportRetry() {
+        var root = Path.Combine(Path.GetTempPath(), "ix-ledger-tests", Guid.NewGuid().ToString("N"));
+        try {
+            var state = CreateState();
+            Complete(new CoordinationEngine(state, Now), state, "local-1");
+            var work = state.Work["local-1"];
+            work = work with { Machine = "pc", Request = work.Request with { MachineId = "pc" } };
+            var question = new CoordinationQuestion("local-1", work.Generation, 1, "question", "Which branch?", Now,
+                "resumed", "main", Now, new("send-1", "uncertain", PcHost.Id, "codex-queued-for-holder")) {
+                Pickup = new("turn-observed", Now, "native-turn")
+            };
+            var entry = new CoordinationArchiveEntry("local-1", Now, work, null, null, null, null, [question], [], null);
+            using var local = new CoordinationStore(Path.Combine(root, "local.db"), state.Policy);
+            using var writer = new CoordinationStore(Path.Combine(root, "writer.db"), state.Policy);
+            await local.InitializeAsync();
+            await writer.InitializeAsync();
+            await local.ImportAsync(entry, "Local ask", PcHost, () => { }, Now, default);
+            var exported = Assert.Single(await local.ArchivedSinceAsync(Now));
+            Assert.Equal(question.Pickup, Assert.Single(exported.Questions).Pickup);
+
+            var accepted = 0;
+            var legacy = exported with { Questions = [question with { Pickup = null }] };
+            await writer.ImportAsync(legacy, "Local ask", PcHost, () => accepted++, Now, default);
+            Assert.Null(Assert.Single((await writer.ArchivedAsync("local-1"))!.Questions).Pickup);
+            await writer.ImportAsync(exported, "Local ask", PcHost, () => accepted++, Now, default);
+            await writer.ImportAsync(exported, "Local ask", PcHost, () => accepted++, Now, default);
+            await writer.ImportAsync(legacy, "Local ask", PcHost, () => accepted++, Now, default);
+            Assert.Equal(1, accepted);
+            Assert.Equal(question.Pickup, Assert.Single((await writer.ArchivedAsync("local-1"))!.Questions).Pickup);
+        } finally {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SteeredQuestionPickupRequiresItsNamedTurn() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var work = engine.Ask(Ask(), Sessions);
+        StartHelper(engine, work);
+        engine.RaiseQuestion("ask-1", new(work.Generation, work.GrantId!, "boot", "Which branch?"), MacHost);
+        engine.RecordQuestionDelivery("ask-1", 1, new("question", "send-1", "sending"), PcHost);
+        engine.RecordQuestionDelivery("ask-1", 1, new("question", "send-1", "submitted", "codex-steer-active-turn"), PcHost);
+
+        Assert.Single(engine.CodexQuestionsAwaitingPickup(PcHost, 0).Items);
+        Assert.Equal("question-pickup-conflict", Assert.Throws<CoordinationConflictException>(() =>
+            engine.RecordQuestionPickup("ask-1", 1, new("send-1"), PcHost)).Message);
+        Assert.Equal("question-pickup-conflict", Assert.Throws<CoordinationConflictException>(() =>
+            engine.RecordQuestionPickup("ask-1", 1, new("send-1", "other-turn"), PcHost)).Message);
+        Assert.Equal("active-turn", engine.RecordQuestionPickup("ask-1", 1, new("send-1", "active-turn"), PcHost).Pickup?.TurnId);
     }
 
     [Fact]

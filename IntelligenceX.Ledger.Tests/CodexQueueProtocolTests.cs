@@ -45,4 +45,20 @@ public sealed class CodexQueueProtocolTests {
         Assert.Equal(complete, observed.Complete);
         Assert.DoesNotContain("private", JsonSerializer.Serialize(observed));
     }
+
+    [Fact]
+    public async Task PickupObserverReadsExactTextFromNativeQueueInputsOnly() {
+        using var page = JsonDocument.Parse("""
+            {"data":[
+              {"id":"pending","input":[{"type":"text","text":"Question 1 from exact request","text_elements":[]}]},
+              {"id":"image","input":[{"type":"image","text":"metadata only"}]},
+              {"id":"malformed","input":"unstructured"}
+            ],"nextCursor":null}
+            """);
+        var inputs = new List<string>();
+        var observed = await CodexQueueReader.ReadOneAsync((_, _, _, _) => Task.FromResult(page.RootElement), Thread, default, inputs.Add);
+        Assert.Equal(["Question 1 from exact request"], inputs);
+        Assert.Equal(3, observed.Pending);
+        Assert.DoesNotContain("exact request", JsonSerializer.Serialize(observed));
+    }
 }

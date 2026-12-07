@@ -136,6 +136,15 @@ For an on-demand check on the owning machine, run:
 IntelligenceX.Ledger codex-queue --thread <chat-uuid>
 ```
 
+Use `ix_ask.request_status` with the original ask ID to inspect a helper question.
+Its `pickup` records the latest verified Codex evidence. `queued` means Ledger
+found that exact input in the requester chat's native queue. `turn-observed`
+includes the native turn ID that received it. The question's own state reports
+whether an answer was recorded. An unavailable observation leaves the prior
+evidence in place. An input may also leave the native queue before a matching
+turn becomes visible. Use the observation time to tell when the entry was last
+seen. Ledger checks the original attempt without resending it.
+
 Use `ix_ask.wake_status` with the original wake ID to inspect a hold, native
 queue receipt, or evidence that the wake entered a turn. A turn start is
 independent of completion. Use session status for the current turn state.

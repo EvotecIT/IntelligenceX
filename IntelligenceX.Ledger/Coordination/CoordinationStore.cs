@@ -1,11 +1,12 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using DBAClientX;
 using IntelligenceX.Ledger.Contracts;
 
 namespace IntelligenceX.Ledger.Coordination;
 
 /// <summary>Single-writer durable coordination journal and projection, committed before acknowledgement.</summary>
-public sealed class CoordinationStore(string path, CoordinationPolicy initialPolicy,
+public sealed partial class CoordinationStore(string path, CoordinationPolicy initialPolicy,
     CoordinationPrincipal[]? configuredPrincipals = null) : IDisposable {
     private readonly SQLite _database = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -17,7 +18,10 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
     internal Action<IReadOnlyList<CoordinationArchiveEntry>>? Archived { get; set; }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) {
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
-        MaxDepth = 32
+        MaxDepth = 32,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver {
+            Modifiers = { OmitQuestionPickupFromLegacyProjections }
+        }
     };
 
     public async Task InitializeAsync(CancellationToken token = default) {
@@ -40,6 +44,9 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
             CREATE TABLE IF NOT EXISTS coordination_thread_messages(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_pr_watches(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_pr_reviews(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_question_pickups(
+              request TEXT NOT NULL, number INTEGER NOT NULL, attempt TEXT NOT NULL, json TEXT NOT NULL,
+              PRIMARY KEY(request,number));
             """, cancellationToken: token);
         await db.ExecuteNonQueryAsync("INSERT OR IGNORE INTO coordination_state(id,json) VALUES(1,@json)",
             new Dictionary<string, object?> { ["json"] = JsonSerializer.Serialize(new CoordinationState {
@@ -113,6 +120,7 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
             var committed = await db.RunInTransactionAsync(async (tx, ct) => {
                 var value = (string)(await tx.ExecuteScalarAsync("SELECT json FROM coordination_state WHERE id=1", cancellationToken: ct))!;
                 var state = JsonSerializer.Deserialize<CoordinationState>(value, Json)!;
+                await LoadQuestionPickupsAsync(tx, state, ct);
                 var messageState = await tx.ExecuteScalarAsync("SELECT json FROM coordination_thread_messages WHERE id=1",
                     cancellationToken: ct) as string ?? "{}";
                 state.ThreadMessages = JsonSerializer.Deserialize<Dictionary<string, CoordinationWake>>(messageState, Json)!;
@@ -149,8 +157,11 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
                 }
                 CoordinationArchiveEntry? archivedEntry = null;
                 if (requestId is not null && await tx.ExecuteScalarAsync("SELECT json FROM coordination_archive WHERE request=@request",
-                    new Dictionary<string, object?> { ["request"] = requestId }, cancellationToken: ct) is string archivedJson)
+                    new Dictionary<string, object?> { ["request"] = requestId }, cancellationToken: ct) is string archivedJson) {
                     archivedEntry = JsonSerializer.Deserialize<CoordinationArchiveEntry>(archivedJson, Json);
+                    if (archivedEntry is not null)
+                        archivedEntry = (await LoadArchivedPickupsAsync(tx, [archivedEntry], ct))[0];
+                }
                 string? importedMachine = null;
                 if (checkLegacyImport && archivedEntry?.Work is { Request.MachineId: not null } archivedWork &&
                     archivedWork.Stages?.ContainsKey(CoordinationEngine.LocalSelectorPreserved) != true &&
@@ -209,6 +220,9 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
                     "INSERT OR REPLACE INTO coordination_archive(request,finished,json) VALUES(@request,@finished,@json)",
                     new Dictionary<string, object?> { ["request"] = entry.RequestId, ["finished"] = entry.FinishedAtUtc.UtcDateTime.ToString("O"),
                         ["json"] = JsonSerializer.Serialize(entry, Json) }, ct);
+                await SaveQuestionPickupsAsync(tx, engine.QuestionPickupChanges.Values, ct);
+                await SaveQuestionPickupsAsync(tx, engine.Archived.SelectMany(entry => entry.Questions)
+                    .Where(question => question.Pickup is not null), ct);
                 foreach (var change in engine.Changes) await tx.ExecuteNonQueryAsync("""
                     INSERT INTO coordination_changes(sequence,request,stage,principal,recorded,json)
                     VALUES(@sequence,@request,@stage,@principal,@recorded,@json)
@@ -262,7 +276,9 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
         await using var db = await _database.OpenSessionAsync(path, token);
         var value = await db.ExecuteScalarAsync("SELECT json FROM coordination_archive WHERE request=@request",
             new Dictionary<string, object?> { ["request"] = requestId }, cancellationToken: token);
-        return value is string json ? JsonSerializer.Deserialize<CoordinationArchiveEntry>(json, Json) : null;
+        if (value is not string json || JsonSerializer.Deserialize<CoordinationArchiveEntry>(json, Json) is not { } entry)
+            return null;
+        return (await LoadArchivedPickupsAsync(db, [entry], token))[0];
     }
 
     /// <summary>The most entries <see cref="ArchivedSinceAsync"/> returns at once.</summary>
@@ -274,7 +290,7 @@ public sealed class CoordinationStore(string path, CoordinationPolicy initialPol
         var rows = await db.QueryAsListAsync("SELECT json FROM coordination_archive WHERE finished>=@since ORDER BY finished,request LIMIT 10000",
             r => JsonSerializer.Deserialize<CoordinationArchiveEntry>(r.GetString(0), Json)!,
             new Dictionary<string, object?> { ["since"] = since.UtcDateTime.ToString("O") }, cancellationToken: token);
-        return rows.ToArray();
+        return await LoadArchivedPickupsAsync(db, rows, token);
     }
 
     internal sealed record WorkAsk(SessionAskStep Step, string HelperMachine, string RequesterMachine, string? Title,

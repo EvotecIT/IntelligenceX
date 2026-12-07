@@ -335,6 +335,9 @@ public sealed class AgentServiceTests {
         var since = DateTimeOffset.FromUnixTimeSeconds(100);
         Assert.Null(CodexRunner.WakePickupTurn(rejected.RootElement, notice, since));
         Assert.Equal("pickup", CodexRunner.WakePickupTurn(exact.RootElement, notice, since));
+        Assert.Null(CodexRunner.WakePickupTurn(exact.RootElement, notice + "\n", since, exactText: true));
+        Assert.Null(CodexRunner.WakePickupTurn(exact.RootElement, notice, since, exactText: true, expectedTurnId: "other"));
+        Assert.Equal("pickup", CodexRunner.WakePickupTurn(exact.RootElement, notice, since, exactText: true, expectedTurnId: "pickup"));
         var skewed = since.AddSeconds(10);
         Assert.Null(CodexRunner.WakePickupTurn(exact.RootElement, notice, skewed));
         Assert.Equal("pickup", CodexRunner.WakePickupTurn(exact.RootElement, notice, skewed, usingWriterClock: true));

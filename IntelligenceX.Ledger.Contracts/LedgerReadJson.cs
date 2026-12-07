@@ -97,6 +97,7 @@ namespace IntelligenceX.Ledger.Contracts;
 [JsonSerializable(typeof(CoordinationQuestionCommand))]
 [JsonSerializable(typeof(CoordinationAnswerCommand))]
 [JsonSerializable(typeof(CoordinationQuestionDeliveryCommand))]
+[JsonSerializable(typeof(CoordinationQuestionPickupCommand))]
 [JsonSerializable(typeof(CoordinationQuestionPage))]
 [JsonSerializable(typeof(CoordinationQuestionItem))]
 [JsonSerializable(typeof(CoordinationUsage))]

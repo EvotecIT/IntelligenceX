@@ -15,8 +15,11 @@ public sealed partial class CoordinationEngine {
     private static string QuestionKey(string requestId, int number) => requestId + "#" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>Questions and notices for one request, oldest first.</summary>
-    public CoordinationQuestion[] QuestionsFor(string requestId) =>
-        state.Questions.Values.Where(q => q.RequestId == requestId).OrderBy(q => q.Number).ToArray();
+    public CoordinationQuestion[] QuestionsFor(string requestId) {
+        var work = state.Work.GetValueOrDefault(requestId);
+        return state.Questions.Values.Where(q => q.RequestId == requestId).OrderBy(q => q.Number)
+            .Select(question => ProjectQuestionPickup(question, work)).ToArray();
+    }
 
     /// <summary>Creates the goal and the help request for one ask in a single command. The caller is the machine's
     /// session client; the asking session must be on that machine. Provider and capability fall back to policy routing
@@ -197,6 +200,7 @@ public sealed partial class CoordinationEngine {
         var answerSide = command.Target == "answer";
         if (answerSide) Require(question.Kind == "question" && question.State is "answered" or "expired" or "resumed" &&
             question.Generation == work.Generation, "question-not-answered");
+        Require(answerSide || question.Pickup is null || command.Stage != "not-submitted", "question-input-observed");
         var current = answerSide ? question.AnswerDelivery : question.Delivery;
         CoordinationDelivery? next;
         if (command.Stage == "sending") {
@@ -212,12 +216,19 @@ public sealed partial class CoordinationEngine {
         } else {
             Require(command.Stage is "submitted" or "uncertain" or "not-submitted" && command.EvidenceRef is not null,
                 "invalid-delivery-stage");
-            if (current is not null && current.AttemptId == command.AttemptId && current.Stage == command.Stage) return question;
+            if (current is not null && current.AttemptId == command.AttemptId && current.Stage == command.Stage &&
+                !(current.EvidenceRef == "delivery-unconfirmed" && command.SendStartedAtUtc is not null)) return question;
             Require(current is { Stage: "sending" or "uncertain" } && current.AttemptId == command.AttemptId &&
                 current.Host == caller.Id, "delivery-attempt-conflict");
-            next = command.Stage == "not-submitted" ? null : new(command.AttemptId, command.Stage, caller.Id, command.EvidenceRef);
+            next = command.Stage == "not-submitted" ? null :
+                new(command.AttemptId, command.Stage, caller.Id, command.EvidenceRef,
+                    !answerSide && question.Kind == "question" && work.Request.ReturnTo?.Provider == "codex"
+                        ? command.SendStartedAtUtc : null);
         }
         question = answerSide ? question with { AnswerDelivery = next } : question with { Delivery = next };
+        var observedTurn = !answerSide && question.Kind == "question" && work.Request.ReturnTo?.Provider == "codex" &&
+            question.Pickup?.TurnId is null ? CodexQuestionTurn(next, CodexQuestionTurnPrefix) : null;
+        if (observedTurn is not null) question = WithPickup(question, new("turn-observed", now, observedTurn));
         if (answerSide && next?.Stage == "submitted") {
             question = question with { State = "resumed" };
             if (work.State == "question")
@@ -226,6 +237,8 @@ public sealed partial class CoordinationEngine {
         }
         state.Questions[QuestionKey(id, number)] = question;
         Note(id, (answerSide ? "answer-" : command.Target + "-") + command.Stage, caller.Id, question.Generation, command.EvidenceRef);
+        if (observedTurn is not null)
+            Note(id, "question-turn-observed", caller.Id, question.Generation, QuestionKey(id, number));
         return question;
     }
 

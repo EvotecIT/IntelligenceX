@@ -65,7 +65,8 @@ internal static class CodexQueueReader {
     private static CodexQueueStatus Unknown(string state) => new(state, null, false, DateTimeOffset.UtcNow);
 
     internal static async Task<CodexQueueStatus> ReadOneAsync(
-        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, Guid id, CancellationToken token) {
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, Guid id, CancellationToken token,
+        Action<string>? observeText = null) {
         var observed = DateTimeOffset.UtcNow;
         var cursors = new HashSet<string>(StringComparer.Ordinal);
         string? cursor = null;
@@ -77,11 +78,22 @@ internal static class CodexQueueReader {
             if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("data", out var data) ||
                 data.ValueKind != JsonValueKind.Array || data.GetArrayLength() > PageSize ||
                 !result.TryGetProperty("nextCursor", out var next)) return Unknown("unavailable");
+            if (next.ValueKind != JsonValueKind.Null && (next.ValueKind != JsonValueKind.String ||
+                next.GetString() is not { Length: > 0 } key || !cursors.Add(key) || data.GetArrayLength() == 0))
+                return Unknown("unavailable");
+            if (observeText is not null) {
+                foreach (var item in data.EnumerateArray()) {
+                    if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("input", out var input) &&
+                        input.ValueKind == JsonValueKind.Array && input.GetArrayLength() == 1 &&
+                        input[0].ValueKind == JsonValueKind.Object && input[0].TryGetProperty("type", out var kind) &&
+                        kind.ValueKind == JsonValueKind.String && kind.GetString() == "text" &&
+                        input[0].TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
+                        observeText(text.GetString()!);
+                }
+            }
             pending += data.GetArrayLength();
             if (next.ValueKind == JsonValueKind.Null) return new("known", pending, true, observed);
-            if (next.ValueKind != JsonValueKind.String || next.GetString() is not { Length: > 0 } key ||
-                !cursors.Add(key) || data.GetArrayLength() == 0) return Unknown("unavailable");
-            cursor = key;
+            cursor = next.GetString();
         }
         return new("known", pending, false, observed);
     }
