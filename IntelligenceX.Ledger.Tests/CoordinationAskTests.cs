@@ -377,6 +377,37 @@ public sealed class CoordinationAskTests {
     }
 
     [Fact]
+    public async Task PickupEvidenceSurvivesLocalArchiveExportAndAnIdenticalImportRetry() {
+        var root = Path.Combine(Path.GetTempPath(), "ix-ledger-tests", Guid.NewGuid().ToString("N"));
+        try {
+            var state = CreateState();
+            Complete(new CoordinationEngine(state, Now), state, "local-1");
+            var work = state.Work["local-1"];
+            work = work with { Machine = "pc", Request = work.Request with { MachineId = "pc" } };
+            var question = new CoordinationQuestion("local-1", work.Generation, 1, "question", "Which branch?", Now,
+                "resumed", "main", Now, new("send-1", "uncertain", PcHost.Id, "codex-queued-for-holder")) {
+                Pickup = new("turn-observed", Now, "native-turn")
+            };
+            var entry = new CoordinationArchiveEntry("local-1", Now, work, null, null, null, null, [question], [], null);
+            using var local = new CoordinationStore(Path.Combine(root, "local.db"), state.Policy);
+            using var writer = new CoordinationStore(Path.Combine(root, "writer.db"), state.Policy);
+            await local.InitializeAsync();
+            await writer.InitializeAsync();
+            await local.ImportAsync(entry, "Local ask", PcHost, () => { }, Now, default);
+            var exported = Assert.Single(await local.ArchivedSinceAsync(Now));
+            Assert.Equal(question.Pickup, Assert.Single(exported.Questions).Pickup);
+
+            var accepted = 0;
+            await writer.ImportAsync(exported, "Local ask", PcHost, () => accepted++, Now, default);
+            await writer.ImportAsync(exported, "Local ask", PcHost, () => accepted++, Now, default);
+            Assert.Equal(1, accepted);
+            Assert.Equal(question.Pickup, Assert.Single((await writer.ArchivedAsync("local-1"))!.Questions).Pickup);
+        } finally {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void SteeredQuestionPickupRequiresItsNamedTurn() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);

@@ -80,6 +80,13 @@ public sealed partial class CoordinationEngine {
         Require(caller.Projects.Contains(entry.Work.Request.Checkpoint.Project, StringComparer.Ordinal), "project-not-authorized");
         Require(Terminal.Contains(entry.Work.State), "import-not-finished");
         Require(!state.Work.ContainsKey(id), "import-conflict");
+        Require(entry.Questions is not null && entry.Questions.All(question => question is not null &&
+            (question.Pickup is not { } pickup || question.RequestId == id && question.Number > 0 &&
+                question.Kind == "question" && entry.Work.Request.ReturnTo is { Provider: "codex" } recipient &&
+                recipient.MachineId == caller.MachineId && CoordinationValidation.Id(question.Delivery?.AttemptId) &&
+                pickup.ObservedAtUtc is not null && (pickup.State == "queued" && pickup.TurnId is null ||
+                    pickup.State == "turn-observed" && CoordinationValidation.Id(pickup.TurnId)))),
+            "invalid-import");
         if (archived is not null) {
             Require(System.Text.Json.JsonSerializer.Serialize(archived) == System.Text.Json.JsonSerializer.Serialize(entry), "import-conflict");
             return new(true);

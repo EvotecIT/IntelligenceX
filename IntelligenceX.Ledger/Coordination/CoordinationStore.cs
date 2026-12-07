@@ -157,8 +157,11 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 }
                 CoordinationArchiveEntry? archivedEntry = null;
                 if (requestId is not null && await tx.ExecuteScalarAsync("SELECT json FROM coordination_archive WHERE request=@request",
-                    new Dictionary<string, object?> { ["request"] = requestId }, cancellationToken: ct) is string archivedJson)
+                    new Dictionary<string, object?> { ["request"] = requestId }, cancellationToken: ct) is string archivedJson) {
                     archivedEntry = JsonSerializer.Deserialize<CoordinationArchiveEntry>(archivedJson, Json);
+                    if (archivedEntry is not null)
+                        archivedEntry = (await LoadArchivedPickupsAsync(tx, [archivedEntry], ct))[0];
+                }
                 string? importedMachine = null;
                 if (checkLegacyImport && archivedEntry?.Work is { Request.MachineId: not null } archivedWork &&
                     archivedWork.Stages?.ContainsKey(CoordinationEngine.LocalSelectorPreserved) != true &&
@@ -218,6 +221,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     new Dictionary<string, object?> { ["request"] = entry.RequestId, ["finished"] = entry.FinishedAtUtc.UtcDateTime.ToString("O"),
                         ["json"] = JsonSerializer.Serialize(entry, Json) }, ct);
                 await SaveQuestionPickupsAsync(tx, engine.QuestionPickupChanges.Values, ct);
+                await SaveQuestionPickupsAsync(tx, engine.Archived.SelectMany(entry => entry.Questions)
+                    .Where(question => question.Pickup is not null), ct);
                 foreach (var change in engine.Changes) await tx.ExecuteNonQueryAsync("""
                     INSERT INTO coordination_changes(sequence,request,stage,principal,recorded,json)
                     VALUES(@sequence,@request,@stage,@principal,@recorded,@json)
@@ -273,8 +278,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             new Dictionary<string, object?> { ["request"] = requestId }, cancellationToken: token);
         if (value is not string json || JsonSerializer.Deserialize<CoordinationArchiveEntry>(json, Json) is not { } entry)
             return null;
-        var pickups = await ReadQuestionPickupsAsync(db, [requestId], token);
-        return entry with { Questions = entry.Questions.Select(question => WithQuestionPickup(question, pickups)).ToArray() };
+        return (await LoadArchivedPickupsAsync(db, [entry], token))[0];
     }
 
     /// <summary>The most entries <see cref="ArchivedSinceAsync"/> returns at once.</summary>
@@ -286,7 +290,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         var rows = await db.QueryAsListAsync("SELECT json FROM coordination_archive WHERE finished>=@since ORDER BY finished,request LIMIT 10000",
             r => JsonSerializer.Deserialize<CoordinationArchiveEntry>(r.GetString(0), Json)!,
             new Dictionary<string, object?> { ["since"] = since.UtcDateTime.ToString("O") }, cancellationToken: token);
-        return rows.ToArray();
+        return await LoadArchivedPickupsAsync(db, rows, token);
     }
 
     internal sealed record WorkAsk(SessionAskStep Step, string HelperMachine, string RequesterMachine, string? Title,

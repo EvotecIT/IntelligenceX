@@ -69,10 +69,19 @@ public sealed partial class LedgerReadClient {
             LedgerReadJson.Default.CoordinationAnswerCommand, LedgerReadJson.Default.CoordinationQuestion, token);
 
     /// <summary>Starts or records one question-side or answer-side delivery (host).</summary>
-    public Task<CoordinationQuestion> QuestionDeliveryAsync(string id, int number, CoordinationQuestionDeliveryCommand command,
-        CancellationToken token = default) =>
-        PostAsync("requests/" + Uri.EscapeDataString(id) + "/questions/" + Number(number) + "/delivery", command,
+    public async Task<CoordinationQuestion> QuestionDeliveryAsync(string id, int number, CoordinationQuestionDeliveryCommand command,
+        CancellationToken token = default) {
+        var route = "requests/" + Uri.EscapeDataString(id) + "/questions/" + Number(number) + "/delivery";
+        Task<CoordinationQuestion> RecordAsync(CoordinationQuestionDeliveryCommand receipt) => PostAsync(route, receipt,
             LedgerReadJson.Default.CoordinationQuestionDeliveryCommand, LedgerReadJson.Default.CoordinationQuestion, token);
+        try {
+            return await RecordAsync(command).ConfigureAwait(false);
+        } catch (HttpRequestException error) when (command.SendStartedAtUtc is not null &&
+            error.StatusCode == System.Net.HttpStatusCode.BadRequest) {
+            // An older writer rejects the optional clock evidence before recording the receipt.
+            return await RecordAsync(command with { SendStartedAtUtc = null }).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>Records native queue or turn evidence for the original question attempt (recipient host).</summary>
     public Task<CoordinationQuestion> QuestionPickupAsync(string id, int number, CoordinationQuestionPickupCommand command,

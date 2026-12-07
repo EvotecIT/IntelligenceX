@@ -330,6 +330,14 @@ internal sealed class LocalCoordination : IAsyncDisposable {
                 outcome = "imported";
                 imported++;
             } catch (CoordinationCommandRejectedException error) {
+                if (error.ErrorCode == "invalid-import" && entry.Questions.Any(question => question.Pickup is not null)) {
+                    try {
+                        await ledger.CodexQuestionsAwaitingPickupAsync(token: token).ConfigureAwait(false);
+                    } catch (HttpRequestException unsupported) when (unsupported.StatusCode == System.Net.HttpStatusCode.NotFound) {
+                        // Keep this archive for a writer that can preserve its evidence.
+                        continue;
+                    }
+                }
                 outcome = error.ErrorCode;
                 AgentService.Log("local-import-rejected", entry.RequestId + " " + error.ErrorCode);
             } catch (InvalidDataException) {
