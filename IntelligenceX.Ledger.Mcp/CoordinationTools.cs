@@ -95,7 +95,7 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
         if (artifact is not null) return ResultArtifact(artifact);
 
         var view = await ReadLookup.FindAsync(ledger.RequestAsync(requestId, token)).ConfigureAwait(false);
-        if (view is null) return new { requestId, state = "not-found", field = nameof(requestId), result = (object?)null };
+        if (view is null) return new MissingRequestResult(requestId);
 
         // Completion may have landed between the artifact read and the state read.
         if (view.Result is not null) {
@@ -117,6 +117,13 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
 
     private static CoordinationArtifact ResultArtifact(CoordinationArtifact artifact) =>
         artifact.WorkState is "failed" or "cancelled" ? artifact : artifact with { WorkState = null };
+
+    private sealed record MissingRequestResult(string RequestId) {
+        public string State => "not-found";
+        public string Field => "requestId";
+        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+        public CoordinationArtifact? Result => null;
+    }
 
     private sealed record RequestResultStatus(string RequestId, string State, long Generation,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] CoordinationArtifact? Result, string? Reason, string Next);

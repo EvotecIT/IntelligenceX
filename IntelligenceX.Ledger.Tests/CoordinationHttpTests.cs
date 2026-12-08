@@ -215,7 +215,7 @@ public sealed class CoordinationHttpTests {
             Assert.Null(view.Result);
             Assert.Null(view.Retirement);
             Assert.Equal("cancelled", view.Work.State);
-            var result = JsonSerializer.SerializeToElement(await new CoordinationTools(client).Result("obsolete", token), Json);
+            var result = JsonSerializer.SerializeToElement(await new CoordinationTools(client).Result("obsolete", token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
             Assert.Equal("cancelled", result.GetProperty("state").GetString());
             Assert.Equal("obsolete-source", result.GetProperty("reason").GetString());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("result").ValueKind);
@@ -232,7 +232,7 @@ public sealed class CoordinationHttpTests {
             await host.ReceiptAsync(build.Request.Id, "terminal",
                 new(build.GrantId!, build.Generation, "host-boot", "failed-execution",
                     ResultRef: "external-build-log", Succeeded: false, ExclusionVerified: true), token);
-            result = JsonSerializer.SerializeToElement(await new CoordinationTools(client).Result(build.Request.Id, token), Json);
+            result = JsonSerializer.SerializeToElement(await new CoordinationTools(client).Result(build.Request.Id, token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
             Assert.Equal("failed", result.GetProperty("state").GetString());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("result").ValueKind);
         });
@@ -252,7 +252,7 @@ public sealed class CoordinationHttpTests {
             var ledger = new LedgerTools(reader);
             const string missing = "missing-id";
 
-            var result = JsonSerializer.SerializeToElement(await coordination.Result(missing, token), Json);
+            var result = JsonSerializer.SerializeToElement(await coordination.Result(missing, token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
             Assert.Equal("not-found", result.GetProperty("state").GetString());
             Assert.Equal("requestId", result.GetProperty("field").GetString());
             Assert.Equal(missing, result.GetProperty("requestId").GetString());
@@ -371,7 +371,7 @@ public sealed class CoordinationHttpTests {
             await target.ReceiptAsync("help", "submitted", execution, token);
             await target.ReceiptAsync("help", "started", execution, token);
             var requestTools = new CoordinationTools(requester);
-            var activeResult = JsonSerializer.SerializeToElement(await requestTools.Result("help", token), Json);
+            var activeResult = JsonSerializer.SerializeToElement(await requestTools.Result("help", token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
             Assert.Equal("help", activeResult.GetProperty("requestId").GetString());
             Assert.Equal("started", activeResult.GetProperty("state").GetString());
             Assert.Equal(work.Generation, activeResult.GetProperty("generation").GetInt64());
@@ -393,7 +393,7 @@ public sealed class CoordinationHttpTests {
             Assert.Equal(artifact, await source.ResultContentAsync("help", token));
             Assert.Equal(artifact with { WorkState = "succeeded" }, await source.DeliveryResultContentAsync("help", token));
             await Assert.ThrowsAsync<HttpRequestException>(() => other.ResultContentAsync("help", token));
-            var invisible = JsonSerializer.SerializeToElement(await new CoordinationTools(other).Result("help", token), Json);
+            var invisible = JsonSerializer.SerializeToElement(await new CoordinationTools(other).Result("help", token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
             Assert.Equal("not-found", invisible.GetProperty("state").GetString());
             Assert.Equal(JsonValueKind.Null, invisible.GetProperty("result").ValueKind);
             Assert.Empty((await source.AssignedAsync(token)).Items);
