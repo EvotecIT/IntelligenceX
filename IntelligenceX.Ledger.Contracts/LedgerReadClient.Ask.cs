@@ -14,7 +14,7 @@ public sealed partial class LedgerReadClient {
 
     /// <summary>Reads one wake (its owner, the delivering host or an operator).</summary>
     public Task<CoordinationWake> WakeStatusAsync(string id, CancellationToken token = default) =>
-        GetAsync("api/coordination/v1/wakes/" + Uri.EscapeDataString(id), LedgerReadJson.Default.CoordinationWake, token);
+        GetAsync("api/coordination/v1/wakes/" + Uri.EscapeDataString(id), LedgerReadJson.Default.CoordinationWake, token, readRejection: true);
 
     /// <summary>Cancels a wake that has not been delivered (its owner or an operator).</summary>
     public Task<CoordinationWake> CancelWakeAsync(string id, CancellationToken token = default) =>

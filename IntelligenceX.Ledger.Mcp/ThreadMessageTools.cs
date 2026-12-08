@@ -22,8 +22,8 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
 
     [McpServerTool(Name = "message_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Check one addressed message by its immutable id. Accepted, sending, queued, delivered, refused and uncertain are distinct states.")]
-    public Task<CoordinationThreadMessageStatus> Status(string id, CancellationToken token = default) =>
-        client.ThreadMessageStatusAsync(id, token);
+    public Task<object> Status(string id, CancellationToken token = default) =>
+        ReadLookup.ReadAsync(client.ThreadMessageStatusAsync(id, token), nameof(id), id, "message-not-found");
 
     [McpServerTool(Name = "message_reply", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Send an authorized reply to the original sender of a Ledger message. Use a new stable reply id, the original message id, and an explicit mode of now or queue. apply=true is required.")]

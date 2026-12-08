@@ -205,7 +205,8 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     [McpServerTool(Name = "wake_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read one wake by id, including due time, a held or native-queue receipt, and evidence of turn start. A started turn can still be running.")]
     public async Task<object> WakeStatus(string id, CancellationToken token = default) {
-        var wake = await Command(client.WakeStatusAsync(id, token)).ConfigureAwait(false);
+        var wake = await Command(ReadLookup.FindAsync(client.WakeStatusAsync(id, token), "wake-not-found")).ConfigureAwait(false);
+        if (wake is null) return ReadLookup.Missing(nameof(id), id);
         return new { wake.Id, wake.MachineId, wake.Provider, wake.SessionId, wake.State, wake.DueAtUtc, wake.ClosedAtUtc, wake.Delivery };
     }
 
@@ -236,8 +237,8 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
 
     [McpServerTool(Name = "pr_watch_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read a PR subscription you registered and its latest observed head, base, and notification ID.")]
-    public Task<CoordinationPrWatch> PullRequestWatchStatus(string id, CancellationToken token = default) =>
-        Command(client.PullRequestWatchStatusAsync(id, token));
+    public Task<object> PullRequestWatchStatus(string id, CancellationToken token = default) =>
+        Command(ReadLookup.ReadAsync(client.PullRequestWatchStatusAsync(id, token), nameof(id), id, "pr-watch-not-found"));
 
     [McpServerTool(Name = "pr_watch_review", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Look up the review receipt recorded for an exact ready PR head and base. Any authorized project client can see the receipt; full result content follows the ask's visibility rules.")]
@@ -262,9 +263,13 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     [McpServerTool(Name = "ask_usage", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Tokens recorded for one ask (helper turns, wakes and deliveries), or totals for a UTC day (yyyy-MM-dd) when requestId is omitted.")]
     public async Task<object> Usage(string? requestId = null, string? date = null, CancellationToken token = default) =>
-        requestId is not null ? await (await _local.ClientForAsync(requestId, client, token).ConfigureAwait(false)).UsageAsync(requestId, token).ConfigureAwait(false)
+        requestId is not null ? await ReadLookup.ReadAsync(RequestUsageAsync(requestId, token), nameof(requestId), requestId).ConfigureAwait(false)
             : await client.UsageReportAsync(date is null ? DateOnly.FromDateTime(DateTime.UtcNow)
                 : DateOnly.ParseExact(date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), token).ConfigureAwait(false);
+
+    private async Task<CoordinationUsageView> RequestUsageAsync(string requestId, CancellationToken token) =>
+        await (await _local.ClientForAsync(requestId, client, token).ConfigureAwait(false))
+            .UsageAsync(requestId, token).ConfigureAwait(false);
 
     /// <summary>The session that launched this server: Codex sets CODEX_THREAD_ID and Claude Code CLAUDE_CODE_SESSION_ID.</summary>
     internal static (string Provider, string SessionId) CurrentSession(string? sessionId = null, string? sessionProvider = null,

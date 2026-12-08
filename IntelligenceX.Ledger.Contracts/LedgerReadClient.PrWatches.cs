@@ -5,7 +5,7 @@ public sealed partial class LedgerReadClient {
         PostAsync("pr-watches", request, LedgerReadJson.Default.CoordinationPrWatchRequest, LedgerReadJson.Default.CoordinationPrWatch, token);
 
     public Task<CoordinationPrWatch> PullRequestWatchStatusAsync(string id, CancellationToken token = default) =>
-        GetAsync("api/coordination/v1/pr-watches/" + Uri.EscapeDataString(id), LedgerReadJson.Default.CoordinationPrWatch, token);
+        GetAsync("api/coordination/v1/pr-watches/" + Uri.EscapeDataString(id), LedgerReadJson.Default.CoordinationPrWatch, token, readRejection: true);
 
     public Task<CoordinationPrWatch> CancelPullRequestWatchAsync(string id, CancellationToken token = default) =>
         PostAsync("pr-watches/" + Uri.EscapeDataString(id) + "/cancel", new CoordinationAcknowledgement(true),

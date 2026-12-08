@@ -173,9 +173,11 @@ public sealed class CoordinationHttpTests {
     [Fact]
     public async Task CancellationRoundTripsThroughRealHttpAndTypedClientWithExplicitGeneration() {
         var clientToken = new string('c', 32);
+        var hostToken = new string('h', 32);
         await WithService(new() {
             InitialPolicy = new(1, [new("synthetic-machine", 1, 1, 4, 4096, ["reservation"])]),
-            Principals = [new("requester", "client", clientToken, ["sample"])]
+            Principals = [new("requester", "client", clientToken, ["sample"]),
+                new("host", "host", hostToken, [], "synthetic-machine")]
         }, async (endpoint, settings, token) => {
             using var client = Client(endpoint, clientToken);
             var goal = await client.SetGoalAsync(new(new("synthetic-goal", "", 0, false, false, "authorization", ["accepted"]), 0), token);
@@ -213,11 +215,79 @@ public sealed class CoordinationHttpTests {
             Assert.Null(view.Result);
             Assert.Null(view.Retirement);
             Assert.Equal("cancelled", view.Work.State);
+            var result = JsonSerializer.SerializeToElement(await new CoordinationTools(client).Result("obsolete", token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+            Assert.Equal("cancelled", result.GetProperty("state").GetString());
+            Assert.Equal("obsolete-source", result.GetProperty("reason").GetString());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("result").ValueKind);
             using var conflict = await http.PostAsJsonAsync("api/coordination/v1/requests/obsolete/cancel",
                 command with { ReasonRef = "changed-reason" }, Json, token);
             Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
             var error = await conflict.Content.ReadFromJsonAsync<JsonElement>(Json, token);
             Assert.Equal("cancellation-receipt-conflict", error.GetProperty("error").GetString());
+
+            // A build can fail with an external result reference and no readable helper artifact.
+            using var host = Client(endpoint, hostToken);
+            await host.HostAsync(new("synthetic-machine", "host-boot", DateTimeOffset.UtcNow, ["reservation"]), token);
+            var build = await client.SubmitAsync(request with { Id = "failed-build" }, true, token);
+            await host.ReceiptAsync(build.Request.Id, "terminal",
+                new(build.GrantId!, build.Generation, "host-boot", "failed-execution",
+                    ResultRef: "external-build-log", Succeeded: false, ExclusionVerified: true), token);
+            result = JsonSerializer.SerializeToElement(await new CoordinationTools(client).Result(build.Request.Id, token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+            Assert.Equal("failed", result.GetProperty("state").GetString());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("result").ValueKind);
+        });
+    }
+
+    [Fact]
+    public async Task McpLookupsNameMissingFieldsAndDoNotMaskAuthenticationFailures() {
+        var clientToken = new string('c', 32);
+        await WithService(new() {
+            InitialPolicy = new(1, [new("synthetic-machine", 1, 1, 4, 4096, ["reservation"])]),
+            Principals = [new("requester", "client", clientToken, ["sample"])]
+        }, async (endpoint, settings, token) => {
+            using var client = Client(endpoint, clientToken);
+            using var reader = new LedgerReadClient(new() { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            var coordination = new CoordinationTools(client);
+            var ask = new AskTools(client);
+            var ledger = new LedgerTools(reader);
+            const string missing = "missing-id";
+
+            var result = JsonSerializer.SerializeToElement(await coordination.Result(missing, token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+            Assert.Equal("not-found", result.GetProperty("state").GetString());
+            Assert.Equal("requestId", result.GetProperty("field").GetString());
+            Assert.Equal(missing, result.GetProperty("requestId").GetString());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("result").ValueKind);
+
+            (string Field, object Response)[] lookups = [
+                ("requestId", await coordination.RequestStatus(missing, token)),
+                ("goalId", await coordination.GoalStatus(missing, token)),
+                ("requestId", await ask.Usage(requestId: missing, token: token)),
+                ("id", await ask.WakeStatus(missing, token)),
+                ("id", await ask.PullRequestWatchStatus(missing, token)),
+                ("id", await new ThreadMessageTools(client).Status(missing, token)),
+                ("id", await ledger.MachineStatus(missing, token)),
+                ("itemId", await ledger.WorkItem(missing, token)),
+                ("project", await ledger.ProjectContext(missing, cancellationToken: token)),
+                ("project", await ledger.KnowledgeSearch(missing, "term", token))
+            ];
+            foreach (var (field, response) in lookups) {
+                var json = JsonSerializer.SerializeToElement(response, Json);
+                Assert.Equal(field, json.GetProperty("field").GetString());
+                Assert.Equal("not-found", json.GetProperty("state").GetString());
+                Assert.Equal(missing, json.GetProperty("id").GetString());
+            }
+
+            using var refused = Client(endpoint, new string('x', 32));
+            var error = await Assert.ThrowsAsync<HttpRequestException>(() => new CoordinationTools(refused).Result(missing, token));
+            Assert.Equal(HttpStatusCode.Unauthorized, error.StatusCode);
+        }, prepare: settings => {
+            var catalog = Path.Combine(settings.DataDirectory, "catalog.json");
+            File.WriteAllText(catalog, JsonSerializer.Serialize(new Context.ProjectCatalog {
+                ObservedAtUtc = DateTimeOffset.UtcNow,
+                Projects = [new() { Id = "sample", Name = "Sample", Repository = "example/sample" }]
+            }, Json));
+            File.WriteAllText(Path.Combine(settings.DataDirectory, "settings.json"),
+                JsonSerializer.Serialize(settings with { ProjectCatalogPath = catalog }, Json));
         });
     }
 
@@ -300,6 +370,13 @@ public sealed class CoordinationHttpTests {
             var execution = new ExecutionReceipt(work.GrantId!, work.Generation, "target-boot", "helper-execution");
             await target.ReceiptAsync("help", "submitted", execution, token);
             await target.ReceiptAsync("help", "started", execution, token);
+            var requestTools = new CoordinationTools(requester);
+            var activeResult = JsonSerializer.SerializeToElement(await requestTools.Result("help", token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+            Assert.Equal("help", activeResult.GetProperty("requestId").GetString());
+            Assert.Equal("started", activeResult.GetProperty("state").GetString());
+            Assert.Equal(work.Generation, activeResult.GetProperty("generation").GetInt64());
+            Assert.Equal(JsonValueKind.Null, activeResult.GetProperty("result").ValueKind);
+            Assert.Contains("No polling is needed", activeResult.GetProperty("next").GetString());
             const string answer = "The platform check passed. The sample command preserves its expected output.";
             var upload = new CoordinationArtifactCommand(work.Generation, work.GrantId!, "target-boot", answer);
             var artifact = await target.PublishResultAsync("help", upload, token);
@@ -316,6 +393,9 @@ public sealed class CoordinationHttpTests {
             Assert.Equal(artifact, await source.ResultContentAsync("help", token));
             Assert.Equal(artifact with { WorkState = "succeeded" }, await source.DeliveryResultContentAsync("help", token));
             await Assert.ThrowsAsync<HttpRequestException>(() => other.ResultContentAsync("help", token));
+            var invisible = JsonSerializer.SerializeToElement(await new CoordinationTools(other).Result("help", token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+            Assert.Equal("not-found", invisible.GetProperty("state").GetString());
+            Assert.Equal(JsonValueKind.Null, invisible.GetProperty("result").ValueKind);
             Assert.Empty((await source.AssignedAsync(token)).Items);
             Assert.Empty((await other.ResultsAsync(token)).Items);
             var returned = await requester.RequestAsync("help", token);
@@ -480,6 +560,8 @@ public sealed class CoordinationHttpTests {
             Assert.True(completed.Stages.ContainsKey("terminal"));
             Assert.Null(completed.RenewByUtc);
             Assert.Equal(artifact, await requester.ResultContentAsync("help", token));
+            var mcpResult = Assert.IsType<CoordinationArtifact>(await new CoordinationTools(requester).Result("help", token));
+            Assert.Equal(succeeded ? artifact : artifact with { WorkState = "failed" }, mcpResult);
             var returned = await requester.RequestAsync("help", token);
             Assert.Equal(terminal.ExecutionId, returned.Work.ExecutionId);
             Assert.Equal(binding, returned.Attempt);

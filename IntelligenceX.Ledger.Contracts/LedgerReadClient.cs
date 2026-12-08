@@ -111,19 +111,21 @@ public sealed partial class LedgerReadClient : IDisposable {
             Uri.EscapeDataString(query), LedgerReadJson.Default.KnowledgeSearchView, token);
 
     private async Task<T> GetAsync<T>(string route, JsonTypeInfo<T> type, CancellationToken token, bool acceptUnavailable = false,
-        int maximumBytes = LedgerJson.MaximumResponseBytes) {
+        int maximumBytes = LedgerJson.MaximumResponseBytes, bool readRejection = false) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
-        try { return await ReadAsync(route, type, deadline.Token, acceptUnavailable, maximumBytes).ConfigureAwait(false); }
+        try { return await ReadAsync(route, type, deadline.Token, acceptUnavailable, maximumBytes, readRejection).ConfigureAwait(false); }
         catch (OperationCanceledException error) when (!token.IsCancellationRequested && deadline.IsCancellationRequested) {
             throw new TaskCanceledException("Ledger read request timed out.", error, deadline.Token);
         }
     }
 
-    private async Task<T> ReadAsync<T>(string route, JsonTypeInfo<T> type, CancellationToken token, bool acceptUnavailable = false,
-        int maximumBytes = LedgerJson.MaximumResponseBytes) {
+    private async Task<T> ReadAsync<T>(string route, JsonTypeInfo<T> type, CancellationToken token, bool acceptUnavailable,
+        int maximumBytes, bool readRejection) {
         using var message = new HttpRequestMessage(HttpMethod.Get, route);
         using var response = await SendAsync(_client, message, token).ConfigureAwait(false);
+        if (readRejection && response.StatusCode == System.Net.HttpStatusCode.Conflict)
+            await ThrowCommandRejectionAsync(response, token).ConfigureAwait(false);
         return await ReadResponseAsync(response, type, token, acceptUnavailable, maximumBytes).ConfigureAwait(false);
     }
 
