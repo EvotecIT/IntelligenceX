@@ -35,7 +35,8 @@ public sealed class LedgerTools(LedgerReadClient client) {
 
     [McpServerTool(Name = "machine_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read one enrolled machine's reporter health, live-session count, observed session-limit count and reservations.")]
-    public Task<MachineStatus> MachineStatus(string id, CancellationToken cancellationToken = default) => client.MachineStatusAsync(id, cancellationToken);
+    public Task<object> MachineStatus(string id, CancellationToken cancellationToken = default) =>
+        ReadLookup.ReadAsync(client.MachineStatusAsync(id, cancellationToken), nameof(id), id);
 
     [McpServerTool(Name = "budget_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read observed usage-limit groups, the next policy provider suggested for limited sessions, and the Ledger host's accounts: Codex window use, reset, credits and free resets from its app server; Claude 5-hour and weekly use from the last status line. Unmapped accounts are session-scoped evidence. Routing is advice and any session can do any kind of work.")]
@@ -75,7 +76,7 @@ public sealed class LedgerTools(LedgerReadClient client) {
 
     [McpServerTool(Name = "project_context", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read project responsibility/dependency evidence and optional maintained knowledge. Omit project for compact discovery. Shows up to three claims by default; request a larger maxResponsibilities when needed. Coverage identifies omitted facts.")]
-    public async Task<ProjectDirectoryView> ProjectContext(
+    public async Task<object> ProjectContext(
         [Description("Exact enrolled project identifier; omit to discover enrolled projects.")] string? project = null,
         [Description("Optional topic to retrieve from this project's maintained sources.")] string? query = null,
         [Description("Maximum observed claims to return, from 1 to 64; defaults to 3.")] int maxResponsibilities = 3,
@@ -88,18 +89,19 @@ public sealed class LedgerTools(LedgerReadClient client) {
                 Coverage = entry.Coverage.Append("directory-discovery:request-exact-project-for-facts").ToArray()
             }).ToArray() };
         }
-        var context = await client.ProjectAsync(project, query, cancellationToken);
+        var context = await ReadLookup.FindAsync(client.ProjectAsync(project, query, cancellationToken));
+        if (context is null) return ReadLookup.Missing(nameof(project), project);
         if (context.Responsibilities.Length > maxResponsibilities) context = context with {
             Coverage = context.Coverage.Append("responsibilities:showing-" + maxResponsibilities + "-of-" + context.Responsibilities.Length).ToArray(),
             Responsibilities = context.Responsibilities.Take(maxResponsibilities).ToArray()
         };
-        return new(context.AsOfUtc, [context], context.Coverage);
+        return new ProjectDirectoryView(context.AsOfUtc, [context], context.Coverage);
     }
 
     [McpServerTool(Name = "knowledge_search", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Search explicitly enrolled maintained documents within one project. Excerpts include content revisions, source links and outcome metadata.")]
-    public Task<KnowledgeSearchView> KnowledgeSearch(string project, string query, CancellationToken cancellationToken = default) =>
-        client.SearchAsync(project, query, cancellationToken);
+    public Task<object> KnowledgeSearch(string project, string query, CancellationToken cancellationToken = default) =>
+        ReadLookup.ReadAsync(client.SearchAsync(project, query, cancellationToken), nameof(project), project);
 
     [McpServerTool(Name = "work_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read current work counts, machine coverage and up to eight compact rows. Set includeOpen to add up to eight recent open sessions. Optionally filter verdict: working, waiting, needs-you, stuck, done. Use work_item for evidence.")]
@@ -126,8 +128,8 @@ public sealed class LedgerTools(LedgerReadClient client) {
 
     [McpServerTool(Name = "work_item", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read the complete service verdict and evidence for an exact Ledger work item, including retained historical items.")]
-    public Task<LedgerItemView> WorkItem(string itemId, CancellationToken cancellationToken = default) =>
-        client.ItemAsync(itemId, cancellationToken);
+    public Task<object> WorkItem(string itemId, CancellationToken cancellationToken = default) =>
+        ReadLookup.ReadAsync(client.ItemAsync(itemId, cancellationToken), nameof(itemId), itemId);
 }
 
 /// <summary>Compact tool output; verdicts and counts are copied from the service.</summary>
