@@ -34,7 +34,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         "sessionAddress: this session's own name and ref exactly as ListAgents shows it (\"This session is <name> [<ref>]\"). " +
         "continues: the id of an earlier Codex ask of yours; the helper carries on from that conversation (a forked copy) on the same machine. " +
         "The Ledger policy picks a model and effort for each kind of work and provider (for example Sonnet for reviews, Opus for " +
-        "implementation and design reviews); model and effort (low, medium, high, xhigh, max; ultra is Codex only) override that " +
+        "implementation and design reviews); model and effort (low, medium, high, xhigh, max; ultra and persistent are Codex only) override that " +
         "choice for this ask, for Codex or Claude, such as model \"opus\" for a risky review. kind: engine (default), review, visual, quick. " +
         "output: \"review\" for a merge-gate review of the branch at the commit, returned as JSON with pass, verdict, failedChecks, findings and validation. " +
         "output: \"visual-review\" asks Claude for a design verdict (approve, changes or blocked, with findings) on the images you attach and, " +

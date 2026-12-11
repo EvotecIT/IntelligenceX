@@ -1,4 +1,5 @@
 using System;
+using IntelligenceX.OpenAI.Chat;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
@@ -83,6 +84,7 @@ internal static partial class Program {
             Instructions = "Speak briefly.",
             OutputModalities = new[] { "audio" },
             Voice = "marin",
+            ReasoningEffort = ReasoningEffort.Low,
             InputTranscription = new OpenAIRealtimeTranscriptionOptions {
                 Model = OpenAIRealtimeTranscriptionModels.GptLiveTranscribe,
                 Prompt = "Transcribe smart-home commands without translation.",
@@ -102,6 +104,7 @@ internal static partial class Program {
         AssertEqual("realtime", session.GetProperty("type").GetString(), "Realtime session type");
         AssertEqual("gpt-realtime-2.1", session.GetProperty("model").GetString(), "Realtime model");
         AssertEqual("Speak briefly.", session.GetProperty("instructions").GetString(), "Realtime instructions");
+        AssertEqual("low", session.GetProperty("reasoning").GetProperty("effort").GetString(), "Realtime reasoning");
         AssertEqual("audio", session.GetProperty("output_modalities")[0].GetString(), "Realtime voice modality");
         AssertEqual("marin", session.GetProperty("audio").GetProperty("output").GetProperty("voice").GetString(),
             "Realtime voice");
@@ -119,6 +122,11 @@ internal static partial class Program {
     }
 
     private static void TestRealtimeSessionValidatesServiceContract() {
+        using var defaults = JsonDocument.Parse(OpenAIRealtimeClient.BuildClientSecretPayload(new OpenAIRealtimeSessionOptions()));
+        AssertEqual(false, defaults.RootElement.GetProperty("session").TryGetProperty("reasoning", out _), "Realtime default reasoning");
+        AssertThrows<ArgumentOutOfRangeException>(
+            () => new OpenAIRealtimeSessionOptions { ReasoningEffort = ReasoningEffort.Persistent }.Validate(),
+            "Realtime rejects text-only effort");
         AssertThrows<ArgumentException>(
             () => new OpenAIRealtimeSessionOptions {
                 OutputModalities = new[] { "audio", "text" }

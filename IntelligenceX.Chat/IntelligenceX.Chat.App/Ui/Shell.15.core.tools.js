@@ -1357,7 +1357,7 @@
     if (normalized === "x-high" || normalized === "x_high") {
       normalized = "xhigh";
     }
-    if (normalized === "minimal" || normalized === "low" || normalized === "medium" || normalized === "high" || normalized === "xhigh" || normalized === "max" || normalized === "ultra") {
+    if (normalized === "minimal" || normalized === "low" || normalized === "medium" || normalized === "high" || normalized === "xhigh" || normalized === "max" || normalized === "ultra" || normalized === "persistent") {
       return normalized;
     }
     return "";
@@ -2693,7 +2693,8 @@
         high: "High",
         xhigh: "XHigh",
         max: "Max",
-        ultra: "Ultra"
+        ultra: "Ultra",
+        persistent: "Persistent"
       };
       effortSelect.innerHTML = "";
       var providerDefaultOption = document.createElement("option");

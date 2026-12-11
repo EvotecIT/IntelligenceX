@@ -145,6 +145,7 @@ public sealed partial class MainWindow : Window {
             "x_high" => "xhigh",
             "max" => "max",
             "ultra" => "ultra",
+            "persistent" => "persistent",
             _ => string.Empty
         };
     }

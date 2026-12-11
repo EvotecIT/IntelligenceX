@@ -33,6 +33,7 @@ public struct IXCodexReasoningEffort: RawRepresentable, Codable, Sendable, Hasha
     public static let xhigh = Self(rawValue: "xhigh")!
     public static let max = Self(rawValue: "max")!
     public static let ultra = Self(rawValue: "ultra")!
+    public static let persistent = Self(rawValue: "persistent")!
 }
 
 public struct IXCodexReasoningOption: Sendable, Equatable, Identifiable {

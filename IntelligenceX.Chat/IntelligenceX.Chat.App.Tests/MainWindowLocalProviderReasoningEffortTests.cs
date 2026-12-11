@@ -15,6 +15,7 @@ public sealed class MainWindowLocalProviderReasoningEffortTests {
     [InlineData("X-High", "xhigh")]
     [InlineData("max", "max")]
     [InlineData(" Ultra ", "ultra")]
+    [InlineData(" Persistent ", "persistent")]
     [InlineData("extreme", "")]
     public void NormalizeLocalProviderReasoningEffort_KeepsSupportedLevels(string input, string expected) {
         Assert.Equal(expected, MainWindow.NormalizeLocalProviderReasoningEffort(input));

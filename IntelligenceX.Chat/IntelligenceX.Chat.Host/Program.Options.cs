@@ -170,7 +170,7 @@ internal static partial class Program {
                         }
                         var effort = ChatEnumParser.ParseReasoningEffort(effortValue);
                         if (!effort.HasValue) {
-                            error = "--reasoning-effort must be one of: minimal, low, medium, high, xhigh, max, ultra.";
+                            error = "--reasoning-effort must be one of: minimal, low, medium, high, xhigh, max, ultra, persistent.";
                             return options;
                         }
                         options.ReasoningEffort = effort;

@@ -33,7 +33,9 @@ public enum ReasoningEffort {
     /// <summary>
     /// Maximum reasoning with automatic task delegation, for models that support it.
     /// </summary>
-    Ultra
+    Ultra,
+    /// <summary>Extended effort for models that advertise persistent reasoning.</summary>
+    Persistent
 }
 
 /// <summary>
@@ -125,6 +127,7 @@ internal static class ChatEnumExtensions {
             ReasoningEffort.XHigh => "xhigh",
             ReasoningEffort.Max => "max",
             ReasoningEffort.Ultra => "ultra",
+            ReasoningEffort.Persistent => "persistent",
             _ => "medium"
         };
     }
