@@ -215,7 +215,7 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
 
     private static JsonObject Target(Guid threadId) => new() { ["threadId"] = threadId.ToString("D") };
 
-    private static string? Field(JsonElement value, string name) =>
+    internal static string? Field(JsonElement value, string name) =>
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var item) &&
         item.ValueKind == JsonValueKind.String ? item.GetString() : null;
 
@@ -229,12 +229,16 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         return ArchiveCheckout.SamePath(actual, cwd);
     }
 
-    private static async Task<JsonElement> LatestTurnAsync(CodexAppServer native, JsonObject target, CancellationToken token) {
+    private static Task<JsonElement> LatestTurnAsync(CodexAppServer native, JsonObject target, CancellationToken token) =>
+        LatestTurnAsync(native.CallAsync, target, token);
+
+    internal static async Task<JsonElement> LatestTurnAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, JsonObject target, CancellationToken token) {
         var parameters = (JsonObject)target.DeepClone();
         parameters["limit"] = 1;
         parameters["sortDirection"] = "desc";
         parameters["itemsView"] = "notLoaded";
-        var result = await native.CallAsync("thread/turns/list", parameters, CallTimeout, token).ConfigureAwait(false);
+        var result = await request("thread/turns/list", parameters, CallTimeout, token).ConfigureAwait(false);
         return result.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array && data.GetArrayLength() == 1
             ? data[0] : default;
     }

@@ -16,10 +16,13 @@ internal sealed record GitHubActionsJob(long RunId, string Name, string Status, 
 internal sealed record GitHubRunnerInventory(string State, DateTimeOffset ObservedAtUtc,
     int? OnlineBusy = null, int? OnlineIdle = null, int? Offline = null, int? Unknown = null);
 
+internal sealed class GitHubActionsAccessException() : HttpRequestException("GitHub Actions access is unavailable.");
+
 public sealed partial class GitHubDashboardService {
     internal async Task<GitHubActionsJob> FetchActionsJobAsync(string repository, long jobId, CancellationToken token) {
         var path = ActionsRepositoryPath(repository);
         using var response = await _http.GetAsync(path + "/jobs/" + jobId.ToString(CultureInfo.InvariantCulture), token).ConfigureAwait(false);
+        if (ActionsAccessUnavailable(response)) throw new GitHubActionsAccessException();
         response.EnsureSuccessStatusCode();
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
         var job = document.RootElement;
@@ -44,7 +47,7 @@ public sealed partial class GitHubDashboardService {
             for (var page = 1; page <= 5; page++) {
                 using var response = await _http.GetAsync(path + "?per_page=100&page=" + page.ToString(CultureInfo.InvariantCulture), token)
                     .ConfigureAwait(false);
-                if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized or HttpStatusCode.NotFound)
+                if (ActionsAccessUnavailable(response))
                     return new("access-unavailable", DateTimeOffset.UtcNow);
                 response.EnsureSuccessStatusCode();
                 using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
@@ -77,6 +80,11 @@ public sealed partial class GitHubDashboardService {
             return new("invalid-response", DateTimeOffset.UtcNow);
         }
     }
+
+    private static bool ActionsAccessUnavailable(HttpResponseMessage response) =>
+        response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.NotFound ||
+        response.StatusCode == HttpStatusCode.Forbidden && response.Headers.RetryAfter is null &&
+        (!response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) || !remaining.Contains("0"));
 
     private static string[] ActionsLabels(JsonElement labels, bool objects = false) => labels.EnumerateArray()
         .Select(label => objects ? ReadString(label, "name") : label.GetString() ?? string.Empty)

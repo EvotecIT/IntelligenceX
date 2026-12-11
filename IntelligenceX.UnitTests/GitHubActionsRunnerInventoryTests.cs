@@ -33,16 +33,20 @@ public sealed class GitHubActionsRunnerInventoryTests {
         Assert.Equal((2, 1, 1, 1), (inventory.OnlineBusy, inventory.OnlineIdle, inventory.Offline, inventory.Unknown));
     }
 
-    [Fact]
-    public async Task AccessDeniedInventoryKeepsCountsUnknownInsteadOfReportingZeroOrOffline() {
+    [Theory]
+    [InlineData(false, "access-unavailable")]
+    [InlineData(true, "read-failed")]
+    public async Task DeniedAndRateLimitedInventoriesKeepCountsUnknown(bool rateLimited, string expectedState) {
         using var github = new GitHubDashboardService("fixture", new Replies(request => {
             Assert.Equal("/repos/example/project/actions/runners", request.RequestUri!.AbsolutePath);
-            return new(HttpStatusCode.Forbidden);
+            var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
+            if (rateLimited) response.Headers.Add("X-RateLimit-Remaining", "0");
+            return response;
         }));
 
         var inventory = await github.FetchRunnerInventoryAsync("example/project", ["self-hosted"], organization: false, CancellationToken.None);
 
-        Assert.Equal("access-unavailable", inventory.State);
+        Assert.Equal(expectedState, inventory.State);
         Assert.Null(inventory.OnlineBusy);
         Assert.Null(inventory.OnlineIdle);
         Assert.Null(inventory.Offline);
