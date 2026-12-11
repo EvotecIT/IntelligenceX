@@ -53,20 +53,26 @@ internal static class PrDeliveryQueue {
         Save(path, next);
     }
 
+    // Resume after the last scheduled path even when every save failed and all jobs remain due.
+    internal static IEnumerable<string> RoundRobin(IEnumerable<string> paths, string? cursor) =>
+        paths.OrderBy(path => string.CompareOrdinal(path, cursor) <= 0).ThenBy(path => path, StringComparer.Ordinal);
+
     internal static async Task RunAsync(string state, string config, CancellationToken stop) {
         var directory = Path.Combine(state, "pr-delivery");
         var running = new Dictionary<string, Task>();
+        string? cursor = null;
         while (!stop.IsCancellationRequested) {
             try {
                 foreach (var path in running.Where(p => p.Value.IsCompleted).Select(p => p.Key).ToArray()) running.Remove(path);
                 if (Directory.Exists(directory)) {
-                    foreach (var path in Directory.EnumerateFiles(directory, "*.job")) {
+                    foreach (var path in RoundRobin(Directory.EnumerateFiles(directory, "*.job"), cursor)) {
                         if (running.Count >= 4 || stop.IsCancellationRequested) break;
                         if (running.ContainsKey(path)) continue;
                         try {
                             var job = Read(path);
                             if (job.Config != config || job.Digest != Path.GetFileNameWithoutExtension(path) ||
                                 job.Next is not { } due || due > DateTimeOffset.UtcNow) continue;
+                            cursor = path;
                             var execution = ExecuteAsync(path, config, stop);
                             if (!execution.IsCompleted) running[path] = execution;
                         } catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException) {

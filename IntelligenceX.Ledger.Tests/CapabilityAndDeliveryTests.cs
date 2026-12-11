@@ -65,6 +65,15 @@ public sealed class CapabilityAndDeliveryTests {
     }
 
     [Fact]
+    public void PersistentlyDueJobsCannotReclaimEverySlot() {
+        string[] paths = ["e", "c", "a", "d", "b", "f"];
+        var first = PrDeliveryQueue.RoundRobin(paths, null).Take(4).ToArray();
+        Assert.Equal(["a", "b", "c", "d"], first);
+        Assert.Equal(["e", "f", "a", "b"], PrDeliveryQueue.RoundRobin(paths, first[^1]).Take(4).ToArray());
+        Assert.Equal("e", PrDeliveryQueue.RoundRobin(paths.Where(p => p != "d"), "d").First());
+    }
+
+    [Fact]
     public void WorkerOnlyReschedulesQuietStates() {
         var now = DateTimeOffset.UtcNow;
         var job = new PrDeliveryQueue.Job("file", "digest", "lease", "config", now);
