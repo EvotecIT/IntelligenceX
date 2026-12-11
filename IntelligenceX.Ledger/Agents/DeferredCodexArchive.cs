@@ -239,7 +239,8 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         parameters["sortDirection"] = "desc";
         parameters["itemsView"] = "notLoaded";
         var result = await request("thread/turns/list", parameters, CallTimeout, token).ConfigureAwait(false);
-        return result.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array && data.GetArrayLength() == 1
+        return result.ValueKind == JsonValueKind.Object && result.TryGetProperty("data", out var data) &&
+            data.ValueKind == JsonValueKind.Array && data.GetArrayLength() == 1
             ? data[0] : default;
     }
 
@@ -287,7 +288,7 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             filter["cursor"] = cursor;
             var result = await request("thread/list", filter, CallTimeout, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            if (!result.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array ||
+            if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array ||
                 !result.TryGetProperty("nextCursor", out var next))
                 throw new InvalidDataException("Codex archive status is unavailable.");
             var found = false;

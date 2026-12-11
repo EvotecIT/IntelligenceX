@@ -377,13 +377,12 @@ internal sealed partial class AgentService {
         // A Claude helper's turns are processes of its run; once the run has ended none is left, and its session is a file
         // Claude keeps for `claude --resume`, with nothing to archive.
         var claude = b.Provider == "claude";
-        var archiveConfirmed = !claude && !job.Evidence.ContainsKey("archived") &&
-            await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop).ConfigureAwait(false);
         if (!job.Evidence.ContainsKey("processes-released")) {
             var busy = claude
                 ? _active.ContainsKey(RunKey(b.RequestId, b.Generation)) ||
                   run is { ProcessId: { } pid, ProcessStartedUtc: { } started } && !ClaudeRunner.StopLeftover(pid, started)
-                : !archiveConfirmed && !await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false);
+                : !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop).ConfigureAwait(false) &&
+                  !await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false);
             if (busy) return;
             await Step("processes-released", (claude ? "claude-ended-" : "codex-idle-") + key).ConfigureAwait(false);
         }
@@ -392,7 +391,11 @@ internal sealed partial class AgentService {
             catch (CoordinationCommandRejectedException error) when (error.ErrorCode == "retirement-descendants-unresolved") { return; }
         }
         if (!job.Evidence.ContainsKey("archived")) {
-            if (!claude && !archiveConfirmed) await _codex.ArchiveAsync(b.SessionId, stop).ConfigureAwait(false);
+            // Ledger writes above can wait while the user restores the chat. Probe again before recording the archive.
+            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop).ConfigureAwait(false)) {
+                if (!await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false)) return;
+                await _codex.ArchiveAsync(b.SessionId, stop).ConfigureAwait(false);
+            }
             await Step("archived", (claude ? "claude-session-kept-" : "codex-archived-") + key).ConfigureAwait(false);
         }
         const string review = "workspace-content-review";

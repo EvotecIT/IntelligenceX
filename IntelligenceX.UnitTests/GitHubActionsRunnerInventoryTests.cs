@@ -34,13 +34,16 @@ public sealed class GitHubActionsRunnerInventoryTests {
     }
 
     [Theory]
-    [InlineData(false, "access-unavailable")]
-    [InlineData(true, "read-failed")]
-    public async Task DeniedAndRateLimitedInventoriesKeepCountsUnknown(bool rateLimited, string expectedState) {
+    [InlineData("100", "Resource not accessible by integration", "access-unavailable")]
+    [InlineData("0", null, "read-failed")]
+    [InlineData("100", "You have exceeded a secondary rate limit.", "read-failed")]
+    public async Task DeniedAndRateLimitedInventoriesKeepCountsUnknown(string remaining, string? message, string expectedState) {
         using var github = new GitHubDashboardService("fixture", new Replies(request => {
             Assert.Equal("/repos/example/project/actions/runners", request.RequestUri!.AbsolutePath);
             var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
-            if (rateLimited) response.Headers.Add("X-RateLimit-Remaining", "0");
+            response.Headers.Add("X-RateLimit-Remaining", remaining);
+            if (message is not null)
+                response.Content = new StringContent(JsonSerializer.Serialize(new { message }), Encoding.UTF8, "application/json");
             return response;
         }));
 
