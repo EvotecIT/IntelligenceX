@@ -34,7 +34,7 @@ public sealed class LedgerTools(LedgerReadClient client) {
     public Task<LeaseQuery> Who(string key, bool prefix = false, CancellationToken cancellationToken = default) => client.WhoAsync(key, prefix, cancellationToken);
 
     [McpServerTool(Name = "machine_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read one enrolled machine's reporter health, live-session count, observed session-limit count and reservations.")]
+    [Description("Read one enrolled machine's reporter and coordination agent health, helper provider readiness, session counts and reservations. Runner flags are local process observations only. Use actions_job for GitHub Actions job and runner evidence.")]
     public Task<object> MachineStatus(string id, CancellationToken cancellationToken = default) =>
         ReadLookup.ReadAsync(client.MachineStatusAsync(id, cancellationToken), nameof(id), id);
 
@@ -54,6 +54,11 @@ public sealed class LedgerTools(LedgerReadClient client) {
     [McpServerTool(Name = "policy", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read the current revisioned policy for session lifecycle, resource reservations, load and routing preferences.")]
     public Task<CoordinationPolicy> Policy(CancellationToken cancellationToken = default) => client.ReadPolicyAsync(cancellationToken);
+
+    [McpServerTool(Name = "actions_job", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description("Read a GitHub Actions job by owner/repo and numeric job ID (after /job/ in the check URL). For queued self-hosted jobs, reports online busy, online idle, offline and unknown runner label matches in repository and organization inventories. Group and workflow eligibility are unverified. Missing inventory is unknown.")]
+    public Task<ActionsJobStatus> ActionsJob(string repo, long jobId, CancellationToken cancellationToken = default) =>
+        client.ActionsJobAsync(repo, jobId, cancellationToken);
 
     [McpServerTool(Name = "pr_ready", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Read cached GitHub merge evidence for one PR, including current commit checks, all-page unresolved thread count, pending reviewers, branch requirements and known checkouts. Cached for 60 seconds. The collector checks the head before and after collection. Task merge authority remains with the caller.")]

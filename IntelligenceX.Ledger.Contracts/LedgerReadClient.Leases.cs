@@ -27,6 +27,10 @@ public sealed partial class LedgerReadClient {
         GetAsync("api/ledger/v1/health", LedgerReadJson.Default.LedgerHealth, token, acceptUnavailable: true);
     public Task<SessionStatus> SessionStatusAsync(string id, CancellationToken token = default) =>
         GetAsync("api/ledger/v1/session-status?id=" + Uri.EscapeDataString(id), LedgerReadJson.Default.SessionStatus, token);
+    /// <summary>Reads one GitHub Actions job and, for queued self-hosted jobs, runner label matches by scope.</summary>
+    public Task<ActionsJobStatus> ActionsJobAsync(string repo, long jobId, CancellationToken token = default) =>
+        GetAsync("api/ledger/v1/actions-job?repo=" + Uri.EscapeDataString(repo) + "&jobId=" + jobId,
+            LedgerReadJson.Default.ActionsJobStatus, token);
     public Task<PullRequestReadiness> PullRequestReadinessAsync(string repo, int pr, CancellationToken token = default) =>
         GetAsync("api/ledger/v1/pr-ready?repo=" + Uri.EscapeDataString(repo) + "&pr=" + pr, LedgerReadJson.Default.PullRequestReadiness, token);
     /// <summary>Reads compact readiness observations and qualified owners for the repository's open pull requests.</summary>

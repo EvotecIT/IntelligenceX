@@ -1,4 +1,5 @@
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Storage;
 using IntelligenceX.Ledger.Reporting;
 
@@ -7,12 +8,15 @@ namespace IntelligenceX.Ledger.Hosting;
 internal static class LeaseEndpoints {
     /// <summary>One machine's status, or null for a machine with no expected reporter.</summary>
     internal static async Task<MachineStatus?> ReadMachineStatusAsync(LedgerStore store, LedgerSettings settings, string id,
-        DateTimeOffset now, CancellationToken ct) {
-        if (!settings.ExpectedReporters.TryGetValue(id, out var expected)) return null;
+        DateTimeOffset now, CancellationToken ct, MachineAgentStatus? agent = null) {
+        if (!settings.ExpectedReporters.TryGetValue(id, out var expected)) {
+            if (agent is null || agent.State is "not-enrolled" or "not-configured") return null;
+            return await store.MachineStatusAsync(id, "not-configured", now, agent, ct);
+        }
         var health = await store.HeartbeatsAsync(ct);
         var state = expected.All(health.ContainsKey) && expected.All(r => now - health[r] <= settings.Rules.ReporterTimeout)
             ? "healthy" : expected.Any(health.ContainsKey) ? "reporter-silent" : "not-enrolled";
-        return await store.MachineStatusAsync(id, state, now, ct);
+        return await store.MachineStatusAsync(id, state, now, agent, ct);
     }
 
     /// <summary>The load reason that holds new helpers on a machine (memory pressure or sustained CPU), or null. A read
@@ -26,7 +30,7 @@ internal static class LeaseEndpoints {
         }
     }
 
-    internal static void Map(WebApplication app, LedgerStore store, LedgerSettings settings) {
+    internal static void Map(WebApplication app, LedgerStore store, LedgerSettings settings, CoordinationStore? coordination) {
         const string api = "/api/ledger/v1";
         app.MapGet(api + "/leases", async (string key, bool? prefix, CancellationToken ct) =>
             Results.Ok(await store.WhoAsync(key, prefix ?? false, DateTimeOffset.UtcNow, ct)));
@@ -47,8 +51,13 @@ internal static class LeaseEndpoints {
             Coordination.CoordinationValidation.Require(CoordinationEndpoints.Caller(http).Role == "operator", "lease-approval-role-denied");
             return Results.Ok(await store.ApproveLeaseAsync(value, DateTimeOffset.UtcNow, ct));
         });
-        app.MapGet(api + "/machine-status/{id}", async (string id, CancellationToken ct) =>
-            await ReadMachineStatusAsync(store, settings, id, DateTimeOffset.UtcNow, ct) is { } status ? Results.Ok(status) : Results.NotFound());
+        app.MapGet(api + "/machine-status/{id}", async (string id, CancellationToken ct) => {
+            var now = DateTimeOffset.UtcNow;
+            var agent = coordination is null ? new MachineAgentStatus("not-configured")
+                : await coordination.ReadAgentStatusAsync(id, now, ct);
+            var status = await ReadMachineStatusAsync(store, settings, id, now, ct, agent);
+            return status is null ? Results.NotFound() : Results.Ok(status);
+        });
         app.MapGet(api + "/budget-status", async (CancellationToken ct) => {
             // Session limits are observed from every reporter; account windows and credits come from this host's own clients.
             var observed = store.BudgetStatusAsync(ct);

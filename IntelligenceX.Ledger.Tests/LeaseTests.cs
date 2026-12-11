@@ -193,6 +193,21 @@ public sealed class LeaseTests : IDisposable {
         Assert.True(boundedProbe.Probe.VolumesCapped);
         Assert.True(boundedProbe.Probe.Volumes!.Length < 8);
         Assert.Equal(6, boundedProbe.TotalLeases);
+
+        var longestMachine = new string('m', 64);
+        await store.UpdateReporterHealthAsync(new(longestMachine, "large-probe-reporter", "v1", Now, [], Probe: new("available", new string('r', 128)) {
+            ObservedAtUtc = Now, SampledAtUtc = Now, CpuUse = .25, MemoryPressure = new string('\u4e00', 64),
+            MemoryUsedBytes = 48_318_382_080, MemoryTotalBytes = 64_424_509_440, SwapUsedBytes = 536_870_912,
+            LoadAverage = [4.1, 23.88, 123.11], RunnerBusy = true, RunnerListening = false
+        }));
+        var agent = new MachineAgentStatus("healthy", Now, ["codex"]) { CreatableProviderCount = 1 };
+        var boundedDetails = await store.MachineStatusAsync(longestMachine, "healthy", Now, agent, default);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(boundedDetails, LedgerJson.Options).Length <= 1024);
+        Assert.True(boundedDetails.ProbeDetailsCapped);
+        Assert.Equal("local-processes", boundedDetails.RunnerProbeScope);
+        Assert.True(boundedDetails.Probe.RunnerBusy);
+        Assert.Equal("healthy", boundedDetails.Agent!.State);
+        Assert.Equal(1, boundedDetails.Agent.CreatableProviderCount);
     }
 
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }

@@ -17,6 +17,7 @@ namespace IntelligenceX.Ledger.Contracts;
 [JsonSerializable(typeof(LeaseQuery))]
 [JsonSerializable(typeof(SessionStatus))]
 [JsonSerializable(typeof(PullRequestReadiness))]
+[JsonSerializable(typeof(ActionsJobStatus))]
 [JsonSerializable(typeof(PullRequestOverview))]
 [JsonSerializable(typeof(StalledWork[]))]
 [JsonSerializable(typeof(CheckoutInventory))]

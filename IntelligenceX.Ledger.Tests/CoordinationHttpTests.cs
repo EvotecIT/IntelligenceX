@@ -16,6 +16,43 @@ public sealed class CoordinationHttpTests {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task MachineStatusReportsAgentHeartbeatIndependentlyOfReporter() {
+        var machine = new string('m', 128);
+        var hostToken = new string('h', 32);
+        await WithService(new() {
+            InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["test"])]),
+            Principals = [new("host", "host", hostToken, ["sample"], machine)]
+        }, async (endpoint, settings, token) => {
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var host = Client(endpoint, hostToken);
+            var prior = await reader.MachineStatusAsync(machine, token);
+            Assert.Equal("not-configured", prior.Reporter);
+            Assert.Equal("agent-silent", prior.Agent!.State);
+            Assert.Null(prior.Agent.CreatableProviders);
+
+            var observed = DateTimeOffset.UtcNow;
+            string[] providers = ["codex", "claude", .. Enumerable.Range(0, 62).Select(i => new string('p', 110) + i)];
+            await host.HostAsync(new(machine, "current-boot", observed, ["test"], CreatableProviders: providers), token);
+
+            var current = await reader.MachineStatusAsync(machine, token);
+            Assert.Equal("not-configured", current.Reporter);
+            Assert.Equal("healthy", current.Agent!.State);
+            Assert.Equal(observed, current.Agent.ObservedAtUtc);
+            Assert.Contains("codex", current.Agent.CreatableProviders!);
+            Assert.True(current.Agent.CreatableProviders!.Length < providers.Length);
+            Assert.Equal(providers.Length, current.Agent.CreatableProviderCount);
+            using var http = new HttpClient { BaseAddress = new Uri(endpoint) };
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.ReadToken);
+            var compact = await http.GetByteArrayAsync("api/ledger/v1/machine-status/" + machine, token);
+            Assert.True(compact.Length <= 1024);
+            using var unknown = await http.GetAsync("api/ledger/v1/machine-status/no-such-machine", token);
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        }, (_, state) => {
+            state.Hosts[machine] = new(machine, "old-boot", DateTimeOffset.UtcNow.AddMinutes(-10), [], CreatableProviders: ["claude"]);
+        });
+    }
+
+    [Fact]
     public async Task LongBriefsReachTheTargetHostInBoundedAssignmentPages() {
         var clientToken = new string('c', 32);
         var hostToken = new string('h', 32);
