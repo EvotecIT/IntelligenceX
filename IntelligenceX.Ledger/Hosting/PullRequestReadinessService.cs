@@ -77,9 +77,13 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
     private static PullRequestReadiness Unavailable(string repo, int pr, DateTimeOffset now, string reason) =>
         new() { Repo = repo, Pr = pr, CheckedAtUtc = now, Reasons = [reason], Coverage = ["github:unavailable"] };
 
-    private async Task<GitHubDashboardService> OpenGitHubAsync(CancellationToken token, string component = "ledger-readiness") {
-        // A configured GitHub App keeps these read-only requests on its own budget.
-        var credentials = await GitHubCredentialResolver.ResolveRepositoryAccessAsync(token);
+    private async Task<GitHubDashboardService> OpenGitHubAsync(CancellationToken token, string component = "ledger-readiness",
+        bool preferUser = false) {
+        // Keep ordinary repository reads on the App budget. Actions runner inventories need the existing
+        // user credential when the App installation has access only to pull requests and checks.
+        var credentials = preferUser ? await GitHubCredentialResolver.ResolveAsync(token) : null;
+        if (credentials is not { HasToken: true })
+            credentials = await GitHubCredentialResolver.ResolveRepositoryAccessAsync(token);
         if (!credentials.HasToken) throw new InvalidOperationException("GitHub credentials unavailable.");
         var network = credentials.WrapHandler(new HttpClientHandler());
         return new GitHubDashboardService(credentials.Token!,

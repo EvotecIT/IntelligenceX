@@ -11,7 +11,7 @@ internal sealed partial class PullRequestReadinessService {
         try {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(10));
-            using var github = await OpenGitHubAsync(deadline.Token, "ledger-actions");
+            using var github = await OpenGitHubAsync(deadline.Token, "ledger-actions", preferUser: true);
             var job = await github.FetchActionsJobAsync(repository, jobId, deadline.Token);
             var result = new ActionsJobStatus(repository, jobId, "observed", job.ObservedAtUtc) {
                 RunId = job.RunId, Name = job.Name, JobStatus = job.Status, AssignedRunner = job.RunnerName, Labels = job.Labels
