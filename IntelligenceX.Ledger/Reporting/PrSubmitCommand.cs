@@ -47,9 +47,9 @@ internal sealed record PrProgress(string Digest, string State = "new", int? Numb
     string? Remote = null, string? Local = null, string? Scratch = null, string? Worktree = null, string? Lease = null, string? Watch = null, string? Discussion = null, string? ResourceKey = null);
 
 internal static class PrSubmitCommand {
-    internal const string Usage = "pr-submit <plan.json> [--apply <digest> --leases <lease.json> [--config <agent.json>] [--watch]]";
+    internal const string Usage = "pr-submit <plan.json> [--apply <digest> --leases <lease.json> [--config <agent.json>] [--watch|--enqueue]]";
 
-    internal static async Task<int> RunAsync(string[] args) {
+    internal static async Task<int> RunAsync(string[] args, Action<PrProgress, TimeSpan>? observed = null, CancellationToken stop = default, string? queueDirectory = null) {
         if (args.Length < 2) { Console.Error.WriteLine(Usage); return 2; }
         try {
             var file = Path.GetFullPath(args[1]);
@@ -63,18 +63,29 @@ internal static class PrSubmitCommand {
                 return 0;
             }
             var watch = args[^1] == "--watch";
-            var count = args.Length - (watch ? 1 : 0);
+            var enqueue = args[^1] == "--enqueue";
+            var count = args.Length - (watch || enqueue ? 1 : 0);
             if (count is not (6 or 8) || args[2] != "--apply" || args[3] != digest || args[4] != "--leases" ||
                 count == 8 && args[6] != "--config") {
                 Console.Error.WriteLine(Usage);
                 return 2;
             }
-            var settings = AgentHost.Load(count == 8 ? args[7] : AgentHost.DefaultConfigPath());
-            using var ledger = LedgerReadClient.ForLeases(LeaseClientSettings.Load(args[5]));
+            var config = Path.GetFullPath(count == 8 ? args[7] : AgentHost.DefaultConfigPath());
+            var settings = AgentHost.Load(config);
             var directory = Path.Combine(settings.StateDirectory, "pr-delivery");
+            if (queueDirectory is not null && Path.GetFullPath(directory) != Path.GetFullPath(queueDirectory))
+                throw new PrHold("queue-directory-changed");
+            using var ledger = LedgerReadClient.ForLeases(LeaseClientSettings.Load(args[5]));
             Directory.CreateDirectory(directory);
             var key = LedgerScope.Id(plan.Repo.ToLowerInvariant(), plan.Branch);
             using var locked = new FileStream(Path.Combine(directory, key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            if (enqueue) {
+                if (DateTimeOffset.UtcNow >= plan.Expires || File.Exists(file + ".pause"))
+                    throw new PrHold("plan-expired-paused-or-changed");
+                var jobFile = PrDeliveryQueue.Enqueue(directory, file, digest, Path.GetFullPath(args[5]), config);
+                Console.WriteLine(JsonSerializer.Serialize(new { state = "queued", digest, jobFile }));
+                return 0;
+            }
             var path = Path.Combine(directory, digest + ".json");
             var prior = LocalFiles.ReadShared(path);
             var state = prior is null ? new PrProgress(digest) :
@@ -89,6 +100,7 @@ internal static class PrSubmitCommand {
             }
             void Save(PrProgress value) => LocalFiles.WriteAtomic(path, JsonSerializer.Serialize(value, LedgerJson.Options));
             void Active() {
+                stop.ThrowIfCancellationRequested();
                 if (DateTimeOffset.UtcNow >= plan.Expires || File.ReadAllText(file) != source || File.Exists(file + ".pause"))
                     throw new PrHold("plan-expired-paused-or-changed");
             }
@@ -97,14 +109,17 @@ internal static class PrSubmitCommand {
             do {
                 Active();
                 state = await job.StepAsync();
-                Console.WriteLine(JsonSerializer.Serialize(state, LedgerJson.Options));
+                if (observed is null) Console.WriteLine(JsonSerializer.Serialize(state, LedgerJson.Options));
+                else observed(state, host.NextDelay(DateTimeOffset.UtcNow));
                 if (!watch || state.State is not ("waiting" or "settling" or "cleanup-pending")) break;
                 await Task.Delay(host.NextDelay(DateTimeOffset.UtcNow));
             } while (true);
             return state.State is "published" or "ready" or "merged" or "complete" ? 0 : 1;
         } catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException
             or ArgumentException or JsonException or InvalidOperationException or OperationCanceledException) {
-            Console.Error.WriteLine(JsonSerializer.Serialize(new { state = "held", reason = ex is PrHold ? ex.Message : ex.GetType().Name }));
+            if (observed is null)
+                Console.Error.WriteLine(JsonSerializer.Serialize(new { state = "held", reason = ex is PrHold ? ex.Message : ex.GetType().Name }));
+            else observed(new(args[3], ex is PrHold ? ex.Message : "held-" + ex.GetType().Name), TimeSpan.Zero);
             return 1;
         }
     }

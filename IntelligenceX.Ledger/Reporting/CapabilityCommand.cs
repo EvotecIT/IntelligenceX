@@ -1,0 +1,73 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using IntelligenceX.Ledger.Contracts;
+
+namespace IntelligenceX.Ledger.Reporting;
+
+internal static class CapabilityCommand {
+    internal sealed record Model(string Id, string[] Efforts, string[] Inputs);
+
+    internal static Model[] Codex(JsonElement root) {
+        static string[] Values(JsonElement item, string key) =>
+            item.TryGetProperty(key, out var array) && array.ValueKind == JsonValueKind.Array
+                ? array.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.Object &&
+                    value.TryGetProperty("effort", out var effort) ? effort : value)
+                    .Where(value => value.ValueKind == JsonValueKind.String)
+                    .Select(value => value.GetString()!).Where(Identifier).Distinct().Take(32).ToArray() : [];
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("models", out var models) ||
+            models.ValueKind != JsonValueKind.Array) return [];
+        var result = new List<Model>();
+        foreach (var model in models.EnumerateArray()) {
+            if (model.ValueKind != JsonValueKind.Object || !model.TryGetProperty("visibility", out var visibility) ||
+                visibility.ValueKind != JsonValueKind.String || !visibility.ValueEquals("list") || !model.TryGetProperty("slug", out var id) ||
+                id.ValueKind != JsonValueKind.String || !Identifier(id.GetString()!)) continue;
+            result.Add(new(id.GetString()!, Values(model, "supported_reasoning_levels"), Values(model, "input_modalities")));
+            if (result.Count == 128) break;
+        }
+        return result.ToArray();
+    }
+
+    private static bool Identifier(string text) => text.Length is > 0 and <= 128 &&
+        text.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
+
+    // The local help exposes examples, never account entitlement. Unknown formats yield no guesses.
+    internal static Model[] Claude(string help) {
+        var sections = Regex.Split(help.ReplaceLineEndings("\n"), @"(?m)^ +--");
+        string Section(string flag) => sections.FirstOrDefault(s => s.StartsWith(flag + " <", StringComparison.Ordinal)) ?? "";
+        var levels = Regex.Match(Section("effort"), @"\(([a-z, ]+)\)").Groups[1].Value
+            .Split(',', StringSplitOptions.TrimEntries).Where(Identifier).ToArray();
+        return Regex.Matches(Section("model"), "'([a-z0-9.-]+)'").Select(match => match.Groups[1].Value)
+            .Where(Identifier).Distinct().Take(32).Select(alias => new Model(alias, levels, [])).ToArray();
+    }
+
+    internal static async Task<int> RunAsync(string[] args) {
+        if (args is not ([_] or [_, "--client", _])) return 2;
+        LedgerCapabilities? writer = null;
+        string? failure = null;
+        if (args.Length == 3) {
+            try {
+                using var client = new LedgerReadClient(LedgerClientSettings.Load(args[2]));
+                writer = await client.CapabilitiesAsync();
+            } catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or
+                InvalidDataException or OperationCanceledException or UnauthorizedAccessException) { failure = ex.GetType().Name; }
+        }
+        var home = Environment.GetEnvironmentVariable("CODEX_HOME") ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+        var cache = new FileInfo(Path.Combine(home, "models_cache.json"));
+        Model[] codex = [];
+        DateTime? observed = null;
+        try {
+            if (cache.Exists && cache.Length <= 16 * 1024 * 1024) {
+                using var document = JsonDocument.Parse(File.ReadAllBytes(cache.FullName));
+                codex = Codex(document.RootElement);
+                observed = cache.LastWriteTimeUtc;
+            }
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        var help = await ReporterWorkspaceCache.RunBoundedAsync("claude", home, ["--help"], default, TimeSpan.FromSeconds(5), true);
+        Console.WriteLine(JsonSerializer.Serialize(new {
+            build = Program.BuildCommit, local = new[] { "pr-submit", "watch", "enqueue" }, writer, failure,
+            codexCacheUtc = observed, codex, claudeCliExamples = Claude(help ?? "")
+        }, LedgerJson.Options));
+        return failure is null ? 0 : 1;
+    }
+}

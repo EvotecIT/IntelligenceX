@@ -33,7 +33,12 @@ public sealed partial class LedgerReadClient : IDisposable {
     }
 
     internal static HttpClient Create(LedgerClientSettings settings, TimeSpan timeout, bool pooled, bool checkCertificateLifetime = false) {
-        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, ConnectCallback = ConnectAsync };
+        var endpoint = new Uri(settings.Endpoint);
+        var alternateRoutes = settings.AlternateRoutes(endpoint);
+        // Leave the outer TLS deadline room to distinguish a failed TCP connect from a request timeout.
+        var budget = alternateRoutes.Length == 0 ? ConnectTimeout : TimeSpan.FromSeconds(2);
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false,
+            ConnectCallback = (context, token) => ConnectAsync(context, token, budget) };
         if (!pooled) handler.PooledConnectionIdleTimeout = TimeSpan.Zero;
         if (settings.CertificateSha256 is { } fingerprint) {
             var expected = Convert.FromHexString(fingerprint);
@@ -44,8 +49,6 @@ public sealed partial class LedgerReadClient : IDisposable {
                         c.NotBefore.ToUniversalTime() <= DateTime.UtcNow && c.NotAfter.ToUniversalTime() > DateTime.UtcNow)
             };
         }
-        var endpoint = new Uri(settings.Endpoint);
-        var alternateRoutes = settings.AlternateRoutes(endpoint);
         // SocketsHttpHandler bounds both TCP and TLS with its own cancellation source. Even three setup attempts
         // leave time under the 15-second command deadline while the caller's cancellation remains independent.
         if (alternateRoutes.Length > 0) handler.ConnectTimeout = TimeSpan.FromSeconds(3);
@@ -57,10 +60,10 @@ public sealed partial class LedgerReadClient : IDisposable {
 
     /// <summary>Opens the TCP connection within <see cref="ConnectTimeout"/>. Running out of time is reported as a socket
     /// timeout, so it reads as a connect failure rather than as the request timing out after it was sent.</summary>
-    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token) {
+    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token, TimeSpan budget) {
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(ConnectTimeout);
+        deadline.CancelAfter(budget);
         try {
             await socket.ConnectAsync(context.DnsEndPoint, deadline.Token).ConfigureAwait(false);
             return new NetworkStream(socket, ownsSocket: true);

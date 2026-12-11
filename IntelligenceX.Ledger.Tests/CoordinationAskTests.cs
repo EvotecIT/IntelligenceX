@@ -642,6 +642,7 @@ public sealed class CoordinationAskTests {
         var report = engine.UsageReport(DateOnly.FromDateTime(Now.UtcDateTime), _ => true);
         var total = Assert.Single(report.ByRequest);
         Assert.Equal(1, total.UnknownCostCount);
+        Assert.Equal(total with { Key = "all" }, report.Total);
         Assert.Equal(1, total.SyntheticCount);
         Assert.Equal((3, 4330L, 0.004), (total.Count, total.TotalTokens, total.CostUsd));
         Assert.Equal(new int?[] { 1, 0, 0 }, report.ByKind.Select(row => row.SyntheticCount).ToArray());
