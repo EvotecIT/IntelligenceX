@@ -202,7 +202,7 @@ public sealed partial class LedgerStore {
 
     internal async Task<MachineStatus> MachineStatusAsync(string machine, string reporterState, DateTimeOffset now,
         MachineAgentStatus? agent, CancellationToken token) {
-        if (!Label(machine, 64)) throw new ArgumentException("Invalid machine ID.");
+        if (!Label(machine, 64) && !DeclarationValidation.Identifier(machine)) throw new ArgumentException("Invalid machine ID.");
         var policy = await ReadPolicyAsync(token);
         await using var db = await _database.OpenSessionAsync(path, token);
         var args = new Dictionary<string, object?> { ["machine"] = machine, ["now"] = now.ToString("O") };
@@ -230,10 +230,19 @@ public sealed partial class LedgerStore {
             """, row => Read<LedgerItem>(row.GetString(0)), args, cancellationToken: token);
         var compact = sessions.Select(item => new MachineSession(item.Session!.SourceSessionId?.ToString() ?? item.Id,
             item.Provider, item.Session.Title ?? item.Session.Repository?.Title, item.Session.Origin, FreshAdvice(item.Session, policy, now))).ToArray();
-        return Compact(new MachineStatus(machine, reporterState, counts.Single().Item1, counts.Single().Item2, leases.ToArray(), total) {
+        var status = Compact(new MachineStatus(machine, reporterState, counts.Single().Item1, counts.Single().Item2, leases.ToArray(), total) {
                 Agent = agent, Probe = probe, Sessions = compact, Resources = await MachineResourcesAsync(db, machine, probe, policy, now, token)
             }, TrimMachineStatus, result => result.Leases.Length + result.Sessions.Length + (result.Probe.Volumes?.Length ?? 0) +
                 (result.Agent?.CreatableProviders?.Length ?? 0));
+        if (Encoding.UTF8.GetByteCount(Json(status)) <= CompactResponseBytes) return status;
+        return status with {
+            ProbeDetailsCapped = true,
+            Probe = new(status.Probe.State) {
+                ObservedAtUtc = status.Probe.ObservedAtUtc, SampledAtUtc = status.Probe.SampledAtUtc,
+                VolumesCapped = status.Probe.VolumesCapped, RunnerBusy = status.Probe.RunnerBusy,
+                RunnerListening = status.Probe.RunnerListening
+            }
+        };
     }
 
     private static MachineStatus TrimMachineStatus(MachineStatus status) {
@@ -263,8 +272,9 @@ public sealed partial class LedgerStore {
         }, result => result with { Limits = result.Limits[..^1] }, result => result.Limits.Length);
     }
 
+    private const int CompactResponseBytes = 1000;
     private static T Compact<T>(T value, Func<T, T> trim, Func<T, int> count) {
-        while (count(value) > 0 && Encoding.UTF8.GetByteCount(Json(value)) > 1000) value = trim(value);
+        while (count(value) > 0 && Encoding.UTF8.GetByteCount(Json(value)) > CompactResponseBytes) value = trim(value);
         return value;
     }
 

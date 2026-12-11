@@ -45,6 +45,8 @@ public sealed record MachineStatus(string Machine, string Reporter, int LiveSess
     /// <summary>Runner flags describe this machine's local process observation only.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RunnerProbeScope => Probe.RunnerBusy.HasValue || Probe.RunnerListening.HasValue ? "local-processes" : null;
+    /// <summary>Optional probe details were omitted to keep the machine status response compact.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool ProbeDetailsCapped { get; init; }
     public MachineResourceStatus? Resources { get; set; }
     public MachineSession[] Sessions { get; set; } = [];
 }

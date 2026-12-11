@@ -17,7 +17,7 @@ public sealed class CoordinationHttpTests {
 
     [Fact]
     public async Task MachineStatusReportsAgentHeartbeatIndependentlyOfReporter() {
-        const string machine = "agent-only";
+        var machine = new string('m', 128);
         var hostToken = new string('h', 32);
         await WithService(new() {
             InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["test"])]),
