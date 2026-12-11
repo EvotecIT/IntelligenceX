@@ -43,7 +43,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="DBAClientX.SQLite" Version="1.0.23" PrivateAssets="compile" />
+    <PackageReference Include="DBAClientX.SQLite" Version="1.0.24" PrivateAssets="compile" />
   </ItemGroup>
 
   <ItemGroup>

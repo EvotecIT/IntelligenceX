@@ -15,6 +15,10 @@
         <IsPackable>false</IsPackable>
     </PropertyGroup>
     <ItemGroup>
+        <!-- Keep the Windows SDK reference pack on its own version. -->
+        <KnownFrameworkReference Update="Microsoft.NETCore.App;Microsoft.WindowsDesktop.App;Microsoft.WindowsDesktop.App.WPF;Microsoft.AspNetCore.App"
+                                 DefaultRuntimeFrameworkVersion="10.0.16"
+                                 LatestRuntimeFrameworkVersion="10.0.16" />
         <PackageReference Include="H.NotifyIcon.Wpf" Version="2.4.1" />
         <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
     </ItemGroup>
