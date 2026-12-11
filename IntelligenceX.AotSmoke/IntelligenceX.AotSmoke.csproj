@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -14,6 +15,6 @@
   <ItemGroup>
     <ProjectReference Include="../IntelligenceX/IntelligenceX.csproj" />
     <ProjectReference Include="../IntelligenceX.Storage.SQLite/IntelligenceX.Storage.SQLite.csproj" />
-    <PackageReference Include="DBAClientX.SQLite" Version="1.0.23" PrivateAssets="all" Publish="true" />
+    <PackageReference Include="DBAClientX.SQLite" Version="1.0.24" PrivateAssets="all" Publish="true" />
   </ItemGroup>
 </Project>
