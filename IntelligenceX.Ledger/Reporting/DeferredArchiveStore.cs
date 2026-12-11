@@ -91,6 +91,8 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
         return job;
     }
 
+    internal DeferredArchiveRequest? Inspect(Guid thread) => Read(thread);
+
     internal DeferredArchiveRequest RequestWorktreeDeletion(Guid thread, Guid request) {
         using var locked = Lock(thread);
         if (Read(thread) is not { } job || job.RequestId != request || job.State != "archived" ||

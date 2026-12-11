@@ -14,6 +14,7 @@ public sealed class ClaudeSenderModeTests {
         var now = DateTimeOffset.UnixEpoch;
         Assert.True(grace.Wait("a", 1, now));
         Assert.True(grace.Wait("a", 1, now.AddSeconds(50)));
+        grace.ForgetCompleted([], now.AddSeconds(55));
         Assert.False(grace.Wait("a", 1, now.AddMinutes(1)));
         Assert.True(grace.Wait("a", 2, now.AddMinutes(1)));
     }

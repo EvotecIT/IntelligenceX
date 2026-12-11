@@ -47,7 +47,7 @@ public sealed class LedgerTools(LedgerReadClient client) {
     public Task<GitHubBudgetView> GitHubBudget(CancellationToken cancellationToken = default) => client.GitHubBudgetAsync(cancellationToken);
 
     [McpServerTool(Name = "auth_state", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read GitHub, Codex and Claude sign-in facts per machine and the latest changes to them, newest first: state (signed-in, signed-out, unknown, not-installed), gh account, token source, scopes and token environment variables, Codex and Claude binaries and versions, config and credential file write times, and the agent service's sign-in state. Use it to trace a sudden sign-out or lost permission. Token values are never included.")]
+    [Description("Read GitHub, Codex and Claude sign-in facts per machine and the latest changes to them, newest first: state (signed-in, signed-out, unknown, not-installed), gh account, token source, scopes and token environment variables, Codex and Claude binaries and versions, config and credential file write times, and the agent service's sign-in state. For usage-limit wait for recovery instead of running the sign-in command. Token values are never included.")]
     public Task<AuthStateView> AuthState(string? machine = null, int changes = 30, CancellationToken cancellationToken = default) =>
         client.AuthStateAsync(machine, Math.Clamp(changes, 0, 200), cancellationToken);
 

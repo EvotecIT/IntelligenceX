@@ -40,7 +40,7 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
                     ChecksHeadSha = report.HeadSha == report.ObservedHeadSha ? null : report.HeadSha, State = report.State.ToLowerInvariant(),
                     Checks = report.ChecksState.ToString().ToLowerInvariant(),
                     FailureVersion = failures.Length == 0 ? null : LedgerScope.Id(failures.Select(check =>
-                        LedgerScope.Id(check.Name, check.Conclusion ?? "", check.DetailsUrl ?? "")).Order(StringComparer.Ordinal).ToArray()),
+                        LedgerScope.Id(check.Name, check.Status, check.Conclusion ?? "", check.DetailsUrl ?? "")).Order(StringComparer.Ordinal).ToArray()),
                     Failures = failures
                         .Take(10).Select(check => new FailedCheck(check.Name, check.Conclusion, check.DetailsUrl)).ToArray(),
                     FailingChecks = failures.Select(check => check.Name).Take(10).ToArray(),

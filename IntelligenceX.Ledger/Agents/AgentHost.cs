@@ -392,7 +392,7 @@ internal sealed partial class AgentService {
         CountHeld(held);
         // Deliveries in progress aren't in the feeds; their entries stay until the outcome is known.
         waiting.AddRange(_active.Values.Select(active => active.DeliveryId).OfType<string>());
-        _inboxGrace.ForgetCompleted(waiting);
+        _inboxGrace.ForgetCompleted(waiting, DateTimeOffset.UtcNow);
         ForgetUnreachable(waiting);
         foreach (var job in await PageAsync(after => _ledger.RetirementsAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
             if (job.Binding.MachineId != _machineId || job.Binding.Provider is not ("codex" or "claude") || job.CompletedAtUtc is not null ||

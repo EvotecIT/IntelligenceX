@@ -5,7 +5,7 @@ namespace IntelligenceX.Ledger.Coordination;
 
 internal sealed record PrWatchEntry(CoordinationPrWatchRequest Request, string Owner, string Machine, CoordinationPrWatch View,
     PrWatchObservation? Previous = null, DateTimeOffset? ClosedAtUtc = null, PrWatchNotice[]? Pending = null,
-    string? OwnerNotificationId = null, string? MergeReviewRef = null);
+    string? OwnerNotificationId = null, string? MergeReviewRef = null, PrWatchObservation? PendingBaseline = null);
 
 internal sealed record PrWatchObservation(DateTimeOffset CheckedAtUtc, string Head, string Base, bool Ready, bool Conflicting,
     string[] UnresolvedThreads, string State, string[]? Versions = null, string? Failure = null, bool ChangesRequested = false);
@@ -124,9 +124,13 @@ public sealed partial class CoordinationEngine {
             if (entry.Request.Action == "review") view = view with { Review = review, ReviewHold = reviewHold };
             if (view.Merge is { } merge) view = view with { Merge = ObservedMerge(merge, read) };
             var pending = entry.Pending ?? [];
+            PrWatchObservation? pendingBaseline = null;
             // Merge notices still waiting behind an in-flight delivery. Never replay a cleared blocker.
-            if (monitor && pending.Length > 0) {
-                events = events.Concat(pending.SelectMany(n => n.Events)).Intersect(AttentionChanges(null, next)).ToArray();
+            if (entry.Request.Action == "attention") {
+                // Recompute against the last dispatched snapshot, including the exact thread identities.
+                var baseline = pending.Length == 0 ? previous : entry.PendingBaseline;
+                events = AttentionChanges(baseline, next).ToArray();
+                pendingBaseline = events.Length == 0 ? null : baseline;
                 pending = [];
             }
             if (events.Length != 0) {
@@ -137,7 +141,7 @@ public sealed partial class CoordinationEngine {
                     pending = [.. pending, new(next, events, baseOwner)];
                 }
             }
-            var updated = entry with { View = view, Previous = next, ClosedAtUtc = view.State == "finished" ? now : null, Pending = pending };
+            var updated = entry with { View = view, Previous = next, PendingBaseline = pendingBaseline, ClosedAtUtc = view.State == "finished" ? now : null, Pending = pending };
             state.PrWatches[view.Id] = updated;
             if (DispatchPrNotice(updated)) notices++;
         }
@@ -179,7 +183,7 @@ public sealed partial class CoordinationEngine {
             null, null, now, now, now.AddHours(state.Policy.Ask.WakeExpiryHours), "due", outcome, Order: state.Sequence + 1));
         Note(wakeId, "wake-due", entry.Owner, 0);
         state.PrWatches[entry.View.Id] = entry with { View = entry.View with { NotificationId = wakeId,
-            Decision = entry.View.Decision is { } d ? d with { Notifications = d.Notifications + 1 } : null }, Pending = pending[1..],
+            Decision = entry.View.Decision is { } d ? d with { Notifications = d.Notifications + 1 } : null }, Pending = pending[1..], PendingBaseline = null,
             OwnerNotificationId = QueueBaseOwner(entry, notice) };
         return true;
     }

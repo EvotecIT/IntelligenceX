@@ -78,14 +78,23 @@ internal sealed class ReporterWorkspaceCache {
             status is null ? null : status.Length != 0, published is null ? null : string.IsNullOrWhiteSpace(published), head);
     }
 
-    internal static async Task<string?> GitAsync(string directory, string[] arguments, CancellationToken token, TimeSpan? timeout = null, bool nonInteractive = false) {
+    internal static Task<string?> GitAsync(string directory, string[] arguments, CancellationToken token, TimeSpan? timeout = null, bool nonInteractive = false) =>
+        RunBoundedAsync("git", directory, ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory, .. arguments],
+            token, timeout, nonInteractive);
+
+    internal static async Task<string?> RunBoundedAsync(string executable, string directory, string[] arguments,
+        CancellationToken token, TimeSpan? timeout, bool nonInteractive) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(3));
-        using var process = new Process { StartInfo = new("git") { UseShellExecute = false, CreateNoWindow = true,
+        using var process = new Process { StartInfo = new(executable) { WorkingDirectory = executable == "gh" ? directory : "", UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true } };
         process.StartInfo.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         if (nonInteractive) process.StartInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
-        foreach (var arg in new[] { "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory }.Concat(arguments)) process.StartInfo.ArgumentList.Add(arg);
+        if (executable == "gh") {
+            process.StartInfo.Environment["GH_PROMPT_DISABLED"] = "1";
+            process.StartInfo.Environment["GH_HOST"] = "github.com";
+        }
+        foreach (var arg in arguments) process.StartInfo.ArgumentList.Add(arg);
         Task<string>? output = null, errorOutput = null;
         try {
             process.Start();

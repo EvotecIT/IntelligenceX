@@ -1,0 +1,113 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using IntelligenceX.Ledger.Agents;
+using IntelligenceX.Ledger.Contracts;
+
+namespace IntelligenceX.Ledger.Reporting;
+
+internal sealed record PrDeliveryPlan(string Repo, string Root, string Branch, string Base, string Head, string BaseCommit,
+    string Title, string Body, string Holder, string LeaseId, string Authority, string Validation, DateTimeOffset Expires,
+    string? PreviousHead = null, int? ExistingPr = null, PrMergePolicy? Merge = null, PrResources? Cleanup = null, PrSubscription? Subscription = null, string? CleanupFrom = null) {
+    internal string LeaseKey => $"branch:{Repo.ToLowerInvariant()}:{Branch}";
+    internal string ResourceKey => LedgerScope.Id(Repo, Path.GetFullPath(Root), Branch, Base, Head, Holder,
+        JsonSerializer.Serialize(Cleanup, LedgerJson.Options));
+    internal string Reference => "refs/heads/" + Branch;
+    internal void Validate() {
+        static bool Sha(string? value) => value is { Length: 40 } && value.All(Uri.IsHexDigit);
+        static bool Name(string? value) => value is { Length: > 0 and <= 200 } &&
+            Regex.IsMatch(value, @"\A[A-Za-z0-9][A-Za-z0-9_./-]*\z") && !value.Contains("..");
+        if (string.IsNullOrWhiteSpace(Root) || !Name(Repo) || Repo.Split('/') is not [var owner, var name] || !Name(owner) || !Name(name) ||
+            !Name(Branch) || !Name(Base) || Branch.Equals(Base, StringComparison.OrdinalIgnoreCase) ||
+            !Sha(Head) || !Sha(BaseCommit) || PreviousHead is not null && !Sha(PreviousHead) ||
+            !Path.IsPathFullyQualified(Root) || ExistingPr is <= 0 ||
+            new[] { Title, Body, Holder, LeaseId, Authority, Validation }.Any(string.IsNullOrWhiteSpace) ||
+            Title.Length > 256 || Body.Length > 16000 || Title.Any(char.IsControl) || Body.Contains('\0') ||
+            Merge is { } m && (string.IsNullOrWhiteSpace(m.Authorization) || string.IsNullOrWhiteSpace(m.ReviewEvidence) ||
+                string.IsNullOrWhiteSpace(m.DependencyDecision) || string.IsNullOrWhiteSpace(m.FindingsDecision) ||
+                !m.ReviewSatisfied || !m.DependenciesApproved || !m.NoOutstandingFindings || !m.AllowNonAtomicBase ||
+                m.SettlementSeconds is < 60 or > 86400 || m.Method is not ("merge" or "squash" or "rebase")) ||
+            Subscription is { } s && (s.Provider is not ("claude" or "codex") || !Guid.TryParseExact(s.Session, "D", out _) ||
+                string.IsNullOrWhiteSpace(s.Project) || string.IsNullOrEmpty(s.ClientConfig) || !Path.IsPathFullyQualified(s.ClientConfig)) ||
+            CleanupFrom is not null && (Cleanup is null || ExistingPr is null || CleanupFrom.Length != 64 || !CleanupFrom.All(Uri.IsHexDigit)) ||
+            Cleanup is { } c && (Merge is null || string.IsNullOrWhiteSpace(c.Authorization) ||
+                c.ArchiveRequest.HasValue != c.Thread.HasValue))
+            throw new PrHold("invalid-delivery-plan");
+    }
+}
+
+internal sealed record PrMergePolicy(string Authorization, string ReviewEvidence, string DependencyDecision,
+    string FindingsDecision, int SettlementSeconds, string Method, bool ReviewSatisfied, bool DependenciesApproved,
+    bool NoOutstandingFindings, bool AllowNonAtomicBase, string? Discussion = null);
+internal sealed record PrSubscription(string Project, string Provider, string Session, string ClientConfig, string? Address = null);
+internal sealed record PrResources(string Authorization, bool RemoteBranch = false, bool LocalBranch = false,
+    Guid? ScratchTicket = null, Guid? Thread = null, Guid? ArchiveRequest = null, bool ReleaseLease = false);
+
+internal sealed record PrProgress(string Digest, string State = "new", int? Number = null, string? Pending = null,
+    string? Snapshot = null, DateTimeOffset? GreenSince = null, string? MergeCommit = null,
+    string? Remote = null, string? Local = null, string? Scratch = null, string? Worktree = null, string? Lease = null, string? Watch = null, string? Discussion = null, string? ResourceKey = null);
+
+internal static class PrSubmitCommand {
+    internal const string Usage = "pr-submit <plan.json> [--apply <digest> --leases <lease.json> [--watch] [--config <agent.json>]]";
+
+    internal static async Task<int> RunAsync(string[] args) {
+        if (args.Length < 2) { Console.Error.WriteLine(Usage); return 2; }
+        try {
+            var file = Path.GetFullPath(args[1]);
+            if (new FileInfo(file).Length > 131072) throw new InvalidDataException("plan-too-large");
+            var source = File.ReadAllText(file);
+            var plan = JsonSerializer.Deserialize<PrDeliveryPlan>(source, LedgerJson.Options) ?? throw new InvalidDataException();
+            plan.Validate();
+            var digest = LedgerScope.Id(source);
+            if (args.Length == 2) {
+                Console.WriteLine(JsonSerializer.Serialize(new { digest, plan }, LedgerJson.Options));
+                return 0;
+            }
+            var watch = args[^1] == "--watch";
+            var count = args.Length - (watch ? 1 : 0);
+            if (count is not (6 or 8) || args[2] != "--apply" || args[3] != digest || args[4] != "--leases" ||
+                count == 8 && args[6] != "--config") {
+                Console.Error.WriteLine(Usage);
+                return 2;
+            }
+            var settings = AgentHost.Load(count == 8 ? args[7] : AgentHost.DefaultConfigPath());
+            using var ledger = LedgerReadClient.ForLeases(LeaseClientSettings.Load(args[5]));
+            var directory = Path.Combine(settings.StateDirectory, "pr-delivery");
+            Directory.CreateDirectory(directory);
+            var key = LedgerScope.Id(plan.Repo.ToLowerInvariant(), plan.Branch);
+            using var locked = new FileStream(Path.Combine(directory, key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            var path = Path.Combine(directory, digest + ".json");
+            var prior = LocalFiles.ReadShared(path);
+            var state = prior is null ? new PrProgress(digest) :
+                JsonSerializer.Deserialize<PrProgress>(prior, LedgerJson.Options) ?? throw new InvalidDataException();
+            if (state.Digest != digest) throw new InvalidDataException("receipt-mismatch");
+            if (prior is null && plan.CleanupFrom is { } old) {
+                var receipt = JsonSerializer.Deserialize<PrProgress>(File.ReadAllText(Path.Combine(directory, old + ".json")), LedgerJson.Options);
+                if (receipt?.Digest != old || receipt.ResourceKey != plan.ResourceKey || receipt.MergeCommit is null ||
+                    receipt.Number != plan.ExistingPr || receipt.Pending is not null || receipt.State == "complete")
+                    throw new PrHold("cleanup-receipt-mismatch");
+                state = receipt with { Digest = digest, State = "resume-cleanup" };
+            }
+            void Save(PrProgress value) => LocalFiles.WriteAtomic(path, JsonSerializer.Serialize(value, LedgerJson.Options));
+            void Active() {
+                if (DateTimeOffset.UtcNow >= plan.Expires || File.ReadAllText(file) != source || File.Exists(file + ".pause"))
+                    throw new PrHold("plan-expired-paused-or-changed");
+            }
+            var host = new PrDeliveryHost(plan, ledger, settings, Active);
+            var job = new PrDelivery(plan, state, host, Save);
+            do {
+                Active();
+                state = await job.StepAsync();
+                Console.WriteLine(JsonSerializer.Serialize(state, LedgerJson.Options));
+                if (!watch || state.State is not ("waiting" or "settling" or "cleanup-pending")) break;
+                await Task.Delay(TimeSpan.FromSeconds(65));
+            } while (true);
+            return state.State is "published" or "ready" or "merged" or "complete" ? 0 : 1;
+        } catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException
+            or ArgumentException or JsonException or InvalidOperationException or OperationCanceledException) {
+            Console.Error.WriteLine(JsonSerializer.Serialize(new { state = "held", reason = ex is PrHold ? ex.Message : ex.GetType().Name }));
+            return 1;
+        }
+    }
+}
+
+internal sealed class PrHold(string reason) : IOException(reason);

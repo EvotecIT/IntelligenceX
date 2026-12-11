@@ -215,8 +215,7 @@ internal sealed partial class AgentService {
 
     private void Publish(ProviderSignIn state) {
         try {
-            _publishSignIn(new SignInFact(state.Provider, !state.Ready, state.Reason,
-                state.Reason == "usage-limit" ? "Wait for the provider usage window to reset." : SignInCommand(state.Provider), state.SinceUtc,
+            _publishSignIn(new SignInFact(state.Provider, !state.Ready, state.Reason, SignInCommand(state.Provider), state.SinceUtc,
                 DateTimeOffset.UtcNow, state.Provider == "claude" ? Volatile.Read(ref _claudeHeld) : 0));
         } catch (Exception error) when (error is IOException or InvalidOperationException) {
             Log("sign-in-unpublished", state.Provider + " " + error.Message);

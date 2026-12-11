@@ -276,13 +276,19 @@ public sealed class CoordinationWakeTests {
         Assert.Equal("agent-required", engine.PullRequestWatchStatus("observe", Sessions).Decision!.State);
         Assert.Equal(0, engine.ObservePullRequest(read with { CheckedAtUtc = Now.AddMinutes(1) }, Now));
         Assert.Empty(state.PrWatches["attention"].Pending!);
+        var added = read with { CheckedAtUtc = Now.AddSeconds(70), UnresolvedThreads = 2,
+            UnresolvedThreadIds = ["first", "transient"] };
+        engine.ObservePullRequest(added, Now);
+        Assert.Single(state.PrWatches["attention"].Pending!);
+        engine.ObservePullRequest(read with { CheckedAtUtc = Now.AddSeconds(80) }, Now);
+        Assert.Empty(state.PrWatches["attention"].Pending!);
         var ready = read with { Checks = "green", FailingChecks = [], UnresolvedThreads = 0, UnresolvedThreadIds = [],
             Mergeable = "mergeable", Verdict = "ready", CheckedAtUtc = Now.AddMinutes(2) };
         Assert.Equal(0, engine.ObservePullRequest(ready, Now));
         Assert.Equal("ready", engine.PullRequestWatchStatus("observe", Sessions).Decision!.State);
         Assert.Equal(0, engine.ObservePullRequest(ready with { State = "merged", CheckedAtUtc = Now.AddMinutes(3) }, Now));
         Assert.Equal(0, engine.PullRequestWatchStatus("observe", Sessions).Decision!.Notifications);
-        Assert.Equal(1, engine.PullRequestWatchStatus("observe", Sessions).Decision!.ActionableBatches);
+        Assert.Equal(2, engine.PullRequestWatchStatus("observe", Sessions).Decision!.ActionableBatches);
         Assert.Equal(1, engine.PullRequestWatchStatus("attention", Sessions).Decision!.Notifications);
         Assert.Empty(state.Work);
     }

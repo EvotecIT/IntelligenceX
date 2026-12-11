@@ -11,8 +11,11 @@ internal sealed class InboxGrace {
         return now < window.Until;
     }
 
-    internal void ForgetCompleted(IEnumerable<string> waiting) {
-        foreach (var id in _windows.Keys.Except(waiting).ToArray()) _windows.Remove(id);
+    internal void ForgetCompleted(IEnumerable<string> waiting, DateTimeOffset now) {
+        // Sending is temporarily absent from the delivery feed. Keep its original deadline across
+        // hook rollback, including a claim spanning the end of the grace window.
+        foreach (var id in _windows.Keys.Except(waiting).ToArray())
+            if (_windows[id].Until.AddMinutes(5) <= now) _windows.Remove(id);
     }
 }
 
