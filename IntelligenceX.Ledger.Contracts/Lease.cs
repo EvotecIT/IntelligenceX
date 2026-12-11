@@ -51,7 +51,10 @@ public sealed record MachineStatus(string Machine, string Reporter, int LiveSess
 /// <summary>Agent heartbeat and the provider routes it recently advertised for new helpers.</summary>
 public sealed record MachineAgentStatus(string State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ObservedAtUtc = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? CreatableProviders = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? CreatableProviders = null) {
+    /// <summary>Total advertised routes, including any omitted by the response budget.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? CreatableProviderCount { get; init; }
+}
 
 public sealed record MachineResourceStatus(int BuildSlots, int TestSlots, int Builds, int Tests, int Queued,
     string CanStartHeavy, string Reason, bool SustainedHighCpu) {

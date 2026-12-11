@@ -14,7 +14,10 @@ public sealed partial class CoordinationEngine {
         if (grantSeconds is null) return new("not-enrolled");
         if (host is null) return new("not-reported");
         var fresh = HostFresh(host, grantSeconds.Value, now);
-        return new(fresh ? "healthy" : "agent-silent", host.ObservedAtUtc, fresh ? host.CreatableProviders : null);
+        var providers = fresh ? host.CreatableProviders : null;
+        return new(fresh ? "healthy" : "agent-silent", host.ObservedAtUtc, providers?.Take(4).ToArray()) {
+            CreatableProviderCount = providers?.Length
+        };
     }
 
     private ResourceDemand Used(string machine) {

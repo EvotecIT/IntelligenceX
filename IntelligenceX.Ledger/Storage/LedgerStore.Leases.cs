@@ -197,7 +197,11 @@ public sealed partial class LedgerStore {
         return Compact(new LeaseQuery(key, rows.ToArray(), total), result => result with { Leases = result.Leases[..^1] }, result => result.Leases.Length);
     }
 
-    public async Task<MachineStatus> MachineStatusAsync(string machine, string reporterState, DateTimeOffset now, CancellationToken token = default) {
+    public Task<MachineStatus> MachineStatusAsync(string machine, string reporterState, DateTimeOffset now, CancellationToken token = default) =>
+        MachineStatusAsync(machine, reporterState, now, null, token);
+
+    internal async Task<MachineStatus> MachineStatusAsync(string machine, string reporterState, DateTimeOffset now,
+        MachineAgentStatus? agent, CancellationToken token) {
         if (!Label(machine, 64)) throw new ArgumentException("Invalid machine ID.");
         var policy = await ReadPolicyAsync(token);
         await using var db = await _database.OpenSessionAsync(path, token);
@@ -227,13 +231,20 @@ public sealed partial class LedgerStore {
         var compact = sessions.Select(item => new MachineSession(item.Session!.SourceSessionId?.ToString() ?? item.Id,
             item.Provider, item.Session.Title ?? item.Session.Repository?.Title, item.Session.Origin, FreshAdvice(item.Session, policy, now))).ToArray();
         return Compact(new MachineStatus(machine, reporterState, counts.Single().Item1, counts.Single().Item2, leases.ToArray(), total) {
-                Probe = probe, Sessions = compact, Resources = await MachineResourcesAsync(db, machine, probe, policy, now, token)
-            },
-            result => result.Probe.Volumes is { Length: > 0 } volumes
-                ? result with { Probe = result.Probe with { Volumes = volumes[..^1], VolumesCapped = true } }
-                : result.Sessions.Length > 0 ? result with { Sessions = result.Sessions[..^1] }
-                : result with { Leases = result.Leases[..^1] },
-            result => result.Leases.Length + result.Sessions.Length + (result.Probe.Volumes?.Length ?? 0));
+                Agent = agent, Probe = probe, Sessions = compact, Resources = await MachineResourcesAsync(db, machine, probe, policy, now, token)
+            }, TrimMachineStatus, result => result.Leases.Length + result.Sessions.Length + (result.Probe.Volumes?.Length ?? 0) +
+                (result.Agent?.CreatableProviders?.Length ?? 0));
+    }
+
+    private static MachineStatus TrimMachineStatus(MachineStatus status) {
+        if (status.Agent is { CreatableProviders.Length: > 2 } routePreview)
+            return status with { Agent = routePreview with { CreatableProviders = routePreview.CreatableProviders[..^1] } };
+        if (status.Probe.Volumes is { Length: > 0 } volumes)
+            return status with { Probe = status.Probe with { Volumes = volumes[..^1], VolumesCapped = true } };
+        if (status.Sessions.Length > 0) return status with { Sessions = status.Sessions[..^1] };
+        if (status.Leases.Length > 0) return status with { Leases = status.Leases[..^1] };
+        var agent = status.Agent!;
+        return status with { Agent = agent with { CreatableProviders = agent.CreatableProviders![..^1] } };
     }
 
     public async Task<BudgetStatus> BudgetStatusAsync(CancellationToken token = default) {

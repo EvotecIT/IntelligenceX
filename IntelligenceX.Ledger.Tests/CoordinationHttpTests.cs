@@ -17,7 +17,7 @@ public sealed class CoordinationHttpTests {
 
     [Fact]
     public async Task MachineStatusReportsAgentHeartbeatIndependentlyOfReporter() {
-        const string machine = "synthetic-machine";
+        const string machine = "agent-only";
         var hostToken = new string('h', 32);
         await WithService(new() {
             InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["test"])]),
@@ -26,18 +26,27 @@ public sealed class CoordinationHttpTests {
             using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
             using var host = Client(endpoint, hostToken);
             var prior = await reader.MachineStatusAsync(machine, token);
-            Assert.Equal("not-enrolled", prior.Reporter);
+            Assert.Equal("not-configured", prior.Reporter);
             Assert.Equal("agent-silent", prior.Agent!.State);
             Assert.Null(prior.Agent.CreatableProviders);
 
             var observed = DateTimeOffset.UtcNow;
-            await host.HostAsync(new(machine, "current-boot", observed, ["test"], CreatableProviders: ["codex"]), token);
+            string[] providers = ["codex", "claude", .. Enumerable.Range(0, 62).Select(i => new string('p', 110) + i)];
+            await host.HostAsync(new(machine, "current-boot", observed, ["test"], CreatableProviders: providers), token);
 
             var current = await reader.MachineStatusAsync(machine, token);
-            Assert.Equal("not-enrolled", current.Reporter);
+            Assert.Equal("not-configured", current.Reporter);
             Assert.Equal("healthy", current.Agent!.State);
             Assert.Equal(observed, current.Agent.ObservedAtUtc);
-            Assert.Equal("codex", Assert.Single(current.Agent.CreatableProviders!));
+            Assert.Contains("codex", current.Agent.CreatableProviders!);
+            Assert.True(current.Agent.CreatableProviders!.Length < providers.Length);
+            Assert.Equal(providers.Length, current.Agent.CreatableProviderCount);
+            using var http = new HttpClient { BaseAddress = new Uri(endpoint) };
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.ReadToken);
+            var compact = await http.GetByteArrayAsync("api/ledger/v1/machine-status/" + machine, token);
+            Assert.True(compact.Length <= 1024);
+            using var unknown = await http.GetAsync("api/ledger/v1/machine-status/no-such-machine", token);
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         }, (_, state) => {
             state.Hosts[machine] = new(machine, "old-boot", DateTimeOffset.UtcNow.AddMinutes(-10), [], CreatableProviders: ["claude"]);
         });
