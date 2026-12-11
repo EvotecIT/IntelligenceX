@@ -12,6 +12,24 @@ public sealed class PrDeliveryTests {
         Merge: new("owner", "pass", "no changes", "resolved", 90, "squash", true, true, true, true),
         Cleanup: new("owner", RemoteBranch: true));
 
+    [Fact]
+    public void BranchRetirementRequiresFreshScansFromEveryExpectedMachine() {
+        var now = DateTimeOffset.UtcNow;
+        var activity = new RepositoryActivity("", Plan.Repo, [], [], []) {
+            Checkouts = [], ExpectedCheckoutMachines = ["owner", "peer"],
+            CheckoutScans = [new("owner", now), new("peer", now)]
+        };
+        bool Covered(RepositoryActivity value) => PrDeliveryHost.HasOwnershipCoverage(value, "owner", now);
+        Assert.True(Covered(activity));
+        Assert.False(Covered(activity with { ExpectedCheckoutMachines = null }));
+        Assert.False(Covered(activity with { CheckoutScans = [new("owner", now)] }));
+        Assert.False(Covered(activity with { CheckoutScans = [new("owner", now), new("peer", now.AddMinutes(-21))] }));
+        Assert.False(Covered(activity with { CheckoutScans = [new("owner", now), new("peer", now, true)] }));
+        foreach (var gap in new[] { "repository-metadata-missing", "repository-metadata-unobserved:peer",
+                     "reporter-not-enrolled:peer", "reporter-silent:peer" })
+            Assert.False(Covered(activity with { Coverage = [gap] }), gap);
+    }
+
     private sealed class Host : IPrDeliveryHost {
         internal readonly FakeTimeProvider Clock = new();
         internal readonly List<string> Writes = [];

@@ -635,14 +635,17 @@ public sealed class CoordinationAskTests {
         engine.RecordUsage("ask-1", wake, PcHost);
         engine.RecordUsage("ask-1", wake, PcHost);
         engine.RecordUsage("ask-1", new("delivery", "claude", "haiku", 3000, 0, 40, 3040, "pc", Now, 0.004), PcHost);
+        engine.RecordUsage("ask-1", new("delivery", "claude", "-synthetic-", 0, 0, 0, 0, "pc", Now, 0d), PcHost);
         Assert.Equal("usage-owner-conflict", Assert.Throws<CoordinationConflictException>(() =>
             engine.RecordUsage("ask-1", wake with { MachineId = "elsewhere" }, PcHost)).Message);
-        Assert.Equal(2, state.Usage["ask-1"].Count);
+        Assert.Equal(3, state.Usage["ask-1"].Count);
         var report = engine.UsageReport(DateOnly.FromDateTime(Now.UtcDateTime), _ => true);
         var total = Assert.Single(report.ByRequest);
         Assert.Equal(1, total.UnknownCostCount);
-        Assert.Equal((2, 4330L, 0.004), (total.Count, total.TotalTokens, total.CostUsd));
-        Assert.Equal(["delivery/claude/haiku", "wake/codex/gpt-6"], report.ByKind.Select(row => row.Key).ToArray());
+        Assert.Equal(1, total.SyntheticCount);
+        Assert.Equal((3, 4330L, 0.004), (total.Count, total.TotalTokens, total.CostUsd));
+        Assert.Equal(new int?[] { 1, 0, 0 }, report.ByKind.Select(row => row.SyntheticCount).ToArray());
+        Assert.Equal(["delivery/claude/-synthetic-", "delivery/claude/haiku", "wake/codex/gpt-6"], report.ByKind.Select(row => row.Key).ToArray());
     }
 
     [Fact]

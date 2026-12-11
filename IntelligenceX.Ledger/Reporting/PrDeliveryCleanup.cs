@@ -87,14 +87,22 @@ internal sealed partial class PrDeliveryHost {
         return state with { State = "complete" };
     }
 
+    internal static bool HasOwnershipCoverage(RepositoryActivity activity, string owner, DateTimeOffset now) {
+        if (activity.Checkouts is null || activity.CheckoutsOmitted > 0 ||
+            activity.ExpectedCheckoutMachines is not { Length: > 0 } expected ||
+            activity.CheckoutScans is not { Length: > 0 } scans ||
+            scans.Any(scan => scan.Truncated || scan.ObservedAtUtc < now.AddMinutes(-20)) ||
+            activity.Coverage.Any(gap => gap.Split(':', 2)[0] is "repository-metadata-missing" or
+                "repository-metadata-unobserved" or "reporter-not-enrolled" or "reporter-silent"))
+            return false;
+        return !expected.Append(owner).Except(scans.Select(scan => scan.Machine), StringComparer.Ordinal).Any();
+    }
+
     private async Task<string?> BranchHoldAsync() {
         var activity = await ledger.RepoActivityAsync(plan.Repo, details: true);
-        if (activity.Checkouts is null || activity.CheckoutScans is not { Length: > 0 } ||
-            activity.CheckoutScans.Any(scan => scan.Truncated || scan.ObservedAtUtc < DateTimeOffset.UtcNow.AddMinutes(-20)) ||
-            activity.CheckoutsOmitted > 0 || activity.Coverage.Contains("repository-metadata-missing") ||
-            !activity.CheckoutScans.Any(scan => scan.Machine == settings.MachineId))
+        if (!HasOwnershipCoverage(activity, settings.MachineId, DateTimeOffset.UtcNow))
             return "ownership-incomplete";
-        if (activity.Checkouts.Any(row => row.Checkout.State != "observed" ||
+        if (activity.Checkouts!.Any(row => row.Checkout.State != "observed" ||
                 row.Checkout.Branch == plan.Branch && (row.Machine != settings.MachineId ||
                     row.Checkout.Commit != plan.Head || row.Checkout.ChangedFiles > 0 || row.Checkout.UntrackedFiles > 0)) ||
             activity.Worktrees.Any(tree => tree.Branch == plan.Branch && tree.Sessions.Any(s => s.Live)))

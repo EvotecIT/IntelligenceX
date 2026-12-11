@@ -245,7 +245,10 @@ Supply the previous receipt digest in `cleanupFrom` and the verified number in `
 Preserve repository, checkout, branch, head, base and cleanup resources. Preview the new plan.
 This continuation only reconciles the recorded merge and remaining cleanup. An uncertain
 lease release checks the old ID and leaves any successor untouched.
-Busy, changed or incompletely observed resources remain on hold. The receipt reports
+Branch cleanup requires a complete checkout scan from the owning machine and every
+expected machine within the last 20 minutes. Missing repository metadata, silent or
+unenrolled reporters and older hosts that omit the expected machine list all produce
+an `ownership-incomplete` hold. The receipt reports
 the disposition of each requested resource and releases the exact lease last.
 
 ### Distinguish account and publication failures

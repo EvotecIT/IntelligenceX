@@ -87,7 +87,10 @@ internal static class LeaseEndpoints {
         }
         app.MapGet(api + "/repo-activity", async (string repo, bool? recent24h, bool? details, CancellationToken ct) => {
             var result = await store.RepositoryActivityAsync(repo, DateTimeOffset.UtcNow, ct, recent24h ?? false, details: true);
-            result = result with { Coverage = result.Coverage.Concat(await RepositoryCoverage(ct)).ToArray() };
+            result = result with {
+                Coverage = result.Coverage.Concat(await RepositoryCoverage(ct)).ToArray(),
+                ExpectedCheckoutMachines = details == true ? settings.ExpectedReporters.Keys.Order(StringComparer.Ordinal).ToArray() : null
+            };
             return Results.Ok(details == true ? result : RepositoryActivityFormatting.Compact(result));
         });
         app.MapGet(api + "/overlap", async (string repo, string? branch, string[]? files, string? text, bool? recent24h, bool? details, CancellationToken ct) => {
