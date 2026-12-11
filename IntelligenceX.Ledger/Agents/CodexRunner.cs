@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using IntelligenceX.Ledger.Reporting;
 
 namespace IntelligenceX.Ledger.Agents;
 
@@ -528,7 +529,8 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     /// <summary>Interrupts a running turn, if any, waits until it is seen stopped, and returns the thread's last agent
     /// message. Throws <see cref="TurnStillRunningException"/> when the turn can't be confirmed stopped.</summary>
-    public async Task<string?> CloseAsync(string threadId, CancellationToken token) {
+    public async Task<string?> CloseAsync(string threadId, string? workspace, CancellationToken token) {
+        if (workspace is not null && await ArchivedHelperEndedAsync(threadId, workspace, token).ConfigureAwait(false)) return null;
         await using var server = await OpenAsync(token).ConfigureAwait(false);
         var read = await server.CallAsync("thread/read", new JsonObject { ["threadId"] = threadId, ["includeTurns"] = true }, CallTimeout, token).ConfigureAwait(false);
         if (!read.GetProperty("thread").TryGetProperty("turns", out var turns) || turns.ValueKind != JsonValueKind.Array) return null;
@@ -548,6 +550,41 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             turns = read.GetProperty("thread").GetProperty("turns");
         }
         return turns.EnumerateArray().Select(FinalText).LastOrDefault(text => text is not null);
+    }
+
+    /// <summary>Checks an archived helper without loading its potentially large transcript.</summary>
+    internal async Task<bool> ArchivedHelperEndedAsync(string threadId, string workspace, CancellationToken token) {
+        if (!Guid.TryParse(threadId, out var id)) return false;
+        try {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            await using var native = await CodexAppServer.OpenPrivateAsync(Executable, deadline.Token).ConfigureAwait(false);
+            return await ArchivedHelperEndedAsync(native.CallAsync, id, workspace, deadline.Token).ConfigureAwait(false);
+        } catch (Exception error) when (!token.IsCancellationRequested &&
+            error is IOException or TimeoutException or OperationCanceledException or InvalidDataException) {
+            // Inconclusive archive evidence keeps the ordinary live-thread check.
+            return false;
+        }
+    }
+
+    /// <summary>Confirms a matching native archive entry and its latest terminal turn without loading any turn items.</summary>
+    internal static async Task<bool> ArchivedHelperEndedAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, Guid id, string workspace, CancellationToken token) {
+        var threadId = id.ToString("D");
+        Task<bool> IsArchivedAsync() => DeferredCodexArchive.FindThreadAsync(request,
+            new JsonObject { ["archived"] = true, ["includedThreadIds"] = new JsonArray(threadId) },
+            thread => DeferredCodexArchive.Field(thread, "id") == threadId &&
+                ArchiveCheckout.SamePath(DeferredCodexArchive.Field(thread, "cwd"), workspace) &&
+                thread.TryGetProperty("status", out var state) && DeferredCodexArchive.Field(state, "type") == "notLoaded", token);
+        if (!await IsArchivedAsync().ConfigureAwait(false)) return false;
+
+        var turn = await DeferredCodexArchive.LatestTurnAsync(request, new JsonObject { ["threadId"] = threadId }, token).ConfigureAwait(false);
+        var ended = DeferredCodexArchive.Field(turn, "id") is { Length: > 0 } &&
+            (DeferredCodexArchive.Field(turn, "status") is "completed" or "failed" or "interrupted") &&
+            turn.TryGetProperty("completedAt", out var at) && at.ValueKind == JsonValueKind.Number &&
+            at.TryGetInt64(out var completed) && completed > 0;
+        // The user can restore a chat while its turn metadata is being read.
+        return ended && await IsArchivedAsync().ConfigureAwait(false);
     }
 
     /// <summary>True when the thread has no running turn, so its helper holds no process. An archived thread has none.</summary>

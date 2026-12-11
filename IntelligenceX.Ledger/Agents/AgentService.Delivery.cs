@@ -381,7 +381,8 @@ internal sealed partial class AgentService {
             var busy = claude
                 ? _active.ContainsKey(RunKey(b.RequestId, b.Generation)) ||
                   run is { ProcessId: { } pid, ProcessStartedUtc: { } started } && !ClaudeRunner.StopLeftover(pid, started)
-                : !await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false);
+                : !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop).ConfigureAwait(false) &&
+                  !await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false);
             if (busy) return;
             await Step("processes-released", (claude ? "claude-ended-" : "codex-idle-") + key).ConfigureAwait(false);
         }
@@ -390,7 +391,11 @@ internal sealed partial class AgentService {
             catch (CoordinationCommandRejectedException error) when (error.ErrorCode == "retirement-descendants-unresolved") { return; }
         }
         if (!job.Evidence.ContainsKey("archived")) {
-            if (!claude) await _codex.ArchiveAsync(b.SessionId, stop).ConfigureAwait(false);
+            // Ledger writes above can wait while the user restores the chat. Probe again before recording the archive.
+            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop).ConfigureAwait(false)) {
+                if (!await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false)) return;
+                await _codex.ArchiveAsync(b.SessionId, stop).ConfigureAwait(false);
+            }
             await Step("archived", (claude ? "claude-session-kept-" : "codex-archived-") + key).ConfigureAwait(false);
         }
         const string review = "workspace-content-review";

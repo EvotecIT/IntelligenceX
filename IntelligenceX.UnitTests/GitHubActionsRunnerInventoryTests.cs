@@ -33,16 +33,23 @@ public sealed class GitHubActionsRunnerInventoryTests {
         Assert.Equal((2, 1, 1, 1), (inventory.OnlineBusy, inventory.OnlineIdle, inventory.Offline, inventory.Unknown));
     }
 
-    [Fact]
-    public async Task AccessDeniedInventoryKeepsCountsUnknownInsteadOfReportingZeroOrOffline() {
+    [Theory]
+    [InlineData("100", "Resource not accessible by integration", "access-unavailable")]
+    [InlineData("0", null, "read-failed")]
+    [InlineData("100", "You have exceeded a secondary rate limit.", "read-failed")]
+    public async Task DeniedAndRateLimitedInventoriesKeepCountsUnknown(string remaining, string? message, string expectedState) {
         using var github = new GitHubDashboardService("fixture", new Replies(request => {
             Assert.Equal("/repos/example/project/actions/runners", request.RequestUri!.AbsolutePath);
-            return new(HttpStatusCode.Forbidden);
+            var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
+            response.Headers.Add("X-RateLimit-Remaining", remaining);
+            if (message is not null)
+                response.Content = new StringContent(JsonSerializer.Serialize(new { message }), Encoding.UTF8, "application/json");
+            return response;
         }));
 
         var inventory = await github.FetchRunnerInventoryAsync("example/project", ["self-hosted"], organization: false, CancellationToken.None);
 
-        Assert.Equal("access-unavailable", inventory.State);
+        Assert.Equal(expectedState, inventory.State);
         Assert.Null(inventory.OnlineBusy);
         Assert.Null(inventory.OnlineIdle);
         Assert.Null(inventory.Offline);

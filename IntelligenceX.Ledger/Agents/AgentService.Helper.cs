@@ -941,7 +941,8 @@ internal sealed partial class AgentService {
             if (work.Provider == "claude" && record is { ProcessId: { } leftover, ProcessStartedUtc: { } started } &&
                 !ClaudeRunner.StopLeftover(leftover, started))
                 throw new InvalidOperationException("Claude process " + leftover + " did not stop; reconciliation waits for it.");
-            var last = work.Provider == "claude" ? null : await _codex.CloseAsync(threadId, stop).ConfigureAwait(false);
+            var workspace = record?.ThreadId == threadId ? record?.Workspace : null;
+            var last = work.Provider == "claude" ? null : await _codex.CloseAsync(threadId, workspace, stop).ConfigureAwait(false);
             disposition = "execution-excluded";
             if (binding is null) {
                 // Stopped between the thread's creation and its binding: enroll its worker again so the binding can be recovered.
