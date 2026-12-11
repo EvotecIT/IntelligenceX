@@ -1131,28 +1131,20 @@
 
   function detectCompatibleProviderPreset(baseUrl) {
     var normalized = String(baseUrl || "").trim().toLowerCase();
-    if (!normalized) {
-      return "manual";
+    try {
+      var endpoint = new URL(normalized);
+      var host = endpoint.hostname;
+      var loopback = host === "localhost" || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host);
+      if (loopback && endpoint.port === "1234") return "lmstudio";
+      if (loopback && endpoint.port === "11434") return "ollama";
+      if (host === "api.openai.com" || host.endsWith(".api.openai.com")) return "openai";
+      if (host.endsWith(".openai.azure.com")) return "azure-openai";
+      if (host.includes("anthropic")) return "anthropic-bridge";
+      if (host.includes("gemini") || host.endsWith(".googleapis.com")) return "gemini-bridge";
+    } catch (_) {
+      // The host accepts a Claude alias even without an absolute endpoint.
     }
-    if (normalized.indexOf("127.0.0.1:1234") >= 0 || normalized.indexOf("localhost:1234") >= 0) {
-      return "lmstudio";
-    }
-    if (normalized.indexOf("127.0.0.1:11434") >= 0 || normalized.indexOf("localhost:11434") >= 0) {
-      return "ollama";
-    }
-    if (normalized.indexOf("api.openai.com") >= 0) {
-      return "openai";
-    }
-    if (normalized.indexOf(".openai.azure.com") >= 0) {
-      return "azure-openai";
-    }
-    if (normalized.indexOf("anthropic") >= 0 || normalized.indexOf("claude") >= 0) {
-      return "anthropic-bridge";
-    }
-    if (normalized.indexOf("gemini") >= 0 || normalized.indexOf("googleapis.com") >= 0) {
-      return "gemini-bridge";
-    }
-    return "manual";
+    return normalized.includes("claude") ? "anthropic-bridge" : "manual";
   }
 
   function resolveReasoningSupportForDraft(transport, baseUrl) {
