@@ -2685,7 +2685,7 @@
     if (effortSelect) {
       var optionsEfforts = supportedReasoningEfforts.length > 0
         ? supportedReasoningEfforts
-        : ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+        : ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
       var effortLabels = {
         minimal: "Minimal",
         low: "Low",
