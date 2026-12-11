@@ -37,6 +37,9 @@ internal sealed partial class PrDeliveryHost {
                     Path.Combine(common, "worktrees"))) throw new PrHold("archive-identity-mismatch");
             await VerifyLeaseAsync();
             active();
+            if (ArchiveCheckout.SamePath(plan.Root, checkout.Root) ||
+                ArchiveCheckout.SamePath(await Git("rev-parse", "--absolute-git-dir"), checkout.GitDirectory))
+                throw new PrHold("delivery-root-would-be-removed");
             if (job.State == "archived" && job.WorktreeCleanup is null)
                 job = archives.RequestWorktreeDeletion(thread, job.RequestId);
             save(state = state with { Worktree = job.WorktreeCleanup ?? job.State });
