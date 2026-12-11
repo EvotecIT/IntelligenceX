@@ -82,6 +82,12 @@ internal sealed partial class PrDeliveryHost(PrDeliveryPlan plan, LedgerReadClie
             if (rows.GetArrayLength() != 1) throw new PrHold("ambiguous-pr");
             row = await Api("/pulls/" + rows[0].GetProperty("number").GetInt32());
         }
+        // The PR's recorded base SHA can lag a moving branch. Keep historical evidence for closed PRs.
+        var liveBase = row.GetProperty("state").GetString() == "open" ? await RemoteTipAsync(plan.Base) : null;
+        return ParseCandidate(plan, number, row, liveBase);
+    }
+
+    internal static PrCandidate ParseCandidate(PrDeliveryPlan plan, int? number, JsonElement row, string? liveBase) {
         var head = row.GetProperty("head");
         var target = row.GetProperty("base");
         var id = row.GetProperty("number").GetInt32();
@@ -91,7 +97,10 @@ internal sealed partial class PrDeliveryHost(PrDeliveryPlan plan, LedgerReadClie
             !plan.Repo.Equals(target.GetProperty("repo").GetProperty("full_name").GetString(), StringComparison.OrdinalIgnoreCase))
             throw new PrHold("pr-identity-changed");
         var merged = row.GetProperty("merged").GetBoolean();
-        return new(id, head.GetProperty("sha").GetString()!, target.GetProperty("sha").GetString()!,
+        var baseCommit = row.GetProperty("state").GetString() == "open"
+            ? liveBase ?? throw new PrHold("base-unavailable")
+            : target.GetProperty("sha").GetString()!;
+        return new(id, head.GetProperty("sha").GetString()!, baseCommit,
             merged ? "merged" : row.GetProperty("state").GetString()!,
             merged ? row.GetProperty("merge_commit_sha").GetString() : null, row.GetProperty("title").GetString()!,
             row.GetProperty("body").GetString() ?? "", row.GetProperty("updated_at").GetString()!, row.GetProperty("draft").GetBoolean());
@@ -152,7 +161,7 @@ internal sealed partial class PrDeliveryHost(PrDeliveryPlan plan, LedgerReadClie
             final.State != "open" || final.Draft != false || final.ChecksHeadSha is not null || final.Truncated ||
             final.Verdict != "ready" || final.Checks != "green" || final.CheckCount == 0 || final.MergeState != "clean" ||
             final.Mergeable != "mergeable" || final.ReviewerPending || final.UnresolvedThreads != 0 || final.Reasons.Length != 0 ||
-            await LookupAsync(target.Number) != target || await RemoteTipAsync(plan.Base) != plan.BaseCommit ||
+            await LookupAsync(target.Number) != target ||
             final.CheckedAtUtc > DateTimeOffset.UtcNow.AddSeconds(5) || DateTimeOffset.UtcNow - final.CheckedAtUtc > TimeSpan.FromSeconds(15))
             throw new PrHold("candidate-changed");
         _preflightAt = final.CheckedAtUtc;

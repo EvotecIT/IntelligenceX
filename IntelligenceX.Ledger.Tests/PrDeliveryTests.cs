@@ -30,6 +30,20 @@ public sealed class PrDeliveryTests {
             Assert.False(Covered(activity with { Coverage = [gap] }), gap);
     }
 
+    [Fact]
+    public void OpenCandidateUsesLiveBaseAndRefusesMissingOrRetargetedBranches() {
+        var repo = new { full_name = Plan.Repo };
+        var row = System.Text.Json.JsonSerializer.SerializeToElement(new {
+            number = 7, state = "open", merged = false, draft = false, title = "Change", body = "Body", updated_at = "now",
+            head = new { @ref = Plan.Branch, sha = Head, repo },
+            @base = new { @ref = Plan.Base, sha = new string('c', 40), repo }
+        });
+        Assert.Equal(Base, PrDeliveryHost.ParseCandidate(Plan, 7, row, Base).Base);
+        Assert.Equal("base-unavailable", Assert.Throws<PrHold>(() => PrDeliveryHost.ParseCandidate(Plan, 7, row, null)).Message);
+        Assert.Equal("pr-identity-changed", Assert.Throws<PrHold>(() =>
+            PrDeliveryHost.ParseCandidate(Plan with { Base = "other" }, 7, row, Base)).Message);
+    }
+
     private sealed class Host : IPrDeliveryHost {
         internal readonly FakeTimeProvider Clock = new();
         internal readonly List<string> Writes = [];
