@@ -18,11 +18,15 @@ internal sealed class PrBranch(string root, string remote, string reference, str
     internal async Task<string> RetireLocalAsync() {
         var local = await InspectAsync();
         if (local != "available") return local;
-        // Let Git guard worktrees (including detached rebase/bisect) and refuse unmerged branches.
-        var branch = reference["refs/heads/".Length..];
-        if (await ReporterWorkspaceCache.GitAsync(root, ["branch", "--delete", "--", branch], default,
+        // A detached checkout can be rebasing or bisecting this branch. Leave it to Git.
+        var registrations = await Git("worktree", "list", "--porcelain", "-z");
+        if (registrations.Split('\0').Contains("detached") ||
+            await ReporterWorkspaceCache.GitAsync(root, ["merge-base", "--is-ancestor", head, "HEAD"], default,
                 TimeSpan.FromSeconds(45), nonInteractive: true) is null)
             return "retained-by-git";
+        local = await InspectAsync();
+        if (local != "available") return local;
+        await Git("update-ref", "--no-deref", "-d", reference, head);
         return await InspectAsync();
     }
 

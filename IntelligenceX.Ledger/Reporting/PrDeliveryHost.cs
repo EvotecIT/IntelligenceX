@@ -24,15 +24,26 @@ internal sealed partial class PrDeliveryHost(PrDeliveryPlan plan, LedgerReadClie
         return json.RootElement.Clone();
     }
 
+    private DateTimeOffset _leaseExpiry;
+
+    internal TimeSpan NextDelay(DateTimeOffset now) => WatchDelay(_leaseExpiry, now);
+
+    internal static TimeSpan WatchDelay(DateTimeOffset expiry, DateTimeOffset now) =>
+        TimeSpan.FromSeconds(Math.Clamp((expiry - now).TotalSeconds / 2, 1, 65));
+
     public async Task VerifyLeaseAsync() {
         active();
         var leases = await ledger.WhoAsync(plan.LeaseKey);
         if (leases.Leases is not [var lease] || lease.Key != plan.LeaseKey || lease.Holder != plan.Holder ||
             lease.Machine != settings.MachineId || lease.LeaseId != plan.LeaseId || lease.ExpiresAtUtc <= DateTimeOffset.UtcNow)
             throw new PrHold("branch-lease-unavailable");
-        if (lease.ExpiresAtUtc < DateTimeOffset.UtcNow.AddMinutes(3) &&
-            !(await ledger.RenewLeaseAsync(new(plan.LeaseKey, plan.LeaseId, 0))).Ok)
-            throw new PrHold("branch-lease-renewal-failed");
+        _leaseExpiry = lease.ExpiresAtUtc;
+        if (_leaseExpiry < DateTimeOffset.UtcNow.AddMinutes(3)) {
+            var reply = await ledger.RenewLeaseAsync(new(plan.LeaseKey, plan.LeaseId, 0));
+            if (!reply.Ok || reply.Lease is not { } renewed || renewed.LeaseId != plan.LeaseId ||
+                renewed.ExpiresAtUtc <= DateTimeOffset.UtcNow) throw new PrHold("branch-lease-renewal-failed");
+            _leaseExpiry = renewed.ExpiresAtUtc;
+        }
     }
 
     private async Task CheckRepositoryAsync() {
@@ -64,11 +75,12 @@ internal sealed partial class PrDeliveryHost(PrDeliveryPlan plan, LedgerReadClie
 
     public Task<string?> RemoteHeadAsync() => RemoteTipAsync(plan.Branch);
 
-    public async Task PushAsync() {
+    public async Task PushAsync(Action sending) {
         if ((await Api("")).GetProperty("default_branch").GetString() == plan.Branch)
             throw new PrHold("default-branch-protected");
         await VerifyLeaseAsync();
         active();
+        sending();
         await Branch.PushAsync(plan.PreviousHead);
     }
 
@@ -106,7 +118,7 @@ internal sealed partial class PrDeliveryHost(PrDeliveryPlan plan, LedgerReadClie
             row.GetProperty("body").GetString() ?? "", row.GetProperty("updated_at").GetString()!, row.GetProperty("draft").GetBoolean());
     }
 
-    public async Task PublishAsync(int? number) {
+    public async Task PublishAsync(int? number, Action sending) {
         if (await RemoteHeadAsync() != plan.Head) throw new PrHold("remote-head-changed");
         var prior = await LookupAsync(number);
         if (number.HasValue ? prior is not { State: "open", Draft: false } || prior.Head != plan.Head ||
@@ -114,6 +126,7 @@ internal sealed partial class PrDeliveryHost(PrDeliveryPlan plan, LedgerReadClie
         await VerifyLeaseAsync();
         active();
         string[] fields = ["-f", "title=" + plan.Title, "-f", "body=" + plan.Body];
+        sending();
         if (number.HasValue)
             await Api("/pulls/" + number, ["-X", "PATCH", .. fields]);
         else
@@ -136,13 +149,17 @@ internal sealed partial class PrDeliveryHost(PrDeliveryPlan plan, LedgerReadClie
     public async Task<string?> DiscussionAsync(int number) {
         var hashes = new List<string>();
         foreach (var route in new[] { $"/issues/{number}/comments", $"/pulls/{number}/reviews" }) {
-            var pages = await Api(route + "?per_page=100", "--paginate", "--slurp");
-            foreach (var page in pages.EnumerateArray()) {
+            const int pageSize = 5;
+            for (var index = 1; ; index++) {
+                active();
+                if (index > 1000) throw new PrHold("discussion-too-large");
+                var page = await Api($"{route}?per_page={pageSize}&page={index}");
                 foreach (var row in page.EnumerateArray()) {
                     var body = row.GetProperty("body").GetString();
                     if (string.IsNullOrWhiteSpace(body)) continue;
                     hashes.Add(LedgerScope.Id(route, row.GetProperty("id").GetRawText(), body));
                 }
+                if (page.GetArrayLength() < pageSize) break;
             }
         }
         return hashes.Count == 0 ? null : LedgerScope.Id(hashes.Order(StringComparer.Ordinal).ToArray());

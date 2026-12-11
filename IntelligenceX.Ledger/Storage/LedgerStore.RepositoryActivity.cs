@@ -47,7 +47,11 @@ public sealed partial class LedgerStore {
     }
 
     /// <summary>Groups all live and recent sessions by checkout. The default window is two hours, with 24 hours opt-in.</summary>
-    public async Task<RepositoryActivity> RepositoryActivityAsync(string repo, DateTimeOffset now, CancellationToken token = default, bool recent24h = false, bool details = false) {
+    public Task<RepositoryActivity> RepositoryActivityAsync(string repo, DateTimeOffset now, CancellationToken token = default, bool recent24h = false, bool details = false) =>
+        RepositoryActivityAsync(repo, now, token, recent24h, details, null);
+
+    internal async Task<RepositoryActivity> RepositoryActivityAsync(string repo, DateTimeOffset now, CancellationToken token,
+        bool recent24h, bool details, IReadOnlyDictionary<string, string[]>? expectedReporters) {
         repo = RepositoryOverlapEvaluator.NormalizeRepo(repo);
         var policy = await ReadPolicyAsync(token);
         var workingWindow = TimeSpan.FromMinutes(policy.Lease.LiveWithinMinutes);
@@ -119,7 +123,7 @@ public sealed partial class LedgerStore {
         if (worktrees.Any(worktree => worktree.PullRequestsKnown != true)) coverage.Add("pull-requests-unobserved");
         // Scan freshness lives in checkoutScans and the summary, not in coverage: coverage gaps make overlap verdicts cautious,
         // and a missing scan says nothing about the sessions those verdicts compare.
-        var (checkouts, scans) = await ReadCheckoutsAsync(db, repo, token);
+        var (checkouts, scans) = await ReadCheckoutsAsync(db, repo, expectedReporters, token);
         var summary = RepositoryOverlapEvaluator.Summary(worktrees) + CheckoutSummary(checkouts, scans, now);
         var result = new RepositoryActivity(summary, repo, worktrees, leases.ToArray(), coverage.ToArray()) {
             Checkouts = scans.Length == 0 ? null : checkouts, CheckoutScans = scans.Length == 0 ? null : scans

@@ -86,7 +86,8 @@ internal static class LeaseEndpoints {
             return coverage.ToArray();
         }
         app.MapGet(api + "/repo-activity", async (string repo, bool? recent24h, bool? details, CancellationToken ct) => {
-            var result = await store.RepositoryActivityAsync(repo, DateTimeOffset.UtcNow, ct, recent24h ?? false, details: true);
+            var result = await store.RepositoryActivityAsync(repo, DateTimeOffset.UtcNow, ct, recent24h ?? false,
+                details: true, expectedReporters: settings.ExpectedReporters);
             result = result with {
                 Coverage = result.Coverage.Concat(await RepositoryCoverage(ct)).ToArray(),
                 ExpectedCheckoutMachines = details == true ? settings.ExpectedReporters.Keys.Order(StringComparer.Ordinal).ToArray() : null
@@ -94,7 +95,8 @@ internal static class LeaseEndpoints {
             return Results.Ok(details == true ? result : RepositoryActivityFormatting.Compact(result));
         });
         app.MapGet(api + "/overlap", async (string repo, string? branch, string[]? files, string? text, bool? recent24h, bool? details, CancellationToken ct) => {
-            var activity = await store.RepositoryActivityAsync(repo, DateTimeOffset.UtcNow, ct, recent24h ?? false, details: true);
+            var activity = await store.RepositoryActivityAsync(repo, DateTimeOffset.UtcNow, ct, recent24h ?? false,
+                details: true, expectedReporters: settings.ExpectedReporters);
             activity = activity with { Coverage = activity.Coverage.Concat(await RepositoryCoverage(ct)).ToArray() };
             var result = RepositoryOverlapEvaluator.Evaluate(activity, branch, files, text);
             return Results.Ok(details == true ? result : RepositoryActivityFormatting.Compact(result));

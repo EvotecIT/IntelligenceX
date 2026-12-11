@@ -47,7 +47,7 @@ internal sealed record PrProgress(string Digest, string State = "new", int? Numb
     string? Remote = null, string? Local = null, string? Scratch = null, string? Worktree = null, string? Lease = null, string? Watch = null, string? Discussion = null, string? ResourceKey = null);
 
 internal static class PrSubmitCommand {
-    internal const string Usage = "pr-submit <plan.json> [--apply <digest> --leases <lease.json> [--watch] [--config <agent.json>]]";
+    internal const string Usage = "pr-submit <plan.json> [--apply <digest> --leases <lease.json> [--config <agent.json>] [--watch]]";
 
     internal static async Task<int> RunAsync(string[] args) {
         if (args.Length < 2) { Console.Error.WriteLine(Usage); return 2; }
@@ -83,7 +83,7 @@ internal static class PrSubmitCommand {
             if (prior is null && plan.CleanupFrom is { } old) {
                 var receipt = JsonSerializer.Deserialize<PrProgress>(File.ReadAllText(Path.Combine(directory, old + ".json")), LedgerJson.Options);
                 if (receipt?.Digest != old || receipt.ResourceKey != plan.ResourceKey || receipt.MergeCommit is null ||
-                    receipt.Number != plan.ExistingPr || receipt.Pending is not null || receipt.State == "complete")
+                    receipt.Number != plan.ExistingPr || receipt.Pending is not (null or "remote-delete") || receipt.State == "complete")
                     throw new PrHold("cleanup-receipt-mismatch");
                 state = receipt with { Digest = digest, State = "resume-cleanup" };
             }
@@ -99,7 +99,7 @@ internal static class PrSubmitCommand {
                 state = await job.StepAsync();
                 Console.WriteLine(JsonSerializer.Serialize(state, LedgerJson.Options));
                 if (!watch || state.State is not ("waiting" or "settling" or "cleanup-pending")) break;
-                await Task.Delay(TimeSpan.FromSeconds(65));
+                await Task.Delay(host.NextDelay(DateTimeOffset.UtcNow));
             } while (true);
             return state.State is "published" or "ready" or "merged" or "complete" ? 0 : 1;
         } catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException

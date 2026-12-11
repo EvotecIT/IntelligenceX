@@ -44,6 +44,20 @@ public sealed class PrDeliveryTests {
             PrDeliveryHost.ParseCandidate(Plan with { Base = "other" }, 7, row, Base)).Message);
     }
 
+    [Fact]
+    public async Task RefusalBeforeSendingLeavesNoIntentAndShortLeaseBoundsSleep() {
+        var host = new Host { RefusePush = true };
+        await Assert.ThrowsAsync<PrHold>(() => host.Run());
+        Assert.Null(host.Receipt.Pending);
+        Assert.Empty(host.Writes);
+        host.RefusePush = false;
+        await host.Run();
+        Assert.Equal("push", host.Writes.First());
+        var now = host.Clock.GetUtcNow();
+        Assert.Equal(TimeSpan.FromSeconds(15), PrDeliveryHost.WatchDelay(now.AddSeconds(30), now));
+        Assert.Equal(TimeSpan.FromSeconds(65), PrDeliveryHost.WatchDelay(now.AddHours(1), now));
+    }
+
     private sealed class Host : IPrDeliveryHost {
         internal readonly FakeTimeProvider Clock = new();
         internal readonly List<string> Writes = [];
@@ -57,18 +71,21 @@ public sealed class PrDeliveryTests {
         internal Task<PrProgress> Run(PrDeliveryPlan? plan = null) =>
             new PrDelivery(plan ?? Plan, Receipt, this, value => Receipt = value, Clock).StepAsync();
 
-        internal bool LostLease, PreflightExpired;
+        internal bool LostLease, PreflightExpired, RefusePush;
         public Task VerifyLeaseAsync() => LostLease ? throw new PrHold("lease-lost") : Task.CompletedTask;
         public Task VerifyOwnerAsync() => Task.CompletedTask;
         public Task<string?> RemoteHeadAsync() => Task.FromResult(Remote);
         public Task<PrCandidate?> LookupAsync(int? number) => Task.FromResult(Candidate);
-        public Task PushAsync() {
+        public Task PushAsync(Action sending) {
+            if (RefusePush) throw new PrHold("paused");
+            sending();
             Assert.Equal("push", Receipt.Pending);
             Writes.Add("push");
             Remote = Head;
             return Task.CompletedTask;
         }
-        public Task PublishAsync(int? number) {
+        public Task PublishAsync(int? number, Action sending) {
+            sending();
             Assert.Equal("create", Receipt.Pending);
             Writes.Add("create");
             Candidate = new(7, Head, Base, "open", null, Plan.Title, Plan.Body, "initial", false);

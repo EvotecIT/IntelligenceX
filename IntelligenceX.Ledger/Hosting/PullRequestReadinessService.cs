@@ -7,7 +7,11 @@ namespace IntelligenceX.Ledger.Hosting;
 
 /// <summary>Bounded 60-second GitHub cache, joined with the reporter's existing checkout evidence.</summary>
 internal sealed partial class PullRequestReadinessService(LedgerStore store, GitHubUsageMeter? usage = null) {
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private sealed class Flight {
+        internal readonly SemaphoreSlim Gate = new(1, 1);
+        internal int Users;
+    }
+    private readonly Dictionary<string, Flight> _flights = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Entry> _cache = new(StringComparer.Ordinal);
     private sealed record Entry(PullRequestReadiness Value);
 
@@ -15,10 +19,21 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
         repo = RepositoryOverlapEvaluator.NormalizeRepo(repo);
         if (pr <= 0) throw new ArgumentException("A positive pull request number is required.");
         var key = repo + "#" + pr;
-        await _gate.WaitAsync(token);
+        Flight flight;
+        lock (_cache) {
+            if (!forceRefresh && _cache.TryGetValue(key, out var cached) &&
+                DateTimeOffset.UtcNow - cached.Value.CheckedAtUtc < TimeSpan.FromSeconds(60)) return cached.Value;
+            if (!_flights.TryGetValue(key, out var active)) _flights[key] = active = new();
+            flight = active;
+            flight.Users++;
+        }
+        var entered = false;
         try {
+            await flight.Gate.WaitAsync(token);
+            entered = true;
             var now = DateTimeOffset.UtcNow;
-            _cache.TryGetValue(key, out var previous);
+            Entry? previous;
+            lock (_cache) _cache.TryGetValue(key, out previous);
             if (!forceRefresh && previous is not null && now - previous.Value.CheckedAtUtc < TimeSpan.FromSeconds(60)) return previous.Value;
             PullRequestReadiness value;
             try {
@@ -73,11 +88,23 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
             } catch (OperationCanceledException) when (!token.IsCancellationRequested) {
                 value = Unavailable(repo, pr, now, "github-read-timeout");
             }
-            if (_cache.Count >= 32 && !_cache.ContainsKey(key))
-                _cache.Remove(_cache.MinBy(pair => pair.Value.Value.CheckedAtUtc).Key);
-            _cache[key] = new(value);
+            if (forceRefresh && previous is not null && value.Coverage.Contains("github:unavailable") &&
+                now - previous.Value.CheckedAtUtc < TimeSpan.FromSeconds(60)) return value;
+            lock (_cache) {
+                if (_cache.Count >= 32 && !_cache.ContainsKey(key))
+                    _cache.Remove(_cache.MinBy(pair => pair.Value.Value.CheckedAtUtc).Key);
+                _cache[key] = new(value);
+            }
             return value;
-        } finally { _gate.Release(); }
+        } finally {
+            if (entered) flight.Gate.Release();
+            lock (_cache) {
+                if (--flight.Users == 0) {
+                    _flights.Remove(key);
+                    flight.Gate.Dispose();
+                }
+            }
+        }
     }
 
     private static PullRequestReadiness Unavailable(string repo, int pr, DateTimeOffset now, string reason) =>

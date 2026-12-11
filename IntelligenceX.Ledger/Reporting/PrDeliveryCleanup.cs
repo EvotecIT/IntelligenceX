@@ -25,7 +25,7 @@ internal sealed partial class PrDeliveryHost {
             var result = prior.State == "allocated" ? store.Apply(ticket, "delete") : prior;
             save(state = state with { Scratch = result.State });
         }
-        if (scope.Thread is { } thread && state.Worktree is not ("deleted" or "recycled")) {
+        if (scope.Thread is { } thread && state.Worktree != "deleted") {
             active();
             var reporter = JsonSerializer.Deserialize<ReporterSettings>(File.ReadAllText(settings.ReporterConfig), LedgerJson.Options)
                 ?? throw new PrHold("reporter-unavailable");

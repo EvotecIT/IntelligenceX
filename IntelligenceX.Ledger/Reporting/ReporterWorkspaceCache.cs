@@ -88,6 +88,11 @@ internal sealed class ReporterWorkspaceCache {
         deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(3));
         using var process = new Process { StartInfo = new(executable) { WorkingDirectory = executable == "gh" ? directory : "", UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true } };
+        foreach (var key in new[] { "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE",
+            "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+            "GIT_SHALLOW_FILE", "GIT_COMMON_DIR", "GIT_NAMESPACE" })
+            process.StartInfo.Environment.Remove(key);
         process.StartInfo.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         if (nonInteractive) process.StartInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
         if (executable == "gh") {

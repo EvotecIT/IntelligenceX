@@ -10,8 +10,8 @@ internal interface IPrDeliveryHost {
     Task VerifyOwnerAsync();
     Task<string?> RemoteHeadAsync();
     Task<PrCandidate?> LookupAsync(int? number);
-    Task PushAsync();
-    Task PublishAsync(int? number);
+    Task PushAsync(Action sending);
+    Task PublishAsync(int? number, Action sending);
     Task<PullRequestReadiness> ReadAsync(int number);
     Task SubscribeAsync(PrSubscription subscription, int number, string id);
     Task<string?> DiscussionAsync(int number);
@@ -33,11 +33,10 @@ internal sealed class PrDelivery(PrDeliveryPlan plan, PrProgress state, IPrDeliv
 
     private PrProgress Hold(string reason) => Store(_state with { State = reason, GreenSince = null, Snapshot = null });
 
-    private async Task SendAsync(string operation, Func<Task> send) {
+    private async Task SendAsync(string operation, Func<Action, Task> send) {
         if (_state.Pending is not null) throw new PrHold("send-unconfirmed");
         await host.VerifyOwnerAsync();
-        Store(_state with { State = "reconcile-" + operation, Pending = operation });
-        await send();
+        await send(() => Store(_state with { State = "reconcile-" + operation, Pending = operation }));
     }
 
     private bool TextMatches(PrCandidate candidate) => candidate.Title == plan.Title &&
@@ -81,7 +80,7 @@ internal sealed class PrDelivery(PrDeliveryPlan plan, PrProgress state, IPrDeliv
             if (_state.Pending is not null) return Hold("reconcile-" + _state.Pending);
             if (_state.Number is not null || pr is not null && plan.ExistingPr != pr.Number)
                 return Hold("description-changed");
-            await SendAsync(pr is null ? "create" : "update", () => host.PublishAsync(pr?.Number));
+            await SendAsync(pr is null ? "create" : "update", sending => host.PublishAsync(pr?.Number, sending));
             pr = await host.LookupAsync(number);
         }
         if (pr is null || pr.State != "open" || pr.Draft || pr.Head != plan.Head || pr.Base != plan.BaseCommit ||
