@@ -11,8 +11,13 @@ public sealed record CoordinationPrWatch(string Id, string Repo, int Number, str
     public string Action { get; init; } = "notify";
     public PrWatchReview? Review { get; init; }
     public string? ReviewHold { get; init; }
+    public PrMonitorDecision? Decision { get; init; }
     public PrWatchMerge? Merge { get; init; }
 }
+
+/// <summary>Read-only observation. Ready never authorizes a merge.</summary>
+public sealed record PrMonitorDecision(string State, string[] Reasons, string[] FailedChecks, int UnresolvedThreads,
+    int Observations, int ActionableBatches, int Notifications);
 
 /// <summary>One review bound to both commits reviewed, with the durable result reference when published.</summary>
 public sealed record PrWatchReview(string HeadCommit, string BaseCommit, string RequestId, string State, string? ResultRef = null);

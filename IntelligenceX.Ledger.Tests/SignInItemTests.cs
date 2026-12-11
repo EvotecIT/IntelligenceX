@@ -34,6 +34,16 @@ public sealed class SignInItemTests : IDisposable {
     }
 
     [Fact]
+    public async Task UsageLimitWaitsWithoutAskingForSignIn() {
+        Directory.CreateDirectory(_directory);
+        using var store = new LedgerStore(Path.Combine(_directory, "limit.sqlite"), new(new()));
+        await store.InitializeAsync();
+        await store.IngestAsync([SignIn(true, "usage-limit", Now)], Now);
+        var view = LedgerItemView.From(Assert.Single(await store.EvaluateAllAsync(Now)));
+        Assert.Equal(("waiting", "usage-limit"), (view.Verdict, view.ReasonCode));
+    }
+
+    [Fact]
     public void AdmissionAcceptsOnlyConsistentSignInFacts() {
         var settings = new LedgerSettings { DataDirectory = _directory, ReadToken = new('r', 32), WriteToken = new('w', 32),
             ExpectedReporters = new() { ["mac"] = ["mac-watcher"] } };

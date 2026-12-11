@@ -640,6 +640,7 @@ public sealed class CoordinationAskTests {
         Assert.Equal(2, state.Usage["ask-1"].Count);
         var report = engine.UsageReport(DateOnly.FromDateTime(Now.UtcDateTime), _ => true);
         var total = Assert.Single(report.ByRequest);
+        Assert.Equal(1, total.UnknownCostCount);
         Assert.Equal((2, 4330L, 0.004), (total.Count, total.TotalTokens, total.CostUsd));
         Assert.Equal(["delivery/claude/haiku", "wake/codex/gpt-6"], report.ByKind.Select(row => row.Key).ToArray());
     }

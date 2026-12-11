@@ -215,11 +215,11 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     public Task<CoordinationWake> WakeCancel(string id, CancellationToken token = default) => Command(client.CancelWakeAsync(id, token));
 
     [McpServerTool(Name = "pr_watch", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Watch an enrolled project's PR. Action notify is the default; review schedules a local read-only review once per ready head and base. Reuse the same id after an uncertain registration.")]
+    [Description("Watch an enrolled project's PR. Action observe records decisions silently. Action attention wakes only for changed failures, conflicts or inline feedback. Both use fixed events. Action notify is the default. Action review schedules a local read-only review once per ready head and base. Reuse the same id after an uncertain registration.")]
     public Task<CoordinationPrWatch> WatchPullRequest(string id, string project, string repo, int number,
         string[]? events = null, string action = "notify", bool notifyOwnerOnBaseChange = false,
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {
-        if (action is not ("notify" or "review")) throw new ArgumentException("Use notify or review.");
+        if (action is not ("notify" or "review" or "attention" or "observe")) throw new ArgumentException("Use notify, observe, attention or review.");
         var (provider, session) = CurrentSession(sessionId, sessionProvider);
         return Command(client.WatchPullRequestAsync(new(id, project, repo, number, provider, session, sessionAddress, events, action,
                 NotifyOwnerOnBaseChange: notifyOwnerOnBaseChange), token),

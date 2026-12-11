@@ -357,7 +357,10 @@ public sealed partial class CoordinationEngine {
         static CoordinationUsageTotal Total(string key, IEnumerable<CoordinationUsage> items) {
             var list = items.ToArray();
             return new(key, list.Length, list.Sum(u => u.InputTokens), list.Sum(u => u.CachedInputTokens),
-                list.Sum(u => u.OutputTokens), list.Sum(u => u.TotalTokens), list.Sum(u => u.CostUsd ?? 0));
+                list.Sum(u => u.OutputTokens), list.Sum(u => u.TotalTokens), list.Sum(u => u.CostUsd ?? 0)) {
+                UnknownCostCount = list.Count(u => u.CostUsd is null),
+                SyntheticCount = list.Count(u => u.Model == "-synthetic-")
+            };
         }
         return new(day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             rows.GroupBy(r => r.Key, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)

@@ -30,6 +30,7 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
                 var checkouts = await store.PullRequestCheckoutsAsync(repo, pr, report.HeadSha, report.HeadBranch, deadline.Token);
                 var reasons = report.Reasons.ToList();
                 var protection = report.BranchProtection;
+                var failures = report.Checks.Where(check => check.State == GitHubReadinessCheckState.Failing).ToArray();
                 value = new() {
                     Repo = report.Repository, Pr = pr, HeadSha = report.ObservedHeadSha,
                     HeadBranch = report.HeadBranch, HeadRepository = report.HeadRepository,
@@ -38,14 +39,19 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
                     PullRequestUrl = report.PullRequestUrl,
                     ChecksHeadSha = report.HeadSha == report.ObservedHeadSha ? null : report.HeadSha, State = report.State.ToLowerInvariant(),
                     Checks = report.ChecksState.ToString().ToLowerInvariant(),
-                    FailingChecks = report.Checks.Where(check => check.State == GitHubReadinessCheckState.Failing).Select(check => check.Name).Take(10).ToArray(),
+                    FailureVersion = failures.Length == 0 ? null : LedgerScope.Id(failures.Select(check =>
+                        LedgerScope.Id(check.Name, check.Conclusion ?? "", check.DetailsUrl ?? "")).Order(StringComparer.Ordinal).ToArray()),
+                    Failures = failures
+                        .Take(10).Select(check => new FailedCheck(check.Name, check.Conclusion, check.DetailsUrl)).ToArray(),
+                    FailingChecks = failures.Select(check => check.Name).Take(10).ToArray(),
                     PendingChecks = report.Checks.Where(check => check.State is GitHubReadinessCheckState.Pending or GitHubReadinessCheckState.Unknown).Select(check => check.Name).Take(10).ToArray(),
-                    FailingCheckCount = report.Checks.Count(check => check.State == GitHubReadinessCheckState.Failing),
+                    FailingCheckCount = failures.Length,
                     PendingCheckCount = report.Checks.Count(check => check.State is GitHubReadinessCheckState.Pending or GitHubReadinessCheckState.Unknown),
                     CheckCount = report.Checks.Count,
                     UnresolvedThreads = report.UnresolvedThreadCount,
                     UnresolvedThreadIds = report.UnresolvedThreadIds,
-                    Threads = report.UnresolvedThreads.Select(thread => new PullRequestThread(thread.Path, thread.Text)).ToArray(),
+                    Feedback = report.FeedbackItems.Select(ToFeedback).ToArray(),
+                    Threads = report.UnresolvedThreads.Select(thread => new PullRequestThread(thread.Path, thread.Text) { Id = thread.Id, Outdated = thread.IsOutdated }).ToArray(),
                     ReviewerPending = report.PendingReviewers.Count > 0,
                     PendingReviewers = report.PendingReviewers.Take(5).Select(reviewer => reviewer.Actor).ToArray(),
                     RecheckedAfterObservedHead = rechecked, CheckedAtUtc = report.ObservedAtUtc, Draft = report.IsDraft,
@@ -58,7 +64,7 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
                     Verdict = report.Verdict.ToString().ToLowerInvariant(),
                     Reasons = reasons.ToArray(), Cleanup = checkouts.Take(5).ToArray(),
                     Coverage = report.EvidenceGaps.Concat(["cache:max-age-60s", "recheck:initial-and-final-head-in-one-call", "cleanup:reporter-observed"]).ToArray(),
-                    Truncated = report.Checks.Count(check => check.State == GitHubReadinessCheckState.Failing) > 10 ||
+                    Truncated = report.UnresolvedThreadCount > report.UnresolvedThreads.Count || failures.Length > 10 ||
                         report.Checks.Count(check => check.State is GitHubReadinessCheckState.Pending or GitHubReadinessCheckState.Unknown) > 10 ||
                         report.PendingReviewers.Count > 5 || checkouts.Length > 5
                 };

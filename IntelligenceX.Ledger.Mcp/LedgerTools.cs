@@ -60,6 +60,11 @@ public sealed class LedgerTools(LedgerReadClient client) {
     public Task<ActionsJobStatus> ActionsJob(string repo, long jobId, CancellationToken cancellationToken = default) =>
         client.ActionsJobAsync(repo, jobId, cancellationToken);
 
+    [McpServerTool(Name = "pr_feedback", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description("Read changed unresolved inline threads (opening and latest comment). Use since from the last complete read. For nextOffset pass the same since and returned revision. Reset replaces local inventory. Clipped items require GitHub inspection.")]
+    public Task<FeedbackPage> Feedback(string repo, int pr, string? since = null, string? revision = null, int offset = 0,
+        CancellationToken cancellationToken = default) => client.FeedbackAsync(repo, pr, since, revision, offset, cancellationToken);
+
     [McpServerTool(Name = "pr_ready", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Read cached GitHub merge evidence for one PR, including current commit checks, all-page unresolved thread count, pending reviewers, branch requirements and known checkouts. Cached for 60 seconds. The collector checks the head before and after collection. Task merge authority remains with the caller.")]
     public Task<PullRequestReadiness> PullRequestReadiness(string repo, int pr, CancellationToken cancellationToken = default) =>

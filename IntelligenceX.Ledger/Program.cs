@@ -159,6 +159,8 @@ public static class Program {
         });
         app.MapGet(prefix + "/actions-job", async (string repo, long jobId, CancellationToken ct) =>
             Results.Ok(await readiness.ReadActionsJobAsync(repo, jobId, ct)));
+        app.MapGet(prefix + "/pr-feedback", async (string repo, int pr, string? since, string? revision, int? offset, CancellationToken ct) =>
+            Results.Ok(readiness.FeedbackPages.Read(await readiness.ReadAsync(repo, pr, ct), since, revision, offset ?? 0)));
         app.MapGet(prefix + "/pr-ready", async (string repo, int pr, CancellationToken ct) =>
             Results.Ok(await readiness.ReadAsync(repo, pr, ct)));
         app.MapGet(prefix + "/pr-overview", async (string repo, string? after, CancellationToken ct) =>
