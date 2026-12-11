@@ -1381,6 +1381,9 @@
 
   function resolveReasoningSupport(transport, compatiblePreset) {
     var normalizedTransport = normalizeLocalTransport(transport);
+    if (normalizedTransport === "compatible-http" && (compatiblePreset === "anthropic-bridge" || compatiblePreset === "gemini-bridge")) {
+      return { supported: false, reason: "Bridge sessions use provider-default reasoning." };
+    }
     if (normalizedTransport === "copilot-native") {
       return {
         supported: true,
@@ -2683,7 +2686,7 @@
 
     var effortSelect = byId("optReasoningEffort");
     if (effortSelect) {
-      var optionsEfforts = supportedReasoningEfforts.length > 0
+      var optionsEfforts = !supportsReasoningControls ? [] : supportedReasoningEfforts.length > 0
         ? supportedReasoningEfforts
         : ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
       var effortLabels = {

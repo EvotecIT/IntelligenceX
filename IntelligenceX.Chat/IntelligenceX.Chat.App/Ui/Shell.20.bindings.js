@@ -1157,6 +1157,10 @@
 
   function resolveReasoningSupportForDraft(transport, baseUrl) {
     var normalizedTransport = normalizeLocalTransportValue(transport);
+    var compatiblePreset = detectCompatibleProviderPreset(baseUrl);
+    if (normalizedTransport === "compatible-http" && (compatiblePreset === "anthropic-bridge" || compatiblePreset === "gemini-bridge")) {
+      return { supported: false, reason: "Bridge sessions use provider-default reasoning." };
+    }
     if (normalizedTransport === "copilot-native") {
       return {
         supported: true,
