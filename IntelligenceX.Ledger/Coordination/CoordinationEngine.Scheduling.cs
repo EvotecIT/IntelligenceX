@@ -5,7 +5,18 @@ namespace IntelligenceX.Ledger.Coordination;
 
 public sealed partial class CoordinationEngine {
     private bool Fresh(string machine) => state.Hosts.TryGetValue(machine, out var host) &&
-        now - host.ObservedAtUtc <= TimeSpan.FromSeconds(state.Policy.GrantSeconds);
+        HostFresh(host, state.Policy.GrantSeconds, now);
+
+    private static bool HostFresh(CoordinationHost host, int grantSeconds, DateTimeOffset now) =>
+        now - host.ObservedAtUtc <= TimeSpan.FromSeconds(grantSeconds);
+
+    internal static MachineAgentStatus AgentStatus(CoordinationHost? host, int? grantSeconds, DateTimeOffset now) {
+        if (grantSeconds is null) return new("not-enrolled");
+        if (host is null) return new("not-reported");
+        var fresh = HostFresh(host, grantSeconds.Value, now);
+        return new(fresh ? "healthy" : "agent-silent", host.ObservedAtUtc, fresh ? host.CreatableProviders : null);
+    }
+
     private ResourceDemand Used(string machine) {
         var occupied = state.Work.Values.Where(w => w.Machine == machine && Occupied.Contains(w.State)).Select(w => w.Request.Resources)
             .Concat(state.Retirements.Values.Where(j => j.Binding.MachineId == machine &&

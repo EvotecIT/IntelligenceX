@@ -16,6 +16,34 @@ public sealed class CoordinationHttpTests {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task MachineStatusReportsAgentHeartbeatIndependentlyOfReporter() {
+        const string machine = "synthetic-machine";
+        var hostToken = new string('h', 32);
+        await WithService(new() {
+            InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["test"])]),
+            Principals = [new("host", "host", hostToken, ["sample"], machine)]
+        }, async (endpoint, settings, token) => {
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var host = Client(endpoint, hostToken);
+            var prior = await reader.MachineStatusAsync(machine, token);
+            Assert.Equal("not-enrolled", prior.Reporter);
+            Assert.Equal("agent-silent", prior.Agent!.State);
+            Assert.Null(prior.Agent.CreatableProviders);
+
+            var observed = DateTimeOffset.UtcNow;
+            await host.HostAsync(new(machine, "current-boot", observed, ["test"], CreatableProviders: ["codex"]), token);
+
+            var current = await reader.MachineStatusAsync(machine, token);
+            Assert.Equal("not-enrolled", current.Reporter);
+            Assert.Equal("healthy", current.Agent!.State);
+            Assert.Equal(observed, current.Agent.ObservedAtUtc);
+            Assert.Equal("codex", Assert.Single(current.Agent.CreatableProviders!));
+        }, (_, state) => {
+            state.Hosts[machine] = new(machine, "old-boot", DateTimeOffset.UtcNow.AddMinutes(-10), [], CreatableProviders: ["claude"]);
+        });
+    }
+
+    [Fact]
     public async Task LongBriefsReachTheTargetHostInBoundedAssignmentPages() {
         var clientToken = new string('c', 32);
         var hostToken = new string('h', 32);

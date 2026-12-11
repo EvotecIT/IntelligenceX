@@ -40,9 +40,19 @@ public sealed record LeaseQuery(string Query, Lease[] Leases, int Total);
 public sealed record MachineStatus(string Machine, string Reporter, int LiveSessions, int LimitedSessions, Lease[] Leases, int TotalLeases) {
     /// <summary>Optional machine-fact source availability, independent of leases and session observations.</summary>
     public ProbeAvailability Probe { get; init; } = new("unavailable", "not-configured");
+    /// <summary>The coordination host heartbeat, independently of the session reporter.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public MachineAgentStatus? Agent { get; init; }
+    /// <summary>Runner flags describe this machine's local process observation only.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RunnerProbeScope => Probe.RunnerBusy.HasValue || Probe.RunnerListening.HasValue ? "local-processes" : null;
     public MachineResourceStatus? Resources { get; set; }
     public MachineSession[] Sessions { get; set; } = [];
 }
+/// <summary>Agent heartbeat and the provider routes it recently advertised for new helpers.</summary>
+public sealed record MachineAgentStatus(string State,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ObservedAtUtc = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? CreatableProviders = null);
+
 public sealed record MachineResourceStatus(int BuildSlots, int TestSlots, int Builds, int Tests, int Queued,
     string CanStartHeavy, string Reason, bool SustainedHighCpu) {
     public int AgentSlots { get; init; }

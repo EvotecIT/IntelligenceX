@@ -288,6 +288,21 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         } finally { _gate.Release(); }
     }
 
+    /// <summary>Reads one host and its heartbeat window from the same committed projection.</summary>
+    internal async Task<MachineAgentStatus> ReadAgentStatusAsync(string machine, DateTimeOffset now, CancellationToken token) {
+        await using var db = await _database.OpenSessionAsync(path, token);
+        var rows = await db.QueryAsListAsync("""
+            SELECT host.value, json_extract(state.json, '$.policy.grantSeconds')
+            FROM coordination_state state
+            JOIN json_each(state.json, '$.policy.machines') enrolled ON json_extract(enrolled.value, '$.id') = @machine
+            LEFT JOIN json_each(state.json, '$.hosts') host ON host.key = @machine
+            WHERE state.id=1
+            """, row => (Host: row.IsDBNull(0) ? null : JsonSerializer.Deserialize<CoordinationHost>(row.GetString(0), Json),
+                GrantSeconds: row.GetInt32(1)), new Dictionary<string, object?> { ["machine"] = machine }, cancellationToken: token);
+        return rows.Count == 0 ? CoordinationEngine.AgentStatus(null, null, now) :
+            CoordinationEngine.AgentStatus(rows[0].Host, rows[0].GrantSeconds, now);
+    }
+
     /// <summary>Reads the committed projection without waiting for a command in progress.</summary>
     public async Task<T> ReadAsync<T>(Func<CoordinationState, T> read, CancellationToken token = default) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");

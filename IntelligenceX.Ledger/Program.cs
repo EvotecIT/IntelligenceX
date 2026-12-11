@@ -157,6 +157,8 @@ public static class Program {
             await store.RecordCodexQueuesAsync(report, now, ct);
             return Results.NoContent();
         });
+        app.MapGet(prefix + "/actions-job", async (string repo, long jobId, CancellationToken ct) =>
+            Results.Ok(await readiness.ReadActionsJobAsync(repo, jobId, ct)));
         app.MapGet(prefix + "/pr-ready", async (string repo, int pr, CancellationToken ct) =>
             Results.Ok(await readiness.ReadAsync(repo, pr, ct)));
         app.MapGet(prefix + "/pr-overview", async (string repo, string? after, CancellationToken ct) =>
@@ -189,7 +191,7 @@ public static class Program {
             var (links, asks) = await SessionLineageSource.ReadAsync(coordinationStore, now, ct);
             return Results.Ok(await store.TakeOverSessionAsync(command, now, links, asks, ct));
         });
-        LeaseEndpoints.Map(app, store, settings);
+        LeaseEndpoints.Map(app, store, settings, coordinationStore);
         Catalog.WorkCatalogEndpoints.Map(app, catalog, runtime);
         if (coordinationStore is not null) {
             CoordinationEndpoints.Map(app, coordinationStore, settings.DataDirectory, (link, ct) => store.RecordLinksAsync([link], ct),

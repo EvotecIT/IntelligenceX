@@ -218,6 +218,7 @@ public sealed class LedgerHttpTests {
             Assert.Equal(.25, joined.Probe.CpuUse);
             Assert.Equal("warning", joined.Probe.MemoryPressure);
             Assert.True(joined.Probe.RunnerBusy);
+            Assert.Equal("local-processes", joined.RunnerProbeScope);
             Assert.Equal(1024, Assert.Single(joined.Probe.Volumes!).FreeBytes);
             using (var accepted = await ingress.PostAsJsonAsync("api/ledger/v1/reporters/health", probeHealth with { ObservedAtUtc = DateTimeOffset.UtcNow,
                 Probe = new("unavailable", "pairing-pending") }, LedgerJson.Options, timeout.Token)) Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
