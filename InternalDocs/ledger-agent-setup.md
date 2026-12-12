@@ -402,6 +402,36 @@ commit still uses its existing grant.
 GitHub operations use the worker's own permissions, and direct merge configuration remains repository-specific.
 Update the writer and local coordination agents before enabling the policy.
 
+## Retire a helper
+
+Ledger schedules its own temporary helpers for retirement against their original grant. A requester can still
+retrieve an unconsumed result after retirement. For Codex, the agent checks the workspace, native queue and
+terminal turn before sending the archive. A changed turn holds the job. A writer refusal permits a retry,
+while an uncertain send waits for native confirmation. Claude keeps its session history for resume.
+
+For a Codex helper created outside the Ledger, first verify that the requester received and accepted its
+result, no follow-up remains, and the operator authorized retirement. On the owning machine run
+
+```text
+IntelligenceX.Ledger archive-cleanup retire-helper --thread <helper-uuid> --turn <completed-turn-uuid> --requester <original-session-uuid> --accepted-result <receipt-id>
+```
+
+The receipt ID is a local attestation referencing the acceptance evidence. Use an opaque identifier of up
+to 128 characters, starting with an ASCII letter or digit and containing only letters, digits, dot, dash,
+underscore or colon. The command checks native subagent parentage or the bridge launcher and its matching
+creation record in `CODEX_HOME/.ix-helper-bindings/<helper-uuid>.json`. A bridge chat without that record
+stays protected. A title alone never qualifies. The deferred worker checks the same binding before sending.
+This request cannot delete a worktree or register scratch paths. The original requester may keep using a
+shared checkout, but a Desktop-managed attachment can hold retirement to protect the checkout.
+
+Use the read-only `archive_status` MCP tool with the exact `thread` UUID on the owning machine for the
+local default spool, or use the CLI below for a custom spool. A missing request says nothing about native
+archive state. Check that state separately before reporting completion.
+
+New Ledger helpers are placed first in Auto-routed when the installed server supports section ordering.
+The host log distinguishes shared-server routing from persisted-only metadata. Neither receipt verifies that
+an open Desktop window has repainted.
+
 ## Schedule a Codex chat archive
 
 When a manually started Codex chat is finished, run these commands on the chat's owning machine. Both Codex and

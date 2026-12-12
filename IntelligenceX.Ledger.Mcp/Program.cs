@@ -43,6 +43,7 @@ public static class Program {
                         return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = error.Message }] };
                     }
                 }));
+            mcp.WithTools<LocalArchiveTools>();
             if (commands) mcp.WithTools<CoordinationTools>().WithTools<AskTools>().WithTools<ThreadMessageTools>(); else mcp.WithTools<LedgerTools>();
             if (leases) mcp.WithTools<LeaseTools>();
             using var host = builder.Build();

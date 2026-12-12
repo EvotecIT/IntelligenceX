@@ -44,11 +44,15 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
     }
 
     internal static ArchiveCleanupRegistration Prepare(string machine, Guid id, AgentSessionState nativeSession,
-        string? worktree, IEnumerable<string> scratch, DateTimeOffset now, bool allowNoTargets = false) {
+        string? worktree, IEnumerable<string> scratch, DateTimeOffset now, bool allowNoTargets = false, HelperRetirement? helper = null) {
         if (id == Guid.Empty || !Guid.TryParse(nativeSession.Id, out var nativeId) || id != nativeId ||
-            nativeSession is not { Provider: "codex", ThreadSource: "user", ArchiveStateKnown: true, IsArchived: false, SourceRootId.Length: > 0 } ||
-            SessionOrigin.For(nativeSession).Origin != "human" || !TryNormalize(nativeSession.WorkingDirectory, out var cwd))
-            throw new InvalidDataException("Registration requires a matching, active, manually started local Codex chat with known archive state and working directory.");
+            nativeSession is not { Provider: "codex", ArchiveStateKnown: true, IsArchived: false, SourceRootId.Length: > 0 } ||
+            !TryNormalize(nativeSession.WorkingDirectory, out var cwd))
+            throw new InvalidDataException("Registration requires a matching, active local Codex chat with known archive state and working directory.");
+        if (helper is null && (nativeSession.ThreadSource != "user" || SessionOrigin.For(nativeSession).Origin != "human"))
+            throw new InvalidDataException("This route requires a manually started chat. Use retire-helper only for a verified, accepted helper.");
+        if (helper is not null && (helper.Thread != id || !allowNoTargets || nativeSession.ThreadSource is not (null or "subagent")))
+            throw new InvalidDataException("The helper archive binding does not match this chat.");
         if (PathState(cwd) != "directory-present")
             throw new InvalidDataException("The chat working directory must exist and have no linked path components.");
 
