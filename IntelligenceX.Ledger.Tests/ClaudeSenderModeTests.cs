@@ -8,6 +8,17 @@ namespace IntelligenceX.Ledger.Tests;
 /// <summary>ask.claudeSenderMode decides whether the agent's sender may run in a session's own permission mode. Either way
 /// a delivery counts as submitted only when the desktop app won't hold it for approval.</summary>
 public sealed class ClaudeSenderModeTests {
+    [Fact]
+    public void InboxGraceEndsEvenWhenTheAgentKeepsSweeping() {
+        var grace = new InboxGrace();
+        var now = DateTimeOffset.UnixEpoch;
+        Assert.True(grace.Wait("a", 1, now));
+        Assert.True(grace.Wait("a", 1, now.AddSeconds(50)));
+        grace.ForgetCompleted([], now.AddSeconds(55));
+        Assert.False(grace.Wait("a", 1, now.AddMinutes(1)));
+        Assert.True(grace.Wait("a", 2, now.AddMinutes(1)));
+    }
+
     [Theory]
     // "recipient": the sender takes the session's recorded mode, bypass included, and the send counts.
     [InlineData("recipient", "bypassPermissions", "bypassPermissions", true)]

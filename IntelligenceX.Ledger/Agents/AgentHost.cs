@@ -311,6 +311,9 @@ internal sealed partial class AgentService {
             if (result.ReturnTo.MachineId != _machineId || result.ConsumedAtUtc is not null || result.State is not ("intent" or "held") ||
                 result.ReturnTo.Provider is not ("codex" or "claude")) continue;
             waiting.Add(result.RequestId);
+            if (result.ReturnTo.Provider == "claude" && result.State == "intent" && _settings.ClaudeInboxFirst &&
+                LedgerInbox.WakeSignalPath(_settings.HookState, result.ReturnTo.SessionId) is { } signal && File.Exists(signal) &&
+                _inboxGrace.Wait(result.RequestId, result.Generation, DateTimeOffset.UtcNow)) continue;
             // Until the Claude CLI can send, a Claude delivery is held in the Ledger, never dropped; sign-in releases it.
             // At a usage limit one delivery goes through now and then to see whether the limit has passed.
             if (result.ReturnTo.Provider == "claude" && !claudeReady && probe && !Unreachable(result.RequestId) && !Deferred("deliver:" + result.RequestId)) {
@@ -389,6 +392,7 @@ internal sealed partial class AgentService {
         CountHeld(held);
         // Deliveries in progress aren't in the feeds; their entries stay until the outcome is known.
         waiting.AddRange(_active.Values.Select(active => active.DeliveryId).OfType<string>());
+        _inboxGrace.ForgetCompleted(waiting, DateTimeOffset.UtcNow);
         ForgetUnreachable(waiting);
         foreach (var job in await PageAsync(after => _ledger.RetirementsAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
             if (job.Binding.MachineId != _machineId || job.Binding.Provider is not ("codex" or "claude") || job.CompletedAtUtc is not null ||

@@ -13,7 +13,7 @@ public sealed partial class GitHubDashboardService {
     private const int ReadinessThreadTextLimit = 240;
     private const string ReadinessChecks = """
         __typename
-        ... on CheckRun { name status conclusion isRequired(pullRequestNumber: $number) }
+        ... on CheckRun { detailsUrl name status conclusion isRequired(pullRequestNumber: $number) }
         ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
         """;
     private const string ReadinessMetadataQuery = """
@@ -54,7 +54,7 @@ public sealed partial class GitHubDashboardService {
 
         var checksTask = ReadReadinessPagesAsync(owner, name, number, head, "contexts", ReadinessChecks, token);
         var threadsTask = ReadReadinessPagesAsync(owner, name, number, head, "reviewThreads", """
-            id isResolved isOutdated path comments(first: 1) { nodes { bodyText } }
+            id isResolved isOutdated path comments(first: 1) { totalCount nodes { bodyText } } latest: comments(last: 1) { nodes { bodyText } }
             """, token);
         var reviewsTask = ReadReadinessPagesAsync(owner, name, number, head, "reviews", """
             id author { login } state submittedAt createdAt commit { oid }
@@ -137,6 +137,7 @@ public sealed partial class GitHubDashboardService {
             State = state, IsDraft = draft, Mergeable = mergeable, MergeStateStatus = mergeState, ReviewDecision = decision,
             BranchProtection = protection, ChecksState = checksState, Checks = checks.ToArray(),
             UnresolvedThreadCount = unresolved.Length,
+            FeedbackItems = unresolved.Select(ParseFeedback).ToArray(),
             UnresolvedThreadIds = ReadUnresolvedIds(unresolved),
             UnresolvedThreads = unresolved.Take(ReadinessThreadPreviewLimit).Select(ParseReadinessThread).ToArray(),
             Reviews = reviews, PendingReviewers = pending,
@@ -250,7 +251,7 @@ public sealed partial class GitHubDashboardService {
         if (string.IsNullOrWhiteSpace(name)) state = GitHubReadinessCheckState.Unknown;
         bool? required = TryGetProperty(node, "isRequired", out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? value.GetBoolean() : null;
-        return new GitHubReadinessCheck(name, state, status, conclusion, required);
+        return new GitHubReadinessCheck(name, state, status, conclusion, required) { DetailsUrl = NormalizeOptional(ReadString(node, "detailsUrl")) };
     }
 
     private static GitHubReadinessCheckState CombineReadinessChecks(List<GitHubReadinessCheck> checks, string? rollup, bool required) {
@@ -261,11 +262,21 @@ public sealed partial class GitHubDashboardService {
         return rollup is null or "SUCCESS" ? GitHubReadinessCheckState.Green : GitHubReadinessCheckState.Unknown;
     }
 
+    private static GitHubPullRequestReadiness.Feedback ParseFeedback(JsonElement thread) {
+        var comments = thread.GetProperty("comments");
+        var count = comments.TryGetProperty("totalCount", out var total) ? total.GetInt32() : 1;
+        var last = count > 1 && thread.TryGetProperty("latest", out var latest)
+            ? ReadString(latest.GetProperty("nodes").EnumerateArray().FirstOrDefault(), "bodyText") : "";
+        return new(ReadString(thread, "id"), ReadString(thread, "path"),
+            ReadString(comments.GetProperty("nodes").EnumerateArray().FirstOrDefault(), "bodyText"),
+            thread.GetProperty("isOutdated").GetBoolean(), count, last);
+    }
+
     private static GitHubReadinessThread ParseReadinessThread(JsonElement thread) {
         var first = thread.GetProperty("comments").GetProperty("nodes").EnumerateArray().FirstOrDefault();
         var text = string.Join(" ", ReadString(first, "bodyText").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (text.Length > ReadinessThreadTextLimit) text = text.Substring(0, ReadinessThreadTextLimit - 1) + "…";
-        return new GitHubReadinessThread(ReadString(thread, "path"), text, thread.GetProperty("isOutdated").GetBoolean());
+        return new GitHubReadinessThread(ReadString(thread, "path"), text, thread.GetProperty("isOutdated").GetBoolean()) { Id = ReadString(thread, "id") };
     }
 
     private static IReadOnlyList<GitHubReadinessReview> ParseReadinessReviews(List<JsonElement> nodes, string head) => nodes

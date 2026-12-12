@@ -5,10 +5,10 @@ namespace IntelligenceX.Ledger.Coordination;
 
 internal sealed record PrWatchEntry(CoordinationPrWatchRequest Request, string Owner, string Machine, CoordinationPrWatch View,
     PrWatchObservation? Previous = null, DateTimeOffset? ClosedAtUtc = null, PrWatchNotice[]? Pending = null,
-    string? OwnerNotificationId = null, string? MergeReviewRef = null);
+    string? OwnerNotificationId = null, string? MergeReviewRef = null, PrWatchObservation? PendingBaseline = null);
 
 internal sealed record PrWatchObservation(DateTimeOffset CheckedAtUtc, string Head, string Base, bool Ready, bool Conflicting,
-    string[] UnresolvedThreads, string State);
+    string[] UnresolvedThreads, string State, string[]? Versions = null, string? Failure = null, bool ChangesRequested = false);
 
 internal sealed record PrWatchNotice(PrWatchObservation Observation, string[] Events, PullRequestOwner? BaseOwner);
 
@@ -20,7 +20,8 @@ public sealed partial class CoordinationEngine {
             Id(caller.MachineId) && caller.RequesterId is null, "pr-watch-role-denied");
         Require(request is not null && Id(request.Id) && request.Id.Length <= 100 && request.Id is not ("." or ".." or "review") &&
             ProjectId(request.Project) && request.Repo is not null && RepoName.IsMatch(request.Repo) && request.Number > 0 &&
-            (request.Action == "merge" ? CommitSha(request.ExpectedHead) : request.Action is "notify" or "review" && request.ExpectedHead is null) &&
+            (request.Action == "merge" ? CommitSha(request.ExpectedHead) : request.Action is "notify" or "review" or "attention" or "observe" && request.ExpectedHead is null) &&
+            (request.Action is not ("observe" or "attention") || request.Events is null && !request.NotifyOwnerOnBaseChange) &&
             (!request.NotifyOwnerOnBaseChange || request.Action != "review") &&
             request.SessionProvider is "codex" or "claude" && Id(request.SessionId) &&
             (request.SessionAddress is null || request.SessionAddress.Length is > 0 and <= 300 && !request.SessionAddress.Any(char.IsControl)) &&
@@ -30,7 +31,8 @@ public sealed partial class CoordinationEngine {
             Repo = request.Repo.ToLowerInvariant(),
             ExpectedHead = request.ExpectedHead?.ToLowerInvariant(),
             SessionId = request.SessionProvider == "codex" ? request.SessionId.ToLowerInvariant() : request.SessionId,
-            Events = (request.Events ?? PrWatchEvents).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
+            Events = request.Action == "observe" ? [] : request.Action == "attention" ?
+                ["checks-failing", "conflicting", "review-thread", "changes-requested"] : (request.Events ?? PrWatchEvents).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
         };
         if (state.PrWatches.TryGetValue(request.Id, out var existing)) {
             var sameProject = caller.ProjectKey(existing.Request.Project) == caller.ProjectKey(request.Project) ||
@@ -75,7 +77,7 @@ public sealed partial class CoordinationEngine {
             state.PrWatches.Remove(id);
         foreach (var work in state.Work.Values.Where(work => state.PrReviews.ContainsKey(work.Request.Id)))
             state.PrReviews[work.Request.Id] = ReviewOutcome(state.PrReviews[work.Request.Id]);
-        foreach (var entry in state.PrWatches.Values.Where(entry => entry.Pending is { Length: > 0 }).ToArray())
+        foreach (var entry in state.PrWatches.Values.Where(entry => entry.Request.Action != "attention" && entry.Pending is { Length: > 0 }).ToArray())
             DispatchPrNotice(entry);
         return state.PrWatches.Values.Where(entry => entry.View.State == "watching")
             .Select(entry => (entry.View.Repo, entry.View.Number)).Distinct().ToArray();
@@ -94,7 +96,10 @@ public sealed partial class CoordinationEngine {
         var @base = read.BaseSha!;
         var ready = WatchReady(read);
         var conflicting = read.State == "open" && (read.Mergeable == "conflicting" || read.MergeState == "dirty");
-        var next = new PrWatchObservation(read.CheckedAtUtc, head, @base, ready, conflicting, read.UnresolvedThreadIds, read.State);
+        var next = new PrWatchObservation(read.CheckedAtUtc, head, @base, ready, conflicting, read.UnresolvedThreadIds, read.State,
+            read.Feedback.Select(item => item.Version).ToArray(),
+            read.Checks == "failing" ? read.FailureVersion ?? LedgerScope.Id(read.FailingChecks.Order(StringComparer.Ordinal).ToArray()) : null,
+            read.Reasons.Contains("changes-requested"));
         var identities = state.PrWatches.Values.Where(entry => entry.View.State == "watching" &&
             entry.View.Repo.Equals(read.Repo, StringComparison.OrdinalIgnoreCase) && entry.View.Number == read.Pr &&
             entry.View.CreatedAtUtc <= (startedAtUtc < read.CheckedAtUtc ? startedAtUtc : read.CheckedAtUtc)).ToArray();
@@ -102,13 +107,32 @@ public sealed partial class CoordinationEngine {
         foreach (var entry in identities) {
             var previous = entry.Previous;
             if (previous is not null && previous.CheckedAtUtc >= next.CheckedAtUtc) continue;
-            var events = ChangesFor(previous, next).Intersect(entry.View.Events, StringComparer.Ordinal).ToArray();
+            var monitor = entry.Request.Action is "observe" or "attention";
+            var changes = (monitor ? AttentionChanges(previous, next) : ChangesFor(previous, next)).ToArray();
+            var events = changes.Intersect(entry.View.Events, StringComparer.Ordinal).ToArray();
             var view = entry.View with { ObservedAtUtc = next.CheckedAtUtc, HeadCommit = head, BaseCommit = @base,
                 State = next.State == "open" ? "watching" : "finished" };
+            if (monitor) {
+                var decision = next.State != "open" ? next.State :
+                    next.Failure is not null || conflicting || next.ChangesRequested || read.UnresolvedThreads > 0
+                        ? "agent-required" : ready ? "ready" : "waiting";
+                view = view with { Decision = new(decision, read.Reasons, read.FailingChecks, read.UnresolvedThreads,
+                    (view.Decision?.Observations ?? 0) + 1,
+                    (view.Decision?.ActionableBatches ?? 0) + (changes.Length > 0 ? 1 : 0), view.Decision?.Notifications ?? 0) };
+            }
             var (review, reviewHold) = ObserveReview(entry, read, ready, head, @base);
             if (entry.Request.Action == "review") view = view with { Review = review, ReviewHold = reviewHold };
             if (view.Merge is { } merge) view = view with { Merge = ObservedMerge(merge, read) };
             var pending = entry.Pending ?? [];
+            PrWatchObservation? pendingBaseline = null;
+            // Merge notices still waiting behind an in-flight delivery. Never replay a cleared blocker.
+            if (entry.Request.Action == "attention") {
+                // Recompute against the last dispatched snapshot, including the exact thread identities.
+                var baseline = pending.Length == 0 ? previous : entry.PendingBaseline;
+                events = AttentionChanges(baseline, next).ToArray();
+                pendingBaseline = events.Length == 0 ? null : baseline;
+                pending = [];
+            }
             if (events.Length != 0) {
                 if (pending.Length >= 32) {
                     var combined = pending[^1].Events.Concat(events).Append("additional-changes").Distinct(StringComparer.Ordinal).ToArray();
@@ -117,11 +141,21 @@ public sealed partial class CoordinationEngine {
                     pending = [.. pending, new(next, events, baseOwner)];
                 }
             }
-            var updated = entry with { View = view, Previous = next, ClosedAtUtc = view.State == "finished" ? now : null, Pending = pending };
+            var updated = entry with { View = view, Previous = next, PendingBaseline = pendingBaseline, ClosedAtUtc = view.State == "finished" ? now : null, Pending = pending };
             state.PrWatches[view.Id] = updated;
             if (DispatchPrNotice(updated)) notices++;
         }
         return notices;
+    }
+
+    private static IEnumerable<string> AttentionChanges(PrWatchObservation? prior, PrWatchObservation current) {
+        if (current.State != "open") yield break;
+        if (current.Failure is not null && (prior?.Failure != current.Failure || prior.Head != current.Head))
+            yield return "checks-failing";
+        if (current.Conflicting && (prior?.Conflicting != true || prior.Head != current.Head)) yield return "conflicting";
+        if (current.ChangesRequested && prior?.ChangesRequested != true) yield return "changes-requested";
+        if (current.UnresolvedThreads.Except(prior?.UnresolvedThreads ?? []).Any() ||
+            (current.Versions ?? []).Except(prior?.Versions ?? []).Any()) yield return "review-thread";
     }
 
     private static IEnumerable<string> ChangesFor(PrWatchObservation? prior, PrWatchObservation current) {
@@ -144,10 +178,12 @@ public sealed partial class CoordinationEngine {
         var outcome = pr.Repo + "#" + pr.Number + " · " + string.Join(", ", notice.Events) +
             " · head " + observation.Head[..12] + " · base " + observation.Base[..12];
         state.Wakes.Add(wakeId, new(wakeId, entry.Owner, entry.Machine, pr.SessionProvider, pr.SessionId, pr.SessionAddress,
+            pr.Action == "attention" ? "Read pr_ready and pr_feedback for current evidence. This notice grants no merge or publication authority." :
             "Read pr_ready for the current candidate if action is needed. This notice grants no merge or publication authority.",
             null, null, now, now, now.AddHours(state.Policy.Ask.WakeExpiryHours), "due", outcome, Order: state.Sequence + 1));
         Note(wakeId, "wake-due", entry.Owner, 0);
-        state.PrWatches[entry.View.Id] = entry with { View = entry.View with { NotificationId = wakeId }, Pending = pending[1..],
+        state.PrWatches[entry.View.Id] = entry with { View = entry.View with { NotificationId = wakeId,
+            Decision = entry.View.Decision is { } d ? d with { Notifications = d.Notifications + 1 } : null }, Pending = pending[1..], PendingBaseline = null,
             OwnerNotificationId = QueueBaseOwner(entry, notice) };
         return true;
     }

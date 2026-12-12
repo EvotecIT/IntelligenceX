@@ -173,7 +173,10 @@ public sealed class GitHubPullRequestReadinessTests {
         fixture.Page("contexts", "checks-2", null, Check("test", "FAILURE"));
         fixture.Page("reviewThreads", null, "threads-2", Thread("src/one.cs", "first\n comment", false), Thread("src/resolved.cs", "done", true));
         fixture.Page("reviewThreads", "threads-2", "threads-3", Enumerable.Range(2, 5).Select(index => Thread("src/" + index + ".cs", new string('x', 300), false, true)).ToArray());
-        fixture.Page("reviewThreads", "threads-3", null, Thread("src/last.cs", "last", false));
+        var lastThread = Thread("src/last.cs", "last", false);
+        lastThread["comments"]!["totalCount"] = 2;
+        lastThread["latest"] = JsonNode.Parse("""{"nodes":[{"bodyText":"follow-up"}]}""");
+        fixture.Page("reviewThreads", "threads-3", null, lastThread);
         fixture.Page("reviews", null, "reviews-2", Review("reviewer-a", "COMMENTED", "2026-01-01T10:00:00Z", OtherHead));
         fixture.Page("reviews", "reviews-2", null, Review("reviewer-a", "APPROVED", "2026-01-01T12:00:00Z", Head));
         fixture.Page("reviewRequests", null, "requests-2");
@@ -191,6 +194,10 @@ public sealed class GitHubPullRequestReadinessTests {
         Assert.Equal(new[] { "build", "test" }, report.Checks.Select(check => check.Name));
         Assert.Equal(7, report.UnresolvedThreadCount);
         Assert.Equal(5, report.UnresolvedThreads.Count);
+        Assert.Equal("thread-src/one.cs", report.UnresolvedThreads[0].Id);
+        Assert.Equal(7, report.FeedbackItems.Length);
+        Assert.Equal("last", report.FeedbackItems[6].Body);
+        Assert.Equal("follow-up", report.FeedbackItems[6].Latest);
         Assert.Equal("first comment", report.UnresolvedThreads[0].Text);
         Assert.Equal("src/one.cs", report.UnresolvedThreads[0].Path);
         Assert.True(report.UnresolvedThreads[1].IsOutdated);
@@ -434,7 +441,7 @@ public sealed class GitHubPullRequestReadinessTests {
         ["__typename"] = "CheckRun", ["name"] = name, ["status"] = status, ["conclusion"] = conclusion, ["isRequired"] = true
     };
     private static JsonNode Thread(string path, string text, bool resolved, bool outdated = false) => new JsonObject {
-        ["path"] = path, ["isResolved"] = resolved, ["isOutdated"] = outdated,
+        ["id"] = "thread-" + path, ["path"] = path, ["isResolved"] = resolved, ["isOutdated"] = outdated,
         ["comments"] = new JsonObject { ["nodes"] = new JsonArray(new JsonObject { ["bodyText"] = text }) }
     };
     private static JsonNode Review(string actor, string state, string? at, string sha) => new JsonObject {

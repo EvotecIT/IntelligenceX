@@ -12,6 +12,18 @@ public sealed class RepositoryActivityTests : IDisposable {
     private const string Repo = "synthetic/repository";
     private string Database => Path.Combine(_directory, "ledger.sqlite");
 
+    [Fact]
+    public async Task ShortNameOnlyResolvesWhenOneObservedOwnerMatches() {
+        using var store = await OpenStoreAsync();
+        await store.IngestAsync([Event("first", new() { LastActivityAtUtc = Now, Repository = Observation() })], Now);
+        Assert.Equal(Repo, (await store.RepositoryActivityAsync("Repository", Now)).Repo);
+        await store.IngestAsync([Event("other", new() { LastActivityAtUtc = Now,
+            Repository = Observation() with { Repo = "second/repository" } })], Now);
+        var ambiguous = await store.RepositoryActivityAsync("repository", Now);
+        Assert.Contains("repository-name-ambiguous", ambiguous.Coverage);
+        Assert.Empty(ambiguous.Worktrees);
+    }
+
     [Theory]
     [InlineData("pull-request")]
     [InlineData("file")]

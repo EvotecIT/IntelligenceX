@@ -47,7 +47,7 @@ public sealed class LedgerTools(LedgerReadClient client) {
     public Task<GitHubBudgetView> GitHubBudget(CancellationToken cancellationToken = default) => client.GitHubBudgetAsync(cancellationToken);
 
     [McpServerTool(Name = "auth_state", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read GitHub, Codex and Claude sign-in facts per machine and the latest changes to them, newest first: state (signed-in, signed-out, unknown, not-installed), gh account, token source, scopes and token environment variables, Codex and Claude binaries and versions, config and credential file write times, and the agent service's sign-in state. Use it to trace a sudden sign-out or lost permission. Token values are never included.")]
+    [Description("Read GitHub, Codex and Claude sign-in facts per machine and the latest changes to them, newest first: state (signed-in, signed-out, unknown, not-installed), gh account, token source, scopes and token environment variables, Codex and Claude binaries and versions, config and credential file write times, and the agent service's sign-in state. For usage-limit wait for recovery instead of running the sign-in command. Token values are never included.")]
     public Task<AuthStateView> AuthState(string? machine = null, int changes = 30, CancellationToken cancellationToken = default) =>
         client.AuthStateAsync(machine, Math.Clamp(changes, 0, 200), cancellationToken);
 
@@ -59,6 +59,11 @@ public sealed class LedgerTools(LedgerReadClient client) {
     [Description("Read a GitHub Actions job by owner/repo and numeric job ID (after /job/ in the check URL). For queued self-hosted jobs, reports online busy, online idle, offline and unknown runner label matches in repository and organization inventories. Group and workflow eligibility are unverified. Missing inventory is unknown.")]
     public Task<ActionsJobStatus> ActionsJob(string repo, long jobId, CancellationToken cancellationToken = default) =>
         client.ActionsJobAsync(repo, jobId, cancellationToken);
+
+    [McpServerTool(Name = "pr_feedback", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description("Read changed unresolved inline threads (opening and latest comment). Use since from the last complete read. For nextOffset pass the same since and returned revision. Reset replaces local inventory. Clipped items require GitHub inspection.")]
+    public Task<FeedbackPage> Feedback(string repo, int pr, string? since = null, string? revision = null, int offset = 0,
+        CancellationToken cancellationToken = default) => client.FeedbackAsync(repo, pr, since, revision, offset, cancellationToken);
 
     [McpServerTool(Name = "pr_ready", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Read cached GitHub merge evidence for one PR, including current commit checks, all-page unresolved thread count, pending reviewers, branch requirements and known checkouts. Cached for 60 seconds. The collector checks the head before and after collection. Task merge authority remains with the caller.")]
