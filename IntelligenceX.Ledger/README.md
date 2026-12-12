@@ -165,6 +165,8 @@ ix ledger session_takeover <from-session> <by-session> [--reason "helper crashed
 
 `session_takeover` lets a live session continue the work of one that stopped. The stopped session qualifies when its verdict is stuck, it hit a usage limit, it was archived, or it has been idle past `lease.takeoverIdleMinutes` (or `lease.takeoverIdleMinutesHuman` for a personal session). Its active and queued reservations move to the new session in one transaction, keeping their keys, machines and expiry, with `previousHolder` and `takenOverAtUtc` set. The tree then shows `takenOverBy` on one side and `tookOverFrom` on the other. The reply carries what's needed to continue: the task, repository, branch, worktree, commit, pull requests, child sessions and open asks. `not-eligible` says when the session will qualify. Repeating the same takeover returns `already-taken-over`. The new session's reservations follow the normal rules from then on, so it renews them and hands branch work off as usual.
 
+For private, on-demand access to a plan or recent visible replies, see [session context](SessionContext.md).
+
 `session_trail` follows one tree through time: each session's start and parent, branches and pull requests, asks and their stages and results, reservations taken and ended, takeovers, verdict changes within the 30-day transition history, and archiving.
 
 MCP exposes `session_tree(id)` and `session_trail(id)` with the read token, and `session_takeover(from, by, reason?)` with `--lease-config`. HTTP uses `GET /session-tree?id=...`, `GET /session-trail?id=...` and `POST /session-takeover` under `/api/ledger/v1`; the takeover needs the write token.

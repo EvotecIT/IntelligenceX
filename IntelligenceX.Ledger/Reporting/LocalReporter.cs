@@ -237,6 +237,7 @@ public static class LocalReporter {
             } while (await heartbeatTimer.WaitForNextTickAsync(stop.Token));
         }
         var uploader = UploadLoop();
+        var contextWorker = SessionContextWorker.RunAsync(file, settings, stop.Token);
         _ = uploader.ContinueWith(_ => stop.Cancel(), TaskContinuationOptions.OnlyOnFaulted);
         try {
         await watcher.StartAsync(stop.Token);
@@ -349,6 +350,7 @@ public static class LocalReporter {
         } while (await timer.WaitForNextTickAsync(stop.Token));
         } finally {
             stop.Cancel();
+            await contextWorker;
             try { await uploader; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         }
         return 0;

@@ -9,8 +9,8 @@ namespace IntelligenceX.Ledger.Mcp;
 /// <summary>Stdio tools backed by the authenticated Ledger service.</summary>
 public static class Program {
     public static async Task<int> Main(string[] args) {
-        if (args.Length != 2 || args[0] is not ("--config" or "--coordination-config" or "--lease-config")) {
-            Console.Error.WriteLine("Usage: IntelligenceX.Ledger.Mcp --config <local-read-settings.json> | --coordination-config <scoped-command-settings.json> | --lease-config <separate-lease-write-settings.json>");
+        if (args.Length != 2 || args[0] is not ("--config" or "--context-config" or "--coordination-config" or "--lease-config")) {
+            Console.Error.WriteLine("Usage: IntelligenceX.Ledger.Mcp --config <local-read-settings.json> | --context-config <local-read-settings.json> | --coordination-config <scoped-command-settings.json> | --lease-config <separate-lease-write-settings.json>");
             return 2;
         }
         using var lifetime = McpProcessLifetime.CaptureParent();
@@ -18,10 +18,14 @@ public static class Program {
             var commands = args[0] == "--coordination-config";
             var leases = args[0] == "--lease-config";
             var builder = CreateHostBuilder();
+            var leaseSettings = leases ? LeaseClientSettings.Load(args[1]) : null;
+            var reader = args[0] == "--context-config" ? LedgerClientSettings.Load(args[1]) : null;
+            using var contextClient = leases || reader != null ? LoadSessionContext(args[1], leaseSettings, reader) : null;
+            if (contextClient is not null) builder.Services.AddSingleton(contextClient);
             builder.Services.AddSingleton(args[0] switch {
                 "--coordination-config" => LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(args[1])),
-                "--lease-config" => LedgerReadClient.ForLeases(LeaseClientSettings.Load(args[1])),
-                _ => new LedgerReadClient(LedgerClientSettings.Load(args[1]))
+                "--lease-config" => LedgerReadClient.ForLeases(leaseSettings!),
+                _ => new LedgerReadClient(reader ?? LedgerClientSettings.Load(args[1]))
             });
             builder.Services.AddSingleton(commands ? LocalRoute.Load(args[1]) : LocalRoute.None);
             var mcp = builder.Services.AddMcpServer(options => {
@@ -46,6 +50,7 @@ public static class Program {
             mcp.WithTools<LocalArchiveTools>();
             if (commands) mcp.WithTools<CoordinationTools>().WithTools<AskTools>().WithTools<ThreadMessageTools>(); else mcp.WithTools<LedgerTools>();
             if (leases) mcp.WithTools<LeaseTools>();
+            if (contextClient is not null) mcp.WithTools<SessionContextTools>();
             using var host = builder.Build();
             await lifetime.RunAsync(host);
             return 0;
@@ -53,6 +58,16 @@ public static class Program {
             System.Text.Json.JsonException or ArgumentException) {
             Console.Error.WriteLine("Ledger MCP could not load its local configuration.");
             return 2;
+        }
+    }
+
+    internal static SessionContextClient? LoadSessionContext(string path, LeaseClientSettings? settings, LedgerClientSettings? reader = null) {
+        try {
+            return reader != null ? SessionContextClient.LoadAdjacent(path, reader) : SessionContextClient.LoadAdjacent(path, settings!);
+        } catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+            System.Text.Json.JsonException or ArgumentException or FormatException) {
+            Console.Error.WriteLine("Ledger session context disabled because its separate settings are invalid.");
+            return null;
         }
     }
 
