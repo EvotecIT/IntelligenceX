@@ -49,5 +49,39 @@ public sealed class CoordinationStoreTests : IDisposable {
         Assert.Empty(await store.ChangesAsync(0, 100));
     }
 
+    internal static DiscussionRecord Discussion(string id) {
+        var view = new DiscussionView(id, "sample", "Release", new("machine", "codex", "37c1087a-74cd-452d-9055-cf8088c8ed61"),
+            new("machine", "claude", "fd0a4ad7-8fa5-4243-8e98-33098a2dcd93"), new("Test first", "Build", "Review"),
+            "revision", 1, 0, true, false, "pending", Now, Now.AddHours(1), true);
+        return new(view, "first-key", null, new() { ["start"] = "received" }, [view], "peer-" + id);
+    }
+
+    [Fact]
+    public async Task PruningRetiresTheIdAcrossRestartAndRejectsLateMessagesInTheSameTransaction() {
+        var path = Path.Combine(_directory, "coordination.sqlite");
+        var record = Discussion("release");
+        using (var store = new CoordinationStore(path, Policy)) {
+            await store.InitializeAsync();
+            await store.ExecuteAsync((_, s) => s.Discussions.TryAdd("release", record), Now);
+            Assert.Equal("received", await store.ReadAsync(s => s.Discussions["release"].Receipts["start"]));
+            Assert.Equal(record.View, Assert.Single(await store.ReadDiscussionsAsync(default)));
+            Assert.False(await store.DiscussionAsync("release", e => e.DiscussionIdRetired, Now, default));
+            Assert.True(await store.ExecuteAsync((_, s) => s.Discussions.Remove("release"), Now));
+        }
+        using var restarted = new CoordinationStore(path, Policy);
+        await restarted.InitializeAsync();
+        Assert.True(await restarted.DiscussionAsync("release", e => e.DiscussionIdRetired, Now, default));
+        var error = await Assert.ThrowsAsync<CoordinationConflictException>(() => restarted.ExecuteAsync((e, state) => {
+            state.Discussions.Add("release", record);
+            return e.SendThreadMessage(new(record.MessageId!, "sample", "machine", "codex", record.View.Initiator.SessionId,
+                "Late notice", "queue", "claude", record.View.Peer.SessionId), Client with { MachineId = "machine" },
+                idRetired: false, discussion: true);
+        }, Now));
+        Assert.Equal("discussion-id-retired", error.Message);
+        Assert.Empty(await restarted.ReadAsync(state => state.Discussions));
+        Assert.Empty(await restarted.ExecuteAsync((_, state) => state.ThreadMessages, Now));
+        Assert.Empty(await restarted.ChangesAsync(0, 100));
+    }
+
     public void Dispose() { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
 }

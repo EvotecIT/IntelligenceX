@@ -109,8 +109,16 @@ doesn't expose its own session ID, pass the sender's exact `senderSessionId` and
 Read `message_status` for the outcome. `accepted` means the Ledger stored the intent, `queued` means delivery is
 deferred, and `delivered` means the native client confirmed a turn start. Retry with the same ID and identical
 arguments if the original response was lost. `message_reply` uses the original message ID to route an authorized
-reply to the sender. Claude targets return `native-delivery-unavailable` until there is a qualified route that
-preserves Claude's inbound approvals.
+reply to the sender. For an existing Claude Code session use provider `claude` and its full UUID. The enrolled
+native hook retains inbound approval controls. A signal contains no message text. A queued receipt awaits a matching
+native turn in that session. When replying during the original Claude turn, use `queue` so the reply can wait for
+observation. A missing hook or unresolved receipt is a hold. Never resend under a fresh ID or fall back to a
+similarly named session.
+
+## Agree on a division of work
+
+Use [session discussions](../IntelligenceX.Ledger/Discussions.md) for a bounded exchange. A one-way message
+and its delivery receipt cannot establish agreement.
 
 ## Watch pull requests
 

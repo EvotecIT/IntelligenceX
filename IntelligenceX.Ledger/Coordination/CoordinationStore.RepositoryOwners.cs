@@ -13,21 +13,31 @@ public sealed partial class CoordinationStore {
             property.ShouldSerialize = static (_, _) => false;
     }
 
-    private static async Task<(CoordinationState State, string Json, bool MigrateOwners)> ReadProjectionAsync(
+    private async Task<(CoordinationState State, string Json, bool MigrateOwners, string Discussions)> ReadProjectionAsync(
         SQLiteAsyncSession db, CancellationToken token) {
+        // Avoid copying discussion histories on every unrelated heartbeat. Only share immutable bytes from
+        // a committed revision. Every reader gets its own dictionary if it actually inspects discussions.
+        var known = Volatile.Read(ref _discussionSnapshot);
         var rows = await db.QueryAsListAsync("""
-            SELECT s.json, o.revision, o.json FROM coordination_state s
+            SELECT s.json, o.revision, o.json, d.revision,
+                CASE WHEN d.revision <> @known THEN d.json END FROM coordination_state s
             LEFT JOIN coordination_repository_owners o ON o.id=s.id
+            LEFT JOIN coordination_discussions d ON d.id=s.id
             WHERE s.id=1
             """, row => (Projection: row.GetString(0), Revision: row.IsDBNull(1) ? (long?)null : row.GetInt64(1),
-                Owners: row.IsDBNull(2) ? null : row.GetString(2)),
+                Owners: row.IsDBNull(2) ? null : row.GetString(2), DiscussionRevision: row.IsDBNull(3) ? 0 : row.GetInt64(3),
+                Discussions: row.IsDBNull(4) ? null : row.GetString(4)),
+            new Dictionary<string, object?> { ["known"] = known.Revision },
             cancellationToken: token);
-        var (projection, revision, owners) = rows.Single();
+        var (projection, revision, owners, discussionRevision, changed) = rows.Single();
+        var discussions = discussionRevision == 0 ? "{}" : changed ?? known.Json;
+        if (changed is not null) Volatile.Write(ref _discussionSnapshot, new(discussionRevision, changed));
         var state = JsonSerializer.Deserialize<CoordinationState>(projection, Json)!;
+        state.DiscussionProjection = new(() => ReadDiscussions(discussions));
         var currentOwners = owners is not null && revision == state.Policy.Revision;
         if (currentOwners)
             state.Policy.AllowedRepositoryOwners = JsonSerializer.Deserialize<string[]>(owners!, Json)!;
-        return (state, projection, !currentOwners && state.Policy.AllowedRepositoryOwners.Length > 0);
+        return (state, projection, !currentOwners && state.Policy.AllowedRepositoryOwners.Length > 0, discussions);
     }
 
     private static Task SaveRepositoryOwnersAsync(SQLiteAsyncSession db, CoordinationPolicy policy, CancellationToken token) =>

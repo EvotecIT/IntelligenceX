@@ -28,13 +28,15 @@ internal sealed partial class AgentService {
         var evidence = signal is null ? "claude-native-session-id-required" :
             !File.Exists(signal) ? "claude-session-not-enrolled" : null;
         if (evidence is not null) {
-            if (wake.Delivery?.EvidenceRef != evidence)
-                Start("hold:" + wake.Id, () => _ledger.WakeDeliveryAsync(wake.Id,
-                    new("hold-" + LocalFiles.Hash(wake.Id)[..24], "held", evidence), stop));
+            if (wake.Delivery?.EvidenceRef != evidence) {
+                var hold = new CoordinationWakeDeliveryCommand("hold-" + LocalFiles.Hash(wake.Id)[..24], "held", evidence);
+                if (wake.Message is null) Start("hold:" + wake.Id, () => _ledger.WakeDeliveryAsync(wake.Id, hold, stop));
+                else Start("hold-message:" + wake.Id, () => _ledger.ThreadMessageDeliveryAsync(wake.Id, hold, stop));
+            }
             return;
         }
         // The same file serves the shared and local stores. A hook checks both queues when it runs.
-        var key = "claude-wake-signal:" + Path.GetFileNameWithoutExtension(signal);
+        var key = (wake.Message is null ? "claude-wake-signal:" : "claude-message-signal:") + Path.GetFileNameWithoutExtension(signal);
         Start(key, () => {
             Defer(key);
             LocalFiles.WriteAtomic(signal!, Guid.NewGuid().ToString("N"));

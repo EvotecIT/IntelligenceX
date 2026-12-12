@@ -28,6 +28,7 @@ public static class Program {
                 _ => new LedgerReadClient(reader ?? LedgerClientSettings.Load(args[1]))
             });
             builder.Services.AddSingleton(commands ? LocalRoute.Load(args[1]) : LocalRoute.None);
+            if (commands) builder.Services.AddSingleton(new DiscussionSigner(args[1]));
             var mcp = builder.Services.AddMcpServer(options => {
                 options.ServerInstructions = commands ?
                     "Scoped durable coordination. Read compact state, submit an immutable authorized request once, and let code wait and schedule. " +
@@ -48,7 +49,7 @@ public static class Program {
                     }
                 }));
             mcp.WithTools<LocalArchiveTools>();
-            if (commands) mcp.WithTools<CoordinationTools>().WithTools<AskTools>().WithTools<ThreadMessageTools>(); else mcp.WithTools<LedgerTools>();
+            if (commands) mcp.WithTools<CoordinationTools>().WithTools<AskTools>().WithTools<ThreadMessageTools>().WithTools<DiscussionTools>(); else mcp.WithTools<LedgerTools>();
             if (leases) mcp.WithTools<LeaseTools>();
             if (contextClient is not null) mcp.WithTools<SessionContextTools>();
             using var host = builder.Build();

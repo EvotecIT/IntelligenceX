@@ -1,0 +1,21 @@
+using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Coordination;
+
+namespace IntelligenceX.Ledger.Hosting;
+
+internal static partial class CoordinationEndpoints {
+    private static void MapDiscussions(WebApplication app, CoordinationStore store) {
+        app.MapPost(Prefix + "/discussions", async (DiscussionCommand command, HttpContext http, CancellationToken ct) => {
+            var caller = Caller(http);
+            var result = await store.DiscussionAsync(command.Id, engine => engine.Discuss(command, caller), DateTimeOffset.UtcNow, ct);
+            if (store.DiscussionAnswer is { } answer) {
+                for (int i = 0; i < result.Items.Length; i++) {
+                    var item = result.Items[i];
+                    if (item.State == "needs-owner")
+                        result.Items[i] = item with { OwnerAnswer = await answer(item.Id, item.Revision, ct) };
+                }
+            }
+            return Results.Ok(result);
+        });
+    }
+}

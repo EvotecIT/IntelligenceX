@@ -1,4 +1,5 @@
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Hosting;
 using IntelligenceX.Ledger.Storage;
 
@@ -6,7 +7,7 @@ namespace IntelligenceX.Ledger.Catalog;
 
 /// <summary>Reconcile locally without holding up a display or polling GitHub on each request.</summary>
 internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime runtime, LedgerStore store,
-    WorkCatalogSettings? settings) : BackgroundService {
+    WorkCatalogSettings? settings, CoordinationStore? coordination = null) : BackgroundService {
     private sealed record Snapshot(WorkReconcileView View, OwnerCard[] Merges);
     private Snapshot _current = new(new(DateTimeOffset.MinValue, null, [], [],
         [catalog == null ? "work-catalog-not-configured" : "projection-starting"], false), []);
@@ -56,14 +57,24 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
 
     internal async Task<OwnerDashboard> ReadAsync(string? repo, string? id, CancellationToken token) {
         var current = Volatile.Read(ref _current);
-        var result = OwnerProjection.Build(current.View, await store.OwnerCardsAsync(token), DateTimeOffset.UtcNow, repo, current.Merges, id);
+        var saved = await store.OwnerCardsAsync(token);
+        var discussions = await DiscussionsAsync(token);
+        var result = OwnerProjection.Build(current.View, saved, DateTimeOffset.UtcNow, repo, current.Merges, id, discussions);
         await store.AddOwnerMetricsAsync(result, repo, token);
         return result;
     }
 
     internal Task<OwnerCard?> RespondAsync(OwnerReceipt input, CancellationToken token) {
         if (string.IsNullOrWhiteSpace(input.Id)) throw new ArgumentException("Missing identity.");
-        return store.RespondAsync(input, () => CurrentBoard(input.Id), DateTimeOffset.UtcNow, token);
+        return store.RespondAsync(input, () => CurrentBoard(input.Id), DateTimeOffset.UtcNow, token,
+            async ct => (await DiscussionsAsync(ct)).FirstOrDefault(c => c.Id == input.Id));
+    }
+
+    private async Task<OwnerCard[]> DiscussionsAsync(CancellationToken token) {
+        if (coordination is null) return [];
+        var discussions = await coordination.ReadDiscussionsAsync(token);
+        var now = DateTimeOffset.UtcNow;
+        return discussions.Select(d => OwnerDiscussions.Card(d, now)).OfType<OwnerCard>().ToArray();
     }
 
     private OwnerCard? CurrentBoard(string id) {

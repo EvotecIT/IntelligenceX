@@ -11,6 +11,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     private readonly SQLite _database = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private FileStream? _writerLease;
+    private DateTimeOffset _nextDiscussionSweep;
     internal string? LocalAskMachine { get; init; }
     internal IReadOnlyDictionary<string, string>? LocalRepositoryAliases { get; init; }
     internal Context.ProjectContextService? ProjectContext { get; init; }
@@ -44,6 +45,9 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
               json_extract(json,'$.binding.machineId'));
             CREATE TABLE IF NOT EXISTS coordination_ask_titles(request TEXT PRIMARY KEY,title TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_thread_messages(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_discussions(
+              id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_retired_discussions(id TEXT PRIMARY KEY NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_pr_watches(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_pr_reviews(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_question_pickups(
@@ -127,15 +131,16 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
 
     private async Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
         DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,
-        bool checkLegacyImport = false, bool includePrWatches = false) {
+        bool checkLegacyImport = false, bool includePrWatches = false, string? discussionId = null) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         var aliases = ProjectContext is null ? null : await ProjectContext.RepositoryAliasesAsync(token);
         await _gate.WaitAsync(token);
         try {
             await using var db = await _database.OpenSessionAsync(path, token);
             List<CoordinationArchiveEntry>? archived = null;
+            var sweep = discussionId == null && now >= _nextDiscussionSweep;
             var committed = await db.RunInTransactionAsync(async (tx, ct) => {
-                var (state, value, migrateOwners) = await ReadProjectionAsync(tx, ct);
+                var (state, value, migrateOwners, discussions) = await ReadProjectionAsync(tx, ct);
                 var policyRevision = state.Policy.Revision;
                 var branchIdentitiesJson = await tx.ExecuteScalarAsync("SELECT json FROM coordination_branch_repository_identities WHERE id=1",
                     cancellationToken: ct) as string ?? "{}";
@@ -221,11 +226,15 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     await tx.ExecuteScalarAsync("SELECT 1 FROM coordination_changes WHERE request=@request AND stage='thread-message-accepted' LIMIT 1",
                         new Dictionary<string, object?> { ["request"] = messageId }, cancellationToken: ct) is not null;
                 var engine = new CoordinationEngine(state, now, configuredPrincipals) {
+                    DiscussionIdRetired = discussionId is not null &&
+                        await tx.ExecuteScalarAsync("SELECT 1 FROM coordination_retired_discussions WHERE id=@id",
+                            new Dictionary<string, object?> { ["id"] = discussionId }, ct) is not null,
                     ArchivedDependencies = archivedDependencies, LocalAskMachine = LocalAskMachine, ArchivedImportMachine = importedMachine,
                     ThreadMessageIdRetired = messageRetired, RepositoryAliases = aliases?.Aliases ?? LocalRepositoryAliases,
                     ExplicitRepositoryProjects = aliases?.ExplicitRepositoryProjects,
                     RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null)
                 };
+                if (sweep && discussions != "{}") engine.SweepDiscussions();
                 engine.PreserveBranchRepositoryIdentities();
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));
                 var result = command(engine, state, archivedEntry);
@@ -251,6 +260,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 if (updatedMessages != messageState) await tx.ExecuteNonQueryAsync(
                     "INSERT OR REPLACE INTO coordination_thread_messages(id,json) VALUES(1,@json)",
                     new Dictionary<string, object?> { ["json"] = updatedMessages }, ct);
+                if (state.DiscussionProjection.IsValueCreated)
+                    await SaveDiscussionsAsync(tx, state, discussions, ct);
                 if (watchState is not null && JsonSerializer.Serialize(state.PrWatches, Json) is { } updatedWatches && updatedWatches != watchState)
                     await tx.ExecuteNonQueryAsync("INSERT OR REPLACE INTO coordination_pr_watches(id,json) VALUES(1,@json)",
                         new Dictionary<string, object?> { ["json"] = updatedWatches }, ct);
@@ -283,6 +294,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 archived = engine.Archived;
                 return result;
             }, token);
+            if (sweep) _nextDiscussionSweep = now.AddMinutes(5);
             if (archived is { Count: > 0 }) Archived?.Invoke(archived);
             return committed;
         } finally { _gate.Release(); }
@@ -313,13 +325,14 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     internal async Task<CodexArchiveGuard> CodexArchiveGuardAsync(CoordinationPrincipal caller, Guid threadId, CancellationToken token) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         await using var db = await _database.OpenSessionAsync(path, token);
-        // A single SQLite statement sees all three projections at the same committed revision.
+        // A single SQLite statement sees all four projections at the same committed revision.
         var projections = await db.QueryAsListAsync("""
             SELECT json,
                 COALESCE((SELECT json FROM coordination_thread_messages WHERE id=1), '{}'),
-                COALESCE((SELECT json FROM coordination_pr_watches WHERE id=1), '{}')
+                COALESCE((SELECT json FROM coordination_pr_watches WHERE id=1), '{}'),
+                COALESCE((SELECT json FROM coordination_discussions WHERE id=1), '{}')
             FROM coordination_state WHERE id=1
-            """, row => (State: row.GetString(0), Messages: row.GetString(1), Watches: row.GetString(2)), cancellationToken: token);
+            """, row => (State: row.GetString(0), Messages: row.GetString(1), Watches: row.GetString(2), Discussions: row.GetString(3)), cancellationToken: token);
         var snapshot = projections.Single();
         var state = JsonSerializer.Deserialize<CoordinationState>(snapshot.State, Json)
             ?? throw new InvalidDataException("Coordination projection is unavailable.");
@@ -327,10 +340,11 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             ?? throw new InvalidDataException("Thread message projection is unavailable.");
         state.PrWatches = JsonSerializer.Deserialize<Dictionary<string, PrWatchEntry>>(snapshot.Watches, Json)
             ?? throw new InvalidDataException("PR watch projection is unavailable.");
+        state.DiscussionProjection = new(() => ReadDiscussions(snapshot.Discussions));
         return CoordinationEngine.CodexArchiveGuardFor(state, caller, threadId);
     }
 
-    private static async Task<CoordinationState> ReadStateAsync(SQLiteAsyncSession db, CancellationToken token) =>
+    private async Task<CoordinationState> ReadStateAsync(SQLiteAsyncSession db, CancellationToken token) =>
         (await ReadProjectionAsync(db, token)).State;
 
     /// <summary>One archived request, or null.</summary>

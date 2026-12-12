@@ -279,6 +279,8 @@ internal sealed class LocalCoordination : IAsyncDisposable {
             }
         });
         CoordinationEndpoints.Map(app, store, folder, bootstrapCheckoutAliases: snapshot.Bootstrap ? snapshot.RepositoryAliases : null);
+        app.MapPost("/api/coordination/v1/discussions/attest", (DiscussionCommand command, HttpContext http) =>
+            AttestDiscussion(settings, CoordinationEndpoints.Caller(http), command));
         await app.StartAsync(token).ConfigureAwait(false);
         var endpoint = "http://127.0.0.1:" + settings.LocalCoordinationPort.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/";
         // The sessions' client file sits beside the Ledger's, where the ask tools look for it.
@@ -296,6 +298,26 @@ internal sealed class LocalCoordination : IAsyncDisposable {
     /// read, or a bootstrap policy whose checkouts are gone or that the Ledger ended. Changing authorized mappings or
     /// replacing bootstrap checkout evidence also requires a restart.</summary>
     internal bool Stale(AgentSettings settings) => Current(settings) is not { } snapshot || Differs(snapshot, settings);
+
+    // This route is exclusive to the authenticated loopback listener. The host credential never goes to MCP.
+    private static IResult AttestDiscussion(AgentSettings settings, CoordinationPrincipal caller, DiscussionCommand command) {
+        if (caller.Role != "client" || caller.RequesterId != null || caller.MachineId != settings.MachineId ||
+            command.SenderProvider is not ("codex" or "claude") ||
+            !Guid.TryParseExact(command.SenderSessionId, "D", out var session) || session == Guid.Empty ||
+            command.SenderSessionId != session.ToString("D") || (command.SentAtUtc - DateTimeOffset.UtcNow).Duration() > TimeSpan.FromMinutes(3) ||
+            command.Proof is not { Attestation: null } proof || !proof.Verify(command) ||
+            !DiscussionKeyStore.Matches(DiscussionKeyStore.DirectoryFor(settings.CoordinationConfig), command.SenderProvider,
+                session, proof.PublicKey))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        try {
+            var host = CoordinationClientSettings.Load(settings.CoordinationConfig);
+            if (host.MachineId is not null && host.MachineId != settings.MachineId)
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return Results.Ok(proof.Attest(host.Token, command));
+        } catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException) {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
 
     private bool Differs(Snapshot snapshot, AgentSettings settings) => !snapshot.Policy.Machines.Any(m => m.Id == settings.MachineId) ||
         !snapshot.Projects.Order(StringComparer.Ordinal).SequenceEqual(_scopes.Projects.Order(StringComparer.Ordinal), StringComparer.Ordinal) ||

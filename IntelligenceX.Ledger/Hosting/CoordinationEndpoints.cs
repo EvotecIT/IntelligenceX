@@ -28,7 +28,7 @@ internal static partial class CoordinationEndpoints {
     }
 
     internal static CoordinationPrincipal Caller(HttpContext context) => (CoordinationPrincipal)context.Items[typeof(CoordinationPrincipal)]!;
-    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/pr-watches", "/messages", "/images", "/imports" }
+    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/pr-watches", "/messages", "/discussions", "/images", "/imports" }
         .Any(suffix => path.StartsWithSegments(Prefix + suffix));
 
     internal static async Task<bool> AuthenticateAsync(HttpContext context, string bearer, CoordinationConfiguration config,
@@ -73,6 +73,7 @@ internal static partial class CoordinationEndpoints {
         MapWakes(app, store);
         MapPrWatches(app, store, merges);
         MapThreadMessages(app, store);
+        MapDiscussions(app, store);
         app.MapGet(Prefix + "/requests/checkout-project", (string project, string repository, HttpContext http) => {
             var caller = Caller(http);
             var matches = CoordinationProjects.RepositoryOwner(repository) is not null && caller.AllowsProject(repository) &&
@@ -180,7 +181,9 @@ internal static partial class CoordinationEndpoints {
             var p = Caller(http);
             var visible = await store.ExecuteAsync((_, s) => changes.Where(c => {
                 if (p.Role == "operator") return true;
-                if (c.Stage == "policy-updated") return false;
+                if (c.Stage == "policy-updated" || c.Stage.StartsWith("discussion-", StringComparison.Ordinal) ||
+                    c.Stage.StartsWith("thread-message-", StringComparison.Ordinal) ||
+                    c.Stage.StartsWith("wake-", StringComparison.Ordinal)) return false;
                 if (c.Stage is "goal-updated" or "goal-paused" or "goal-stopped")
                     return s.Goals.TryGetValue(c.RequestId, out var goal) && goal.Owner == p.Id;
                 return s.Work.TryGetValue(c.RequestId, out var w) &&

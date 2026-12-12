@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text.Json;
 using IntelligenceX.Ledger.Agents;
 using IntelligenceX.Ledger.Contracts;
@@ -357,6 +358,58 @@ public sealed class LocalCoordinationTests {
     private static string? Outcome(McpException error) {
         using var json = JsonDocument.Parse(error.Message);
         return json.RootElement.GetProperty("outcome").GetString();
+    }
+
+    [Fact]
+    public async Task LoopbackAttestsOnlyFreshSignedCommandsFromAnExistingLocalSessionKey() {
+        var root = LedgerTestPaths.NewDirectory("local-attestation");
+        Directory.CreateDirectory(root);
+        try {
+            var settings = new AgentSettings {
+                MachineId = "synthetic-machine", ReporterConfig = Path.Combine(root, "reporter.json"),
+                CoordinationConfig = Path.Combine(root, "host-client.json"), StateDirectory = Path.Combine(root, "state"),
+                WorkspaceRoot = Path.Combine(root, "work"), Capabilities = ["reservation"], LocalCoordinationPort = FreePort()
+            };
+            var host = new CoordinationClientSettings("http://127.0.0.1:1/", new string('h', 32));
+            File.WriteAllText(settings.CoordinationConfig, JsonSerializer.Serialize(host));
+            LocalCoordination.Cache(settings, Policy, ["sample"]);
+            await using var local = await LocalCoordination.StartAsync(settings, CancellationToken.None);
+            Assert.NotNull(local);
+            using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(Path.Combine(root, LocalCoordination.ClientFileName)));
+            using var hostRole = LedgerReadClient.ForCoordination(new(local.Endpoint, local.HostToken));
+            var directory = DiscussionKeyStore.DirectoryFor(settings.CoordinationConfig);
+            var id = Guid.NewGuid();
+            var command = new DiscussionCommand("inbox", "", "codex", id.ToString("D"), DateTimeOffset.UtcNow);
+            using var foreign = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var unregistered = command with { Proof = DiscussionProof.Create(command, foreign) };
+            await Forbidden(client, unregistered);
+            Assert.False(Directory.Exists(directory));
+            using var key = DiscussionKeyStore.Open(directory, "codex", id);
+            var signed = command with { Proof = DiscussionProof.Create(command, key) };
+            await Forbidden(client, unregistered);
+            await Forbidden(hostRole, signed);
+            await Forbidden(client, signed with { Notify = true });
+            var stale = command with { SentAtUtc = DateTimeOffset.UtcNow.AddMinutes(-5) };
+            await Forbidden(client, stale with { Proof = DiscussionProof.Create(stale, key) });
+            var proof = await client.AttestDiscussionAsync(signed);
+            Assert.True(proof.Verify(signed));
+            Assert.True(proof.AttestedBy(host.Token, signed with { Proof = proof }));
+            Assert.False(proof.AttestedBy(local.HostToken, signed));
+            Assert.False(proof.AttestedBy(host.Token, signed with { SenderProvider = "claude" }));
+            Assert.False(proof.AttestedBy(host.Token, signed with { SenderSessionId = Guid.NewGuid().ToString() }));
+            Assert.False((proof with { Signature = unregistered.Proof!.Signature }).AttestedBy(host.Token, signed));
+            Assert.False((proof with { PublicKey = unregistered.Proof!.PublicKey }).AttestedBy(host.Token, signed));
+            await Forbidden(client, signed with { Proof = proof });
+            File.WriteAllText(settings.CoordinationConfig, JsonSerializer.Serialize(host with { MachineId = "other-machine" }));
+            await Forbidden(client, signed);
+        } finally {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+
+        static async Task Forbidden(LedgerReadClient client, DiscussionCommand command) {
+            var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.AttestDiscussionAsync(command));
+            Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+        }
     }
 
     private static int FreePort() {

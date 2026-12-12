@@ -21,18 +21,22 @@ internal static class OwnerProjection {
     }
 
     internal static OwnerDashboard Build(WorkReconcileView catalog, OwnerCard[] saved, DateTimeOffset now,
-        string? repo, OwnerCard[] recent, string? id = null) {
+        string? repo, OwnerCard[] recent, string? id = null, OwnerCard[]? discussions = null) {
         if (repo != null && !OwnerTopics.Repo(repo)) throw new ArgumentException("Invalid repository.");
         bool Match(string? name) => repo == null || string.Equals(name, repo, StringComparison.OrdinalIgnoreCase);
         var coverage = catalog.Coverage.ToList();
         if (now - catalog.AsOfUtc > TimeSpan.FromMinutes(6)) coverage.Add("projection-stale");
-        var explicitTopics = saved.Where(c => c.Id.StartsWith("topic:", StringComparison.Ordinal)).ToArray();
         var byId = saved.ToDictionary(c => c.Id);
+        OwnerCard WithReceipt(OwnerCard card) =>
+            byId.TryGetValue(card.Id, out var savedCard) && card.Revision == savedCard.Revision ? savedCard : card;
+        // A stored discussion receipt alone never keeps an escalation visible.
+        var explicitTopics = saved.Where(c => OwnerTopics.ValidId(c.Id))
+            .Concat((discussions ?? []).Select(WithReceipt)).ToArray();
         var urls = explicitTopics.Where(c => Match(c.Repo) && !OwnerTopics.Terminal(c) && c.Url != null && OwnerTopics.Attention(c))
             .Select(c => c.Url).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var board = catalog.Tasks.Where(t => Match(t.Repo) && t.Verdict != V.Archived).Select(Board)
             .Where(c => !urls.Contains(c.Url))
-            .Select(c => byId.TryGetValue(c.Id, out var savedCard) && c.Revision == savedCard.Revision ? savedCard : c);
+            .Select(WithReceipt);
         var all = explicitTopics.Where(c => Match(c.Repo)).Concat(board).Select(c => OwnerTopics.Current(c, now))
             .OrderByDescending(c => c.UpdatedAtUtc).ThenBy(c => c.Id, StringComparer.Ordinal).ToArray();
         var attention = all.Where(OwnerTopics.Attention).OrderBy(c => c.Receipt is "answered" or "acknowledged" or "snoozed").ToArray();

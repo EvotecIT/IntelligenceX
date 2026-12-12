@@ -28,6 +28,10 @@ public sealed record CoordinationWakePage(CoordinationWake[] Items, long? NextOr
 public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string Stage, string? EvidenceRef = null) {
     /// <summary>A native Claude hook claim whose transcript may prove delivery even if the queue receipt is lost.</summary>
     public const string ClaudeNativeClaim = "claude-hook-rewake-unconfirmed";
+    /// <summary>An exact enrolled session claimed addressed input but has not confirmed hook output.</summary>
+    public const string ClaudeMessageClaim = "claude-message-inbox-unconfirmed";
+    /// <summary>Addressed input printed by the hook and still awaiting a matching native turn.</summary>
+    public const string ClaudeMessageQueued = "claude-message-inbox-queued";
 
     /// <summary>The sending host's time at dispatch, for comparison with its own native turn timestamps.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

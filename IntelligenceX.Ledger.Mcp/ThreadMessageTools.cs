@@ -10,7 +10,7 @@ namespace IntelligenceX.Ledger.Mcp;
 [McpServerToolType]
 public sealed class ThreadMessageTools(LedgerReadClient client) {
     [McpServerTool(Name = "message", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Send user-authorized text to one exact existing session on an enrolled machine. Provide a stable id, project, machine, provider and full session UUID. mode=now starts an idle session immediately or reports why it cannot; mode=queue allows delivery after its current turn. apply=true is required. Specify your own senderSessionId and senderProvider if the current client does not supply them. Acceptance is not delivery. Never reuse an id with changed text or routing.")]
+    [Description("Send user-authorized text to one exact existing session on an enrolled machine. Provide a stable id, project, machine, provider and full session UUID. mode=now allows 30 seconds for pickup. mode=queue allows later delivery. Claude requires its enrolled native inbox. apply=true is required. Specify your own senderSessionId and senderProvider if the current client does not supply them. Acceptance is not delivery. Never reuse an id with changed text or routing.")]
     public Task<CoordinationThreadMessageStatus> Send(string id, string project, string machine, string provider,
         string sessionId, string text, string mode, bool apply = false, string? senderSessionId = null, string? senderProvider = null,
         CancellationToken token = default) {
@@ -21,12 +21,12 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
     }
 
     [McpServerTool(Name = "message_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Check one addressed message by its immutable id. Accepted, sending, queued, delivered, refused and uncertain are distinct states.")]
+    [Description("Check one addressed message by its immutable id. Accepted, held, sending, queued, delivered, refused and uncertain are distinct. Claude delivery requires a matching native inbox receipt and assistant turn.")]
     public Task<object> Status(string id, CancellationToken token = default) =>
         ReadLookup.ReadAsync(client.ThreadMessageStatusAsync(id, token), nameof(id), id, "message-not-found");
 
     [McpServerTool(Name = "message_reply", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Send an authorized reply to the original sender of a Ledger message. Use a new stable reply id, the original message id, and an explicit mode of now or queue. apply=true is required.")]
+    [Description("Send an authorized reply to the original sender of a Ledger message. Use a new stable reply id, the original message id, and an explicit mode of now or queue. Claude replies made before Stop must use queue and remain held until the original turn is observed. apply=true is required.")]
     public Task<CoordinationThreadMessageStatus> Reply(string id, string originalId, string text, string mode,
         bool apply = false, string? senderSessionId = null, string? senderProvider = null, CancellationToken token = default) {
         RequireApply(apply);
@@ -51,7 +51,7 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
 
     /// <summary>What to change for the refusals a caller can fix itself.</summary>
     private static readonly Dictionary<string, string> Hints = new(StringComparer.Ordinal) {
-        ["invalid-message-id"] = "id is a stable identifier of letters, digits, '.', '-', '_' or ':', at most 120 characters.",
+        ["invalid-message-id"] = "id is a stable identifier of letters, digits, '.', '-', '_' or ':', at most 120 characters. IDs matching peer- plus 64 lowercase hex characters are reserved.",
         ["invalid-message-project"] = "project is a repository name such as CanopyX, owner/name, or a clone URL.",
         ["invalid-message-machine"] = "machine is one of the machines in the Ledger policy, such as win-pc.",
         ["invalid-message-provider"] = "provider is codex or claude.",

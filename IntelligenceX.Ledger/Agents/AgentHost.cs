@@ -383,6 +383,8 @@ internal sealed partial class AgentService {
         try {
             foreach (var message in await PageAsync(after => _ledger.ThreadMessagesAsync(after, stop), page => page.Items,
                 page => page.NextOrder).ConfigureAwait(false)) {
+                if (message.MachineId == _machineId && message.Provider == "claude" && message.Message is not null)
+                    SignalClaudeWake(message, stop);
                 if (message.MachineId == _machineId && message.Provider == "codex" && message.Message is not null &&
                     !Deferred(MessageRetryPrefix + message.Id))
                     Start("message:" + message.Id, () => DeliverWakeAsync(message, stop));

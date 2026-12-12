@@ -110,6 +110,8 @@ public sealed class LedgerCoordinationBackupTests(ITestOutputHelper output) {
                 await store.InitializeAsync();
                 (active, result) = await store.ExecuteAsync((e, s) => {
                     Initialize(e, s);
+                    s.Discussions.Add("release", CoordinationStoreTests.Discussion("release"));
+                    s.Discussions.Add("retired", CoordinationStoreTests.Discussion("retired"));
                     var finished = e.Submit(Help(), Requester);
                     Start(e, s, finished);
                     var artifact = new CoordinationArtifactStore(Path.Combine(source, "coordination-results"))
@@ -124,6 +126,7 @@ public sealed class LedgerCoordinationBackupTests(ITestOutputHelper output) {
                     e.SetGoal(new("stopped", "", 0, false, true, "stop-authorization", ["criterion"]), Requester, 0);
                     return (occupied, artifact);
                 }, Now);
+                Assert.True(await store.ExecuteAsync((_, s) => s.Discussions.Remove("retired"), Now));
                 journal = await store.ChangesAsync(0, 100);
             }
             Assert.Equal("admitted", active.State);
@@ -150,6 +153,10 @@ public sealed class LedgerCoordinationBackupTests(ITestOutputHelper output) {
             }
             using (var restored = new CoordinationStore(Path.Combine(target, "coordination.sqlite"), Policy)) {
                 await restored.InitializeAsync();
+                Assert.True(await restored.DiscussionAsync("retired", e => e.DiscussionIdRetired, Now, default));
+                var discussion = Assert.Single(await restored.ReadAsync(s => s.Discussions.Values.ToArray()));
+                Assert.Equal(CoordinationStoreTests.Discussion("release").View, Assert.Single(discussion.History));
+                Assert.Equal("received", discussion.Receipts["start"]);
                 await restored.ExecuteAsync((e, s) => {
                     Assert.False(s.Policy.Enabled);
                     Assert.True(s.Goals["task"].Paused);
