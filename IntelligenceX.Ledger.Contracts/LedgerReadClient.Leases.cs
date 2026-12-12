@@ -6,6 +6,9 @@ namespace IntelligenceX.Ledger.Contracts;
 
 public sealed partial class LedgerReadClient {
     private string? _leaseWriteToken;
+    public Task<LedgerCapabilities> CapabilitiesAsync(CancellationToken token = default) =>
+        GetAsync("api/ledger/v1/capabilities", LedgerReadJson.Default.LedgerCapabilities, token);
+
 
     /// <summary>Enables only the explicit lease mutation methods with separate write credentials.</summary>
     public static LedgerReadClient ForLeases(LeaseClientSettings settings) => new(settings.ReadSettings()) { _leaseWriteToken = settings.WriteToken };

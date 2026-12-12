@@ -627,6 +627,35 @@ public sealed class CoordinationAskTests {
     }
 
     [Fact]
+    public void OverallOverflowPreservesRepresentableUsageGroups() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.Ask(Ask(), Sessions);
+        engine.Ask(Ask("other"), Sessions);
+        engine.RecordUsage("ask-1", new("wake", "codex", "gpt-6", long.MaxValue, 0, 0, long.MaxValue, "pc", Now), PcHost);
+        engine.RecordUsage("other", new("delivery", "claude", "haiku", 1, 0, 0, 1, "pc", Now), PcHost);
+        var report = engine.UsageReport(DateOnly.FromDateTime(Now.UtcDateTime), _ => true);
+        Assert.Null(report.Total);
+        Assert.Equal([long.MaxValue, 1L], report.ByRequest.Select(row => row.InputTokens).ToArray());
+        Assert.Equal([1L, long.MaxValue], report.ByKind.Select(row => row.TotalTokens).ToArray());
+    }
+
+    [Fact]
+    public void NonfiniteOverallCostDoesNotPreventSerializingGroups() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.Ask(Ask(), Sessions);
+        engine.Ask(Ask("other"), Sessions);
+        engine.RecordUsage("ask-1", new("wake", "codex", "gpt-6", 1, 0, 0, 1, "pc", Now, double.MaxValue), PcHost);
+        engine.RecordUsage("other", new("delivery", "claude", "haiku", 1, 0, 0, 1, "pc", Now, double.MaxValue), PcHost);
+        var report = engine.UsageReport(DateOnly.FromDateTime(Now.UtcDateTime), _ => true);
+        Assert.Null(report.Total);
+        Assert.Equal(2, report.ByKind.Length);
+        Assert.All(report.ByRequest, row => Assert.Equal(double.MaxValue, row.CostUsd));
+        Assert.NotEmpty(System.Text.Json.JsonSerializer.Serialize(report));
+    }
+
+    [Fact]
     public void UsageIsRecordedOnceAndTotalledByDay() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);
@@ -642,6 +671,7 @@ public sealed class CoordinationAskTests {
         var report = engine.UsageReport(DateOnly.FromDateTime(Now.UtcDateTime), _ => true);
         var total = Assert.Single(report.ByRequest);
         Assert.Equal(1, total.UnknownCostCount);
+        Assert.Equal(total with { Key = "all" }, report.Total);
         Assert.Equal(1, total.SyntheticCount);
         Assert.Equal((3, 4330L, 0.004), (total.Count, total.TotalTokens, total.CostUsd));
         Assert.Equal(new int?[] { 1, 0, 0 }, report.ByKind.Select(row => row.SyntheticCount).ToArray());

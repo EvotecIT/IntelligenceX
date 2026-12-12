@@ -207,4 +207,7 @@ public sealed record CoordinationUsageTotal(string Key, int Count, long InputTok
     public int? UnknownCostCount { get; init; }
     public int? SyntheticCount { get; init; }
 }
-public sealed record CoordinationUsageReport(string Date, CoordinationUsageTotal[] ByRequest, CoordinationUsageTotal[] ByKind);
+public sealed record CoordinationUsageReport(string Date, CoordinationUsageTotal[] ByRequest, CoordinationUsageTotal[] ByKind) {
+    /// <summary>Observed records only. Synthetic deliveries do not establish a counterfactual token saving.</summary>
+    public CoordinationUsageTotal? Total { get; init; }
+}

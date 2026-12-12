@@ -153,6 +153,26 @@ existing route. Restarting the agent restarts the grace period. This setting def
 Daily usage totals expose unknown cost and synthetic record counts. A zero sum with
 unknown costs cannot establish a free operation.
 
+### Discover capabilities and usage
+
+Run `IntelligenceX.Ledger capabilities` for the installed CLI features, timestamped
+Codex cache and examples from the installed Claude CLI help. No model is called.
+A missing catalog or unrecognized help format produces an empty list. Use the
+advertised levels and input modalities as hints. Confirm access separately.
+Add `--client <client.json>` for the writer contract or use `ix_ledger.capabilities`.
+Check that the connected MCP process also exposes any tool you plan to use.
+The writer lists actions for `pr_watch` in `watchActions`. Direct merge uses
+the separate operator-only `pr_watch_merge` tool. Verify repository policy and
+authorization separately before requesting a merge.
+A failed writer read leaves local discovery usable and returns a nonzero exit code.
+
+The daily usage report deduplicates visible requests. The archive query considers
+only the first 10,000 requests finished since the start of the UTC day. Totals can
+therefore omit archived work. If all groups fit but the overall token or cost sum
+overflows, the report omits the overall total. Unknown cost records are counted separately from
+known dollar amounts. Synthetic deliveries and quiet waits measure automation
+activity. Neither establishes the counterfactual cost of model turns.
+
 ### Publish a tested branch and follow its PR locally
 
 Use the Ledger CLI on the owning machine with a trusted, operator-prepared plan outside
@@ -201,7 +221,22 @@ identity and verifies GitHub's published text. To attach an attention watch, add
 `subscription` with `project`, `provider`, `session`, optional `address` and the absolute
 `clientConfig` path to the session's scoped coordination settings.
 
-Without `--watch` the command advances once. With it, this foreground process waits
+Use `--enqueue` instead of `--watch` to leave execution with the signed-in user's
+agent service. The command records the absolute plan, agent and lease configuration
+paths and the approved digest in the private agent state directory. Keep that
+directory private and all three inputs available. Only the matching service can
+resume the job. A stopped service cannot renew leases. Verify the service build
+and allow enough lease lifetime for the next step before leaving the job.
+
+The printed job file shows the latest state, PR number, next step time, number of
+steps and quiet waits. The worker runs up to four deliveries concurrently, resumes
+from the same branch lock and write-ahead receipt after restart, and only schedules
+another step for waiting, settling or pending cleanup. A null next time means
+execution stopped. Check the digest receipt and remote state before re-enqueuing.
+Pausing stops the next guarded operation. After removing the pause, explicitly
+enqueue again if the job stopped. An attention watch is separate.
+
+Without either flag the command advances once. With it, this foreground process waits
 65 seconds between checks while waiting for CI, settling reviews or following pending
 cleanup. It exits when action is needed. It renews the active lease before expiry.
 An attention subscription remains in Ledger independently. Rerun the same command

@@ -71,7 +71,7 @@ public sealed class PrDeliveryTests {
         internal Task<PrProgress> Run(PrDeliveryPlan? plan = null) =>
             new PrDelivery(plan ?? Plan, Receipt, this, value => Receipt = value, Clock).StepAsync();
 
-        internal bool LostLease, PreflightExpired, RefusePush;
+        internal bool LostLease, PreflightExpired, RefusePush, CancelBefore, CancelAfter;
         public Task VerifyLeaseAsync() => LostLease ? throw new PrHold("lease-lost") : Task.CompletedTask;
         public Task VerifyOwnerAsync() => Task.CompletedTask;
         public Task<string?> RemoteHeadAsync() => Task.FromResult(Remote);
@@ -107,7 +107,9 @@ public sealed class PrDeliveryTests {
         public Task MergeAsync(PrCandidate target) {
             Assert.Equal("merge", Receipt.Pending);
             if (PreflightExpired) throw new PrHold("preflight-expired");
+            if (CancelBefore) PrDeliveryHost.CheckMergeActive(() => throw new OperationCanceledException());
             Writes.Add("merge");
+            if (CancelAfter) throw new OperationCanceledException();
             if (LoseMergeResponse) throw new IOException();
             Candidate = target with { State = "merged", Merged = new('c', 40) };
             return Task.CompletedTask;
@@ -178,6 +180,71 @@ public sealed class PrDeliveryTests {
                     File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
             await LedgerTestPaths.DeleteServedDirectoryAsync(root);
         }
+    }
+
+    [Fact]
+    public async Task BackgroundRestartHonorsTerminalReceiptUntilExplicitEnqueue() {
+        var host = new Host { Threads = 1 };
+        var dir = Directory.CreateTempSubdirectory("ix-terminal-");
+        try {
+            var path = Path.Combine(dir.FullName, "digest.json");
+            var job = PrDeliveryQueue.Enqueue(dir.FullName, "plan", "digest", "leases", "agent");
+            var due = File.ReadAllText(job);
+            void Save(PrProgress value) {
+                host.Receipt = value;
+                File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(value, LedgerJson.Options));
+            }
+            Task<PrProgress> Restart() => new PrDelivery(Plan,
+                System.Text.Json.JsonSerializer.Deserialize<PrProgress>(File.ReadAllText(path), LedgerJson.Options)!,
+                host, Save, host.Clock).StepAsync(background: true);
+            Save(host.Receipt);
+            Assert.Equal("agent-required", (await Restart()).State);
+            host.Threads = 0;
+            Assert.Equal(due, File.ReadAllText(job)); // Crash before the queue file was updated.
+            Assert.Equal("agent-required", (await Restart()).State);
+            Assert.Equal(["push", "create"], host.Writes);
+            var foreground = new PrDelivery(Plan, host.Receipt, host, Save, host.Clock);
+            Assert.Equal("settling", (await foreground.StepAsync()).State);
+            Assert.True(host.Receipt.QueueStopped);
+            host.Clock.Advance(TimeSpan.FromMinutes(2));
+            Assert.Equal("explicit-enqueue-required", (await Restart()).State);
+            Assert.DoesNotContain("merge", host.Writes);
+            PrDeliveryQueue.Enqueue(dir.FullName, "plan", "digest", "leases", "agent");
+            Assert.Equal("complete", (await Restart()).State);
+        } finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public async Task APreSendRefusalRemainsStoppedAfterRestart() {
+        var host = new Host { RefusePush = true };
+        Task<PrProgress> Run() => new PrDelivery(Plan, host.Receipt, host, value => host.Receipt = value, host.Clock)
+            .StepAsync(background: true);
+        Assert.Equal("paused", (await Run()).State);
+        Assert.True(host.Receipt.QueueStopped);
+        host.RefusePush = false;
+        Assert.Equal("paused", (await Run()).State);
+        Assert.Empty(host.Writes);
+    }
+
+    [Fact]
+    public async Task OnlyCancellationProvenBeforeSendClearsMergeIntent() {
+        var host = new Host { CancelBefore = true };
+        await host.Run();
+        host.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal("waiting", (await host.Run()).State);
+        Assert.Null(host.Receipt.Pending);
+        Assert.DoesNotContain("merge", host.Writes);
+        host.CancelBefore = false;
+        host.CancelAfter = true;
+        Assert.Equal("settling", (await host.Run()).State);
+        host.Clock.Advance(TimeSpan.FromMinutes(2));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => host.Run());
+        Assert.Equal("merge", host.Receipt.Pending);
+        Assert.False(host.Receipt.QueueStopped);
+        var resumed = new PrDelivery(Plan, host.Receipt, host, value => host.Receipt = value, host.Clock);
+        Assert.Equal("reconcile-merge", (await resumed.StepAsync(background: true)).State);
+        Assert.True(host.Receipt.QueueStopped);
+        Assert.Equal(["push", "create", "merge"], host.Writes);
     }
 
     [Fact]

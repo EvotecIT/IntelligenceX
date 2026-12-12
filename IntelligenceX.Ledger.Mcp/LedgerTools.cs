@@ -8,6 +8,11 @@ namespace IntelligenceX.Ledger.Mcp;
 /// <summary>Thin read tools. State evaluation and retrieval remain service-owned.</summary>
 [McpServerToolType]
 public sealed class LedgerTools(LedgerReadClient client) {
+    [McpServerTool(Name = "capabilities", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Read the connected writer's PR reads, pr_watch actions and provider-specific efforts. Check installed tools separately. Direct merge uses operator-only pr_watch_merge. Discovery grants no authority.")]
+    public Task<LedgerCapabilities> Capabilities(CancellationToken cancellationToken = default) =>
+        client.CapabilitiesAsync(cancellationToken);
+
     [McpServerTool(Name = "session_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read one compact session status by provider session/thread ID or unique title fragment. Includes real title, turn state, native Codex queue when observed, last activity, question, usage limit, archive, repository, reservations and origin. Ambiguous titles return explicit matches.")]
     public Task<SessionStatus> SessionStatus(string id, CancellationToken cancellationToken = default) => client.SessionStatusAsync(id, cancellationToken);

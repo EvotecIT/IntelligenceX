@@ -362,10 +362,16 @@ public sealed partial class CoordinationEngine {
                 SyntheticCount = list.Count(u => u.Model == "-synthetic-")
             };
         }
+        CoordinationUsageTotal? overall;
+        try {
+            overall = Total("all", rows.Select(row => row.u));
+            if (!double.IsFinite(overall.CostUsd)) overall = null;
+        }
+        catch (OverflowException) { overall = null; } // Individual groups may still fit.
         return new(day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             rows.GroupBy(r => r.Key, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => Total(g.Key, g.Select(r => r.u))).ToArray(),
             rows.GroupBy(r => r.u.Kind + "/" + r.u.Provider + "/" + r.u.Model, StringComparer.Ordinal)
-                .OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => Total(g.Key, g.Select(r => r.u))).ToArray());
+                .OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => Total(g.Key, g.Select(r => r.u))).ToArray()) { Total = overall };
     }
 }
