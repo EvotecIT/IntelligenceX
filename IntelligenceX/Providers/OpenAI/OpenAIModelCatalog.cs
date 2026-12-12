@@ -25,6 +25,7 @@ public static class OpenAIModelCatalog {
     private static readonly string[] BaselineFallbackModels = {
         DefaultModel,
         "gpt-6.2-astra",
+        "gpt-6.3-astra",
         "gpt-6.1-terra",
         "gpt-6.1-sol",
         "gpt-6-astra",

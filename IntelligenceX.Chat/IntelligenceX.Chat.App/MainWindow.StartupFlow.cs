@@ -1185,9 +1185,10 @@ public sealed partial class MainWindow : Window {
         _localProviderOpenAIAuthMode = NormalizeLocalProviderOpenAIAuthMode(_appState.LocalProviderOpenAIAuthMode);
         _localProviderOpenAIBasicUsername = NormalizeLocalProviderOpenAIBasicUsername(_appState.LocalProviderOpenAIBasicUsername);
         RestoreNativeAccountSlotsFromAppState();
-        _localProviderReasoningEffort = NormalizeLocalProviderReasoningEffort(_appState.LocalProviderReasoningEffort);
-        _localProviderReasoningSummary = NormalizeLocalProviderReasoningSummary(_appState.LocalProviderReasoningSummary);
-        _localProviderTextVerbosity = NormalizeLocalProviderTextVerbosity(_appState.LocalProviderTextVerbosity);
+        var reasoningEnabled = SupportsLocalProviderReasoningControls(_localProviderTransport, _localProviderBaseUrl);
+        _localProviderReasoningEffort = NormalizeLocalProviderReasoningEffort(reasoningEnabled ? _appState.LocalProviderReasoningEffort : null);
+        _localProviderReasoningSummary = NormalizeLocalProviderReasoningSummary(reasoningEnabled ? _appState.LocalProviderReasoningSummary : null);
+        _localProviderTextVerbosity = NormalizeLocalProviderTextVerbosity(reasoningEnabled ? _appState.LocalProviderTextVerbosity : null);
         _localProviderTemperature = NormalizeLocalProviderTemperature(_appState.LocalProviderTemperature);
         _localProviderImageGenerationEnabled = _appState.LocalProviderImageGenerationEnabled;
         _localProviderImageGenerationOverrideActive = ChatServiceLaunchProfileMapper.ResolveImageGenerationOverrideActive(

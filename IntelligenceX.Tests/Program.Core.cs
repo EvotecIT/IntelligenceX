@@ -784,6 +784,8 @@ internal static partial class Program {
         AssertNotNull(models, "baseline fallback models");
         var baselineModels = models!;
         AssertEqual("gpt-6.2-sol", baselineModels[0], "baseline fallback starts with new default");
+        AssertEqual(true, baselineModels.Contains("gpt-6.3-astra", StringComparer.OrdinalIgnoreCase),
+            "baseline fallback models include gpt-6.3-astra");
         AssertEqual(true, baselineModels.Contains("gpt-6.2-astra", StringComparer.OrdinalIgnoreCase),
             "baseline fallback models include gpt-6.2-astra");
         AssertEqual(true, baselineModels.Contains("gpt-6.1-terra", StringComparer.OrdinalIgnoreCase),
@@ -852,6 +854,7 @@ internal static partial class Program {
         AssertEqual(ReasoningEffort.Ultra, ChatEnumParser.ParseReasoningEffort(" Ultra "), "parse ultra effort");
         AssertEqual(ReasoningEffort.XHigh, ChatEnumParser.ParseReasoningEffort("x-high"), "parse xhigh alias");
         AssertEqual("max", ReasoningEffort.Max.ToApiString(), "max effort api value");
+        AssertEqual("persistent", ChatEnumParser.ParseReasoningEffort(" Persistent ")?.ToApiString(), "persistent effort");
         AssertEqual("ultra", ReasoningEffort.Ultra.ToApiString(), "ultra effort api value");
     }
 #endif

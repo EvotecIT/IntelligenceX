@@ -69,8 +69,10 @@ public sealed partial class MainWindow : Window {
         return CompatibleProviderEndpointPolicy.IsLocalRuntimePreset(preset);
     }
 
-    private static bool SupportsLocalProviderReasoningControls(string? transport, string? baseUrl) {
+    internal static bool SupportsLocalProviderReasoningControls(string? transport, string? baseUrl) {
         var normalizedTransport = NormalizeLocalProviderTransport(transport);
+        if (normalizedTransport == TransportCompatibleHttp && IsBridgeCompatiblePreset(DetectCompatibleProviderPreset(baseUrl)))
+            return false;
         return normalizedTransport is TransportNative or TransportCompatibleHttp or TransportCopilotNative;
     }
 
@@ -145,6 +147,7 @@ public sealed partial class MainWindow : Window {
             "x_high" => "xhigh",
             "max" => "max",
             "ultra" => "ultra",
+            "persistent" => "persistent",
             _ => string.Empty
         };
     }
