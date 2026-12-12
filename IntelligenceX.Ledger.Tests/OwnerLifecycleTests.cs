@@ -33,7 +33,15 @@ public sealed class OwnerLifecycleTests : IDisposable {
             "Review", null, Now, null, null, 0, 0);
         var receipt = new OwnerReceipt(current.Id, current.Revision, "acknowledged", "strip");
         Assert.NotNull(await store.RespondAsync(receipt, () => current, Now, default));
-        Assert.Null(await store.RespondAsync(receipt with { Revision = "r1" }, () => current, Now, default));
+        var live = current with { Revision = "r1" };
+        Task<OwnerCard?> delayed;
+        await store.WriterGate.WaitAsync();
+        try {
+            delayed = store.RespondAsync(receipt with { Revision = "r1" }, () => live, Now, default);
+            Assert.False(delayed.IsCompleted);
+            live = current;
+        } finally { store.WriterGate.Release(); }
+        Assert.Null(await delayed);
         var stored = Assert.Single(await store.OwnerCardsAsync(default));
         Assert.Equal("r2", stored.Revision);
         Assert.Equal("acknowledged", stored.Receipt);
