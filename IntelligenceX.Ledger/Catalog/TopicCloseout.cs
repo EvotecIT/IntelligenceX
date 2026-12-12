@@ -74,8 +74,11 @@ internal sealed class TopicCloseout(TopicCloseoutPlan plan, ITopicRemote remote,
         async Task Send(string target, TopicSnapshot expected) {
             if (receipt.Pending is not null) throw new TopicHold("unconfirmed-" + receipt.Pending);
             active();
+            var before = receipt;
             Record(receipt with { Pending = target, State = "sending", Reason = null, Discussion = expected.Discussion });
-            active();
+            // Only a local refusal here proves nothing was sent. Once the remote call starts, retain the intent.
+            try { active(); }
+            catch { Record(before); throw; }
             var proof = await remote.SendAsync(target, stop);
             if (target == "issue") {
                 if (proof is null || proof.Transition.Count != expected.Transition.Count + 1 ||

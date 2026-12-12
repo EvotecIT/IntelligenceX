@@ -48,6 +48,21 @@ public sealed class HousekeepingTests : IDisposable {
     }
 
     [Fact]
+    public void FailedCleanupIsVisibleAfterMergeUnlessCompletedOrUnconfirmed() {
+        foreach (var digest in new[] { A, B, C })
+            Save($"pr-delivery/{digest}.job", Job(digest) with { Next = null, State = "held-HttpRequestException" });
+        Save($"pr-delivery/{A}.json", new PrProgress(A, "merged"));
+        Save($"pr-delivery/{B}.json", new PrProgress(B, "complete"));
+        Save($"pr-delivery/{C}.json", new PrProgress(C, "merged", Pending: "remote-delete"));
+        var result = HousekeepingMetrics.Delivery(_root, Config);
+        Assert.Equal(1, result.States["failed"]);
+        Assert.Equal(1, result.States["complete"]);
+        Assert.Equal(1, result.States["unconfirmed"]);
+        Assert.Equal(1, result.Unconfirmed);
+        Assert.False(result.States.ContainsKey("merged"));
+    }
+
+    [Fact]
     public void MissingMalformedOrMismatchedQueueEvidenceCannotLookHealthy() {
         Save($"pr-delivery/{A}.job", Job(A) with { Steps = 2 });
         Save($"pr-delivery/{B}.job", Job(B));

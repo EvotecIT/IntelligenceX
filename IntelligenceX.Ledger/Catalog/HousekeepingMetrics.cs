@@ -73,11 +73,12 @@ internal sealed class HousekeepingMetrics {
             var status = progress?.State ?? job!.State;
             var paused = job is not null && File.Exists(job.Plan + ".pause");
             view.Count(status switch {
-                "complete" or "merged" or "ready" when progress is not null && progress.Pending is null => status,
-                _ when paused => "paused",
                 _ when progress?.Pending is not null => "unconfirmed",
-                _ when progress is { QueueStopped: true, CanWait: true } => "held",
+                "complete" when progress is not null => "complete",
                 _ when job?.State.StartsWith("held-", StringComparison.Ordinal) == true || job?.State == "invalid-plan" => "failed",
+                "merged" or "ready" when progress is not null => status,
+                _ when paused => "paused",
+                _ when progress is { QueueStopped: true, CanWait: true } => "held",
                 "agent-required" or "discussion-changed" => "attention",
                 _ when job is null && progress?.CanWait == true => "foregroundWaiting",
                 "queued" or "branch-busy" or "settling" or "waiting" or "cleanup-pending" when job?.Next is not null => "waiting",

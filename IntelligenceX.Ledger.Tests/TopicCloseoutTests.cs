@@ -107,6 +107,25 @@ public sealed class TopicCloseoutTests : IDisposable {
         Assert.Equal(["read", "issue", "read"], remote.Calls);
     }
 
+    [Theory]
+    [InlineData("issue")]
+    [InlineData("board")]
+    public async Task LastLocalRefusalRestoresReceiptAndPermitsSameDigestRetry(string target) {
+        var remote = new Remote();
+        var saved = new TopicReceipt(_job.Digest, _plan.TopicId);
+        var paused = true;
+        var operation = new TopicCloseout(_plan, remote, next => saved = next, () => {
+            if (paused && saved.Pending == target) throw new TopicHold("paused");
+        }, TimeProvider.System);
+        Assert.Equal("paused", (await Assert.ThrowsAsync<TopicHold>(() => operation.ApplyAsync(saved, default))).Message);
+        Assert.Null(saved.Pending);
+        Assert.Equal(target == "issue" ? "queued" : "issue-verified", saved.State);
+        Assert.DoesNotContain(target, remote.Calls);
+        paused = false;
+        Assert.Equal("complete", (await operation.ApplyAsync(saved, default)).State);
+        Assert.Equal(["issue", "board"], remote.Calls.Where(c => c != "read"));
+    }
+
     [Fact]
     public async Task ReopenAndRecloseAtSameTimestampAfterInterruptedReadbackInvalidatesProof() {
         var remote = new Remote();
