@@ -51,6 +51,16 @@ internal sealed record PrProgress(string Digest, string State = "new", int? Numb
 internal static class PrSubmitCommand {
     internal const string Usage = "pr-submit <plan.json> [--apply <digest> --leases <lease.json> [--config <agent.json>] [--watch|--enqueue]]";
 
+    private static FileStream? OpenBranchLock(string path, bool background) {
+        try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException error) when (background && IsLockContention(error)) { return null; }
+    }
+
+    // FileShare.None maps to a sharing violation on Windows and flock EWOULDBLOCK on Unix.
+    private static bool IsLockContention(IOException error) => OperatingSystem.IsWindows()
+        ? (error.HResult & 0xffff) is 32 or 33
+        : error.HResult == (OperatingSystem.IsMacOS() ? 35 : 11);
+
     internal static async Task<int> RunAsync(string[] args, Action<PrProgress, TimeSpan>? observed = null, CancellationToken stop = default, string? queueDirectory = null) {
         if (args.Length < 2) { Console.Error.WriteLine(Usage); return 2; }
         try {
@@ -80,7 +90,13 @@ internal static class PrSubmitCommand {
             using var ledger = LedgerReadClient.ForLeases(LeaseClientSettings.Load(args[5]));
             Directory.CreateDirectory(directory);
             var key = LedgerScope.Id(plan.Repo.ToLowerInvariant(), plan.Branch);
-            using var locked = new FileStream(Path.Combine(directory, key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            using var locked = OpenBranchLock(Path.Combine(directory, key + ".lock"), observed is not null);
+            if (locked is null) {
+                if (DateTimeOffset.UtcNow >= plan.Expires || File.Exists(file + ".pause"))
+                    throw new PrHold("plan-expired-paused-or-changed");
+                observed!(new(digest, "branch-busy"), TimeSpan.FromSeconds(15));
+                return 1;
+            }
             if (enqueue) {
                 if (DateTimeOffset.UtcNow >= plan.Expires || File.Exists(file + ".pause"))
                     throw new PrHold("plan-expired-paused-or-changed");

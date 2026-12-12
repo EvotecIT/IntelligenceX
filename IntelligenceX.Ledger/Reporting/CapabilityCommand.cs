@@ -40,6 +40,24 @@ internal static class CapabilityCommand {
             .Where(Identifier).Distinct().Take(32).Select(alias => new Model(alias, levels, [])).ToArray();
     }
 
+    internal static async Task<string?> ClaudeHelpAsync(string? native, IEnumerable<string> search) {
+        var timeout = TimeSpan.FromSeconds(5);
+        if (native is not null && Path.IsPathFullyQualified(native))
+            return await ReporterWorkspaceCache.RunBoundedAsync(native, "", ["--help"], default, timeout, true);
+        if (!OperatingSystem.IsWindows()) return null;
+
+        // npm's launcher needs cmd. Keep paths out of the command text, disable AutoRun,
+        // and select the exact shim by working directory rather than searching from the checkout.
+        foreach (var entry in search) {
+            var folder = entry.Trim('"');
+            if (!Path.IsPathFullyQualified(folder) || Path.GetPathRoot(folder)?.Length != 3 ||
+                !File.Exists(Path.Combine(folder, "claude.cmd"))) continue;
+            return await ReporterWorkspaceCache.RunBoundedAsync(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                folder, ["/d", "/v:off", "/c", @".\claude.cmd", "--help"], default, timeout, true, workingDirectory: folder);
+        }
+        return null;
+    }
+
     internal static async Task<int> RunAsync(string[] args) {
         if (args is not ([_] or [_, "--client", _])) return 2;
         LedgerCapabilities? writer = null;
@@ -63,9 +81,9 @@ internal static class CapabilityCommand {
                 observed = cache.LastWriteTimeUtc;
             }
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
-        var help = Agents.AgentInstaller.Find("claude") is { } executable
-            ? await ReporterWorkspaceCache.RunBoundedAsync(executable, home, ["--help"], default, TimeSpan.FromSeconds(5), true)
-            : null;
+        var search = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+        var help = await ClaudeHelpAsync(Agents.AgentInstaller.Find("claude"),
+            search.Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm")));
         Console.WriteLine(JsonSerializer.Serialize(new {
             build = Program.BuildCommit, local = new[] { "pr-submit", "watch", "enqueue" }, writer, failure,
             codexCacheUtc = observed, codex, claudeCliExamples = Claude(help ?? "")

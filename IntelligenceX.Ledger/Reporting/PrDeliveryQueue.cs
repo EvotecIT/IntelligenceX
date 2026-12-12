@@ -10,7 +10,7 @@ internal static class PrDeliveryQueue {
     internal sealed record Job(string Plan, string Digest, string Leases, string Config, DateTimeOffset? Next,
         string State = "queued", int Steps = 0, int QuietWaits = 0, int? Number = null) {
         internal Job Advance(PrProgress result, DateTimeOffset next) {
-            var waiting = result.CanWait && !result.QueueStopped;
+            var waiting = (result.CanWait || result.State == "branch-busy") && !result.QueueStopped;
             return this with {
                 Next = waiting ? next : null, State = result.State, Steps = Steps + 1,
                 QuietWaits = QuietWaits + (waiting ? 1 : 0), Number = result.Number ?? Number

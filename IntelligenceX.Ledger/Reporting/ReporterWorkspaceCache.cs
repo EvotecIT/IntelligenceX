@@ -84,10 +84,10 @@ internal sealed class ReporterWorkspaceCache {
 
     internal static async Task<string?> RunBoundedAsync(string executable, string directory, string[] arguments,
         CancellationToken token, TimeSpan? timeout, bool nonInteractive,
-        Func<Process, CancellationToken, Task>? exchange = null) {
+        Func<Process, CancellationToken, Task>? exchange = null, string? workingDirectory = null) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(3));
-        using var process = new Process { StartInfo = new(executable) { WorkingDirectory = executable == "gh" ? directory : "", UseShellExecute = false, CreateNoWindow = true,
+        using var process = new Process { StartInfo = new(executable) { WorkingDirectory = workingDirectory ?? (executable == "gh" ? directory : ""), UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = exchange is not null, RedirectStandardOutput = true, RedirectStandardError = true } };
         foreach (var key in new[] { "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
             "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE",

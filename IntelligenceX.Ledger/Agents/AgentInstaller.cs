@@ -184,7 +184,9 @@ internal static class AgentInstaller {
                 "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm", "node_modules", "@openai", "codex",
                     "node_modules", "@openai", "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin")]);
-        return folders.SelectMany(folder => names.Select(file => Path.Combine(folder, file))).FirstOrDefault(File.Exists);
+        // Never let a relative PATH entry select a program from the checkout.
+        return folders.Where(folder => Path.IsPathFullyQualified(folder))
+            .SelectMany(folder => names.Select(file => Path.Combine(folder, file))).FirstOrDefault(File.Exists);
     }
 
     /// <summary>The MCP server launch: the native app host on Windows, the user's dotnet elsewhere (an app host there

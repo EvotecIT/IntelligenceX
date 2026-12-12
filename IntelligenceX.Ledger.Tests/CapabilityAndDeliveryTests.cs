@@ -65,6 +65,67 @@ public sealed class CapabilityAndDeliveryTests {
     }
 
     [Fact]
+    public async Task DiscoveryDoesNotStartRelativeNativeCommands() {
+        // A bare dotnet would find the test runtime on PATH and return its help.
+        Assert.Null(await CapabilityCommand.ClaudeHelpAsync("dotnet", []));
+    }
+
+    [Fact]
+    public async Task WindowsNpmProbeUsesTheSelectedDirectoryAndOnlyRequestsHelp() {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = Directory.CreateTempSubdirectory("ix npm & test ");
+        try {
+            Assert.Null(await CapabilityCommand.ClaudeHelpAsync(null, [root.FullName]));
+            File.WriteAllText(Path.Combine(root.FullName, "claude.cmd"), """
+                @echo off
+                if not "%~1"=="--help" exit /b 9
+                echo   --model ^<name^> e.g. 'fixture'
+                """);
+            var help = await CapabilityCommand.ClaudeHelpAsync(null, [".", root.FullName]);
+            Assert.Equal("fixture", Assert.Single(CapabilityCommand.Claude(help!)).Id);
+        } finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public async Task BusyBranchSchedulesRetryAndStillHonorsPause() {
+        var root = Directory.CreateTempSubdirectory("ix-lock-");
+        try {
+            var dir = root.FullName;
+            var queue = Directory.CreateDirectory(Path.Combine(dir, "pr-delivery")).FullName;
+            var config = Path.Combine(dir, "agent.json");
+            var file = Path.Combine(dir, "plan.json");
+            var leases = Path.Combine(dir, "leases.json");
+            File.WriteAllText(config, JsonSerializer.Serialize(new {
+                machineId = "pc", reporterConfig = "reporter", coordinationConfig = "host",
+                stateDirectory = dir, workspaceRoot = dir, capabilities = Array.Empty<string>()
+            }));
+            File.WriteAllText(leases, JsonSerializer.Serialize(new {
+                endpoint = "http://127.0.0.1:7348", readToken = new string('a', 36), writeToken = new string('b', 36)
+            }));
+            var plan = new PrDeliveryPlan("example/repo", dir, "feature/a", "main", new string('a', 40),
+                new string('b', 40), "title", "body", "owner", "lease", "authority", "test", DateTimeOffset.UtcNow.AddMinutes(2));
+            var source = JsonSerializer.Serialize(plan, LedgerJson.Options);
+            File.WriteAllText(file, source);
+            var digest = LedgerScope.Id(source);
+            var path = PrDeliveryQueue.Enqueue(queue, file, digest, leases, config);
+            var key = LedgerScope.Id(plan.Repo, plan.Branch);
+            using var held = new FileStream(Path.Combine(queue, key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            var before = DateTimeOffset.UtcNow;
+            await PrDeliveryQueue.StepAsync(path, config, default);
+            PrDeliveryQueue.Job Read() => JsonSerializer.Deserialize<PrDeliveryQueue.Job>(File.ReadAllText(path), LedgerJson.Options)!;
+            var busy = Read();
+            Assert.Equal("branch-busy", busy.State);
+            Assert.InRange(busy.Next!.Value, before.AddSeconds(15), DateTimeOffset.UtcNow.AddSeconds(15));
+            Assert.False(File.Exists(Path.Combine(queue, digest + ".json")));
+            File.WriteAllText(file + ".pause", "");
+            File.WriteAllText(path, JsonSerializer.Serialize(busy with { Next = before }, LedgerJson.Options));
+            await PrDeliveryQueue.StepAsync(path, config, default);
+            Assert.Equal("plan-expired-paused-or-changed", Read().State);
+            Assert.Null(Read().Next);
+        } finally { root.Delete(true); }
+    }
+
+    [Fact]
     public void PersistentlyDueJobsCannotReclaimEverySlot() {
         string[] paths = ["e", "c", "a", "d", "b", "f"];
         var first = PrDeliveryQueue.RoundRobin(paths, null).Take(4).ToArray();
