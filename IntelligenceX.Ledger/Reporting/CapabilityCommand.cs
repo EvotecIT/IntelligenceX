@@ -63,7 +63,9 @@ internal static class CapabilityCommand {
                 observed = cache.LastWriteTimeUtc;
             }
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
-        var help = await ReporterWorkspaceCache.RunBoundedAsync("claude", home, ["--help"], default, TimeSpan.FromSeconds(5), true);
+        var help = Agents.AgentInstaller.Find("claude") is { } executable
+            ? await ReporterWorkspaceCache.RunBoundedAsync(executable, home, ["--help"], default, TimeSpan.FromSeconds(5), true)
+            : null;
         Console.WriteLine(JsonSerializer.Serialize(new {
             build = Program.BuildCommit, local = new[] { "pr-submit", "watch", "enqueue" }, writer, failure,
             codexCacheUtc = observed, codex, claudeCliExamples = Claude(help ?? "")

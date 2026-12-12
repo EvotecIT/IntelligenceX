@@ -184,8 +184,14 @@ internal sealed partial class PrDeliveryHost(PrDeliveryPlan plan, LedgerReadClie
         _preflightAt = final.CheckedAtUtc;
     }
 
+    internal static void CheckMergeActive(Action check) {
+        // Only this local check proves cancellation happened before the HTTP request.
+        try { check(); }
+        catch (OperationCanceledException) { throw new PrHold("merge-cancelled-before-send"); }
+    }
+
     public async Task MergeAsync(PrCandidate target) {
-        active();
+        CheckMergeActive(active);
         if (DateTimeOffset.UtcNow - _preflightAt > TimeSpan.FromSeconds(15)) throw new PrHold("preflight-expired");
         await Api("/pulls/" + target.Number + "/merge", "-X", "PUT", "-f", "sha=" + plan.Head,
             "-f", "merge_method=" + plan.Merge!.Method);

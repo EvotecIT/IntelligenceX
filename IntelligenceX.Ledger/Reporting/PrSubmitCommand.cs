@@ -44,7 +44,9 @@ internal sealed record PrResources(string Authorization, bool RemoteBranch = fal
 
 internal sealed record PrProgress(string Digest, string State = "new", int? Number = null, string? Pending = null,
     string? Snapshot = null, DateTimeOffset? GreenSince = null, string? MergeCommit = null,
-    string? Remote = null, string? Local = null, string? Scratch = null, string? Worktree = null, string? Lease = null, string? Watch = null, string? Discussion = null, string? ResourceKey = null);
+    string? Remote = null, string? Local = null, string? Scratch = null, string? Worktree = null, string? Lease = null, string? Watch = null, string? Discussion = null, string? ResourceKey = null, bool QueueStopped = false) {
+    internal bool CanWait => State is "waiting" or "settling" or "cleanup-pending";
+}
 
 internal static class PrSubmitCommand {
     internal const string Usage = "pr-submit <plan.json> [--apply <digest> --leases <lease.json> [--config <agent.json>] [--watch|--enqueue]]";
@@ -96,7 +98,7 @@ internal static class PrSubmitCommand {
                 if (receipt?.Digest != old || receipt.ResourceKey != plan.ResourceKey || receipt.MergeCommit is null ||
                     receipt.Number != plan.ExistingPr || receipt.Pending is not (null or "remote-delete") || receipt.State == "complete")
                     throw new PrHold("cleanup-receipt-mismatch");
-                state = receipt with { Digest = digest, State = "resume-cleanup" };
+                state = receipt with { Digest = digest, State = "resume-cleanup", QueueStopped = false };
             }
             void Save(PrProgress value) => LocalFiles.WriteAtomic(path, JsonSerializer.Serialize(value, LedgerJson.Options));
             void Active() {
@@ -107,11 +109,10 @@ internal static class PrSubmitCommand {
             var host = new PrDeliveryHost(plan, ledger, settings, Active);
             var job = new PrDelivery(plan, state, host, Save);
             do {
-                Active();
-                state = await job.StepAsync();
+                state = await job.StepAsync(background: observed is not null, active: Active);
                 if (observed is null) Console.WriteLine(JsonSerializer.Serialize(state, LedgerJson.Options));
                 else observed(state, host.NextDelay(DateTimeOffset.UtcNow));
-                if (!watch || state.State is not ("waiting" or "settling" or "cleanup-pending")) break;
+                if (!watch || !state.CanWait) break;
                 await Task.Delay(host.NextDelay(DateTimeOffset.UtcNow));
             } while (true);
             return state.State is "published" or "ready" or "merged" or "complete" ? 0 : 1;

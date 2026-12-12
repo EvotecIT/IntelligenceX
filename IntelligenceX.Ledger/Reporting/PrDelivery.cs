@@ -27,11 +27,16 @@ internal sealed class PrDelivery(PrDeliveryPlan plan, PrProgress state, IPrDeliv
     private DateTimeOffset Now => (clock ?? TimeProvider.System).GetUtcNow();
 
     private PrProgress Store(PrProgress next) {
+        // A foreground inspection can advance the receipt but cannot authorize a stale queue entry.
+        if (_state.QueueStopped) next = next with { QueueStopped = true };
         save(next);
         return _state = next;
     }
 
-    private PrProgress Hold(string reason) => Store(_state with { State = reason, GreenSince = null, Snapshot = null });
+    // Terminal results and intermediate write-ahead intents can share the same state
+    // name. Record the distinction in the same atomic write as the result.
+    private PrProgress Result(PrProgress result) => Store(result with { QueueStopped = !result.CanWait });
+    private PrProgress Hold(string reason) => Result(_state with { State = reason, GreenSince = null, Snapshot = null });
 
     private async Task SendAsync(string operation, Func<Action, Task> send) {
         if (_state.Pending is not null) throw new PrHold("send-unconfirmed");
@@ -42,7 +47,18 @@ internal sealed class PrDelivery(PrDeliveryPlan plan, PrProgress state, IPrDeliv
     private bool TextMatches(PrCandidate candidate) => candidate.Title == plan.Title &&
         candidate.Body.ReplaceLineEndings().TrimEnd() == plan.Body.ReplaceLineEndings().TrimEnd();
 
-    internal async Task<PrProgress> StepAsync() {
+    internal async Task<PrProgress> StepAsync(bool background = false, Action? active = null) {
+        if (background && _state.QueueStopped)
+            return _state.CanWait ? _state with { State = "explicit-enqueue-required" } : _state;
+        try {
+            active?.Invoke();
+            return await AdvanceAsync();
+        } catch (PrHold hold) when (background) {
+            return Hold(hold.Message);
+        }
+    }
+
+    private async Task<PrProgress> AdvanceAsync() {
         if (_state.State == "complete") return _state;
         plan.Validate();
         if (_state.MergeCommit is not null) return await FinishAsync();
@@ -111,7 +127,7 @@ internal sealed class PrDelivery(PrDeliveryPlan plan, PrProgress state, IPrDeliv
 
         var discussion = await host.DiscussionAsync(pr.Number);
         if (discussion != plan.Merge.Discussion)
-            return Store(_state with { State = "discussion-changed", Discussion = discussion, GreenSince = null, Snapshot = null });
+            return Result(_state with { State = "discussion-changed", Discussion = discussion, GreenSince = null, Snapshot = null });
         var snapshot = LedgerScope.Id(pr.Updated, read.CheckCount.ToString(), read.ReviewDecision ?? "");
         if (_state.GreenSince is not { } since || snapshot != _state.Snapshot)
             return Store(_state with { GreenSince = Now, Snapshot = snapshot, State = "settling" });
@@ -123,7 +139,7 @@ internal sealed class PrDelivery(PrDeliveryPlan plan, PrProgress state, IPrDeliv
         Store(_state with { State = "reconcile-merge", Pending = "merge" });
         try {
             await host.MergeAsync(pr);
-        } catch (PrHold error) when (error.Message is "preflight-expired" or "plan-expired-paused-or-changed") {
+        } catch (PrHold error) when (error.Message is "merge-cancelled-before-send" or "preflight-expired" or "plan-expired-paused-or-changed") {
             // These local refusals happen before starting gh. An unknown transport outcome retains its intent.
             return Store(_state with { State = "waiting", Pending = null, Snapshot = null, GreenSince = null });
         }
@@ -137,6 +153,6 @@ internal sealed class PrDelivery(PrDeliveryPlan plan, PrProgress state, IPrDeliv
     private async Task<PrProgress> FinishAsync() {
         if (plan.Cleanup is null) return _state;
         if (_state.ResourceKey is null) Store(_state with { ResourceKey = plan.ResourceKey });
-        return Store(await host.CleanupAsync(_state, value => Store(value)));
+        return Result(await host.CleanupAsync(_state, value => Store(value)));
     }
 }

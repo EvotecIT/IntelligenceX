@@ -154,7 +154,7 @@ public static class Program {
         });
         const string prefix = "/api/ledger/v1";
         app.MapGet(prefix + "/capabilities", () => Results.Ok(new LedgerCapabilities(1,
-            ["pr-ready", "pr-feedback", "pr-preflight", "checkout-census"],
+            ["pr-ready", "pr-feedback", "pr-preflight", "checkout-inventory"],
             coordinationStore is null ? [] : ["observe", "attention", "notify", "review"],
             CoordinationValidation.Effort("persistent") ? ["ultra", "persistent"] : ["ultra"])));
         ProjectContextEndpoints.Map(app, contextService, runtime);

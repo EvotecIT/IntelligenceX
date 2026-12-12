@@ -10,7 +10,7 @@ internal static class PrDeliveryQueue {
     internal sealed record Job(string Plan, string Digest, string Leases, string Config, DateTimeOffset? Next,
         string State = "queued", int Steps = 0, int QuietWaits = 0, int? Number = null) {
         internal Job Advance(PrProgress result, DateTimeOffset next) {
-            var waiting = result.State is "waiting" or "settling" or "cleanup-pending";
+            var waiting = result.CanWait && !result.QueueStopped;
             return this with {
                 Next = waiting ? next : null, State = result.State, Steps = Steps + 1,
                 QuietWaits = QuietWaits + (waiting ? 1 : 0), Number = result.Number ?? Number
@@ -24,15 +24,24 @@ internal static class PrDeliveryQueue {
     internal static string Enqueue(string directory, string file, string digest, string leases, string config) {
         var path = Path.Combine(directory, digest + ".job");
         using var guard = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var receiptPath = Path.Combine(directory, digest + ".json");
+        var receipt = LocalFiles.ReadShared(receiptPath) is { } json
+            ? JsonSerializer.Deserialize<PrProgress>(json, LedgerJson.Options) ?? throw new InvalidDataException()
+            : null;
+        if (receipt is not null && receipt.Digest != digest) throw new PrHold("receipt-mismatch");
         var job = new Job(file, digest, leases, config, DateTimeOffset.UtcNow);
         if (File.Exists(path)) {
             var prior = Read(path);
             if (prior.Digest != digest || prior.Plan != file || prior.Leases != leases || prior.Config != config)
                 throw new PrHold("queue-identity-mismatch");
-            if (prior.Next.HasValue) return path;
+            if (prior.Next.HasValue && receipt?.QueueStopped != true) return path;
             job = prior with { State = "queued", Next = job.Next };
         }
         Save(path, job);
+        // Only an explicit enqueue under both locks acknowledges a stopped receipt.
+        // If interrupted here, recovery still sees the hold.
+        if (receipt is { QueueStopped: true })
+            LocalFiles.WriteAtomic(receiptPath, JsonSerializer.Serialize(receipt with { QueueStopped = false }, LedgerJson.Options));
         return path;
     }
 

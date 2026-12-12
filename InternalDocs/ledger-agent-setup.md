@@ -166,8 +166,10 @@ the separate operator-only `pr_watch_merge` tool. Verify repository policy and
 authorization separately before requesting a merge.
 A failed writer read leaves local discovery usable and returns a nonzero exit code.
 
-The daily usage report includes a total across visible requests, including archived
-work, deduplicated by request. Unknown cost records are counted separately from
+The daily usage report deduplicates visible requests. The archive query considers
+only the first 10,000 requests finished since the start of the UTC day. Totals can
+therefore omit archived work. If all groups fit but the overall token or cost sum
+overflows, the report omits the overall total. Unknown cost records are counted separately from
 known dollar amounts. Synthetic deliveries and quiet waits measure automation
 activity. Neither establishes the counterfactual cost of model turns.
 
