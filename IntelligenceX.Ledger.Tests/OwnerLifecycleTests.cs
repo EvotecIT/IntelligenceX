@@ -98,6 +98,22 @@ public sealed class OwnerLifecycleTests : IDisposable {
     }
 
     [Fact]
+    public void SessionQuestionWithoutNamedActorSurvivesOrdinaryBoardStatus() {
+        var config = new WorkBoardSettings { Organization = "org", ProjectNumber = 1, StatusFieldId = 1,
+            AgentFieldId = 2, MachineFieldId = 3 };
+        var task = new TaskVerdictRow { Id = "board:1", Title = "Review", Repo = "org/project", Source = "board",
+            Verdict = TaskVerdicts.WaitingOnYou, Reason = "session-question" };
+        var item = new CatalogBoardItem(1, "DraftIssue", task.Title, null, null, Now, false) { Status = "Active" };
+        var question = OwnerService.WithBoardContext(task, item, config);
+        Assert.True(OwnerTopics.Attention(OwnerProjection.Board(question)));
+        var limit = OwnerService.WithBoardContext(task with { Reason = "session-usage-limit" }, item, config);
+        Assert.False(OwnerTopics.Attention(OwnerProjection.Board(limit)));
+        var closed = OwnerService.WithBoardContext(task with { Reason = "issue-closed-board-open",
+            Verdict = TaskVerdicts.DoneClosable }, item with { NextActor = "Przemek" }, config);
+        Assert.False(OwnerTopics.Attention(OwnerProjection.Board(closed)));
+    }
+
+    [Fact]
     public void BoardHoldSurvivesMergeAndDoesNotAlertOnInternalWork() {
         var task = new TaskVerdictRow { Id = "board:1", Title = "Review", Repo = "org/project", Source = "board",
             Verdict = TaskVerdicts.DoneClosable, Reason = "pull-requests-merged" };

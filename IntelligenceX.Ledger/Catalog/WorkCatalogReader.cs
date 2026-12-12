@@ -188,6 +188,7 @@ internal sealed class WorkCatalogReader(GitHubCatalogClient github, WorkCatalogS
 
     internal static JsonElement? MapPullState(JsonElement row) => Compact(new CatalogPullState(
         Time(row, "merged_at") is not null ? "merged" : Text(row, "state") ?? "unknown", Time(row, "updated_at"), DateTimeOffset.UtcNow) {
+        MergedAtUtc = Time(row, "merged_at"),
         Title = Bound(Text(row, "title")), Draft = row.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True,
         HeadBranch = row.TryGetProperty("head", out var head) ? Text(head, "ref") : null, HeadRepo = HeadRepo(row)
     });

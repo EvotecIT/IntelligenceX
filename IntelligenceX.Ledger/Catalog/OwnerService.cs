@@ -26,10 +26,10 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
                         WithBoardContext(row, item, config) : row).ToArray();
                 }
                 var recent = snapshot?.PullStates.Where(p => !p.Value.Retained && p.Value.State == "merged" &&
-                        p.Value.UpdatedAtUtc >= view.AsOfUtc.AddDays(-7) && Uri.TryCreate(p.Key, UriKind.Absolute, out _))
+                        p.Value.MergedAtUtc >= view.AsOfUtc.AddDays(-7) && Uri.TryCreate(p.Key, UriKind.Absolute, out _))
                     .Select(p => new OwnerCard("merge:" + p.Key, OwnerTopics.Revision(p.Key), p.Value.Title ?? p.Key,
                         string.Join("/", new Uri(p.Key).AbsolutePath.Split('/').Skip(1).Take(2)), "merge", "merged",
-                        "Linked pull request merged", p.Key, p.Value.UpdatedAtUtc, null, null, 0, 0)).ToArray() ?? [];
+                        "Linked pull request merged", p.Key, p.Value.MergedAtUtc, null, null, 0, 0)).ToArray() ?? [];
                 Volatile.Write(ref _current, new(view with { Tasks = rows }, recent));
             } catch (Exception ex) when (!stoppingToken.IsCancellationRequested && ex is not OutOfMemoryException) {
                 var last = Volatile.Read(ref _current);
@@ -46,10 +46,11 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
             ? config.WaitingMarkers.Contains(item.NextActor, StringComparer.OrdinalIgnoreCase)
             : config.WaitingStatuses.Contains(item.Status, StringComparer.OrdinalIgnoreCase) ||
               config.WaitingMarkers.Contains(item.HoldReason, StringComparer.OrdinalIgnoreCase);
-        if (!waiting && row.Verdict == TaskVerdicts.WaitingOnYou)
+        if (!waiting && row.Verdict == TaskVerdicts.WaitingOnYou &&
+            (!string.IsNullOrWhiteSpace(item.NextActor) || row.Reason is "session-finished-task-open" or "session-usage-limit"))
             row = row with { Verdict = "waiting-on-collaborator", Reason = "assigned-to-collaborator" };
         var link = row.Url ?? $"https://github.com/orgs/{config.Organization}/projects/{config.ProjectNumber}?pane=issue&itemId={item.Id}";
-        return waiting && !item.Archived && !config.DoneStatuses.Contains(item.Status, StringComparer.OrdinalIgnoreCase) ?
+        return waiting && row.Reason != "issue-closed-board-open" && !item.Archived && !config.DoneStatuses.Contains(item.Status, StringComparer.OrdinalIgnoreCase) ?
             row with { Url = link, Verdict = TaskVerdicts.WaitingOnYou, Reason = "board-waiting-for-you" } : row with { Url = link };
     }
 
