@@ -118,7 +118,8 @@ internal sealed class ReporterWorkspaceCache {
             var text = await output;
             await errorOutput;
             return process.ExitCode == 0 ? text : null;
-        } catch (Exception error) when (!token.IsCancellationRequested && error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) {
+        } catch (Exception error) when (!token.IsCancellationRequested && error is not PrHold &&
+            error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) {
             return null;
         } finally {
             try { if (process.Id > 0 && !process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); } }

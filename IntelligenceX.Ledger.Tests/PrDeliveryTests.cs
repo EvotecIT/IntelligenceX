@@ -156,15 +156,17 @@ public sealed class PrDeliveryTests {
             await Git("config", "--local", key + ".other.remote", "keep");
             var configLock = Path.Combine(root, ".git", "config.lock");
             File.WriteAllText(configLock, "");
-            await Assert.ThrowsAsync<PrHold>(() => updated.RetireLocalAsync());
+            var locked = await Assert.ThrowsAsync<PrHold>(() => updated.RetireLocalAsync());
+            Assert.Equal("git-config-unconfirmed", locked.Message);
             File.Delete(configLock);
             Assert.Equal(second, await Git("rev-parse", Plan.Reference));
             Assert.Equal("stale", await Git("config", "--local", key + ".remote"));
-            await Assert.ThrowsAsync<PrHold>(() => updated.WithPreparedDeletionAsync(async () => {
+            var interrupted = await Assert.ThrowsAsync<PrHold>(() => updated.WithPreparedDeletionAsync(async () => {
                 await Assert.ThrowsAsync<IOException>(() => Git("-c", "core.filesRefLockTimeout=0",
                     "update-ref", Plan.Reference, first, second));
                 throw new PrHold("interrupted");
             }));
+            Assert.Equal("interrupted", interrupted.Message);
             Assert.Equal(second, await Git("rev-parse", Plan.Reference));
             Assert.Equal("absent", await updated.RetireLocalAsync());
             Assert.Equal("absent", await updated.RetireLocalAsync());
