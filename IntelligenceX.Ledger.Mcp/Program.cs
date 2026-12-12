@@ -18,9 +18,12 @@ public static class Program {
             var commands = args[0] == "--coordination-config";
             var leases = args[0] == "--lease-config";
             var builder = CreateHostBuilder();
+            var leaseSettings = leases ? LeaseClientSettings.Load(args[1]) : null;
+            using var contextClient = leaseSettings is null ? null : LoadSessionContext(args[1], leaseSettings);
+            if (contextClient is not null) builder.Services.AddSingleton(contextClient);
             builder.Services.AddSingleton(args[0] switch {
                 "--coordination-config" => LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(args[1])),
-                "--lease-config" => LedgerReadClient.ForLeases(LeaseClientSettings.Load(args[1])),
+                "--lease-config" => LedgerReadClient.ForLeases(leaseSettings!),
                 _ => new LedgerReadClient(LedgerClientSettings.Load(args[1]))
             });
             builder.Services.AddSingleton(commands ? LocalRoute.Load(args[1]) : LocalRoute.None);
@@ -45,6 +48,7 @@ public static class Program {
                 }));
             if (commands) mcp.WithTools<CoordinationTools>().WithTools<AskTools>().WithTools<ThreadMessageTools>(); else mcp.WithTools<LedgerTools>();
             if (leases) mcp.WithTools<LeaseTools>();
+            if (contextClient is not null) mcp.WithTools<SessionContextTools>();
             using var host = builder.Build();
             await lifetime.RunAsync(host);
             return 0;
@@ -52,6 +56,16 @@ public static class Program {
             System.Text.Json.JsonException or ArgumentException) {
             Console.Error.WriteLine("Ledger MCP could not load its local configuration.");
             return 2;
+        }
+    }
+
+    internal static SessionContextClient? LoadSessionContext(string path, LeaseClientSettings settings) {
+        try {
+            return SessionContextClient.LoadAdjacent(path, settings);
+        } catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+            System.Text.Json.JsonException or ArgumentException or FormatException) {
+            Console.Error.WriteLine("Ledger session context disabled because its separate settings are invalid.");
+            return null;
         }
     }
 
