@@ -48,6 +48,26 @@ public sealed class OwnerLifecycleTests : IDisposable {
     }
 
     [Fact]
+    public async Task DisplayAfterSnoozeExpiryIsRecordedOncePerRevisionInMetrics() {
+        using var store = Open();
+        await store.InitializeAsync();
+        var card = (await store.UpdateTopicAsync(Question, Now, default))!;
+        var display = new OwnerReceipt(card.Id, card.Revision, "displayed", "strip");
+        await store.RespondAsync(display, null, Now.AddSeconds(5), default);
+        await store.RespondAsync(new(card.Id, card.Revision, "snoozed", "strip", Now.AddMinutes(1)), null, Now.AddSeconds(20), default);
+        var after = Now.AddMinutes(2);
+        var expired = Assert.Single(OwnerProjection.Build(Empty, await store.OwnerCardsAsync(default), after, null, []).Attention);
+        Assert.Null(expired.ReceivedAtUtc);
+        await store.RespondAsync(display, null, after, default);
+        var view = OwnerProjection.Build(Empty, await store.OwnerCardsAsync(default), after, null, []);
+        Assert.Equal("displayed", Assert.Single(view.Attention).Receipt);
+        Assert.Equal(after, view.Attention[0].ReceivedAtUtc);
+        await store.AddOwnerMetricsAsync(view, "org/project", default);
+        Assert.Equal(1, view.Metrics["displayedRevisions7d"]);
+        Assert.Equal(5, view.Metrics["displayedMeanSeconds7d"]);
+    }
+
+    [Fact]
     public void ParentCannotCompleteWithUnresolvedChildOrDropAcceptance() {
         var root = Question with { Id = "topic:root", Kind = "initiative", Status = "active", Answers = null };
         var first = OwnerTopics.Update(root, new Dictionary<string, OwnerCard>(), Now)!;
@@ -85,6 +105,9 @@ public sealed class OwnerLifecycleTests : IDisposable {
         var held = OwnerService.WithBoardContext(task, item, new WorkBoardSettings {
             Organization = "org", ProjectNumber = 1, StatusFieldId = 1, AgentFieldId = 2, MachineFieldId = 3
         });
+        var helper = OwnerService.WithBoardContext(held, item with { HoldReason = "Acceptance", NextActor = "Claude / Mac" },
+            new WorkBoardSettings { Organization = "org", ProjectNumber = 1, StatusFieldId = 1, AgentFieldId = 2, MachineFieldId = 3 });
+        Assert.Empty(OwnerProjection.Build(Empty with { Tasks = [helper] }, [], Now, null, []).Attention);
         var snapshot = Empty with { Tasks = [held, task with { Id = "board:2" }], Truncated = true };
         var view = OwnerProjection.Build(snapshot, [], Now.AddMinutes(8), null, []);
         Assert.Equal("board:1", Assert.Single(view.Attention).Id);
@@ -115,6 +138,8 @@ public sealed class OwnerLifecycleTests : IDisposable {
             var first = await reader.OwnerDashboardAsync(token: token);
             Assert.Contains("work-catalog-not-configured", first.Coverage);
             var card = Assert.Single(first.Attention);
+            Assert.Empty((await reader.OwnerDashboardAsync(token: token, id: "topic:absent")).Attention);
+            Assert.Equal(card.Id, Assert.Single((await reader.OwnerDashboardAsync(token: token, id: card.Id)).Attention).Id);
             var receipt = new OwnerReceipt(card.Id, card.Revision, "displayed", "strip");
             foreach (var key in new[] { topic, settings.ReadToken, settings.WriteToken })
                 Assert.Equal(HttpStatusCode.Unauthorized, await Post(key, "owner-receipt", receipt));

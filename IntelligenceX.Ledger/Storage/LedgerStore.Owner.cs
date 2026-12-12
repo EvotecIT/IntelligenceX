@@ -15,12 +15,15 @@ public sealed partial class LedgerStore {
     internal async Task AddOwnerMetricsAsync(OwnerDashboard view, string? repo, CancellationToken token) {
         await using var db = await _database.OpenSessionAsync(path, token);
         var rows = await db.QueryAsListAsync("""
-            SELECT json_extract(json,'$.receipt'),COUNT(DISTINCT revision),
-              CAST(AVG(MAX(0, unixepoch(recorded)-unixepoch(json_extract(json,'$.updatedAtUtc')))) AS INTEGER)
-            FROM owner_history
-            WHERE recorded >= @since AND device IS NOT NULL
-              AND (@repo='' OR json_extract(json,'$.repo')=@repo COLLATE NOCASE)
-            GROUP BY json_extract(json,'$.receipt')
+            WITH first_receipts AS (
+              SELECT json_extract(json,'$.receipt') AS state,
+                MIN(MAX(0, unixepoch(recorded)-unixepoch(json_extract(json,'$.updatedAtUtc')))) AS elapsed
+              FROM owner_history
+              WHERE recorded >= @since AND device IS NOT NULL
+                AND (@repo='' OR json_extract(json,'$.repo')=@repo COLLATE NOCASE)
+              GROUP BY revision, json_extract(json,'$.receipt')
+            )
+            SELECT state, COUNT(*), CAST(AVG(elapsed) AS INTEGER) FROM first_receipts GROUP BY state
             """, r => (State: r.GetString(0), Count: r.GetInt32(1), Delay: r.IsDBNull(2) ? (int?)null : r.GetInt32(2)),
             new Dictionary<string, object?> { ["since"] = view.AsOfUtc.AddDays(-7).ToString("O"), ["repo"] = repo ?? "" },
             cancellationToken: token);

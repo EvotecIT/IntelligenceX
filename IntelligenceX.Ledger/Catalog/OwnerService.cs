@@ -42,17 +42,20 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
 
     // A linked merge never overrides a pending human acceptance step.
     internal static TaskVerdictRow WithBoardContext(TaskVerdictRow row, CatalogBoardItem item, WorkBoardSettings config) {
-        var waiting = config.WaitingStatuses.Contains(item.Status, StringComparer.OrdinalIgnoreCase) ||
-            config.WaitingMarkers.Contains(item.NextActor, StringComparer.OrdinalIgnoreCase) ||
-            config.WaitingMarkers.Contains(item.HoldReason, StringComparer.OrdinalIgnoreCase);
+        var waiting = !string.IsNullOrWhiteSpace(item.NextActor)
+            ? config.WaitingMarkers.Contains(item.NextActor, StringComparer.OrdinalIgnoreCase)
+            : config.WaitingStatuses.Contains(item.Status, StringComparer.OrdinalIgnoreCase) ||
+              config.WaitingMarkers.Contains(item.HoldReason, StringComparer.OrdinalIgnoreCase);
+        if (!waiting && row.Verdict == TaskVerdicts.WaitingOnYou)
+            row = row with { Verdict = "waiting-on-collaborator", Reason = "assigned-to-collaborator" };
         var link = row.Url ?? $"https://github.com/orgs/{config.Organization}/projects/{config.ProjectNumber}?pane=issue&itemId={item.Id}";
         return waiting && !item.Archived && !config.DoneStatuses.Contains(item.Status, StringComparer.OrdinalIgnoreCase) ?
             row with { Url = link, Verdict = TaskVerdicts.WaitingOnYou, Reason = "board-waiting-for-you" } : row with { Url = link };
     }
 
-    internal async Task<OwnerDashboard> ReadAsync(string? repo, CancellationToken token) {
+    internal async Task<OwnerDashboard> ReadAsync(string? repo, string? id, CancellationToken token) {
         var current = Volatile.Read(ref _current);
-        var result = OwnerProjection.Build(current.View, await store.OwnerCardsAsync(token), DateTimeOffset.UtcNow, repo, current.Merges);
+        var result = OwnerProjection.Build(current.View, await store.OwnerCardsAsync(token), DateTimeOffset.UtcNow, repo, current.Merges, id);
         await store.AddOwnerMetricsAsync(result, repo, token);
         return result;
     }
@@ -73,7 +76,7 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
 
     internal static void Map(WebApplication app, OwnerService service, LedgerStore store) {
         const string prefix = "/api/ledger/v1/";
-        app.MapGet(prefix + "owner-dashboard", (string? repo, CancellationToken ct) => service.ReadAsync(repo, ct));
+        app.MapGet(prefix + "owner-dashboard", (string? repo, string? id, CancellationToken ct) => service.ReadAsync(repo, id, ct));
         app.MapPost(prefix + "owner-receipt", async (OwnerReceipt input, CancellationToken ct) =>
             await service.RespondAsync(input, ct) is { } card ? Results.Ok(card) : Results.Conflict()).WithMetadata(Scope.Owner);
         app.MapPost(prefix + "topics", async (TopicUpdate input, CancellationToken ct) =>

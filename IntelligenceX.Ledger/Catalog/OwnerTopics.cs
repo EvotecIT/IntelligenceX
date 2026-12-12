@@ -69,6 +69,10 @@ internal static class OwnerTopics {
         };
     }
 
+    internal static OwnerCard Current(OwnerCard card, DateTimeOffset now) =>
+        card.Receipt == "snoozed" && card.SnoozeUntilUtc <= now ?
+            card with { Receipt = null, SnoozeUntilUtc = null, ReceivedAtUtc = null } : card;
+
     internal static OwnerCard? Respond(OwnerCard card, OwnerReceipt request, DateTimeOffset now) {
         if (request.Id != card.Id || request.Revision != card.Revision || !Attention(card)) return null;
         if (!Text(request.Device, 96) || request.Action is not ("displayed" or "acknowledged" or "snoozed" or "answer") ||
@@ -77,6 +81,7 @@ internal static class OwnerTopics {
             (request.Action == "snoozed") != request.SnoozeUntilUtc.HasValue ||
             request.SnoozeUntilUtc is { } until && (until <= now || until > now.AddDays(7)))
             throw new ArgumentException("Invalid receipt.");
+        card = Current(card, now);
         var action = request.Action == "answer" ? "answered" : request.Action;
         if (card.Receipt == action && card.Answer == request.Answer && card.SnoozeUntilUtc == request.SnoozeUntilUtc ||
             action == "displayed" && card.Receipt != null) return card;

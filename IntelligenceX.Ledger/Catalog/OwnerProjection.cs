@@ -20,7 +20,7 @@ internal static class OwnerProjection {
     }
 
     internal static OwnerDashboard Build(WorkReconcileView catalog, OwnerCard[] saved, DateTimeOffset now,
-        string? repo, OwnerCard[] recent) {
+        string? repo, OwnerCard[] recent, string? id = null) {
         if (repo != null && !OwnerTopics.Repo(repo)) throw new ArgumentException("Invalid repository.");
         bool Match(string? name) => repo == null || string.Equals(name, repo, StringComparison.OrdinalIgnoreCase);
         var coverage = catalog.Coverage.ToList();
@@ -32,8 +32,7 @@ internal static class OwnerProjection {
         var board = catalog.Tasks.Where(t => Match(t.Repo) && t.Verdict != V.Archived).Select(Board)
             .Where(c => !urls.Contains(c.Url))
             .Select(c => byId.TryGetValue(c.Id, out var savedCard) && c.Revision == savedCard.Revision ? savedCard : c);
-        var all = explicitTopics.Where(c => Match(c.Repo)).Concat(board).Select(c =>
-            c.Receipt == "snoozed" && c.SnoozeUntilUtc <= now ? c with { Receipt = null, SnoozeUntilUtc = null } : c)
+        var all = explicitTopics.Where(c => Match(c.Repo)).Concat(board).Select(c => OwnerTopics.Current(c, now))
             .OrderByDescending(c => c.UpdatedAtUtc).ThenBy(c => c.Id, StringComparer.Ordinal).ToArray();
         var attention = all.Where(OwnerTopics.Attention).OrderBy(c => c.Receipt is "answered" or "acknowledged" or "snoozed").ToArray();
         // Addressed agent issues belong to reconciliation, not the owner's portfolio.
@@ -59,6 +58,7 @@ internal static class OwnerProjection {
         // Stay under the bounded CLI/MCP response limit, preserving space for each section.
         var truncated = catalog.Truncated;
         OwnerCard[] Fit(OwnerCard[] rows, int budget) {
+            if (id != null) rows = rows.Where(c => c.Id == id).ToArray();
             var n = 0;
             foreach (var row in rows) {
                 budget -= System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(row, LedgerJson.Options).Length + 1;

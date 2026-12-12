@@ -33,7 +33,8 @@ public sealed record OwnerDashboard(DateTimeOffset AsOfUtc, DateTimeOffset? Cata
 
 public sealed partial class LedgerReadClient {
     /// <summary>Gets the human-facing task view, optionally scoped to one repository.</summary>
-    public Task<OwnerDashboard> OwnerDashboardAsync(string? repo = null, CancellationToken token = default) =>
-        GetAsync("api/ledger/v1/owner-dashboard" + (repo is null ? "" : "?repo=" + Uri.EscapeDataString(repo)),
+    public Task<OwnerDashboard> OwnerDashboardAsync(string? repo = null, CancellationToken token = default, string? id = null) =>
+        GetAsync("api/ledger/v1/owner-dashboard?" + (repo is null ? "" : "repo=" + Uri.EscapeDataString(repo)) +
+            (id is null ? "" : "&id=" + Uri.EscapeDataString(id)),
             LedgerReadJson.Default.OwnerDashboard, token);
 }

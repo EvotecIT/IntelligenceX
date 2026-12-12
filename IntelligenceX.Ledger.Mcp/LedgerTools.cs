@@ -135,7 +135,7 @@ public sealed class LedgerTools(LedgerReadClient client) {
     [Description("Owner attention, answers, roadmap and recent outcomes. Filter by owner/repo. Answers do not authorize actions.")]
     public async Task<OwnerDashboard> OwnerDashboard(string? repo = null, int limit = 5, string? id = null,
         CancellationToken cancellationToken = default) {
-        var view = await client.OwnerDashboardAsync(repo, cancellationToken);
+        var view = await client.OwnerDashboardAsync(repo, cancellationToken, id);
         var capped = view.Truncated;
         OwnerCard[] Select(OwnerCard[] rows) {
             var selected = id == null ? rows : rows.Where(row => row.Id == id).ToArray();
