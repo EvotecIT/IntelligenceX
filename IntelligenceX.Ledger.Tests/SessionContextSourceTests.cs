@@ -61,6 +61,17 @@ public sealed class SessionContextSourceTests : IDisposable {
     }
 
     [Fact]
+    public async Task UntimedForkCannotDiscloseReplayedParentTextOrPlans() {
+        Write(Rollout, Header(), Header(Guid.NewGuid().ToString()),
+            Message("assistant", "<proposed_plan>parent</proposed_plan>"));
+        foreach (var mode in new[] { "recent", "plan" }) {
+            var result = await Read(_codex with { Mode = mode });
+            Assert.Equal("unavailable", result.State);
+            Assert.Empty(result.Entries);
+        }
+    }
+
+    [Fact]
     public async Task ClaudeStreamingUpdatesCountOnceBeforeApplyingLimit() {
         object Reply(string id, string content) => new { type = "assistant", sessionId = Id,
             message = new { role = "assistant", id, content } };
@@ -135,7 +146,8 @@ public sealed class SessionContextSourceTests : IDisposable {
 
     [Fact]
     public async Task OversizedHistoryReturnsOnlyCompleteRecentRowsAndPreservesUnicode() {
-        Write(Rollout, Header(), Message("assistant", "earlier"));
+        Write(Rollout, new { type = "session_meta", timestamp = DateTimeOffset.UtcNow.AddMinutes(-1), payload = new { id = Id } },
+            Message("assistant", "earlier"));
         File.AppendAllText(Rollout, new string('x', 5_000_000) + "\n");
         Append(Rollout, Message("assistant", new string('z', 5999) + "🙂"), Message("assistant", "latest"));
         File.AppendAllText(Rollout, "{\"type\":");
@@ -173,7 +185,7 @@ public sealed class SessionContextSourceTests : IDisposable {
         SessionContextSource.ReadAsync(query, [_root], CancellationToken.None);
 
     private static object Header(string id = Id) => new { type = "session_meta", payload = new { id } };
-    private static object Response(object payload) => new { type = "response_item", payload };
+    private static object Response(object payload) => new { type = "response_item", timestamp = DateTimeOffset.UtcNow, payload };
     private static object Message(string role, string text) => Response(new {
         type = "message", role, content = new[] { new { type = role == "user" ? "input_text" : "output_text", text } }
     });

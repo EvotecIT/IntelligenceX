@@ -38,6 +38,8 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
     private void Codex(JsonElement entry, DateTimeOffset? at) {
         // A fork can replay parent metadata and older items. The first header alone
         // establishes identity. Never change it or select items predating the fork.
+        if (started == null && Text(entry, "type") == "session_meta" && !IsHeader(entry, query.SessionId))
+            throw new InvalidDataException();
         if (Text(entry, "type") != "response_item") return;
         if (started != null && (at == null || at < started)) { Truncated = true; return; }
         if (Text(entry, "session_id") is { } id && id != query.SessionId) return;

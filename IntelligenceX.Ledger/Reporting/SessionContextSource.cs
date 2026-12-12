@@ -42,6 +42,8 @@ internal static class SessionContextSource {
                 using var first = JsonDocument.Parse(header.AsMemory(0, end < 0 ? header.Length : end));
                 if (!SessionContextProjection.IsHeader(first.RootElement, query.SessionId)) return new("unavailable", []);
                 started = SessionContextProjection.Timestamp(first.RootElement);
+                // A clipped prefix can hide replayed parent metadata.
+                if (started == null && length > TailBytes) return new("unavailable", [], true);
             }
             var buffer = new byte[Math.Min(length, TailBytes)];
             stream.Position = length - buffer.Length;
