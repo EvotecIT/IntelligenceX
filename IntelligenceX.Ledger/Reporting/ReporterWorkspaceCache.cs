@@ -83,11 +83,12 @@ internal sealed class ReporterWorkspaceCache {
             token, timeout, nonInteractive);
 
     internal static async Task<string?> RunBoundedAsync(string executable, string directory, string[] arguments,
-        CancellationToken token, TimeSpan? timeout, bool nonInteractive) {
+        CancellationToken token, TimeSpan? timeout, bool nonInteractive,
+        Func<Process, CancellationToken, Task>? exchange = null) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(3));
         using var process = new Process { StartInfo = new(executable) { WorkingDirectory = executable == "gh" ? directory : "", UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true } };
+            RedirectStandardInput = exchange is not null, RedirectStandardOutput = true, RedirectStandardError = true } };
         foreach (var key in new[] { "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
             "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE",
             "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
@@ -103,8 +104,16 @@ internal sealed class ReporterWorkspaceCache {
         Task<string>? output = null, errorOutput = null;
         try {
             process.Start();
-            output = BoundedOutputAsync(process.StandardOutput, deadline.Token);
             errorOutput = BoundedOutputAsync(process.StandardError, deadline.Token);
+            if (exchange is not null) {
+                try { await exchange(process, deadline.Token); }
+                finally {
+                    // EOF aborts any uncommitted transaction and lets Git release its locks.
+                    process.StandardInput.Close();
+                    await process.WaitForExitAsync(deadline.Token);
+                }
+            }
+            output = BoundedOutputAsync(process.StandardOutput, deadline.Token);
             await process.WaitForExitAsync(deadline.Token);
             var text = await output;
             await errorOutput;
