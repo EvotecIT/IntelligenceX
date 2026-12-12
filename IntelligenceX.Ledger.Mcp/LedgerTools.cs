@@ -9,7 +9,7 @@ namespace IntelligenceX.Ledger.Mcp;
 [McpServerToolType]
 public sealed class LedgerTools(LedgerReadClient client) {
     [McpServerTool(Name = "capabilities", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read the connected writer's PR reads, watch modes and provider-specific efforts. Intersect with installed client tools. No grant of authority.")]
+    [Description("Read the connected writer's PR reads, pr_watch actions and provider-specific efforts. Check installed tools separately. Direct merge uses operator-only pr_watch_merge. Discovery grants no authority.")]
     public Task<LedgerCapabilities> Capabilities(CancellationToken cancellationToken = default) =>
         client.CapabilitiesAsync(cancellationToken);
 

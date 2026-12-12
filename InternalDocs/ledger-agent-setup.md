@@ -161,6 +161,9 @@ A missing catalog or unrecognized help format produces an empty list. Use the
 advertised levels and input modalities as hints. Confirm access separately.
 Add `--client <client.json>` for the writer contract or use `ix_ledger.capabilities`.
 Check that the connected MCP process also exposes any tool you plan to use.
+The writer lists actions for `pr_watch` in `watchActions`. Direct merge uses
+the separate operator-only `pr_watch_merge` tool. Verify repository policy and
+authorization separately before requesting a merge.
 A failed writer read leaves local discovery usable and returns a nonzero exit code.
 
 The daily usage report includes a total across visible requests, including archived
