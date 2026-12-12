@@ -8,14 +8,15 @@ namespace IntelligenceX.Ledger.Reporting;
 
 /// <summary>Reads one local transcript on demand. No transcript path, raw record or parser error leaves this boundary.</summary>
 internal static class SessionContextSource {
-    private const int TailBytes = 4 * 1024 * 1024;
+    private const int RecentBytes = 4 * 1024 * 1024;
+    private const int FinalBytes = 32 * 1024 * 1024;
     private const int HeaderBytes = 512 * 1024;
 
     internal static Task<SessionContextResult> ReadAsync(SessionContextQuery query, CancellationToken token) =>
         ReadAsync(query, LocalRoots(query.Provider), token);
 
     private static IEnumerable<string> LocalRoots(string provider) {
-        foreach (var root in LocalAgentWorkStateService.DiscoverRoots())
+        foreach (var root in LocalAgentWorkStateService.DiscoverNativeRoots(provider))
             if (root.SourceKind == UsageSourceKind.LocalLogs && root.ProviderId == provider)
                 yield return root.Path;
     }
@@ -32,6 +33,7 @@ internal static class SessionContextSource {
                 bufferSize: 4096, FileOptions.Asynchronous);
             CheckPath(file);
             var length = stream.Length;
+            var tailBytes = query.Mode == "final" ? FinalBytes : RecentBytes;
             if (length == 0) return new("empty", []);
             DateTimeOffset? started = null;
             if (query.Provider == "codex") {
@@ -43,9 +45,9 @@ internal static class SessionContextSource {
                 if (!SessionContextProjection.IsHeader(first.RootElement, query.SessionId)) return new("unavailable", []);
                 started = SessionContextProjection.Timestamp(first.RootElement);
                 // A clipped prefix can hide replayed parent metadata.
-                if (started == null && length > TailBytes) return new("unavailable", [], true);
+                if (started == null && length > tailBytes) return new("unavailable", [], true);
             }
-            var buffer = new byte[Math.Min(length, TailBytes)];
+            var buffer = new byte[Math.Min(length, tailBytes)];
             stream.Position = length - buffer.Length;
             await stream.ReadExactlyAsync(buffer, token);
             return Project(query, buffer, length > buffer.Length, started, token);
@@ -85,6 +87,8 @@ internal static class SessionContextSource {
         var remaining = 65_536;
         foreach (var root in roots.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)) {
             token.ThrowIfCancellationRequested();
+            // A network profile is outside this reporter's native scope. Never probe it.
+            if (root.StartsWith(@"\\", StringComparison.Ordinal) || root.StartsWith("//", StringComparison.Ordinal)) continue;
             if (--remaining < 0) throw new InvalidDataException();
             if (!Present(root)) continue;
             if (query.Provider == "claude") {

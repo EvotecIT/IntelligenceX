@@ -60,6 +60,7 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
         if (Text(payload, "type") != "message" || Field(payload, "content") is not { ValueKind: JsonValueKind.Array } content ||
             Text(payload, "role") is not ("assistant" or "user") || Text(payload, "recipient") is not (null or "all")) return;
         var user = Text(payload, "role") == "user";
+        if (query.Mode == "final" && Text(payload, "phase") != "final_answer") return;
         if (user && !query.IncludeUser || !user && Text(payload, "phase") is not (null or "final_answer" or "commentary")) return;
         var text = Visible(content, user ? "input_text" : "output_text");
         if (query.Mode == "plan") {
@@ -78,6 +79,7 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
             role == "user" && Text(Field(entry, "origin"), "kind") == "peer") return;
         var message = Field(entry, "message");
         if (Text(message, "role") != role) return;
+        if (query.Mode == "final" && Text(message, "stop_reason") is not ("end_turn" or "stop_sequence")) return;
         var content = Field(message, "content");
         if (role == "user" && query.Mode == "plan") {
             // Claude can retain a separate structured plan snapshot across a context reset.
@@ -109,7 +111,7 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
             }
             _visible.Add(row);
         }
-        if (content.ValueKind == JsonValueKind.String && query.Mode == "recent") {
+        if (content.ValueKind == JsonValueKind.String && query.Mode != "plan") {
             Remember(content.GetString());
         } else if (content.ValueKind == JsonValueKind.Array) {
             foreach (var block in content.EnumerateArray()) {
@@ -124,7 +126,7 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
                     } else Select("plan", plan, at);
                 }
             }
-            if (query.Mode == "recent") Remember(Visible(content, "text"));
+            if (query.Mode != "plan") Remember(Visible(content, "text"));
         }
     }
 

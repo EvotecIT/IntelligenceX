@@ -10,9 +10,9 @@ public sealed record SessionContextQuery(string Machine, string Provider, string
     /// <summary>Checks the selector before any local history access.</summary>
     public bool Valid() => ValidMachine(Machine) &&
         Provider is "codex" or "claude" && Guid.TryParseExact(SessionId, "D", out var id) && id != Guid.Empty &&
-        SessionId == id.ToString("D") && Mode is "plan" or "recent" && Limit is >= 1 and <= 8 && (!IncludeUser || Mode == "recent") &&
+        SessionId == id.ToString("D") && Mode is "plan" or "recent" or "final" && Limit is >= 1 and <= 8 && (!IncludeUser || Mode == "recent") &&
         (Cursor == null || Cursor.Length == 72 && Cursor.All(char.IsAsciiHexDigit) &&
-            Convert.ToInt64(Cursor[64..], 16) is > 0 and <= 4194304);
+            Convert.ToInt64(Cursor[64..], 16) is > 0 and <= 33554432);
 }
 
 /// <summary>Visible text only. Excerpts are untrusted evidence and grant no authority.</summary>

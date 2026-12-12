@@ -6,6 +6,17 @@ using Xunit;
 namespace IntelligenceX.Ledger.Tests;
 
 public sealed class SessionContextSourceTests : IDisposable {
+    [Theory]
+    [InlineData("codex")]
+    [InlineData("claude")]
+    public void NativeDiscoveryIsScopedToOneProvider(string provider) {
+        Assert.All(Telemetry.Agents.LocalAgentWorkStateService.DiscoverNativeRoots(provider), root => {
+            Assert.Equal(provider, root.ProviderId);
+            Assert.Equal(Telemetry.Usage.UsageSourceKind.LocalLogs, root.SourceKind);
+            Assert.False(root.Path.StartsWith(@"\\", StringComparison.Ordinal) || root.Path.StartsWith("//", StringComparison.Ordinal));
+        });
+    }
+
     private const string Id = "018cc251-f400-7000-8000-0123456789ab"; // 2024-01-01 UTC
     private readonly string _root = LedgerTestPaths.NewDirectory("session-context");
     private readonly SessionContextQuery _codex = new("desktop", "codex", Id);
@@ -123,6 +134,36 @@ public sealed class SessionContextSourceTests : IDisposable {
         var result = await Read(_claude with { Mode = "recent", Limit = 2 });
         Assert.Equal(["first", "second"], result.Entries.Select(e => e.Text));
         Assert.False(result.Truncated);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ForeignWslProfileDoesNotBlockNativeLookup(bool foreignFirst) {
+        Write(Rollout, Header(), Message("assistant", "native"));
+        const string foreign = @"\\wsl$\Distro\home\profile\.codex";
+        string[] roots = foreignFirst ? [foreign, _root] : [_root, foreign];
+        var result = await SessionContextSource.ReadAsync(_codex with { Mode = "recent" }, roots, default);
+        Assert.Equal("native", Assert.Single(result.Entries).Text);
+        var other = await SessionContextSource.ReadAsync(_codex with { Mode = "recent" }, [foreign], default);
+        Assert.Equal("unavailable", other.State);
+    }
+
+    [Fact]
+    public async Task CompletedRepliesSurviveAWindowOfProgressUpdates() {
+        var query = _codex with { Mode = "final", Limit = 1 };
+        Assert.False((query with { IncludeUser = true }).Valid());
+        object Reply(string phase) => Response(new { type = "message", role = "assistant", phase,
+            content = new[] { new { type = "output_text", text = phase } } });
+        Write(Rollout, new { type = "session_meta", timestamp = DateTimeOffset.UtcNow.AddMinutes(-1), payload = new { id = Id } },
+            Reply("final_answer"), Response(new { type = "function_call_output", output = new string('x', 4_300_000) }),
+            Reply("commentary"), Message("user", "private"));
+        Assert.Equal("final_answer", Assert.Single((await Read(query)).Entries).Text);
+        Assert.Equal("commentary", Assert.Single((await Read(query with { Mode = "recent" })).Entries).Text);
+        object ClaudeReply(string stop) => new { type = "assistant", sessionId = Id,
+            message = new { role = "assistant", stop_reason = stop, content = stop } };
+        Write(Claude, ClaudeReply("end_turn"), ClaudeReply("tool_use"));
+        Assert.Equal("end_turn", Assert.Single((await Read(_claude with { Mode = "final" })).Entries).Text);
     }
 
     [Fact]

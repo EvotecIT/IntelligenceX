@@ -25,7 +25,9 @@ public sealed class CodexDefaultSourceRootDiscovery : IUsageTelemetryRootDiscove
     public string ProviderId => "codex";
 
     /// <inheritdoc />
-    public IReadOnlyList<SourceRootRecord> DiscoverRoots() {
+    public IReadOnlyList<SourceRootRecord> DiscoverRoots() => DiscoverRoots(false);
+
+    internal IReadOnlyList<SourceRootRecord> DiscoverRoots(bool nativeOnly) {
         var candidates = new List<UsageTelemetryDiscoveredRootCandidate>();
 
         var codexHome = CodexAuthStore.ResolveCodexHome();
@@ -43,6 +45,6 @@ public sealed class CodexDefaultSourceRootDiscovery : IUsageTelemetryRootDiscove
                 profile.MachineLabel));
         }
 
-        return UsageTelemetryRootDiscoverySupport.BuildRoots(ProviderId, candidates);
+        return UsageTelemetryRootDiscoverySupport.BuildRoots(ProviderId, candidates, nativeOnly);
     }
 }

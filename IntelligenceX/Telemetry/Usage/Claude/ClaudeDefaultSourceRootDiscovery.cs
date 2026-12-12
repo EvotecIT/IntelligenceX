@@ -26,7 +26,9 @@ public sealed class ClaudeDefaultSourceRootDiscovery : IUsageTelemetryRootDiscov
     public string ProviderId => "claude";
 
     /// <inheritdoc />
-    public IReadOnlyList<SourceRootRecord> DiscoverRoots() {
+    public IReadOnlyList<SourceRootRecord> DiscoverRoots() => DiscoverRoots(false);
+
+    internal IReadOnlyList<SourceRootRecord> DiscoverRoots(bool nativeOnly) {
         var candidates = new List<UsageTelemetryDiscoveredRootCandidate>();
         var configRoots = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
         if (!string.IsNullOrWhiteSpace(configRoots)) {
@@ -51,7 +53,7 @@ public sealed class ClaudeDefaultSourceRootDiscovery : IUsageTelemetryRootDiscov
             AddProfileCandidates(candidates, profile.ProfilePath, profile.SourceKind, profile.PlatformHint, profile.MachineLabel);
         }
 
-        return UsageTelemetryRootDiscoverySupport.BuildRoots(ProviderId, candidates);
+        return UsageTelemetryRootDiscoverySupport.BuildRoots(ProviderId, candidates, nativeOnly);
     }
 
     private static string NormalizeProjectsPath(string rootPath) {
