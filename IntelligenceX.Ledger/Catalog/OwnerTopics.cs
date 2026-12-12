@@ -62,11 +62,14 @@ internal static class OwnerTopics {
             input.Status is "completed" or "retired" && cards.Values.Any(c => c.ParentId == input.Id && !Terminal(c)) ||
             input.Url != null && cards.Values.Any(c => ValidId(c.Id) && c.Id != input.Id && !Terminal(c) &&
                 string.Equals(c.Url, input.Url, StringComparison.OrdinalIgnoreCase))) return null;
-        return new(input.Id, revision, input.Title, input.Repo, input.Kind, input.Status, input.Reason,
+        var card = new OwnerCard(input.Id, revision, input.Title, input.Repo, input.Kind, input.Status, input.Reason,
             input.Url, now, input.ParentId, input.NextAction, evidence.Length, steps.Length) {
             Answers = answers, SessionId = input.SessionId, GoalId = input.GoalId, RequestId = input.RequestId,
             PullRequests = pulls, Steps = steps, Evidence = evidence
         };
+        if (input.AutoClose is { } policy && !TopicReconciliation.Qualified(card, policy, cards.Values))
+            throw new ArgumentException("Only a final internal deployment step can opt in to automatic completion.");
+        return card;
     }
 
     internal static OwnerCard Current(OwnerCard card, DateTimeOffset now) =>

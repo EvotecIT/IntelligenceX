@@ -62,7 +62,8 @@ internal static partial class CoordinationEndpoints {
 
     internal static void Map(WebApplication app, CoordinationStore store, string dataDirectory,
         Func<SessionLink, CancellationToken, Task>? bound = null, Func<string, CancellationToken, Task<string?>>? loadHold = null,
-        PrWatchMergeExecutor? merges = null, IReadOnlyDictionary<string, string>? bootstrapCheckoutAliases = null) {
+        PrWatchMergeExecutor? merges = null, IReadOnlyDictionary<string, string>? bootstrapCheckoutAliases = null,
+        Storage.LedgerStore? sessionReads = null) {
         var artifacts = new CoordinationArtifactStore(Path.Combine(dataDirectory, "coordination-results"));
         store.Archived = artifacts.ArchiveEntries;
         MapArtifacts(app, store, artifacts);
@@ -75,7 +76,7 @@ internal static partial class CoordinationEndpoints {
         MapWakes(app, store);
         MapPrWatches(app, store, merges);
         MapThreadMessages(app, store);
-        MapDiscussions(app, store);
+        MapDiscussions(app, store, sessionReads);
         app.MapGet(Prefix + "/requests/checkout-project", (string project, string repository, HttpContext http) => {
             var caller = Caller(http);
             var matches = CoordinationProjects.RepositoryOwner(repository) is not null && caller.AllowsProject(repository) &&

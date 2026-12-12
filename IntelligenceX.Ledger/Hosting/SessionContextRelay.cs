@@ -82,10 +82,14 @@ internal sealed class SessionContextRelay {
             settings.ContextSources.TryGetValue(machine, out var key) && LedgerRuntime.TokenEquals(bearer, key);
     }
 
-    internal static void Map(WebApplication app, LedgerSettings settings) {
+    internal static void Map(WebApplication app, LedgerSettings settings, Storage.LedgerStore store, Context.ProjectContextService catalog) {
         var relay = new SessionContextRelay(settings.ContextSources.Keys);
         const string prefix = "/api/ledger/v1/session-context";
-        app.MapPost(prefix, (SessionContextQuery input, CancellationToken ct) => relay.ReadAsync(input, ct))
+        app.MapPost(prefix, async (SessionContextQuery input, CancellationToken ct) => {
+            var result = await relay.ReadAsync(input, ct);
+            await ReadAccounting.TryRecordAsync(t => store.RecordContextReadAsync(input, result, catalog, DateTimeOffset.UtcNow, t), ct);
+            return result;
+        })
             .WithMetadata(Scope.Operator);
         app.MapPost(prefix + "/{machine}/take", async (string machine, CancellationToken ct) =>
             await relay.TakeAsync(machine, ct) is { } job ? Results.Ok(job) : Results.NoContent()).WithMetadata(Scope.Source);

@@ -142,7 +142,8 @@ public sealed partial class CoordinationEngine {
     private CoordinationWake Close(CoordinationWake wake, string closed, string principal) {
         wake = wake with { State = closed, ClosedAtUtc = now };
         WakeTable(wake)[wake.Id] = wake;
-        Note(wake.Id, "wake-" + closed, principal, 0);
+        Note(wake.Id, "wake-" + closed, principal, 0,
+            wake.Message != null && CoordinationThreadMessageOrigin.IsDiscussionNotice(wake.Id) ? "discussion-notice" : null);
         return wake;
     }
 

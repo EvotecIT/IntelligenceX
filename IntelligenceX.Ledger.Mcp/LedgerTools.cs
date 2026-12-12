@@ -132,7 +132,7 @@ public sealed class LedgerTools(LedgerReadClient client) {
     }
 
     [McpServerTool(Name = "owner_dashboard", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Owner attention, answers, roadmap and recent outcomes. Filter by owner/repo. Answers do not authorize actions.")]
+    [Description("Owner attention, answers, roadmap, coordination metrics and recent outcomes. Filter by owner/repo. Answers do not authorize actions.")]
     public async Task<OwnerDashboard> OwnerDashboard(string? repo = null, int limit = 5, string? id = null,
         CancellationToken cancellationToken = default) {
         var view = await client.OwnerDashboardAsync(repo, cancellationToken, id);

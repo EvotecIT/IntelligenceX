@@ -17,11 +17,14 @@ public sealed partial class CoordinationStore {
 
     internal Func<string, string, CancellationToken, Task<string?>>? DiscussionAnswer { get; set; }
 
-    internal async Task<DiscussionView[]> ReadDiscussionsAsync(CancellationToken token) {
+    internal async Task<DiscussionView[]> ReadDiscussionsAsync(CancellationToken token) =>
+        (await ReadDiscussionRecordsAsync(token)).Select(record => record.View).ToArray();
+
+    private async Task<DiscussionRecord[]> ReadDiscussionRecordsAsync(CancellationToken token) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         await using var db = await _database.OpenSessionAsync(path, token);
         var json = await db.ExecuteScalarAsync("SELECT json FROM coordination_discussions WHERE id=1", cancellationToken: token);
-        return json is string value ? ReadDiscussions(value).Values.Select(d => d.View).ToArray() : [];
+        return json is string value ? ReadDiscussions(value).Values.ToArray() : [];
     }
 
     internal Task<T> DiscussionAsync<T>(string id, Func<CoordinationEngine, T> command, DateTimeOffset now,

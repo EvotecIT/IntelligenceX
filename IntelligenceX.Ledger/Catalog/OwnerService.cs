@@ -58,9 +58,18 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
     internal async Task<OwnerDashboard> ReadAsync(string? repo, string? id, CancellationToken token) {
         var current = Volatile.Read(ref _current);
         var saved = await store.OwnerCardsAsync(token);
-        var discussions = await DiscussionsAsync(token);
-        var result = OwnerProjection.Build(current.View, saved, DateTimeOffset.UtcNow, repo, current.Merges, id, discussions);
+        var facts = coordination == null ? [] : await coordination.DiscussionFactsAsync(token);
+        var aliases = coordination?.ProjectContext is { } context && (repo != null || facts.Any(d => d.View.State == "needs-owner"))
+            ? await context.RepositoryAliasesAsync(token) : null;
+        var now = DateTimeOffset.UtcNow;
+        var discussions = facts.Select(d => OwnerDiscussions.Card(d.View, now, aliases)).OfType<OwnerCard>().ToArray();
+        var result = OwnerProjection.Build(current.View, saved, now, repo, current.Merges, id, discussions);
         await store.AddOwnerMetricsAsync(result, repo, token);
+        if (coordination != null && id == null)
+            CoordinationOutcomes.Add(result, repo, facts, aliases, await store.SessionReadsAsync(now, token),
+                coordination.DiscussionExchangeLimit);
+        if (repo == null && id == null && ReadAccounting.Missed is > 0 and var missed)
+            result.Metrics["coordinationMissedReadsSinceStart"] = missed;
         return result;
     }
 

@@ -56,6 +56,7 @@ public sealed partial class LedgerStore(string path, LedgerRules rules,
             PRAGMA auto_vacuum=INCREMENTAL;
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS owner_current (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS owner_auto_close (id TEXT PRIMARY KEY, revision TEXT NOT NULL, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS owner_history (ordinal INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL,
               revision TEXT NOT NULL, recorded TEXT NOT NULL, device TEXT, json TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS owner_history_recorded ON owner_history(recorded);
@@ -91,6 +92,7 @@ public sealed partial class LedgerStore(string path, LedgerRules rules,
         await InitializeCheckoutsAsync(db, token);
         await InitializeReservationsAsync(db, token);
         await InitializeSessionLookupAsync(db, token);
+        await InitializeSessionReadsAsync(db, token);
         await InitializeCodexQueuesAsync(db, token);
         await InitializeLineageAsync(db, token);
         await InitializeGitHubUsageAsync(db, token);
