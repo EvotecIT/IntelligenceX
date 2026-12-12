@@ -99,9 +99,10 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
         void Remember(string? text) {
             if (string.IsNullOrWhiteSpace(text)) return;
             var row = new SessionContextEntry(role, text, at);
-            // Streaming snapshots replace the earlier envelope in its original position.
-            var identity = Text(message, "id") is { Length: > 0 } msg ? "message:" + msg :
-                Text(entry, "uuid") is { Length: > 0 } uuid ? "uuid:" + uuid : null;
+            // Each native text block has its own UUID. A shared response ID alone
+            // identifies a snapshot only in older envelopes without a block UUID.
+            var identity = Text(entry, "uuid") is { Length: > 0 } uuid ? "uuid:" + uuid :
+                Text(message, "id") is { Length: > 0 } msg ? "message:" + msg : null;
             if (role == "assistant" && identity is { } id) {
                 if (_messages.TryGetValue(id, out var index)) { _visible[index] = row; return; }
                 _messages.Add(id, _visible.Count);

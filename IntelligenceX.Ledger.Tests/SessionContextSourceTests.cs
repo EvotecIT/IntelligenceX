@@ -116,6 +116,16 @@ public sealed class SessionContextSourceTests : IDisposable {
     }
 
     [Fact]
+    public async Task ClaudeBlocksSharingAResponseKeepTheirOwnNativeIdentities() {
+        object Block(string uuid, string text) => new { type = "assistant", sessionId = Id, uuid,
+            message = new { role = "assistant", id = "shared", content = new[] { new { type = "text", text } } } };
+        Write(Claude, Block("block-a", "partial"), Block("block-a", "first"), Block("block-b", "second"));
+        var result = await Read(_claude with { Mode = "recent", Limit = 2 });
+        Assert.Equal(["first", "second"], result.Entries.Select(e => e.Text));
+        Assert.False(result.Truncated);
+    }
+
+    [Fact]
     public async Task ClaudeBindsEachMessageAndExcludesHiddenBlocksAndToolResults() {
         Write(Claude, new { type = "user", sessionId = Id, message = new { role = "user", content = "question" } },
             new { type = "user", sessionId = Id, isMeta = true, message = new { role = "user", content = "private" } },
