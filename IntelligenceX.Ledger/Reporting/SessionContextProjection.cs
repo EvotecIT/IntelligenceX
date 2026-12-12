@@ -63,6 +63,7 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
     private void Claude(JsonElement entry, DateTimeOffset? at) {
         var role = Text(entry, "type");
         if (role is not ("user" or "assistant") || Text(entry, "sessionId") != query.SessionId ||
+            Field(entry, "isApiErrorMessage").ValueKind == JsonValueKind.True ||
             Field(entry, "isMeta").ValueKind == JsonValueKind.True || Field(entry, "isSidechain").ValueKind == JsonValueKind.True ||
             Field(entry, "isCompactSummary").ValueKind == JsonValueKind.True || Field(entry, "toolUseResult").ValueKind != JsonValueKind.Undefined ||
             role == "user" && (!query.IncludeUser || Text(Field(entry, "origin"), "kind") == "peer")) return;
@@ -101,17 +102,33 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
             Truncated = true;
             return;
         }
-        if (text.Length > MaxCharacters) {
-            text = text[..(char.IsHighSurrogate(text[MaxCharacters - 1]) ? MaxCharacters - 1 : MaxCharacters)];
-            Truncated = true;
-        }
         _recent.Enqueue(new(role, text, at));
     }
 
     internal SessionContextResult Result() {
         var entries = _recent.OfType<SessionContextEntry>().ToArray();
+        if (query.Cursor is { } cursor) {
+            var match = entries.FirstOrDefault(e => e.Text.Length > MaxCharacters && Digest(e) == cursor[..64]);
+            var start = Convert.ToInt32(cursor[64..], 16);
+            if (match == null || start >= match.Text.Length || char.IsLowSurrogate(match.Text[start]))
+                return new("cursor-expired", [], true);
+            return new("ok", [Page(match, start)], Truncated);
+        }
+        entries = entries.Select(e => Page(e, 0)).ToArray();
         return new(entries.Length > 0 ? "ok" : _recent.Count > 0 ? "redacted" :
             query.Mode == "plan" ? "plan-unavailable" : "empty", entries, Truncated);
+    }
+
+    private string Digest(SessionContextEntry entry) => Convert.ToHexStringLower(
+        System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { Selector = query with { Cursor = null }, Entry = entry })));
+
+    private SessionContextEntry Page(SessionContextEntry entry, int start) {
+        var end = Math.Min(start + MaxCharacters, entry.Text.Length);
+        if (end == entry.Text.Length) return entry with { Text = entry.Text[start..] };
+        if (char.IsHighSurrogate(entry.Text[end - 1])) end--;
+        Truncated = true;
+        return entry with { Text = entry.Text[start..end], NextCursor = Digest(entry) + end.ToString("x8") };
     }
 
     private static JsonElement Field(JsonElement obj, string name) =>

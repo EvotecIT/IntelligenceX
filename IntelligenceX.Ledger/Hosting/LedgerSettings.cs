@@ -12,6 +12,10 @@ public sealed record LedgerSettings {
     public required string ReadToken { get; init; }
     public required string WriteToken { get; init; }
     public string? OwnerToken { get; init; }
+    /// <summary>Separate operator credential for on-demand context reads, disabled by default.</summary>
+    public string? ContextToken { get; init; }
+    /// <summary>Individual credentials for the machines allowed to serve their own sessions.</summary>
+    public Dictionary<string, string> ContextSources { get; init; } = [];
     public string? TopicToken { get; init; }
     public string? LanAddress { get; init; }
     public int Port { get; init; } = 7348;
@@ -39,7 +43,12 @@ public sealed record LedgerSettings {
             settings.WriteToken.Length < 32 || settings.ReadToken == settings.WriteToken ||
             settings.Port is < 1024 or > 65535 || settings.ExpectedReporters.Count == 0)
             throw new InvalidDataException("Invalid ledger settings.");
-        var tokens = new[] { settings.ReadToken, settings.WriteToken, settings.OwnerToken, settings.TopicToken }.OfType<string>().ToArray();
+        if (settings.ContextSources == null || settings.ContextSources.Any(pair =>
+                !SessionContextQuery.ValidMachine(pair.Key) || !settings.ExpectedReporters.ContainsKey(pair.Key) || pair.Value == null) ||
+            (settings.ContextToken != null) != (settings.ContextSources.Count > 0))
+            throw new InvalidDataException("Session context needs an operator and enrolled source machines.");
+        var tokens = new[] { settings.ReadToken, settings.WriteToken, settings.OwnerToken, settings.TopicToken, settings.ContextToken }
+            .OfType<string>().Concat(settings.ContextSources.Values).ToArray();
         if (tokens.Any(t => t.Length < 32 || t.Any(char.IsWhiteSpace)) || tokens.Distinct().Count() != tokens.Length)
             throw new InvalidDataException("Ledger credentials must be distinct.");
         settings.WorkCatalog?.Validate();

@@ -12,9 +12,15 @@ public sealed class SessionContextClient : IDisposable {
         _client.MaxResponseContentBufferSize = 1_048_576;
     }
 
-    /// <summary>Only a separate operator enrollment beside the lease settings can enable this client.</summary>
-    public static SessionContextClient? LoadAdjacent(string leasePath, LeaseClientSettings leases) {
-        var file = new FileInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(leasePath))!, "session-context.json"));
+    /// <summary>Checks an operator enrollment beside a lease-enabled MCP configuration.</summary>
+    public static SessionContextClient? LoadAdjacent(string path, LeaseClientSettings leases) =>
+        LoadAdjacent(path, new LedgerClientSettings {
+            Endpoint = leases.Endpoint, CertificateSha256 = leases.CertificateSha256, ReadToken = leases.ReadToken
+        }, leases.WriteToken);
+
+    /// <summary>Context access does not require granting lease write access.</summary>
+    public static SessionContextClient? LoadAdjacent(string path, LedgerClientSettings reader, string? writeToken = null) {
+        var file = new FileInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "session-context.json"));
         if (!file.Exists) return null;
         if (file.Length > 65_536) throw new InvalidDataException("Session context settings exceed their bound.");
         using var document = JsonDocument.Parse(File.ReadAllText(file.FullName));
@@ -22,13 +28,13 @@ public sealed class SessionContextClient : IDisposable {
         string? Value(string key) => root.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.String
             ? item.GetString() : null;
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 3 ||
-            Value("endpoint") != leases.Endpoint || !leases.Endpoint.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-            leases.CertificateSha256 is null || !string.Equals(Value("certificateSha256"), leases.CertificateSha256, StringComparison.OrdinalIgnoreCase) ||
-            Value("contextToken") is not { } token || token == leases.ReadToken || token == leases.WriteToken)
+            Value("endpoint") != reader.Endpoint || !reader.Endpoint.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            reader.CertificateSha256 is null || !string.Equals(Value("certificateSha256"), reader.CertificateSha256, StringComparison.OrdinalIgnoreCase) ||
+            Value("contextToken") is not { } token || token == reader.ReadToken || token == writeToken)
             throw new InvalidDataException("Session context requires a separate credential and the same pinned HTTPS origin.");
 
         // Do not inherit alternate routes. An interrupted read may already have reached the source machine.
-        var settings = new LedgerClientSettings { Endpoint = leases.Endpoint, CertificateSha256 = leases.CertificateSha256, ReadToken = token };
+        var settings = new LedgerClientSettings { Endpoint = reader.Endpoint, CertificateSha256 = reader.CertificateSha256, ReadToken = token };
         settings.Validate();
         return new SessionContextClient(settings);
     }

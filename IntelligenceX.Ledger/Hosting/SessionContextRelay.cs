@@ -64,9 +64,10 @@ internal sealed class SessionContextRelay {
             if (result.State == "ok") {
                 if (entries.Length < 1 || entries.Length > query.Limit ||
                     entries.Any(e => e?.Text is not { Length: > 0 and <= 6000 } ||
+                        e.NextCursor != null && !(query with { Cursor = e.NextCursor }).Valid() ||
                         (query.Mode == "plan" ? e.Role != "plan" : e.Role != "assistant" && !(query.IncludeUser && e.Role == "user"))))
                     return false;
-            } else if (entries.Length != 0 || result.State is not ("plan-unavailable" or "unavailable" or "ambiguous" or "invalid" or "empty" or "redacted"))
+            } else if (entries.Length != 0 || result.State is not ("plan-unavailable" or "unavailable" or "ambiguous" or "invalid" or "empty" or "redacted" or "cursor-expired"))
                 return false;
             return slot.Reply!.TrySetResult(result);
         }

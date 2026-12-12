@@ -16,6 +16,7 @@ internal static partial class CoordinationEndpoints {
         if (config.Principals is not { Length: > 0 and <= 256 } || config.Principals.Any(p =>
             !CoordinationValidation.Id(p.Id) || p.Role is not ("client" or "host" or "operator") || p.Token is null || p.Token.Length < 32 ||
             p.Token.Any(char.IsWhiteSpace) || p.Token == settings.ReadToken || p.Token == settings.WriteToken || p.Token == settings.OwnerToken || p.Token == settings.TopicToken ||
+            p.Token == settings.ContextToken || settings.ContextSources.ContainsValue(p.Token) ||
             p.Projects is null || !p.Projects.All(CoordinationValidation.ProjectId) ||
             p.AllowRequesterEnrollment && (p.Role != "host" || p.Projects.Length == 0) ||
             // The live policy can add machines after first start; the engine checks a host's machine against it on each heartbeat.

@@ -27,6 +27,17 @@ public sealed class SessionContextClientTests : IDisposable {
             JsonSerializer.Serialize(new { endpoint = settings.Endpoint, certificateSha256 = settings.CertificateSha256, contextToken = contextToken ?? Token }));
 
     [Fact]
+    public void ExplicitContextModeNeedsNoLeaseCredential() {
+        var reader = new LedgerClientSettings {
+            Endpoint = Operator.Endpoint, ReadToken = Operator.ReadToken, CertificateSha256 = Operator.CertificateSha256
+        };
+        Assert.Null(Mcp.Program.LoadSessionContext(LeasePath, null, reader));
+        Enroll(Operator);
+        using var client = Mcp.Program.LoadSessionContext(LeasePath, null, reader);
+        Assert.NotNull(client);
+    }
+
+    [Fact]
     public void RequiresIndependentEnrollmentAndExactPinnedOrigin() {
         Assert.Null(SessionContextClient.LoadAdjacent(LeasePath, Operator));
         File.WriteAllText(Path.Combine(_folder.FullName, "session-context.json"), "{bad");

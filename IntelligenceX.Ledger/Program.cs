@@ -145,7 +145,9 @@ public static class Program {
             context.Response.Headers.CacheControl = "no-store";
             var header = context.Request.Headers.Authorization.ToString();
             var bearer = header.StartsWith("Bearer ", StringComparison.Ordinal) ? header[7..] : "";
-            if (CoordinationEndpoints.OwnsRoute(context.Request.Path)) {
+            if (context.GetEndpoint()?.Metadata.OfType<SessionContextRelay.Scope>().Cast<SessionContextRelay.Scope?>().SingleOrDefault() is { } scope) {
+                if (!SessionContextRelay.Authenticate(context, scope, bearer, settings)) { context.Response.StatusCode = 401; return; }
+            } else if (CoordinationEndpoints.OwnsRoute(context.Request.Path)) {
                 if (coordination is null || !await CoordinationEndpoints.AuthenticateAsync(context, bearer, coordination, coordinationStore!, contextService)) {
                     context.Response.StatusCode = 401; return;
                 }
@@ -163,6 +165,7 @@ public static class Program {
             catch (JsonException) { context.Response.StatusCode = 400; }
             catch (ArgumentException) { context.Response.StatusCode = 400; }
         });
+        SessionContextRelay.Map(app, settings);
         const string prefix = "/api/ledger/v1";
         app.MapGet(prefix + "/capabilities", () => Results.Ok(new LedgerCapabilities(1,
             ["pr-ready", "pr-feedback", "pr-preflight", "checkout-inventory"],

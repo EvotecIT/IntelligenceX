@@ -14,6 +14,24 @@ public sealed class SessionContextSourceTests : IDisposable {
     private string Claude => Path.Combine(_root, "project", Id + ".jsonl");
 
     [Fact]
+    public async Task LongMarkdownRepliesContinueWithoutSplittingUnicodeOrFollowingADifferentReply() {
+        var text = new string('a', 5999) + "📄" + new string('b', 53210);
+        Write(Rollout, Header(), Message("assistant", text));
+        var query = _codex with { Mode = "recent", Limit = 1 };
+        var first = Assert.Single((await Read(query)).Entries);
+        Assert.Equal(5999, first.Text.Length);
+        var combined = first.Text;
+        var page = first;
+        while (page.NextCursor is { } cursor) {
+            page = Assert.Single((await Read(query with { Cursor = cursor })).Entries);
+            combined += page.Text;
+        }
+        Assert.Equal(text, combined);
+        Append(Rollout, Message("assistant", "newer"));
+        Assert.Equal("cursor-expired", (await Read(query with { Cursor = first.NextCursor })).State);
+    }
+
+    [Fact]
     public async Task CodexSeparatesTheLatestPlanFromVisibleTextAndExplicitUserMessages() {
         Write(Rollout, Header(), Message("user", "# AGENTS.md instructions for workspace"),
             Message("user", "question"), Message("assistant", "<proposed_plan>\nfirst\n</proposed_plan>"),
@@ -41,6 +59,7 @@ public sealed class SessionContextSourceTests : IDisposable {
             new { type = "user", sessionId = Id, message = new { role = "user", content = new object[] {
                 new { type = "tool_result", content = "private" }, new { type = "text", text = "private" }
             } } },
+            new { type = "assistant", sessionId = Id, isApiErrorMessage = true, message = new { role = "assistant", content = "provider failure" } },
             new { type = "assistant", sessionId = Guid.NewGuid(), message = new { role = "assistant", content = "unrelated" } });
         Assert.Equal("approved scope", Assert.Single((await Read(_claude)).Entries).Text);
         var recent = _claude with { Mode = "recent" };
