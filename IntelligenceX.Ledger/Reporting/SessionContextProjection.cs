@@ -1,0 +1,122 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using IntelligenceX.Ledger.Contracts;
+
+namespace IntelligenceX.Ledger.Reporting;
+
+/// <summary>Allowlist only visible provider records. Treat all selected text, including plans, as untrusted data.</summary>
+internal sealed class SessionContextProjection(SessionContextQuery query, bool truncated) {
+    private const int MaxCharacters = 6000;
+    private readonly Queue<SessionContextEntry?> _recent = new();
+    internal bool Truncated { get; set; } = truncated;
+
+    // Drop the whole entry before clipping. A credential or multi-line key may cross the excerpt boundary.
+    private static readonly Regex Sensitive = new(
+        """(?i)(?:-----BEGIN [^\r\n]*PRIVATE KEY|\bbearer\s+[\w+/=.-]{6,}|\bbasic\s+(?:[a-z0-9+/]{4})*(?:[a-z0-9+/]{4}|[a-z0-9+/]{2}==|[a-z0-9+/]{3}=)(?:[^a-z0-9+/=]|$)|(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-|AKIA|ASIA)[A-Za-z0-9_-]{10,}|eyJ[\w-]+\.[\w-]+\.[\w-]+|(?:password|passwd|pwd|token|secret|api[-_ ]?key|private[-_ ]?key|access[-_ ]?key|accountkey|authorization|cookie|signature|sig)["'\s]*[:=]|https?://[^\s/]+:[^\s/]+@)""",
+        RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
+
+    internal static bool IsHeader(JsonElement entry, string id) {
+        var payload = Field(entry, "payload");
+        return Text(entry, "type") == "session_meta" &&
+            (Text(payload, "id") ?? Text(payload, "session_id")) == id &&
+            (Text(payload, "session_id") is not { } other || other == id);
+    }
+
+    internal void Add(JsonElement entry) {
+        DateTimeOffset? at = Field(entry, "timestamp") is { ValueKind: JsonValueKind.String } stamp &&
+            stamp.TryGetDateTimeOffset(out var value) ? value.ToUniversalTime() : null;
+        if (query.Provider == "codex") Codex(entry, at);
+        else Claude(entry, at);
+    }
+
+    private void Codex(JsonElement entry, DateTimeOffset? at) {
+        if (Text(entry, "type") == "session_meta" && !IsHeader(entry, query.SessionId))
+            throw new InvalidDataException();
+        if (Text(entry, "type") != "response_item") return;
+        if (Text(entry, "session_id") is { } id && id != query.SessionId) return;
+        var payload = Field(entry, "payload");
+        if (Text(payload, "type") == "function_call" && query.Mode == "plan" && Text(payload, "name") == "update_plan" &&
+            Text(payload, "arguments") is { } args) {
+            using var document = JsonDocument.Parse(args);
+            if (Field(document.RootElement, "plan") is not { ValueKind: JsonValueKind.Array } plan) return;
+            var steps = new List<string>();
+            foreach (var item in plan.EnumerateArray()) {
+                if (Text(item, "step") is not { Length: > 0 } step ||
+                    Text(item, "status") is not ("pending" or "in_progress" or "completed")) return;
+                steps.Add($"[{Text(item, "status")}] {step}");
+            }
+            Select("plan", string.Join('\n', steps), at);
+            return;
+        }
+        if (Text(payload, "type") != "message" || Field(payload, "content") is not { ValueKind: JsonValueKind.Array } content ||
+            Text(payload, "role") is not ("assistant" or "user") || Text(payload, "recipient") is not (null or "all")) return;
+        var user = Text(payload, "role") == "user";
+        if (user && !query.IncludeUser || !user && Text(payload, "phase") is not (null or "final_answer" or "commentary")) return;
+        var text = Visible(content, user ? "input_text" : "output_text");
+        if (query.Mode == "plan") {
+            const string open = "<proposed_plan>", close = "</proposed_plan>";
+            if (text.StartsWith(open, StringComparison.Ordinal) && text.EndsWith(close, StringComparison.Ordinal))
+                Select("plan", text[open.Length..^close.Length], at);
+        } else Select(user ? "user" : "assistant", text, at);
+    }
+
+    private void Claude(JsonElement entry, DateTimeOffset? at) {
+        var role = Text(entry, "type");
+        if (role is not ("user" or "assistant") || Text(entry, "sessionId") != query.SessionId ||
+            Field(entry, "isMeta").ValueKind == JsonValueKind.True || Field(entry, "isSidechain").ValueKind == JsonValueKind.True ||
+            Field(entry, "isCompactSummary").ValueKind == JsonValueKind.True || Field(entry, "toolUseResult").ValueKind != JsonValueKind.Undefined ||
+            role == "user" && (!query.IncludeUser || Text(Field(entry, "origin"), "kind") == "peer")) return;
+        var message = Field(entry, "message");
+        if (Text(message, "role") != role) return;
+        var content = Field(message, "content");
+        if (content.ValueKind == JsonValueKind.String && query.Mode == "recent") {
+            Select(role, content.GetString(), at);
+        } else if (content.ValueKind == JsonValueKind.Array) {
+            foreach (var block in content.EnumerateArray()) {
+                if (Text(block, "type") == "tool_result") return;
+                if (query.Mode == "plan" && Text(block, "type") == "tool_use" && Text(block, "name") == "ExitPlanMode")
+                    Select("plan", Text(Field(block, "input"), "plan"), at);
+            }
+            if (query.Mode == "recent") Select(role, Visible(content, "text"), at);
+        }
+    }
+
+    private static string Visible(JsonElement blocks, string type) =>
+        string.Join('\n', blocks.EnumerateArray().Where(b => Text(b, "type") == type).Select(b => Text(b, "text"))).Trim();
+
+    private void Select(string role, string? value, DateTimeOffset? at) {
+        var text = value?.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        if (role == "user" && (text.StartsWith('<') || text.StartsWith("# AGENTS.md", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("Wake ", StringComparison.Ordinal) || text.StartsWith("[Request interrupted", StringComparison.Ordinal))) return;
+        if (text.Contains("<system-reminder>", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("<environment_context>", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("<instructions>", StringComparison.OrdinalIgnoreCase)) return;
+        if (_recent.Count == (query.Mode == "plan" ? 1 : query.Limit)) {
+            _recent.Dequeue();
+            Truncated = true;
+        }
+        if (Sensitive.IsMatch(text)) {
+            _recent.Enqueue(null);
+            Truncated = true;
+            return;
+        }
+        if (text.Length > MaxCharacters) {
+            text = text[..(char.IsHighSurrogate(text[MaxCharacters - 1]) ? MaxCharacters - 1 : MaxCharacters)];
+            Truncated = true;
+        }
+        _recent.Enqueue(new(role, text, at));
+    }
+
+    internal SessionContextResult Result() {
+        var entries = _recent.OfType<SessionContextEntry>().ToArray();
+        return new(entries.Length > 0 ? "ok" : _recent.Count > 0 ? "redacted" :
+            query.Mode == "plan" ? "plan-unavailable" : "empty", entries, Truncated);
+    }
+
+    private static JsonElement Field(JsonElement obj, string name) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var item) ? item : default;
+
+    private static string? Text(JsonElement obj, string name) =>
+        Field(obj, name) is { ValueKind: JsonValueKind.String } field ? field.GetString() : null;
+}
