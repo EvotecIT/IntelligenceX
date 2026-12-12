@@ -176,6 +176,12 @@ public sealed class DiscussionTaskTests {
         var engine = new CoordinationEngine(state, Now);
         Assert.True(engine.SharedDiscussionTask("task", "sample", Owner, Helper));
         Assert.False(engine.SharedDiscussionTask("task", "sample", Helper, Owner));
+        var enrolled = RequesterWorker with { Provider = Owner.Provider, SessionId = Owner.SessionId };
+        state.Workers[enrolled.Id] = enrolled;
+        Assert.True(engine.SharedDiscussionTask("task", "sample", Owner, Helper));
+        Assert.False(engine.SharedDiscussionTask("task", "sample", Helper, Owner));
+        state.Workers[enrolled.Id] = enrolled with { BootId = "old-boot" };
+        Assert.False(engine.SharedDiscussionTask("task", "sample", Owner, Helper));
     }
 
     [Fact]

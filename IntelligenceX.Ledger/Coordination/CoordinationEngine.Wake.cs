@@ -330,10 +330,13 @@ public sealed partial class CoordinationEngine {
                 return WakeDeliveryView(wake);
             if (command.Stage == "queued" && current is { Stage: "observed" } &&
                 current.AttemptId == command.AttemptId && current.Host == caller.Id) return wake;
-            // A later receipt can settle the same unconfirmed Codex attempt. Only evidence
+            // A later receipt can settle the same unconfirmed attempt. Only evidence
             // that it was never submitted returns the wake to the sendable state.
             var unconfirmedCodex = UnconfirmedCodexWake(wake);
-            var confirmedUnsent = unconfirmedCodex && command.Stage == "not-submitted";
+            var unprintedClaude = claudeMessage && wake.State == "uncertain" &&
+                current is { Stage: "uncertain", EvidenceRef: CoordinationWakeDeliveryCommand.ClaudeMessageClaim } &&
+                command.EvidenceRef == CoordinationWakeDeliveryCommand.ClaudeMessageQueued;
+            var confirmedUnsent = (unconfirmedCodex || unprintedClaude) && command.Stage == "not-submitted";
             var confirmedStart = unconfirmedCodex && command.Stage == "submitted" &&
                 command.EvidenceRef.StartsWith("codex-turn-", StringComparison.Ordinal) &&
                 command.EvidenceRef.Length > "codex-turn-".Length;

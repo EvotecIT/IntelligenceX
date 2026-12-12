@@ -136,6 +136,40 @@ public sealed class CoordinationThreadMessageTests {
         Assert.Equal(2, engine.ThreadMessagesToDeliver(host, 0, Recipient).Items.Length);
     }
 
+    [Fact]
+    public void OnlyAnUnprintedClaudeClaimCanReturnToTheFeedAfterTimeout() {
+        var when = DateTimeOffset.UtcNow;
+        var state = new CoordinationState { Policy = new(1, [new("mac", 1, 1, 4, 4096, ["fixture"]),
+            new("pc", 1, 1, 4, 4096, ["fixture"])]) };
+        var engine = new CoordinationEngine(state, when);
+        var sender = new CoordinationPrincipal("caller", "client", "unused", ["sample"], "pc");
+        var host = new CoordinationPrincipal("host", "host", "unused", ["sample"], "mac");
+        var request = Send with { Provider = "claude", Mode = "queue" };
+        engine.SendThreadMessage(request, sender, false);
+        var claim = new CoordinationWakeDeliveryCommand("first", "sending", CoordinationWakeDeliveryCommand.ClaudeMessageClaim) {
+            QueueTranscriptStartByte = 0
+        };
+        engine.RecordThreadMessageDelivery(request.Id, claim, host);
+        var later = new CoordinationEngine(state, when.AddMinutes(state.Policy.Ask.DeliveryUnconfirmedMinutes + 1));
+        later.ApplyWakes();
+        var undo = new CoordinationWakeDeliveryCommand("first", "not-submitted", CoordinationWakeDeliveryCommand.ClaudeMessageQueued);
+        void Reject(CoordinationWakeDeliveryCommand receipt, CoordinationPrincipal principal) =>
+            Assert.Throws<CoordinationConflictException>(() => later.RecordThreadMessageDelivery(request.Id, receipt, principal));
+        Reject(undo, host with { Id = "other" });
+        Reject(undo with { AttemptId = "other" }, host);
+        Reject(undo with { EvidenceRef = "other" }, host);
+        Assert.Empty(later.ThreadMessagesToDeliver(host, 0, Recipient).Items);
+        later.RecordThreadMessageDelivery(request.Id, undo, host);
+        Assert.Equal(request.Id, Assert.Single(later.ThreadMessagesToDeliver(host, 0, Recipient).Items).Id);
+        later.RecordThreadMessageDelivery(request.Id, claim with { AttemptId = "second" }, host);
+        var second = undo with { AttemptId = "second" };
+        later.RecordThreadMessageDelivery(request.Id, second with { Stage = "queued", QueueTranscriptStartByte = 0 }, host);
+        Reject(second, host);
+        later.RecordThreadMessageDelivery(request.Id, new("second", "observed", "claude-turn-" + Guid.NewGuid()), host);
+        Reject(second, host);
+        Assert.Empty(later.ThreadMessagesToDeliver(host, 0, Recipient).Items);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

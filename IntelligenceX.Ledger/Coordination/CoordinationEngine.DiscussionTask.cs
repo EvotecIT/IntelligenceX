@@ -56,10 +56,12 @@ public sealed partial class CoordinationEngine {
                 // Ask return addresses are caller-supplied. Only the authenticated signer of the opening
                 // proposal (a) can opt in through that route. A peer needs its own active binding.
                 if (IsAsk(work) && party != a) continue;
-                if (worker == null) {
-                    if (!IsAsk(work) || back.WorkerId != party.Provider + "-" + party.SessionId ||
-                        state.Workers.ContainsKey(back.WorkerId)) return false;
-                } else if (worker.Id != back.WorkerId || !HasCurrentHostBoot(worker) ||
+                // An unenrolled Ask captures a synthetic return ID. Later enrollment can assign
+                // a different ID to that same signed native identity on the current boot.
+                if (IsAsk(work) && back.WorkerId == party.Provider + "-" + party.SessionId &&
+                    !state.Workers.ContainsKey(back.WorkerId)) {
+                    if (worker != null && !HasCurrentHostBoot(worker)) return false;
+                } else if (worker == null || worker.Id != back.WorkerId || !HasCurrentHostBoot(worker) ||
                     !MatchesRecipient(back, out _, IsAsk(work) || RootRequesterRecipient(work.Requester, back))) return false;
                 requester = true;
             }
