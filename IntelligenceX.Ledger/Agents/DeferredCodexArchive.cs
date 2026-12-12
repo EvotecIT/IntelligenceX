@@ -100,9 +100,15 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         if (await ArchiveCheckout.CaptureAsync(cwd, token).ConfigureAwait(false) != job.Checkout) return "checkpoint-changed";
         if (job.Checkout is { } checkedOut && await checkedOut.LocalChangesHoldAsync(token).ConfigureAwait(false) is { } localChanges)
             return localChanges;
-        if (job.Helper is { } helper && (job.DeleteWorktree || job.Target.Scratch.Length != 0 ||
-            !helper.ValidFor(threadId, job.TurnId) || !await helper.ConfirmAsync(cwd, token).ConfigureAwait(false)))
-            return "checkpoint-changed";
+        if (job.Helper is { } helper) {
+            if (job.DeleteWorktree || job.Target.Scratch.Length != 0 || !helper.ValidFor(threadId, job.TurnId))
+                return "checkpoint-changed";
+            if (!await helper.ConfirmAsync(cwd, token).ConfigureAwait(false)) {
+                // A manual archive can race the live-row check. Verify the same lineage and native turn without sending.
+                if (!await helper.ConfirmAsync(cwd, token, archived: true).ConfigureAwait(false)) return "checkpoint-changed";
+                return await ConfirmArchiveAsync(native.CallAsync, job, attempt).ConfigureAwait(false);
+            }
+        }
         turn = await LatestTurnAsync(native, target, token).ConfigureAwait(false);
         if (Field(turn, "id") != job.TurnId || !IsCompleted(turn)) return "checkpoint-changed";
 
@@ -135,11 +141,16 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         DeferredArchiveRequest job, DeferredArchiveAttempt attempt) {
         if (job.Helper is null) return "archived";
         var id = job.Target.ThreadId;
-        var turn = await LatestTurnAsync(request, Target(id), attempt.Token).ConfigureAwait(false);
-        if (!IsCompleted(turn)) return "archive-unconfirmed";
-        if (Field(turn, "id") != job.TurnId) return "checkpoint-changed";
-        return await ArchiveListedAsync(request, id, job.Target.WorkingDirectory, attempt).ConfigureAwait(false)
-            ? "archived" : "archive-unconfirmed";
+        async Task<string> CheckTurnAsync() {
+            var turn = await LatestTurnAsync(request, Target(id), attempt.Token).ConfigureAwait(false);
+            if (!IsCompleted(turn)) return "archive-unconfirmed";
+            return Field(turn, "id") == job.TurnId ? "archived" : "checkpoint-changed";
+        }
+        var first = await CheckTurnAsync().ConfigureAwait(false);
+        if (first != "archived") return first;
+        if (!await ArchiveListedAsync(request, id, job.Target.WorkingDirectory, attempt).ConfigureAwait(false))
+            return "archive-unconfirmed";
+        return await CheckTurnAsync().ConfigureAwait(false);
     }
 
     internal async Task<string> CleanupAsync(DeferredArchiveRequest job, DeferredArchiveAttempt attempt) {

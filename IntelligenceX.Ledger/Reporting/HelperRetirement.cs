@@ -26,19 +26,20 @@ internal sealed record HelperRetirement(Guid Thread, Guid Turn, Guid Requester, 
             id.TryGetGuid(out var actual) && actual == Requester;
     }
 
-    internal async Task<bool> ConfirmAsync(string cwd, CancellationToken token, string? home = null) {
+    internal async Task<bool> ConfirmAsync(string cwd, CancellationToken token, string? home = null, bool archived = false) {
         home ??= CodexAuthStore.ResolveCodexHome();
         var db = Path.Combine(home, "state_5.sqlite");
         try {
             using var sqlite = new SQLite { CommandTimeout = 5, BusyTimeoutMs = 5000, MaxRetryAttempts = 1 };
             var matches = await sqlite.QueryReadOnlyAsListAsync(db, """
                 SELECT thread_source, source, originator, attached_thread_parent_id, cwd
-                FROM threads WHERE id = @thread AND archived = 0
+                FROM threads WHERE id = @thread AND archived = @archived
                 """, row => {
                     string? Text(int index) => row.IsDBNull(index) ? null : row.GetString(index);
                     return ArchiveCheckout.SamePath(Text(4), cwd) && Matches(Text(0), Text(1), Text(2), Text(3)) &&
                         (Text(0) == "subagent" || HasCreationRecord(home));
-                }, new Dictionary<string, object?> { ["thread"] = Thread.ToString("D") }, cancellationToken: token).ConfigureAwait(false);
+                }, new Dictionary<string, object?> { ["thread"] = Thread.ToString("D"), ["archived"] = archived ? 1 : 0 },
+                cancellationToken: token).ConfigureAwait(false);
             return matches is [true];
         } catch (Exception error) when (error is System.Data.Common.DbException or JsonException or InvalidCastException) {
             throw new InvalidDataException("Local Codex helper creation evidence is unavailable.", error);

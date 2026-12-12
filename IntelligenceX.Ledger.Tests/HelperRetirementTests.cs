@@ -86,6 +86,9 @@ public sealed class HelperRetirementTests : IDisposable {
         Assert.Throws<InvalidDataException>(() => restarted.RequestWorktreeDeletion(thread, job.RequestId));
         await writer.ExecuteNonQueryAsync("UPDATE threads SET archived=1");
         Assert.False(await _helper.ConfirmAsync(_root, CancellationToken.None, _root));
+        Assert.True(await _helper.ConfirmAsync(_root, CancellationToken.None, _root, archived: true));
+        await File.WriteAllTextAsync(record, JsonSerializer.Serialize(new { thread, requester = Guid.NewGuid() }));
+        Assert.False(await _helper.ConfirmAsync(_root, CancellationToken.None, _root, archived: true));
     }
 
     [Theory]
@@ -151,6 +154,26 @@ public sealed class HelperRetirementTests : IDisposable {
     }
 
     [Theory]
+    [InlineData("question", false)]
+    [InlineData("question", true)]
+    [InlineData("turn", false)]
+    public void CancellationDuringPauseRetainsTheLastTurnAcrossRestart(string phase, bool legacy) {
+        var id = _helper.Turn.ToString();
+        var run = new RunRecord {
+            RequestId = "paused", Generation = 1, GrantId = "grant", Workspace = _root, ThreadId = _helper.Thread.ToString(),
+            Started = true, TurnId = id, Phase = phase, UsageTurn = phase == "question" ? id : null
+        };
+        var paused = legacy ? run with { TurnId = null } : run.PauseCodexTurn();
+        (paused with { Phase = "done" }).Save(_root);
+        var restored = RunRecord.Load(_root, run.RequestId, run.Generation)!;
+        Assert.Null(restored.TurnId);
+        Assert.Equal(id, CodexRunner.ArchiveTurn(restored));
+        var resumed = restored with { TurnId = "new-turn" };
+        Assert.Equal("new-turn", CodexRunner.ArchiveTurn(resumed));
+        Assert.Equal("new-turn", CodexRunner.ArchiveTurn(resumed.PauseCodexTurn()));
+    }
+
+    [Theory]
     [InlineData(true, false, false, "archive-waiting-queue")]
     [InlineData(false, true, false, "archive-checkpoint-changed")]
     [InlineData(false, false, true, "archive-waiting-writer")]
@@ -160,8 +183,9 @@ public sealed class HelperRetirementTests : IDisposable {
         bool queued, bool resumed, bool refused, string expected) {
         var run = new RunRecord {
             RequestId = "r", Generation = 1, GrantId = "grant", Workspace = _root, ThreadId = _helper.Thread.ToString(),
-            TurnId = _helper.Turn.ToString()
+            TurnId = _helper.Turn.ToString(), Started = true
         };
+        if (resumed) run = run.PauseCodexTurn() with { Phase = "done" };
         var sent = 0;
         Task<JsonElement> Call(string method, JsonObject? parameters, TimeSpan timeout, CancellationToken token) {
             if (method == "thread/archive") {

@@ -590,7 +590,7 @@ internal sealed partial class AgentService {
                 // The account ran out of Codex usage. Renew the grant and retry the same thread each probe interval
                 // without using up a resume. Save the next try so a restart waits out the rest of the interval.
                 Observe("codex", false, "usage-limit");
-                record = (record with { LimitWaits = record.LimitWaits + 1, TurnId = null, Phase = "turn",
+                record = (record.PauseCodexTurn() with { LimitWaits = record.LimitWaits + 1, Phase = "turn",
                     LimitRetryAtUtc = DateTimeOffset.UtcNow.AddMinutes(_policy.UsageLimitProbeMinutes) }).Save(_settings.StateDirectory);
                 Log("helper-usage-limit", id + " " + outcome.Error);
                 continue;
@@ -608,7 +608,7 @@ internal sealed partial class AgentService {
             if (outcome.Status == "completed" && kind == "question") {
                 try {
                     var question = await _ledger.RaiseQuestionAsync(id, new(work.Generation, record.GrantId, _bootId, text), stop).ConfigureAwait(false);
-                    record = (record with { Phase = "question", QuestionNumber = question.Number, TurnId = null }).Save(_settings.StateDirectory);
+                    record = (record.PauseCodexTurn() with { Phase = "question", QuestionNumber = question.Number }).Save(_settings.StateDirectory);
                     Log("helper-question", id + "#" + question.Number);
                     continue;
                 } catch (CoordinationCommandRejectedException error) when (error.ErrorCode == "question-limit-reached") {
@@ -623,7 +623,7 @@ internal sealed partial class AgentService {
                 return await PublishAsync(work, record, TextResult(work, text, threadId),
                     succeeded: true, stop).ConfigureAwait(false);
             if (record.Resumes < _policy.ResumeAttempts) {
-                record = (record with { Resumes = record.Resumes + 1, TurnId = null, Phase = "turn" }).Save(_settings.StateDirectory);
+                record = (record.PauseCodexTurn() with { Resumes = record.Resumes + 1, Phase = "turn" }).Save(_settings.StateDirectory);
                 Log("helper-resumed", id + " " + outcome.Status);
                 continue;
             }

@@ -54,13 +54,19 @@ public sealed class CodexArchivedHelperTests {
     public async Task ReopenedAndRearchivedHelperCannotReleaseAnEarlierTurnsWorkspace() {
         var id = Guid.NewGuid();
         var checkout = Path.GetTempPath();
+        var first = true;
+        string LatestTurn() {
+            if (!first) return "new";
+            first = false;
+            return "old";
+        }
         Task<JsonElement> Request(string method, JsonObject? _, TimeSpan __, CancellationToken ___) =>
             Task.FromResult(method == "thread/list"
                 ? JsonSerializer.SerializeToElement(new {
                     data = new[] { new { id, cwd = checkout, status = new { type = "notLoaded" } } },
                     nextCursor = (string?)null
                 })
-                : JsonSerializer.SerializeToElement(new { data = new[] { new { id = "new", status = "completed", completedAt = 123 } } }));
+                : JsonSerializer.SerializeToElement(new { data = new[] { new { id = LatestTurn(), status = "completed", completedAt = 123 } } }));
         Assert.False(await CodexRunner.ArchivedHelperEndedAsync(Request, id, checkout, default, "old"));
         Assert.True(await CodexRunner.ArchivedHelperEndedAsync(Request, id, checkout, default, "new"));
     }

@@ -427,12 +427,16 @@ internal sealed partial class AgentService {
         if (!job.Evidence.ContainsKey("source-preserved")) await Step("source-preserved", "workspace-empty-" + key, clean: true).ConfigureAwait(false);
         if (!job.Evidence.ContainsKey("workspace-released")) {
             // A user can reopen, resume and rearchive the helper while the workspace is held.
+            const string changed = "archive-checkpoint-changed";
             if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, checkpoint).ConfigureAwait(false)) {
+                if (job.WaitingOn != changed)
+                    await Step("waiting", "workspace-checkpoint-" + key, waitingOn: changed).ConfigureAwait(false);
                 Log("retirement-checkpoint-unconfirmed", b.RequestId);
                 return;
             }
             if (File.Exists(marker)) File.Delete(marker);
             if (Directory.Exists(workspace)) Directory.Delete(workspace);
+            if (job.WaitingOn == changed) await Step("resume", "workspace-confirmed-" + key, waitingOn: changed).ConfigureAwait(false);
             await Step("workspace-released", "workspace-removed-" + key, clean: true).ConfigureAwait(false);
         }
         await Step("verified", "retired-" + key, clean: true).ConfigureAwait(false);

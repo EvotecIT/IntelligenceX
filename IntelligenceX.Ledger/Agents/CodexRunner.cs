@@ -563,12 +563,14 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         if (!await IsArchivedAsync().ConfigureAwait(false)) return false;
 
         var ended = await VerifyArchiveTurnAsync(request, threadId, expectedTurn, token).ConfigureAwait(false);
-        // The user can restore a chat while its turn metadata is being read.
-        return ended && await IsArchivedAsync().ConfigureAwait(false);
+        // The user can restore, resume and rearchive a chat during the first turn read.
+        if (!ended || !await IsArchivedAsync().ConfigureAwait(false)) return false;
+        return expectedTurn is null || await VerifyArchiveTurnAsync(request, threadId, expectedTurn, token).ConfigureAwait(false);
     }
 
     // Empty is an explicit zero-turn checkpoint. An absent turn alone is never permission to archive.
-    internal static string? ArchiveTurn(RunRecord run) => run.TurnId is { Length: > 0 } id ? id :
+    internal static string? ArchiveTurn(RunRecord run) =>
+        (run.TurnId ?? run.PausedTurnId ?? (run.Started ? run.UsageTurn : null)) is { Length: > 0 } id ? id :
         run is { TurnId: null, Bound: true, Submitted: true, Started: false, Phase: "done", ResultRef.Length: > 0,
             PendingSucceeded: false, KnownTurns: 0, UsageTurn: null } ? "" : null;
 
