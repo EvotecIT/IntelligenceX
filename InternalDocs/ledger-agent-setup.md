@@ -421,7 +421,8 @@ to 128 characters, starting with an ASCII letter or digit and containing only le
 underscore or colon. The command checks native subagent parentage or the bridge launcher and its matching
 creation record in `CODEX_HOME/.ix-helper-bindings/<helper-uuid>.json`. A bridge chat without that record
 stays protected. A title alone never qualifies. The deferred worker checks the same binding before sending.
-This request cannot delete a worktree or register scratch paths.
+This request cannot delete a worktree or register scratch paths. The original requester may keep using a
+shared checkout, but a Desktop-managed attachment can hold retirement to protect the checkout.
 
 Use the read-only `archive_status` MCP tool with the exact `thread` UUID on the owning machine for the
 local default spool, or use the CLI below for a custom spool. A missing request says nothing about native

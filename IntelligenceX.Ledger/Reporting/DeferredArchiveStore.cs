@@ -227,9 +227,9 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
                     }
                     state = mayHaveSent ? "archive-unconfirmed" : "archive-check-unavailable";
                 }
-                // Availability can change after a restart. Only positive archive evidence or a refusal
-                // of a newly sent request can clear the persisted send marker.
-                if (mayHaveSent && state != "archived" && (job.MayHaveSent || state != "waiting-for-writer"))
+                // Only positive archive evidence, a writer refusal or a proven pre-transport failure
+                // on this attempt can clear the persisted send marker.
+                if (mayHaveSent && state != "archived" && (job.MayHaveSent || state is not ("waiting-for-writer" or "archive-not-sent")))
                     state = "archive-unconfirmed";
                 Save(job with { State = state, ArchivedAtUtc = state == "archived" ? DateTimeOffset.UtcNow : null,
                     WorktreeCleanup = state == "archived" && job.DeleteWorktree ? "queued" : null,

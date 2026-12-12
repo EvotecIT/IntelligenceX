@@ -562,14 +562,34 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 thread.TryGetProperty("status", out var state) && DeferredCodexArchive.Field(state, "type") == "notLoaded", token);
         if (!await IsArchivedAsync().ConfigureAwait(false)) return false;
 
-        var turn = await DeferredCodexArchive.LatestTurnAsync(request, new JsonObject { ["threadId"] = threadId }, token).ConfigureAwait(false);
-        var ended = DeferredCodexArchive.Field(turn, "id") is { Length: > 0 } turnId &&
+        var ended = await VerifyArchiveTurnAsync(request, threadId, expectedTurn, token).ConfigureAwait(false);
+        // The user can restore a chat while its turn metadata is being read.
+        return ended && await IsArchivedAsync().ConfigureAwait(false);
+    }
+
+    // Empty is an explicit zero-turn checkpoint. An absent turn alone is never permission to archive.
+    internal static string? ArchiveTurn(RunRecord run) => run.TurnId is { Length: > 0 } id ? id :
+        run is { TurnId: null, Bound: true, Submitted: true, Started: false, Phase: "done", ResultRef.Length: > 0,
+            PendingSucceeded: false, KnownTurns: 0, UsageTurn: null } ? "" : null;
+
+    private static async Task<bool> VerifyArchiveTurnAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, string threadId, string? expectedTurn,
+        CancellationToken token) {
+        var target = new JsonObject { ["threadId"] = threadId };
+        if (expectedTurn == "") {
+            target["limit"] = 1;
+            target["itemsView"] = "notLoaded";
+            var result = await request("thread/turns/list", target, CallTimeout, token).ConfigureAwait(false);
+            return result.ValueKind == JsonValueKind.Object && result.TryGetProperty("data", out var turns) &&
+                turns.ValueKind == JsonValueKind.Array && turns.GetArrayLength() == 0 &&
+                result.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.Null;
+        }
+        var turn = await DeferredCodexArchive.LatestTurnAsync(request, target, token).ConfigureAwait(false);
+        return DeferredCodexArchive.Field(turn, "id") is { Length: > 0 } turnId &&
             (expectedTurn == null || turnId == expectedTurn) &&
             (DeferredCodexArchive.Field(turn, "status") is "completed" or "failed" or "interrupted") &&
             turn.TryGetProperty("completedAt", out var at) && at.ValueKind == JsonValueKind.Number &&
             at.TryGetInt64(out var completed) && completed > 0;
-        // The user can restore a chat while its turn metadata is being read.
-        return ended && await IsArchivedAsync().ConfigureAwait(false);
     }
 
     /// <summary>True when the thread has no running turn, so its helper holds no process. An archived thread has none.</summary>
@@ -737,20 +757,21 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             CallTimeout, token).ConfigureAwait(false);
         if (!metadata.TryGetProperty("thread", out var thread) || DeferredCodexArchive.Field(thread, "id") != run.ThreadId ||
             !ArchiveCheckout.SamePath(DeferredCodexArchive.Field(thread, "cwd"), run.Workspace)) return "archive-checkpoint-changed";
-        var turn = await DeferredCodexArchive.LatestTurnAsync(request, target, token).ConfigureAwait(false);
-        if (run.TurnId is not { Length: > 0 } || DeferredCodexArchive.Field(turn, "id") != run.TurnId ||
-            DeferredCodexArchive.Field(turn, "status") is not ("completed" or "failed" or "interrupted") ||
-            !turn.TryGetProperty("completedAt", out var at) || at.ValueKind != JsonValueKind.Number ||
-            !at.TryGetInt64(out var ended) || ended <= 0) return "archive-checkpoint-changed";
+        var checkpoint = ArchiveTurn(run);
+        if (checkpoint == null || !await VerifyArchiveTurnAsync(request, run.ThreadId, checkpoint, token).ConfigureAwait(false))
+            return "archive-checkpoint-changed";
         token.ThrowIfCancellationRequested();
         submitting(true);
         try {
             await request("thread/archive", target, CallTimeout, token).ConfigureAwait(false);
+        } catch (CodexRequestNotSentException) {
+            submitting(false);
+            return "archive-waiting-connection";
         } catch (CodexRpcException error) when (ActiveWriter(error)) {
             submitting(false);
             return "archive-waiting-writer";
         }
-        return await ArchivedHelperEndedAsync(request, id, run.Workspace, token, run.TurnId).ConfigureAwait(false) ? null : "archive-unconfirmed";
+        return await ArchivedHelperEndedAsync(request, id, run.Workspace, token, checkpoint).ConfigureAwait(false) ? null : "archive-unconfirmed";
     }
 
     private static async Task<bool> ArchivedAsync(CodexAppServer server, string threadId, CancellationToken token, bool requireComplete = false) {

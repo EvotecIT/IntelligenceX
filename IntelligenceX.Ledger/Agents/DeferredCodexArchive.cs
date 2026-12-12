@@ -63,7 +63,8 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         var cwd = job.Target.WorkingDirectory;
         await using var native = await CodexAppServer.OpenPrivateAsync(executable, token).ConfigureAwait(false);
         attempt.ReportProgress();
-        if (await ArchiveListedAsync(native.CallAsync, threadId, cwd, attempt).ConfigureAwait(false)) return "archived";
+        if (await ArchiveListedAsync(native.CallAsync, threadId, cwd, attempt).ConfigureAwait(false))
+            return await ConfirmArchiveAsync(native.CallAsync, job, attempt).ConfigureAwait(false);
         if (job.MayHaveSent) return "archive-unconfirmed";
         if (!await MatchesChatAsync(native, threadId, cwd, token).ConfigureAwait(false)) return "checkpoint-changed";
         var target = Target(threadId);
@@ -81,8 +82,7 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
             return "waiting-for-descendants";
         if (await HasOtherChatAsync(native, new JsonObject { ["attachedToThreadId"] = threadId.ToString("D") }, attempt).ConfigureAwait(false))
             return "waiting-for-descendants";
-        if (job.Target.Worktree is { } worktree && await FindThreadAsync(native.CallAsync, new JsonObject { ["archived"] = false },
-                thread => UsesCheckout(thread, threadId, worktree), token, attempt.ReportProgress).ConfigureAwait(false))
+        if (job.Target.Worktree is { } worktree && await WorktreeHeldAsync(native.CallAsync, job, worktree, attempt).ConfigureAwait(false))
             return "waiting-for-worktree";
         var goal = await native.CallAsync("thread/goal/get", target, CallTimeout, token).ConfigureAwait(false);
         if (!goal.TryGetProperty("goal", out var currentGoal)) return "native-status-unavailable";
@@ -112,10 +112,34 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         attempt.RecordSending();
         try {
             await native.CallAsync("thread/archive", target, CallTimeout, token).ConfigureAwait(false);
+        } catch (CodexRequestNotSentException) {
+            return "archive-not-sent";
         } catch (CodexRpcException error) when (error.Message.Contains("active writer", StringComparison.OrdinalIgnoreCase)) {
             return "waiting-for-writer";
         }
-        return await ArchiveListedAsync(native.CallAsync, threadId, cwd, attempt).ConfigureAwait(false) ? "archived" : "archive-unconfirmed";
+        return await ArchiveListedAsync(native.CallAsync, threadId, cwd, attempt).ConfigureAwait(false)
+            ? await ConfirmArchiveAsync(native.CallAsync, job, attempt).ConfigureAwait(false) : "archive-unconfirmed";
+    }
+
+    internal static Task<bool> WorktreeHeldAsync(Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
+        DeferredArchiveRequest job, string worktree, DeferredArchiveAttempt attempt) =>
+        // A requester may still be using the same checkout. A helper has no deletion authority,
+        // but the app may remove a managed attachment during its own archive operation.
+        job.Helper != null && !job.DeleteWorktree
+            ? HasNativeWorktreeAsync(request, job.Target.ThreadId, worktree, false, attempt)
+            : FindThreadAsync(request, new JsonObject { ["archived"] = false },
+                thread => UsesCheckout(thread, job.Target.ThreadId, worktree), attempt.Token, attempt.ReportProgress);
+
+    internal static async Task<string> ConfirmArchiveAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
+        DeferredArchiveRequest job, DeferredArchiveAttempt attempt) {
+        if (job.Helper is null) return "archived";
+        var id = job.Target.ThreadId;
+        var turn = await LatestTurnAsync(request, Target(id), attempt.Token).ConfigureAwait(false);
+        if (!IsCompleted(turn)) return "archive-unconfirmed";
+        if (Field(turn, "id") != job.TurnId) return "checkpoint-changed";
+        return await ArchiveListedAsync(request, id, job.Target.WorkingDirectory, attempt).ConfigureAwait(false)
+            ? "archived" : "archive-unconfirmed";
     }
 
     internal async Task<string> CleanupAsync(DeferredArchiveRequest job, DeferredArchiveAttempt attempt) {

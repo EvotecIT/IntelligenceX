@@ -20,14 +20,14 @@ internal static class CodexHelperSection {
                 var move = new JsonObject { ["threadId"] = threadId, ["sectionId"] = section };
                 try {
                     var first = await call("thread/list", new JsonObject {
-                        ["archived"] = false, ["sectionId"] = section, ["useStateDbOnly"] = true,
+                        ["archived"] = false, ["sectionId"] = section, ["useStateDbOnly"] = true, ["modelProviders"] = new JsonArray(),
                         ["limit"] = 1, ["sortKey"] = "section_position", ["sortDirection"] = "asc"
                     }, Timeout, token).ConfigureAwait(false);
                     if (first.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array && data.GetArrayLength() > 0 &&
                         DeferredCodexArchive.Field(data[0], "id") is { Length: > 0 } id && id != threadId)
                         move["beforeThreadId"] = id;
-                } catch (CodexRpcException) {
-                    // Older servers support placement without a position.
+                } catch (Exception error) when (error is CodexRpcException or TimeoutException) {
+                    // This lookup is read-only. Placement can proceed without a position.
                 }
                 try {
                     await call("thread/section/move", move, Timeout, token).ConfigureAwait(false);
@@ -39,7 +39,8 @@ internal static class CodexHelperSection {
                 AgentService.Log(live ? "codex-helper-section-live" : "codex-helper-section-persisted", threadId);
             } finally { Gate.Release(); }
         } catch (Exception error) when (error is IOException or TimeoutException or KeyNotFoundException or
-            InvalidOperationException or JsonException or InvalidDataException or System.Net.WebSockets.WebSocketException) {
+            InvalidOperationException or JsonException or InvalidDataException or OperationCanceledException or
+            System.Net.WebSockets.WebSocketException) {
             // Metadata is optional. Do not lose the ID of an existing thread if the sidebar isn't ready.
             AgentService.Log("codex-helper-section-unconfirmed", threadId);
         }

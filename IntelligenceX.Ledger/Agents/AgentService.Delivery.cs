@@ -379,6 +379,12 @@ internal sealed partial class AgentService {
         // A Claude helper's turns are processes of its run; once the run has ended none is left, and its session is a file
         // Claude keeps for `claude --resume`, with nothing to archive.
         var claude = b.Provider == "claude";
+        var checkpoint = CodexRunner.ArchiveTurn(run);
+        if (!claude && checkpoint is null) {
+            if (job.WaitingOn != "archive-checkpoint-changed")
+                await Step("waiting", "archive-checkpoint-" + key, waitingOn: "archive-checkpoint-changed").ConfigureAwait(false);
+            return;
+        }
         if (!job.Evidence.ContainsKey("processes-released")) {
             var busy = claude
                 ? run is { ProcessId: { } pid, ProcessStartedUtc: { } started } && !ClaudeRunner.StopLeftover(pid, started)
@@ -393,7 +399,7 @@ internal sealed partial class AgentService {
         }
         if (!job.Evidence.ContainsKey("archived")) {
             // Ledger writes above can wait while the user restores the chat. Probe again before recording the archive.
-            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, run.TurnId ?? "").ConfigureAwait(false)) {
+            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, checkpoint).ConfigureAwait(false)) {
                 if (!await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false)) return;
                 var hold = await _codex.ArchiveHelperAsync(run,
                     sending => run = (run with { ArchiveSubmitting = sending }).Save(_settings.StateDirectory), stop).ConfigureAwait(false);
@@ -421,7 +427,7 @@ internal sealed partial class AgentService {
         if (!job.Evidence.ContainsKey("source-preserved")) await Step("source-preserved", "workspace-empty-" + key, clean: true).ConfigureAwait(false);
         if (!job.Evidence.ContainsKey("workspace-released")) {
             // A user can reopen, resume and rearchive the helper while the workspace is held.
-            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, run.TurnId ?? "").ConfigureAwait(false)) {
+            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, checkpoint).ConfigureAwait(false)) {
                 Log("retirement-checkpoint-unconfirmed", b.RequestId);
                 return;
             }
