@@ -156,6 +156,8 @@ internal sealed record RunRecord {
     /// <summary>Set once the helper's retirement is verified; until then the record is what proves this service owns its
     /// thread and workspace, so it is kept however long the workspace waits for review.</summary>
     public bool Retired { get; init; }
+    /// <summary>Persists an archive send before the RPC. Only an explicit writer refusal permits another attempt.</summary>
+    public bool ArchiveSubmitting { get; init; }
 
     public static string FileFor(string stateDirectory, string requestId, long generation) =>
         Path.Combine(stateDirectory, "runs", LocalFiles.Hash(requestId, generation)[..32] + ".json");

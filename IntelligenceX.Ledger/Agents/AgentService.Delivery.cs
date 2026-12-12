@@ -362,11 +362,13 @@ internal sealed partial class AgentService {
         var key = LocalFiles.Hash(b.RequestId, b.Generation, b.GrantId)[..24];
         // A helper this service didn't create has no run record here; its workspace can't be checked, so it stays held.
         if (RunRecord.Load(_settings.StateDirectory, b.RequestId, b.Generation) is not { ThreadId: { } thread } run ||
-            thread != b.SessionId || b.WorkspaceId != "ledger-workspace-" + LocalFiles.Hash(b.RequestId, b.Generation)[..40]) {
+            thread != b.SessionId || run.RequestId != b.RequestId || run.Generation != b.Generation || run.GrantId != b.GrantId ||
+            b.WorkspaceId != "ledger-workspace-" + LocalFiles.Hash(b.RequestId, b.Generation)[..40]) {
             Log("retirement-not-owned", b.RequestId);
             return;
         }
         var workspace = run.Workspace;
+        if (_active.ContainsKey(RunKey(b.RequestId, b.Generation))) return;
         async Task Step(string stage, string evidence, bool clean = false, string? waitingOn = null) =>
             job = await _ledger.RetireAsync(new CoordinationRetirementReceipt(b, stage, evidence, !clean, !clean, waitingOn, job.Revision),
                 stop).ConfigureAwait(false);
@@ -379,8 +381,7 @@ internal sealed partial class AgentService {
         var claude = b.Provider == "claude";
         if (!job.Evidence.ContainsKey("processes-released")) {
             var busy = claude
-                ? _active.ContainsKey(RunKey(b.RequestId, b.Generation)) ||
-                  run is { ProcessId: { } pid, ProcessStartedUtc: { } started } && !ClaudeRunner.StopLeftover(pid, started)
+                ? run is { ProcessId: { } pid, ProcessStartedUtc: { } started } && !ClaudeRunner.StopLeftover(pid, started)
                 : !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop).ConfigureAwait(false) &&
                   !await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false);
             if (busy) return;
@@ -392,10 +393,17 @@ internal sealed partial class AgentService {
         }
         if (!job.Evidence.ContainsKey("archived")) {
             // Ledger writes above can wait while the user restores the chat. Probe again before recording the archive.
-            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop).ConfigureAwait(false)) {
+            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, run.TurnId ?? "").ConfigureAwait(false)) {
                 if (!await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false)) return;
-                await _codex.ArchiveAsync(b.SessionId, stop).ConfigureAwait(false);
+                var hold = await _codex.ArchiveHelperAsync(run,
+                    sending => run = (run with { ArchiveSubmitting = sending }).Save(_settings.StateDirectory), stop).ConfigureAwait(false);
+                if (hold is not null) {
+                    if (job.WaitingOn != hold) await Step("waiting", hold + "-" + key, waitingOn: hold).ConfigureAwait(false);
+                    return;
+                }
             }
+            if (!claude && job.WaitingOn is { } wait && wait.StartsWith("archive-", StringComparison.Ordinal))
+                await Step("resume", "archive-confirmed-" + key, waitingOn: wait).ConfigureAwait(false);
             await Step("archived", (claude ? "claude-session-kept-" : "codex-archived-") + key).ConfigureAwait(false);
         }
         const string review = "workspace-content-review";
@@ -412,6 +420,11 @@ internal sealed partial class AgentService {
         if (job.WaitingOn == review) await Step("resume", "workspace-empty-" + key, waitingOn: review).ConfigureAwait(false);
         if (!job.Evidence.ContainsKey("source-preserved")) await Step("source-preserved", "workspace-empty-" + key, clean: true).ConfigureAwait(false);
         if (!job.Evidence.ContainsKey("workspace-released")) {
+            // A user can reopen, resume and rearchive the helper while the workspace is held.
+            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, run.TurnId ?? "").ConfigureAwait(false)) {
+                Log("retirement-checkpoint-unconfirmed", b.RequestId);
+                return;
+            }
             if (File.Exists(marker)) File.Delete(marker);
             if (Directory.Exists(workspace)) Directory.Delete(workspace);
             await Step("workspace-released", "workspace-removed-" + key, clean: true).ConfigureAwait(false);

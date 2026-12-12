@@ -8,6 +8,8 @@ namespace IntelligenceX.Ledger.Reporting;
 internal sealed record DeferredArchiveRequest(Guid RequestId, ArchiveCleanupRegistration Target, string TurnId,
     ArchiveCheckout? Checkout, string State = "queued", DateTimeOffset? RetryAtUtc = null, DateTimeOffset? ArchivedAtUtc = null) {
     public bool DeleteWorktree { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public HelperRetirement? Helper { get; init; }
     public string? WorktreeCleanup { get; init; }
     public Guid? WorktreeIdentity { get; init; }
     internal bool Pending => State is not ("cancelled" or "checkpoint-changed" or "archived");
@@ -19,7 +21,7 @@ internal readonly record struct DeferredArchiveAttempt(CancellationToken Token, 
     Action? RecordMoving = null);
 
 /// <summary>One opt-in archive request per native chat on the machine that owns it.</summary>
-internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvider? clock = null) {
+internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvider? clock = null, string? codexHome = null) {
     private static readonly TimeSpan AttemptIdleTimeout = TimeSpan.FromSeconds(60);
     private readonly string _directory = Path.Combine(Path.GetFullPath(settings.SpoolDirectory), "deferred-archives");
 
@@ -36,15 +38,18 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
         LocalFiles.WriteAtomic(JobPath(job.Target.ThreadId), JsonSerializer.Serialize(job, LedgerJson.Options));
 
     internal async Task<DeferredArchiveRequest> EnqueueAsync(Guid thread, AgentSessionState session, string turnId, string? worktree,
-        IEnumerable<string> scratch, CancellationToken token, bool deleteWorktree = false) {
+        IEnumerable<string> scratch, CancellationToken token, bool deleteWorktree = false, HelperRetirement? helper = null) {
         if (!ArchiveCleanupStore.TryNormalize(session.WorkingDirectory, out var cwd) ||
             ArchiveCleanupStore.PathState(cwd) != "directory-present")
             throw new InvalidDataException("The chat's local working directory is unavailable.");
+        if (helper is not null && (deleteWorktree || worktree is not null || scratch.Any() || !helper.ValidFor(thread, turnId) ||
+            session.SourceRootId != DeferredCodexArchive.NativeSourceRoot() || !await helper.ConfirmAsync(cwd, token, codexHome).ConfigureAwait(false)))
+            throw new InvalidDataException("The local helper, requester or completed turn does not match. No archive scheduled.");
         var checkout = await ArchiveCheckout.CaptureAsync(cwd, token).ConfigureAwait(false);
         if (checkout is { Linked: true } && !ArchiveCheckout.SamePath(checkout.Root, cwd))
             throw new InvalidDataException("This chat's working directory is inside a linked checkout. Register only chats at their checkout root.");
         var target = ArchiveCleanupStore.Prepare(settings.MachineId, thread, session,
-            worktree ?? (checkout is { Linked: true } ? checkout.Root : null), scratch, DateTimeOffset.UtcNow, allowNoTargets: true);
+            worktree ?? (checkout is { Linked: true } ? checkout.Root : null), scratch, DateTimeOffset.UtcNow, allowNoTargets: true, helper: helper);
         if (target.Worktree is not null && (checkout is not { Linked: true } || !ArchiveCheckout.SamePath(target.Worktree, checkout.Root)))
             throw new InvalidDataException("The registered worktree does not match the native chat's checkout.");
         if (deleteWorktree && target.Worktree is null)
@@ -55,18 +60,18 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             prior.WorktreeCleanup is "recycled" or "held:worktree-move-unconfirmed" || Recovery(prior) is { State: not "absent" })) {
             if ((prior.Pending || prior.CleanupPending) && prior.Target.SourceRootId == target.SourceRootId && prior.TurnId == turnId && prior.Checkout == checkout &&
                 prior.Target.Worktree == target.Worktree && prior.Target.Scratch.SequenceEqual(target.Scratch) &&
-                prior.DeleteWorktree == deleteWorktree) return prior;
+                prior.DeleteWorktree == deleteWorktree && prior.Helper == helper) return prior;
             throw new InvalidDataException("This chat has a pending archive or a retained worktree. Check the existing receipt before replacing it.");
         }
         Guid? identity = null;
-        if (checkout is { Linked: true }) {
+        if (helper is null && checkout is { Linked: true }) {
             try { identity = checkout.SealDeletionIdentity(); }
             catch (Exception error) when (!deleteWorktree && error is IOException or InvalidDataException or UnauthorizedAccessException) {
                 // Observation-only archives also support read-only worktrees.
             }
         }
         var job = new DeferredArchiveRequest(Guid.NewGuid(), target, turnId, checkout) {
-            DeleteWorktree = deleteWorktree, WorktreeIdentity = identity
+            DeleteWorktree = deleteWorktree, WorktreeIdentity = identity, Helper = helper
         };
         Save(job);
         return job;
@@ -96,7 +101,7 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
     internal DeferredArchiveRequest RequestWorktreeDeletion(Guid thread, Guid request) {
         using var locked = Lock(thread);
         if (Read(thread) is not { } job || job.RequestId != request || job.State != "archived" ||
-            job.Checkout is not { Linked: true } || job.Target.Worktree is null)
+            job.Helper is not null || job.Checkout is not { Linked: true } || job.Target.Worktree is null)
             throw new InvalidDataException("A verified archive request for the exact linked worktree is required.");
         if (job.WorktreeIdentity is null)
             throw new InvalidDataException("This archive has no original worktree identity. Ask Ledger to observe the retained path.");
@@ -144,7 +149,7 @@ internal sealed class DeferredArchiveStore(ReporterSettings settings, TimeProvid
             ? ArchiveCleanupStore.PathState(checkout.GitDirectory) : "not-registered";
         var recovery = Recovery(job);
         var next = job.State switch {
-            "waiting-for-writer" => "Close the owning Codex app when finished. Ledger will retry.",
+            "waiting-for-writer" => "Ledger will retry when the native writer releases the chat.",
             "waiting-for-turn" or "waiting-for-descendants" or "waiting-for-goal" or "waiting-for-queue" or "waiting-for-ledger" =>
                 "Let the chat finish its pending work.",
             "archive-unconfirmed" => "Ledger will recheck Codex for an archive receipt.",

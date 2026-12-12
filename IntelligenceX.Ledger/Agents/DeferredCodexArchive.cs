@@ -100,6 +100,9 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         if (await ArchiveCheckout.CaptureAsync(cwd, token).ConfigureAwait(false) != job.Checkout) return "checkpoint-changed";
         if (job.Checkout is { } checkedOut && await checkedOut.LocalChangesHoldAsync(token).ConfigureAwait(false) is { } localChanges)
             return localChanges;
+        if (job.Helper is { } helper && (job.DeleteWorktree || job.Target.Scratch.Length != 0 ||
+            !helper.ValidFor(threadId, job.TurnId) || !await helper.ConfirmAsync(cwd, token).ConfigureAwait(false)))
+            return "checkpoint-changed";
         turn = await LatestTurnAsync(native, target, token).ConfigureAwait(false);
         if (Field(turn, "id") != job.TurnId || !IsCompleted(turn)) return "checkpoint-changed";
 

@@ -95,24 +95,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     /// <summary>Gives a helper thread the routed-worker title and section the Codex app and the Ledger recognise.</summary>
     private static async Task NameAsync(CodexAppServer server, string threadId, string title, CancellationToken token) {
-        try {
-            await server.CallAsync("thread/name/set", new JsonObject { ["threadId"] = threadId, ["name"] = "Auto: " + title }, CallTimeout, token).ConfigureAwait(false);
-            if (!server.Live) return;
-            var sections = await server.CallAsync("threadSection/list", new JsonObject { ["limit"] = 200 }, CallTimeout, token).ConfigureAwait(false);
-            string? section = null;
-            var list = sections.TryGetProperty("data", out var data) ? data : sections.TryGetProperty("sections", out var named) ? named : default;
-            if (list.ValueKind == JsonValueKind.Array)
-                section = list.EnumerateArray().Where(s => s.TryGetProperty("name", out var n) && n.GetString() == "Auto-routed")
-                    .Select(s => s.GetProperty("id").GetString()).FirstOrDefault();
-            if (section is null) {
-                var created = await server.CallAsync("threadSection/create", new JsonObject { ["name"] = "Auto-routed" }, CallTimeout, token).ConfigureAwait(false);
-                section = (created.TryGetProperty("section", out var s) ? s : created).GetProperty("id").GetString();
-            }
-            if (section is not null)
-                await server.CallAsync("thread/section/move", new JsonObject { ["threadId"] = threadId, ["sectionId"] = section }, CallTimeout, token).ConfigureAwait(false);
-        } catch (Exception error) when (error is IOException or TimeoutException or KeyNotFoundException or InvalidOperationException) {
-            // The title is display metadata; the thread's identity is already bound.
-        }
+        await CodexHelperSection.RouteAsync(server.CallAsync, server.Live, threadId, title, token).ConfigureAwait(false);
     }
 
     /// <summary>Starts one helper turn and waits for its completion notification, up to the policy's turn limit. A turn
@@ -553,13 +536,13 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     }
 
     /// <summary>Checks an archived helper without loading its potentially large transcript.</summary>
-    internal async Task<bool> ArchivedHelperEndedAsync(string threadId, string workspace, CancellationToken token) {
+    internal async Task<bool> ArchivedHelperEndedAsync(string threadId, string workspace, CancellationToken token, string? expectedTurn = null) {
         if (!Guid.TryParse(threadId, out var id)) return false;
         try {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(10));
             await using var native = await CodexAppServer.OpenPrivateAsync(Executable, deadline.Token).ConfigureAwait(false);
-            return await ArchivedHelperEndedAsync(native.CallAsync, id, workspace, deadline.Token).ConfigureAwait(false);
+            return await ArchivedHelperEndedAsync(native.CallAsync, id, workspace, deadline.Token, expectedTurn).ConfigureAwait(false);
         } catch (Exception error) when (!token.IsCancellationRequested &&
             error is IOException or TimeoutException or OperationCanceledException or InvalidDataException) {
             // Inconclusive archive evidence keeps the ordinary live-thread check.
@@ -569,7 +552,8 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     /// <summary>Confirms a matching native archive entry and its latest terminal turn without loading any turn items.</summary>
     internal static async Task<bool> ArchivedHelperEndedAsync(
-        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, Guid id, string workspace, CancellationToken token) {
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, Guid id, string workspace,
+        CancellationToken token, string? expectedTurn = null) {
         var threadId = id.ToString("D");
         Task<bool> IsArchivedAsync() => DeferredCodexArchive.FindThreadAsync(request,
             new JsonObject { ["archived"] = true, ["includedThreadIds"] = new JsonArray(threadId) },
@@ -579,7 +563,8 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         if (!await IsArchivedAsync().ConfigureAwait(false)) return false;
 
         var turn = await DeferredCodexArchive.LatestTurnAsync(request, new JsonObject { ["threadId"] = threadId }, token).ConfigureAwait(false);
-        var ended = DeferredCodexArchive.Field(turn, "id") is { Length: > 0 } &&
+        var ended = DeferredCodexArchive.Field(turn, "id") is { Length: > 0 } turnId &&
+            (expectedTurn == null || turnId == expectedTurn) &&
             (DeferredCodexArchive.Field(turn, "status") is "completed" or "failed" or "interrupted") &&
             turn.TryGetProperty("completedAt", out var at) && at.ValueKind == JsonValueKind.Number &&
             at.TryGetInt64(out var completed) && completed > 0;
@@ -733,15 +718,39 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         }
     }
 
-    /// <summary>Archives the thread. One that is already archived (for example by a pass interrupted before it recorded
-    /// the step) counts as archived once the archived list shows it.</summary>
-    public async Task ArchiveAsync(string threadId, CancellationToken token) {
+    /// <summary>The host schedules subsequent checks. A successful send alone cannot release the workspace.</summary>
+    internal async Task<string?> ArchiveHelperAsync(RunRecord run, Action<bool> submitting, CancellationToken token) {
+        if (run.ArchiveSubmitting) return "archive-unconfirmed";
         await using var server = await OpenAsync(token).ConfigureAwait(false);
+        return await ArchiveHelperAsync(server.CallAsync, run, submitting, token).ConfigureAwait(false);
+    }
+
+    internal static async Task<string?> ArchiveHelperAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, RunRecord run,
+        Action<bool> submitting, CancellationToken token) {
+        if (run.ArchiveSubmitting) return "archive-unconfirmed";
+        if (!Guid.TryParse(run.ThreadId, out var id)) return "archive-checkpoint-changed";
+        var target = new JsonObject { ["threadId"] = run.ThreadId };
+        var queue = await CodexQueueReader.ReadOneAsync(request, id, token).ConfigureAwait(false);
+        if (queue is not { State: "known", Complete: true, Pending: 0 }) return "archive-waiting-queue";
+        var metadata = await request("thread/read", new JsonObject { ["threadId"] = run.ThreadId, ["includeTurns"] = false },
+            CallTimeout, token).ConfigureAwait(false);
+        if (!metadata.TryGetProperty("thread", out var thread) || DeferredCodexArchive.Field(thread, "id") != run.ThreadId ||
+            !ArchiveCheckout.SamePath(DeferredCodexArchive.Field(thread, "cwd"), run.Workspace)) return "archive-checkpoint-changed";
+        var turn = await DeferredCodexArchive.LatestTurnAsync(request, target, token).ConfigureAwait(false);
+        if (run.TurnId is not { Length: > 0 } || DeferredCodexArchive.Field(turn, "id") != run.TurnId ||
+            DeferredCodexArchive.Field(turn, "status") is not ("completed" or "failed" or "interrupted") ||
+            !turn.TryGetProperty("completedAt", out var at) || at.ValueKind != JsonValueKind.Number ||
+            !at.TryGetInt64(out var ended) || ended <= 0) return "archive-checkpoint-changed";
+        token.ThrowIfCancellationRequested();
+        submitting(true);
         try {
-            await server.CallAsync("thread/archive", new JsonObject { ["threadId"] = threadId }, CallTimeout, token).ConfigureAwait(false);
-        } catch (CodexRpcException) {
-            if (!await ArchivedAsync(server, threadId, token).ConfigureAwait(false)) throw;
+            await request("thread/archive", target, CallTimeout, token).ConfigureAwait(false);
+        } catch (CodexRpcException error) when (ActiveWriter(error)) {
+            submitting(false);
+            return "archive-waiting-writer";
         }
+        return await ArchivedHelperEndedAsync(request, id, run.Workspace, token, run.TurnId).ConfigureAwait(false) ? null : "archive-unconfirmed";
     }
 
     private static async Task<bool> ArchivedAsync(CodexAppServer server, string threadId, CancellationToken token, bool requireComplete = false) {
