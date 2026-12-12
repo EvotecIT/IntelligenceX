@@ -26,7 +26,7 @@ public sealed class TopicCloseoutTests : IDisposable {
 
     private sealed class Remote : ITopicRemote {
         internal readonly List<string> Calls = [];
-        internal TopicSnapshot Snapshot = new(false, Updated, false, "same");
+        internal TopicSnapshot Snapshot = new(false, Updated, false, "same", new(0, null));
         internal int ReadFailures;
         internal Action<string>? AfterSend;
         public Task<TopicSnapshot> InspectAsync(CancellationToken stop) {
@@ -34,11 +34,11 @@ public sealed class TopicCloseoutTests : IDisposable {
             if (ReadFailures-- > 0) throw new IOException();
             return Task.FromResult(Snapshot);
         }
-        public Task SendAsync(string action, CancellationToken stop) {
+        public Task<TopicCloseProof?> SendAsync(string action, CancellationToken stop) {
             Calls.Add(action);
-            Snapshot = action == "issue" ? new(true, Updated.AddMinutes(1), false, "same") : Snapshot with { BoardDone = true };
+            Snapshot = action == "issue" ? new(true, Updated.AddMinutes(1), false, "same", new(1, "closed")) : Snapshot with { BoardDone = true };
             AfterSend?.Invoke(action);
-            return Task.CompletedTask;
+            return Task.FromResult<TopicCloseProof?>(action == "issue" ? new(Snapshot.IssueUpdatedAtUtc, Snapshot.Transition) : null);
         }
     }
 
@@ -78,7 +78,8 @@ public sealed class TopicCloseoutTests : IDisposable {
 
     [Fact]
     public async Task ReconcileAfterInterruptedIssueCloseDoesNotSendAgain() {
-        var remote = new Remote { AfterSend = _ => throw new IOException() };
+        var remote = new Remote();
+        remote.AfterSend = _ => remote.ReadFailures = 1;
         Assert.Equal("queued", (await Run(remote, enqueue: true)).State);
         Assert.Empty(remote.Calls);
         var failed = await Run(remote, background: true);
@@ -94,7 +95,34 @@ public sealed class TopicCloseoutTests : IDisposable {
         Assert.Null(done.Pending);
         Assert.Equal(done, await Run(remote));
         Assert.Empty(Directory.GetFiles(_root, "*.job"));
-        Assert.Equal(["read", "issue", "read", "board", "read"], remote.Calls);
+        Assert.Equal(["read", "issue", "read", "read", "board", "read"], remote.Calls);
+    }
+
+    [Fact]
+    public async Task LostMutationResponseCannotAdoptAnotherClose() {
+        var remote = new Remote { AfterSend = _ => throw new IOException() };
+        Assert.Equal("issue", (await Run(remote)).Pending);
+        remote.AfterSend = null;
+        Assert.Equal("unconfirmed-issue", (await Run(remote)).Reason);
+        Assert.Equal(["read", "issue", "read"], remote.Calls);
+    }
+
+    [Fact]
+    public async Task ReopenAndRecloseAtSameTimestampAfterInterruptedReadbackInvalidatesProof() {
+        var remote = new Remote();
+        remote.AfterSend = _ => remote.ReadFailures = 1;
+        Assert.Equal("closed", (await Run(remote)).ClosedTransition!.EventId);
+        remote.Snapshot = remote.Snapshot with { Transition = new(3, "different") };
+        Assert.Equal("issue-changed", (await Run(remote)).Reason);
+        Assert.Equal(["read", "issue", "read", "read"], remote.Calls);
+    }
+
+    [Fact]
+    public async Task ExtraCloseTransitionsBeforeMutationResponseAreAmbiguous() {
+        var remote = new Remote();
+        remote.AfterSend = _ => remote.Snapshot = remote.Snapshot with { Transition = new(3, "different") };
+        Assert.Equal("unconfirmed-issue", (await Run(remote)).Reason);
+        Assert.Equal(["read", "issue"], remote.Calls);
     }
 
     [Fact]
@@ -115,7 +143,7 @@ public sealed class TopicCloseoutTests : IDisposable {
         Assert.Equal("unconfirmed-board", (await Run(remote)).Reason);
         remote.Snapshot = remote.Snapshot with { IssueUpdatedAtUtc = Updated.AddHours(1) };
         Assert.Equal("issue-changed", (await Run(remote)).Reason);
-        remote.Snapshot = new(false, Updated, false, "same");
+        remote.Snapshot = new(false, Updated, false, "same", new(2, "reopen"));
         Assert.Equal("issue-changed", (await Run(remote)).Reason);
         Assert.Equal(["issue", "board"], remote.Calls.Where(c => c != "read"));
     }
@@ -149,7 +177,7 @@ public sealed class TopicCloseoutTests : IDisposable {
 
     [Fact]
     public async Task ANewerIssueBlocksBothWrites() {
-        var remote = new Remote { Snapshot = new(false, Updated.AddSeconds(1), false, "same") };
+        var remote = new Remote { Snapshot = new(false, Updated.AddSeconds(1), false, "same", new(0, null)) };
         Assert.Equal("issue-changed", (await Run(remote)).Reason);
         Assert.Equal(["read"], remote.Calls);
     }
@@ -164,7 +192,7 @@ public sealed class TopicCloseoutTests : IDisposable {
 
     [Fact]
     public async Task ExistingCompletedIssueOnlyUpdatesLinkedBoard() {
-        var remote = new Remote { Snapshot = new(true, Updated, false, "same") };
+        var remote = new Remote { Snapshot = new(true, Updated, false, "same", new(1, "closed")) };
         Assert.Equal("complete", (await Run(remote)).State);
         Assert.Equal(["read", "board", "read"], remote.Calls);
     }
@@ -203,7 +231,8 @@ public sealed class TopicCloseoutTests : IDisposable {
                 repository = new {
                     nameWithOwner = _plan.Repo,
                     issue = new { number = 7, id = "I_id", state, stateReason, updatedAt = Updated,
-                        title = "title", lastEditedAt = Updated, comments = new { totalCount = 0 } }
+                        title = "title", lastEditedAt = Updated, timelineItems = new { totalCount = state == "CLOSED" ? 1 : 0,
+                            nodes = state == "CLOSED" ? new[] { new { __typename = "ClosedEvent", id = "closed" } } : [] } }
                 },
                 node = new {
                     isArchived = archived, id = "item", updatedAt = Updated, project = new { id = "project" }, content = new { id = content },
@@ -218,6 +247,49 @@ public sealed class TopicCloseoutTests : IDisposable {
         Assert.Throws<TopicHold>(() => Read(archived: true));
         Assert.Throws<TopicHold>(() => Read(selected: "waiting"));
         Assert.Throws<TopicHold>(() => Read(state: "CLOSED", stateReason: "NOT_PLANNED"));
+    }
+
+    private Task<TopicSnapshot> Discussion(DateTimeOffset firstEdit, string lastId = "second", int total = 2,
+        bool more = false, int changed = 0) =>
+        TopicGitHub.InspectPagesAsync(_plan with { Board = null }, cursor => {
+            var first = cursor is null;
+            var data = JsonSerializer.SerializeToElement(new {
+                viewer = new { login = "operator" },
+                repository = new { nameWithOwner = _plan.Repo,
+                    issue = new {
+                        number = 7, id = "I_id", state = "OPEN", updatedAt = Updated.AddSeconds(first ? 0 : changed),
+                        title = "title", lastEditedAt = Updated,
+                        timelineItems = new { totalCount = 0, nodes = Array.Empty<object>() },
+                        comments = new {
+                            totalCount = total, pageInfo = new { hasNextPage = first || more, endCursor = "next" },
+                            nodes = new[] { new { id = first ? "first" : lastId, updatedAt = first ? firstEdit : Updated, lastEditedAt = Updated } }
+                        }
+                    }
+                }
+            });
+            return Task.FromResult(data);
+        });
+
+    [Fact]
+    public async Task EveryDiscussionPageContributesToRecovery() {
+        var before = await Discussion(Updated);
+        var after = await Discussion(Updated.AddMinutes(1));
+        Assert.NotEqual(before.Discussion, after.Discussion);
+        var remote = new Remote { Snapshot = before };
+        remote.AfterSend = _ => remote.ReadFailures = 1;
+        Assert.Equal("issue", (await Run(remote)).Pending);
+        remote.Snapshot = remote.Snapshot with { Discussion = after.Discussion };
+        Assert.Equal("discussion-changed", (await Run(remote)).Reason);
+        Assert.DoesNotContain("board", remote.Calls);
+    }
+
+    [Fact]
+    public async Task IncompleteDuplicateUnstableAndCappedDiscussionsRefuseCloseout() {
+        await Assert.ThrowsAsync<TopicHold>(() => Discussion(Updated, total: 3));
+        await Assert.ThrowsAsync<TopicHold>(() => Discussion(Updated, lastId: "first"));
+        await Assert.ThrowsAsync<TopicHold>(() => Discussion(Updated, more: true, total: 3));
+        await Assert.ThrowsAsync<TopicHold>(() => Discussion(Updated, changed: 1));
+        await Assert.ThrowsAsync<TopicHold>(() => Discussion(Updated, total: 1001));
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);

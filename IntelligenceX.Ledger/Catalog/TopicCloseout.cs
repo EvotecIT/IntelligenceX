@@ -51,14 +51,18 @@ internal sealed record TopicCloseoutPlan(string TopicId, string Repo, int Number
 }
 
 internal sealed class TopicHold(string reason) : IOException(reason);
-internal sealed record TopicSnapshot(bool Completed, DateTimeOffset IssueUpdatedAtUtc, bool BoardDone, string Discussion);
+internal sealed record TopicTransition(int Count, string? EventId);
+internal sealed record TopicCloseProof(DateTimeOffset UpdatedAtUtc, TopicTransition Transition);
+internal sealed record TopicSnapshot(bool Completed, DateTimeOffset IssueUpdatedAtUtc, bool BoardDone, string Discussion,
+    TopicTransition Transition);
 internal sealed record TopicReceipt(string Digest, string TopicId, string State = "queued", string? Pending = null,
     DateTimeOffset? ClosedRevisionUtc = null, DateTimeOffset? BoardVerifiedAtUtc = null, string? Reason = null,
-    int Retries = 0, DateTimeOffset? RetryAtUtc = null, string? Discussion = null, DateTimeOffset? CompletedAtUtc = null);
+    int Retries = 0, DateTimeOffset? RetryAtUtc = null, string? Discussion = null, DateTimeOffset? CompletedAtUtc = null,
+    TopicTransition? ClosedTransition = null);
 
 internal interface ITopicRemote {
     Task<TopicSnapshot> InspectAsync(CancellationToken stop);
-    Task SendAsync(string action, CancellationToken stop);
+    Task<TopicCloseProof?> SendAsync(string action, CancellationToken stop);
 }
 
 /// <summary>Every send has a durable intent. Reconcile ambiguous outcomes by reading, never replay a pending write.</summary>
@@ -72,7 +76,15 @@ internal sealed class TopicCloseout(TopicCloseoutPlan plan, ITopicRemote remote,
             active();
             Record(receipt with { Pending = target, State = "sending", Reason = null, Discussion = expected.Discussion });
             active();
-            await remote.SendAsync(target, stop);
+            var proof = await remote.SendAsync(target, stop);
+            if (target == "issue") {
+                if (proof is null || proof.Transition.Count != expected.Transition.Count + 1 ||
+                    string.IsNullOrEmpty(proof.Transition.EventId) || proof.Transition.EventId == expected.Transition.EventId)
+                    throw new TopicHold("unconfirmed-issue");
+                // Persist the mutation's own close event before the independent readback.
+                // A lost response cannot be inferred from a later CLOSED state.
+                Record(receipt with { ClosedRevisionUtc = proof.UpdatedAtUtc, ClosedTransition = proof.Transition });
+            }
         }
         active();
         var current = await remote.InspectAsync(stop);
@@ -82,20 +94,24 @@ internal sealed class TopicCloseout(TopicCloseoutPlan plan, ITopicRemote remote,
             await Send("issue", current);
             current = await remote.InspectAsync(stop);
             if (!current.Completed) throw new TopicHold("unconfirmed-issue");
-        } else if (receipt.Pending != "issue" && current.IssueUpdatedAtUtc !=
-            (receipt.ClosedRevisionUtc ?? plan.IssueUpdatedAtUtc)) {
+        }
+        if (receipt.Pending is not null && (receipt.ClosedTransition is null || !receipt.ClosedRevisionUtc.HasValue))
+            throw new TopicHold("unconfirmed-" + receipt.Pending);
+        if (current.IssueUpdatedAtUtc != (receipt.ClosedRevisionUtc ?? plan.IssueUpdatedAtUtc) ||
+            receipt.ClosedTransition != null && current.Transition != receipt.ClosedTransition) {
             throw new TopicHold("issue-changed");
         }
         if (receipt.Discussion is not null && receipt.Discussion != current.Discussion)
             throw new TopicHold("discussion-changed");
         // Pin the closed issue revision before the independent board write. A subsequent reopen or edit blocks it.
-        Record(receipt with { ClosedRevisionUtc = current.IssueUpdatedAtUtc, State = "issue-verified",
+        Record(receipt with { ClosedRevisionUtc = current.IssueUpdatedAtUtc, ClosedTransition = current.Transition,
+            Discussion = current.Discussion, State = "issue-verified",
             Pending = receipt.Pending == "issue" ? null : receipt.Pending, Reason = null });
         if (plan.Board is not null && !current.BoardDone) {
             await Send("board", current);
             current = await remote.InspectAsync(stop);
             if (!current.Completed || current.IssueUpdatedAtUtc != receipt.ClosedRevisionUtc ||
-                current.Discussion != receipt.Discussion || !current.BoardDone)
+                current.Transition != receipt.ClosedTransition || current.Discussion != receipt.Discussion || !current.BoardDone)
                 throw new TopicHold("unconfirmed-board");
         }
         Record(receipt with { State = "complete", Pending = null, CompletedAtUtc = clock.GetUtcNow(),

@@ -74,9 +74,12 @@ Keep other actors off the same task while the agent verifies both resources.
 
 The worker uses the installed authenticated `gh` client for GitHub.com and reads
 the exact issue and optional linked item before changing anything. It pins the
-viewer, node IDs, issue and board revisions and status selection. It closes the
-issue as completed and verifies that disposition before setting the separate
-project field. If GitHub already set the field to Done, verification suffices.
+viewer, node IDs, issue and board revisions and status selection. It fingerprints
+the revisions of every discussion comment, including earlier owner responses.
+Incomplete, changing or duplicate pages and discussions over 1,000 comments
+stop the run. The executor closes the issue as completed and verifies the exact
+close event before setting the separate project field. If GitHub already set
+the field to Done, verification suffices.
 
 Read `<agent-state>/topic-closeout/<digest>.json` for the durable result. Only
 `complete` confirms all requested readbacks. Record the receipt under the same
@@ -88,9 +91,12 @@ requires a new review, never a replay of the old approval.
 
 - Keep the original plan and proof available. To pause, create
   `plan.json.pause` beside the plan. A pause cannot recall a write already sent.
-- The worker persists intent before each send. A restart reads GitHub again.
-  A completed issue stays closed even if the board update fails. A pending
-  write with no matching remote outcome stops for review instead of resending.
+- The worker persists intent before each send. After GitHub confirms the close,
+  the worker saves the issue revision, event ID and transition count before
+  reading back the issue. Recovery requires the same evidence. A lost mutation
+  response, intervening reopen or changed discussion stops for review. A
+  completed issue stays closed even if the board update fails. Never resend
+  an ambiguous write.
 - Transient I/O errors receive up to three scheduled retries. On a hold, inspect
   `reason`, `pending`, the current request and the board. Stopped jobs leave
   the active queue and retain the receipt and enrollment history.
