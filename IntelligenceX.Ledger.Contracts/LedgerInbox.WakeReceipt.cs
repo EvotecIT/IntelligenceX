@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Globalization;
 
 namespace IntelligenceX.Ledger.Contracts;
 
@@ -8,14 +9,44 @@ public static partial class LedgerInbox {
     // Allow room for complete JSON records and their escaping near a known checkpoint.
     private const int TranscriptCheckpointBytes = 16 * 1024 * 1024;
     private const int MaximumSharedTranscriptBytes = 2 * TranscriptCheckpointBytes;
+    private const int MaximumReceiptPages = 8;
 
     private static string WakeReceiptTag(string attempt) => "[Ledger wake receipt " + attempt + "]";
+    private static string MessageReceiptTag(string attempt) => "[Ledger message receipt " + attempt + "]";
 
     private static async Task ConfirmWakeTurnAsync(string machine, string coordination, string state, string session, JsonElement hook,
         CancellationToken token) {
         if (!Guid.TryParseExact(session, "D", out var id) || TranscriptPath(hook, session) is not { } path) return;
-        await Task.WhenAll(ObserveStoreAsync(() => CoordinationClientSettings.Load(coordination), session, id, path, token),
-            ObserveStoreAsync(() => LocalHostSettings(coordination, state, machine), session, id, path, token)).ConfigureAwait(false);
+        Task Observe(Func<CoordinationClientSettings?> load, string store) {
+            var prefix = Path.Combine(state, "claude-receipts", id.ToString("D") + "-" + store);
+            return Task.WhenAll(ObserveStoreAsync(load, session, id, path, false, prefix + "-wakes.cursor", token),
+                ObserveStoreAsync(load, session, id, path, true, prefix + "-messages.cursor", token));
+        }
+        await Task.WhenAll(Observe(() => CoordinationClientSettings.Load(coordination), "shared"),
+            Observe(() => LocalHostSettings(coordination, state, machine), "local")).ConfigureAwait(false);
+    }
+
+    // A hook is a new process on each Stop. Only the numeric scan position survives it, never message text.
+    private static long? ReadReceiptCursor(string path) {
+        try {
+            if (new FileInfo(path) is { Exists: true, Length: > 0 and <= 19 } &&
+                long.TryParse(File.ReadAllText(path), NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value > 0)
+                return value;
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    private static void SaveReceiptCursor(string path, long? before) {
+        if (before == null) {
+            File.Delete(path);
+            return;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temporary = path + "." + Guid.NewGuid().ToString("N");
+        try {
+            File.WriteAllText(temporary, before.Value.ToString(CultureInfo.InvariantCulture));
+            File.Move(temporary, path, overwrite: true);
+        } finally { File.Delete(temporary); }
     }
 
     private static string? TranscriptPath(JsonElement hook, string session) =>
@@ -30,20 +61,27 @@ public static partial class LedgerInbox {
     }
 
     private static async Task ObserveStoreAsync(Func<CoordinationClientSettings?> load, string session, Guid id, string path,
-        CancellationToken token) {
+        bool messages, string cursorPath, CancellationToken token) {
         try {
             if (load() is not { } config) return;
             using var ledger = LedgerReadClient.ForCoordination(config);
             long? before = null;
+            var resume = ReadReceiptCursor(cursorPath);
             var transcriptLength = TranscriptLength(path);
             var pendingWakes = new List<CoordinationWake>();
-            for (var page = 0; page < 8; page++) {
-                var pending = await ledger.QueuedClaudeWakesAsync(id, before, token).ConfigureAwait(false);
-                pendingWakes.AddRange(pending.Items.Where(wake => wake.Delivery is not null));
-                if (pending.NextOrder is not { } next) break;
-                before = next;
+            for (var page = 0; page < MaximumReceiptPages; page++) {
+                var pending = messages ? await ledger.PendingClaudeMessagesAsync(id, before, token).ConfigureAwait(false)
+                    : await ledger.QueuedClaudeWakesAsync(id, before, token).ConfigureAwait(false);
+                pendingWakes.AddRange(pending.Items.Where(wake => wake.Delivery is not null && wake.MatchesSession(session) &&
+                    wake.Provider == "claude" && (wake.Message != null) == messages));
+                before = pending.NextOrder;
+                if (before == null) break;
+                // Always inspect the newest page. The remaining pages advance through older
+                // unmatched attempts even when newer receipts keep arriving between Stops.
+                if (page == 0 && resume is { } saved) before = Math.Min(before.Value, saved);
             }
             var retry = await ObserveBatchesAsync(ledger, session, path, pendingWakes, token).ConfigureAwait(false);
+            if (before != resume) SaveReceiptCursor(cursorPath, before);
             // Stop can precede the assistant write. Share this wait across all checkpoints so an
             // interrupted turn never delays the first inspection of another wake.
             for (var read = 0; read < 4 && retry.Count > 0; read++) {
@@ -54,6 +92,7 @@ public static partial class LedgerInbox {
                 retry = await ObserveBatchesAsync(ledger, session, path, retry, token).ConfigureAwait(false);
             }
         } catch (OperationCanceledException) { }
+        catch (HttpRequestException error) when (messages && error.StatusCode == System.Net.HttpStatusCode.NotFound) { }
         catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidDataException or
             UnauthorizedAccessException or InvalidOperationException or ArgumentException) {
             var reason = error is HttpRequestException http ? " (" + http.StatusCode + ")" : "";
@@ -102,13 +141,15 @@ public static partial class LedgerInbox {
                 if (first >= length) { remaining.AddRange(window.Wakes); continue; }
                 var count = Math.Min(length - first, (int)(window.End - window.Offset));
                 var skipPartialStart = window.Offset > 0 && bytes[first - 1] != '\n';
-                var tags = window.Wakes.Select(wake => WakeReceiptTag(wake.Delivery!.AttemptId)).ToArray();
+                var tags = window.Wakes.Select(wake => wake.Message is null ? WakeReceiptTag(wake.Delivery!.AttemptId) :
+                    MessageReceiptTag(wake.Delivery!.AttemptId)).ToArray();
                 var observed = ReadWakeTurns(bytes.AsMemory(first, count), session, tags, skipPartialStart, token);
                 for (var i = 0; i < window.Wakes.Length; i++) {
                     var wake = window.Wakes[i];
-                    if (observed.TryGetValue(tags[i], out var native)) await ledger.WakeDeliveryAsync(wake.Id,
-                        new(wake.Delivery!.AttemptId, "observed", "claude-turn-" + native.ToString("D")), token).ConfigureAwait(false);
-                    else remaining.Add(wake);
+                    if (!observed.TryGetValue(tags[i], out var native)) { remaining.Add(wake); continue; }
+                    var receipt = new CoordinationWakeDeliveryCommand(wake.Delivery!.AttemptId, "observed", "claude-turn-" + native.ToString("D"));
+                    if (wake.Message is null) await ledger.WakeDeliveryAsync(wake.Id, receipt, token).ConfigureAwait(false);
+                    else await ledger.ThreadMessageDeliveryAsync(wake.Id, receipt, token).ConfigureAwait(false);
                 }
             }
         }
@@ -142,7 +183,8 @@ public static partial class LedgerInbox {
                         foreach (var tag in tags)
                             if (!observed.ContainsKey(tag) && text.Contains(tag, StringComparison.Ordinal)) context.Add(tag);
                     }
-                } else if (type == "assistant" && Guid.TryParseExact(StringProperty(row, "uuid"), "D", out var turn) &&
+                } else if (type == "assistant" && (!row.TryGetProperty("isApiErrorMessage", out var error) || error.ValueKind != JsonValueKind.True) &&
+                    Guid.TryParseExact(StringProperty(row, "uuid"), "D", out var turn) && turn != Guid.Empty &&
                     StringProperty(row, "requestId") is { Length: > 0 }) {
                     foreach (var tag in context) observed.TryAdd(tag, turn);
                     context.Clear();

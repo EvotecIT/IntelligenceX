@@ -1,6 +1,12 @@
 namespace IntelligenceX.Ledger.Contracts;
 
 public sealed partial class LedgerReadClient {
+    internal Task<CoordinationWakePage> ClaudeMessagesAsync(Guid session, long afterOrder, CancellationToken token) =>
+        GetAsync($"api/coordination/v1/messages/claude/{session:D}/due?afterOrder={afterOrder}", LedgerReadJson.Default.CoordinationWakePage, token);
+
+    internal Task<CoordinationWakePage> PendingClaudeMessagesAsync(Guid session, long? beforeOrder, CancellationToken token) =>
+        GetAsync($"api/coordination/v1/messages/claude/{session:D}/pending" +
+            (beforeOrder.HasValue ? $"?beforeOrder={beforeOrder.Value}" : ""), LedgerReadJson.Default.CoordinationWakePage, token);
     /// <summary>Reads addressed messages visible to this destination host, independently of legacy wakes.</summary>
     public Task<CoordinationWakePage> ThreadMessagesAsync(long afterOrder, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/messages" + DeliveryQuery(afterOrder, null, null), LedgerReadJson.Default.CoordinationWakePage, token);

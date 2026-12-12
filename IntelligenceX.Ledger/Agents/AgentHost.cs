@@ -381,8 +381,12 @@ internal sealed partial class AgentService {
             Start("wake:" + wake.Id, () => DeliverWakeAsync(wake, stop), wake.Id);
         }
         try {
-            foreach (var message in await PageAsync(after => _ledger.ThreadMessagesAsync(after, stop), page => page.Items,
-                page => page.NextOrder).ConfigureAwait(false)) {
+            var messages = await PageAsync(after => _ledger.ThreadMessagesAsync(after, stop), page => page.Items,
+                page => page.NextOrder).ConfigureAwait(false);
+            // The hook drains its session's inbox. Process newest Claude orders first so one signal covers a burst.
+            foreach (var message in messages.Where(m => m.MachineId == _machineId && m.Provider == "claude" && m.Message != null)
+                .OrderByDescending(m => m.Order)) SignalClaudeWake(message, stop);
+            foreach (var message in messages) {
                 if (message.MachineId == _machineId && message.Provider == "codex" && message.Message is not null &&
                     !Deferred(MessageRetryPrefix + message.Id))
                     Start("message:" + message.Id, () => DeliverWakeAsync(message, stop));

@@ -9,6 +9,18 @@ namespace IntelligenceX.Ledger.Tests;
 /// a delivery counts as submitted only when the desktop app won't hold it for approval.</summary>
 public sealed class ClaudeSenderModeTests {
     [Fact]
+    public void ImmediateMessageDuringSignalBackoffGetsItsOwnPickupWindow() {
+        var signals = new ClaudeMessageSignals();
+        var now = DateTimeOffset.UnixEpoch;
+        Assert.True(signals.Due("session", 1, now));
+        Assert.False(signals.Due("session", 1, now.AddSeconds(5)));
+        Assert.True(signals.Due("session", 2, now.AddSeconds(10)));
+        Assert.False(signals.Due("session", 1, now.AddSeconds(10)));
+        Assert.False(signals.Due("session", 2, now.AddSeconds(61)));
+        Assert.True(signals.Due("session", 2, now.AddSeconds(70)));
+    }
+
+    [Fact]
     public void InboxGraceEndsEvenWhenTheAgentKeepsSweeping() {
         var grace = new InboxGrace();
         var now = DateTimeOffset.UnixEpoch;

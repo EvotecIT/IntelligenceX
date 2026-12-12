@@ -19,7 +19,20 @@ internal sealed class InboxGrace {
     }
 }
 
+// Coalesce repeated sweeps, but never let a previous signal consume a new message's pickup window.
+internal sealed class ClaudeMessageSignals {
+    private readonly Dictionary<string, (long Order, DateTimeOffset Until)> _sent = new(StringComparer.Ordinal);
+
+    internal bool Due(string key, long order, DateTimeOffset now) {
+        if (_sent.TryGetValue(key, out var previous) && previous.Order >= order && now < previous.Until) return false;
+        foreach (var stale in _sent.Where(p => p.Value.Until <= now).Select(p => p.Key).ToArray()) _sent.Remove(stale);
+        _sent[key] = (order, now.AddMinutes(1));
+        return true;
+    }
+}
+
 internal sealed partial class AgentService {
+    private readonly ClaudeMessageSignals _messageSignals = new();
     private readonly InboxGrace _inboxGrace = new();
 
     /// <summary>Signals a Claude hook without taking the wake off the durable delivery feed.</summary>
@@ -28,15 +41,19 @@ internal sealed partial class AgentService {
         var evidence = signal is null ? "claude-native-session-id-required" :
             !File.Exists(signal) ? "claude-session-not-enrolled" : null;
         if (evidence is not null) {
-            if (wake.Delivery?.EvidenceRef != evidence)
-                Start("hold:" + wake.Id, () => _ledger.WakeDeliveryAsync(wake.Id,
-                    new("hold-" + LocalFiles.Hash(wake.Id)[..24], "held", evidence), stop));
+            if (wake.Delivery?.EvidenceRef != evidence) {
+                var hold = new CoordinationWakeDeliveryCommand("hold-" + LocalFiles.Hash(wake.Id)[..24], "held", evidence);
+                if (wake.Message is null) Start("hold:" + wake.Id, () => _ledger.WakeDeliveryAsync(wake.Id, hold, stop));
+                else Start("hold-message:" + wake.Id, () => _ledger.ThreadMessageDeliveryAsync(wake.Id, hold, stop));
+            }
             return;
         }
         // The same file serves the shared and local stores. A hook checks both queues when it runs.
-        var key = "claude-wake-signal:" + Path.GetFileNameWithoutExtension(signal);
+        var key = (wake.Message is null ? "claude-wake-signal:" : "claude-message-signal:") + Path.GetFileNameWithoutExtension(signal);
+        if (wake.Message != null && (_active.ContainsKey(key) || Deferred(key) ||
+            !_messageSignals.Due(key, wake.Order, DateTimeOffset.UtcNow))) return;
         Start(key, () => {
-            Defer(key);
+            if (wake.Message == null) Defer(key);
             LocalFiles.WriteAtomic(signal!, Guid.NewGuid().ToString("N"));
             return Task.CompletedTask;
         });

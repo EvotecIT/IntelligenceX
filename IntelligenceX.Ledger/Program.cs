@@ -94,7 +94,9 @@ public static class Program {
         var coordination = settings.CoordinationConfigPath is null ? null : CoordinationEndpoints.Load(settings.CoordinationConfigPath, settings);
         var contextService = new ProjectContextService(settings.ProjectCatalogPath, null, settings.CoordinationRepositoryProjects);
         using var coordinationStore = coordination is null ? null : new CoordinationStore(
-            Path.Combine(settings.DataDirectory, "coordination.sqlite"), coordination.InitialPolicy, coordination.Principals) { ProjectContext = contextService };
+            Path.Combine(settings.DataDirectory, "coordination.sqlite"), coordination.InitialPolicy, coordination.Principals) {
+                ProjectContext = contextService, DiscussionExchangeLimit = coordination.DiscussionExchangeLimit
+            };
         if (coordinationStore is not null) await coordinationStore.InitializeAsync();
         // Session, machine, budget and repository reads need only the committed policy, not the command writer.
         async Task<CoordinationPolicy> ReadPolicy(CancellationToken ct) => coordinationStore is null
@@ -103,6 +105,7 @@ public static class Program {
         var rules = accountLimits is null ? new LedgerRules(settings.Rules) : new LedgerRules(settings.Rules, accountLimits.ForItem);
         using var store = new LedgerStore(Path.Combine(settings.DataDirectory, "ledger.sqlite"), rules, ReadPolicy);
         await store.InitializeAsync(progress: startup);
+        if (coordinationStore is not null) coordinationStore.DiscussionAnswer = store.DiscussionAnswerAsync;
         startup.Report(new("starting-listener"));
         var builder = CreateWebBuilder();
         builder.Logging.ClearProviders(); // Payloads, paths and credentials never enter request logs.
@@ -137,7 +140,7 @@ public static class Program {
         var merges = new PrWatchMergeExecutor(settings.PullRequestMerges, Path.Combine(settings.DataDirectory, "coordination-results"));
         var runtime = new LedgerRuntime(store, settings, coordinationStore);
         if (coordinationStore is not null) builder.Services.AddHostedService(_ => new WakeWatcher(coordinationStore, readiness, merges, runtime));
-        var owner = new Catalog.OwnerService(catalog, runtime, store, settings.WorkCatalog);
+        var owner = new Catalog.OwnerService(catalog, runtime, store, settings.WorkCatalog, coordinationStore);
         builder.Services.AddHostedService(_ => owner);
         var app = builder.Build();
         app.UseRouting();

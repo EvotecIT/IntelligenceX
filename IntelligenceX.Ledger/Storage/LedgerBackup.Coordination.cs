@@ -189,6 +189,12 @@ public static partial class LedgerBackup {
         using var database = new SQLite();
         await using var session = await database.OpenSessionAsync(path, token);
         var json = (string?)await session.ExecuteScalarAsync("SELECT json FROM coordination_state WHERE id=1", cancellationToken: token);
+        // The SQLite copy includes discussions. Verify the projection before publishing either a backup or restore.
+        // Older backups predate this table and acquire it on first initialization.
+        if (await session.ExecuteScalarAsync("SELECT 1 FROM sqlite_master WHERE type='table' AND name='coordination_discussions'",
+                cancellationToken: token) is not null &&
+            await session.ExecuteScalarAsync("SELECT json FROM coordination_discussions WHERE id=1", cancellationToken: token) is string discussions)
+            _ = CoordinationStore.ReadDiscussions(discussions);
         return JsonSerializer.Deserialize<CoordinationState>(json ?? throw new InvalidDataException("Missing coordination state."),
             new JsonSerializerOptions(LedgerJson.Options) { MaxDepth = 32 }) ?? throw new InvalidDataException("Missing coordination state.");
     }

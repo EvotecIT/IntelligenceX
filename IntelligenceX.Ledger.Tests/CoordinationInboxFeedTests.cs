@@ -235,6 +235,70 @@ public sealed class CoordinationInboxFeedTests {
     }
 
     [Fact]
+    public async Task StopContinuesPastEightUnmatchedMessagePagesAndStillChecksNewestReceipts() {
+        const string machine = "synthetic-machine";
+        const int newest = 145;
+        var hostToken = new string('h', 32);
+        var clientToken = new string('c', 32);
+        var session = Guid.NewGuid().ToString("D");
+        var sender = Guid.NewGuid().ToString("D");
+        var now = DateTimeOffset.UtcNow;
+        string Attempt(int order) => "message-" + order.ToString("x32");
+        await CoordinationHttpTests.WithService(new() {
+            InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["fixture"])]),
+            Principals = [new("host", "host", hostToken, ["sample"], machine), new("client", "client", clientToken, ["sample"], machine)]
+        }, async (endpoint, settings, token) => {
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken));
+            var hostConfig = Path.Combine(settings.DataDirectory, "host.json");
+            var agentConfig = Path.Combine(settings.DataDirectory, "agent.json");
+            var transcript = Path.Combine(settings.DataDirectory, session + ".jsonl");
+            await File.WriteAllTextAsync(hostConfig, JsonSerializer.Serialize(new CoordinationClientSettings(endpoint, hostToken), LedgerJson.Options), token);
+            await File.WriteAllTextAsync(agentConfig, JsonSerializer.Serialize(new {
+                machineId = machine, coordinationConfig = hostConfig, stateDirectory = settings.DataDirectory
+            }), token);
+            var stop = JsonSerializer.Serialize(new { session_id = session, hook_event_name = "Stop", transcript_path = transcript });
+            async Task Confirm() => Assert.Equal(0, await LedgerInbox.RunAsync(agentConfig, new StringReader(stop), TextWriter.Null));
+            async Task<string> Status(string id) => (await client.ThreadMessageStatusAsync(id, token)).State;
+            string Evidence(int order) => JsonSerializer.Serialize(new {
+                type = "attachment", sessionId = session, attachment = new {
+                    type = "hook_additional_context", hookEvent = "UserPromptSubmit",
+                    content = new[] { "[Ledger message receipt " + Attempt(order) + "]" }
+                }
+            }) + "\n" + JsonSerializer.Serialize(new {
+                type = "assistant", sessionId = session, uuid = Guid.NewGuid(), requestId = "provider-" + order
+            }) + "\n";
+
+            await File.WriteAllTextAsync(transcript, Evidence(1), token);
+            await Confirm();
+            Assert.Equal("queued", await Status("item-1"));
+            Assert.Equal("held", await Status("reply"));
+            await File.AppendAllTextAsync(transcript, Evidence(newest), token);
+            await Confirm();
+            Assert.Equal("delivered", await Status("item-1"));
+            Assert.Equal("delivered", await Status("item-" + newest));
+            Assert.Equal("accepted", await Status("reply"));
+            Assert.Equal("queued", await Status("item-70"));
+            // End of feed wraps the next bounded pass back to the middle of the backlog.
+            await File.AppendAllTextAsync(transcript, Evidence(70), token);
+            await Confirm();
+            Assert.Equal("delivered", await Status("item-70"));
+        }, (_, state) => {
+            for (var order = 1; order <= newest; order++) {
+                var id = "item-" + order;
+                state.ThreadMessages[id] = new(id, "client", machine, "claude", session, null, "pending", null, null,
+                    now, now, now.AddHours(1), State: "uncertain", Delivery: new(Attempt(order), "uncertain", "host",
+                        CoordinationWakeDeliveryCommand.ClaudeMessageQueued, now) { QueueTranscriptStartByte = 0 },
+                    Order: order, ClosedAtUtc: now) { Message = new("sample", machine, "codex", sender, "queue") };
+            }
+            state.ThreadMessages["reply"] = new("reply", "client", machine, "codex", sender, null, "response", null, null,
+                now, null, now.AddHours(1), State: "waiting", Order: newest + 1) {
+                Message = new("sample", machine, "claude", session, "queue", "item-1")
+            };
+            state.Sequence = newest + 1;
+        });
+    }
+
+    [Fact]
     public async Task RecipientFiltersReachAnItemBeyondTheUnfilteredBacklog() {
         const string machine = "synthetic-machine";
         var hostToken = new string('h', 32);

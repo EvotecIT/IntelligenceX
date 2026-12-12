@@ -31,6 +31,9 @@ public sealed record CoordinationState {
     public Dictionary<string, CoordinationWake> Wakes { get; init; } = [];
     // Stored separately so an older agent or writer can never reinterpret a message as an ordinary wake.
     internal Dictionary<string, CoordinationWake> ThreadMessages { get; set; } = [];
+    // Keep discussions outside the strict legacy projection. Most commands never need their contents.
+    internal Lazy<Dictionary<string, DiscussionRecord>> DiscussionProjection { get; set; } = new(static () => []);
+    internal Dictionary<string, DiscussionRecord> Discussions => DiscussionProjection.Value;
     internal Dictionary<string, PrWatchEntry> PrWatches { get; set; } = [];
     internal Dictionary<string, PrWatchReview> PrReviews { get; set; } = [];
     internal Dictionary<string, string> ArchivedPrReviewTargets { get; } = new(StringComparer.Ordinal);
@@ -112,4 +115,6 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
 public sealed record CoordinationConfiguration {
     public required CoordinationPrincipal[] Principals { get; init; }
     public required CoordinationPolicy InitialPolicy { get; init; }
+    /// <summary>Maximum notices per shared task and participant pair. Zero keeps all discussions passive.</summary>
+    public int DiscussionExchangeLimit { get; init; } = 3;
 }

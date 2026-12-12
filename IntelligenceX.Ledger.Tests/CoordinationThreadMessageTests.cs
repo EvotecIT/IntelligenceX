@@ -1,5 +1,6 @@
 using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Mcp;
 using Xunit;
 
@@ -32,8 +33,6 @@ public sealed class CoordinationThreadMessageTests {
 
             var offline = await pc.SendThreadMessageAsync(Send with { Id = "offline-now" }, token);
             Assert.Equal(("refused", "target-machine-offline"), (offline.State, offline.Reason));
-            var unsupported = await pc.SendThreadMessageAsync(Send with { Id = "unsupported", Provider = "claude", Mode = "queue" }, token);
-            Assert.Equal(("refused", "native-delivery-unavailable"), (unsupported.State, unsupported.Reason));
             await macHost.HostAsync(new("mac", "mac-boot", DateTimeOffset.UtcNow, ["reservation"]), token);
             // The configured alias and its explicit project ID describe one delivery.
             var accepted = await new ThreadMessageTools(pc).Send(Send.Id, "ExampleOrg/" + Send.Project, Send.Machine, Send.Provider,
@@ -101,10 +100,221 @@ public sealed class CoordinationThreadMessageTests {
                 return json.RootElement.GetProperty("reason").GetString()!;
             }
             Assert.Equal("invalid-message-project", await Refusal(Send with { Project = "not a repository" }));
+            Assert.Equal("invalid-message-id", await Refusal(Send with { Id = "peer-" + new string('a', 64) }));
+            Assert.Equal("invalid-message-session", await Refusal(Send with { SessionId = Guid.Empty.ToString() }));
+            Assert.Equal("invalid-message-sender", await Refusal(Send with { SenderSessionId = Guid.Empty.ToString() }));
             Assert.Equal("invalid-message-session", await Refusal(Send with { SessionId = "224949cf" }));
             Assert.Equal("invalid-message-mode", await Refusal(Send with { Mode = "later" }));
             Assert.Equal("invalid-message-provider", await Refusal(Send with { Provider = "gemini" }));
             Assert.Equal("invalid-message-sender", await Refusal(Send with { SenderProvider = "gemini" }));
+        });
+    }
+
+    [Fact]
+    public void PausingDiscussionsSuppressesBothSignalAndInboxFeedsWithoutBlockingOrdinaryMessages() {
+        var state = new CoordinationState { Policy = new(1, [new("mac", 1, 1, 4, 4096, ["fixture"])]) };
+        var engine = new CoordinationEngine(state, DateTimeOffset.UtcNow);
+        var sender = new CoordinationPrincipal("caller", "client", "unused", ["sample"], "pc");
+        var host = new CoordinationPrincipal("host", "host", "unused", ["sample"], "mac");
+        var request = Send with { Id = "peer-review-42", Provider = "claude", Mode = "queue" };
+        var notice = request with { Id = "peer-" + new string('a', 64) };
+        Assert.False(CoordinationThreadMessageOrigin.IsDiscussionNotice("peer-" + new string('A', 64)));
+        engine.SendThreadMessage(notice, sender, false, discussion: true);
+        state.Discussions["fixture"] = new(new("fixture", "sample", "test",
+            new("pc", "codex", Sender), new("mac", "claude", Recipient), new("terms", "first", "second"),
+            "revision", 1, 0, true, false, "open", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5), true),
+            "key", null, [], [], notice.Id);
+        engine.SendThreadMessage(request, sender, false);
+        state.Policy = state.Policy with { Enabled = false };
+        foreach (var session in new string?[] { null, Recipient })
+            Assert.Equal(request.Id, Assert.Single(engine.ThreadMessagesToDeliver(host, 0, session).Items).Id);
+        Assert.Equal("discussion-paused", Assert.Throws<CoordinationConflictException>(() =>
+            engine.RecordThreadMessageDelivery(notice.Id, new("claim", "sending", CoordinationWakeDeliveryCommand.ClaudeMessageClaim) {
+                QueueTranscriptStartByte = 0
+            }, host)).Message);
+        state.Policy = state.Policy with { Enabled = true };
+        Assert.Equal(2, engine.ThreadMessagesToDeliver(host, 0, Recipient).Items.Length);
+    }
+
+    [Fact]
+    public void OnlyAnUnprintedClaudeClaimCanReturnToTheFeedAfterTimeout() {
+        var when = DateTimeOffset.UtcNow;
+        var state = new CoordinationState { Policy = new(1, [new("mac", 1, 1, 4, 4096, ["fixture"]),
+            new("pc", 1, 1, 4, 4096, ["fixture"])]) };
+        var engine = new CoordinationEngine(state, when);
+        var sender = new CoordinationPrincipal("caller", "client", "unused", ["sample"], "pc");
+        var host = new CoordinationPrincipal("host", "host", "unused", ["sample"], "mac");
+        var request = Send with { Provider = "claude", Mode = "queue" };
+        engine.SendThreadMessage(request, sender, false);
+        var claim = new CoordinationWakeDeliveryCommand("first", "sending", CoordinationWakeDeliveryCommand.ClaudeMessageClaim) {
+            QueueTranscriptStartByte = 0
+        };
+        engine.RecordThreadMessageDelivery(request.Id, claim, host);
+        var later = new CoordinationEngine(state, when.AddMinutes(state.Policy.Ask.DeliveryUnconfirmedMinutes + 1));
+        later.ApplyWakes();
+        var undo = new CoordinationWakeDeliveryCommand("first", "not-submitted", CoordinationWakeDeliveryCommand.ClaudeMessageQueued);
+        void Reject(CoordinationWakeDeliveryCommand receipt, CoordinationPrincipal principal) =>
+            Assert.Throws<CoordinationConflictException>(() => later.RecordThreadMessageDelivery(request.Id, receipt, principal));
+        Reject(undo, host with { Id = "other" });
+        Reject(undo with { AttemptId = "other" }, host);
+        Reject(undo with { EvidenceRef = "other" }, host);
+        Assert.Empty(later.ThreadMessagesToDeliver(host, 0, Recipient).Items);
+        later.RecordThreadMessageDelivery(request.Id, undo, host);
+        Assert.Equal(request.Id, Assert.Single(later.ThreadMessagesToDeliver(host, 0, Recipient).Items).Id);
+        later.RecordThreadMessageDelivery(request.Id, claim with { AttemptId = "second" }, host);
+        var second = undo with { AttemptId = "second" };
+        later.RecordThreadMessageDelivery(request.Id, second with { Stage = "queued", QueueTranscriptStartByte = 0 }, host);
+        Reject(second, host);
+        later.RecordThreadMessageDelivery(request.Id, new("second", "observed", "claude-turn-" + Guid.NewGuid()), host);
+        Reject(second, host);
+        Assert.Empty(later.ThreadMessagesToDeliver(host, 0, Recipient).Items);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InterruptedClaudeInboxClaimCanOnlyBeConfirmedAgainstItsOriginalAttempt(bool rolledBack) {
+        var when = DateTimeOffset.UtcNow;
+        var state = new CoordinationState { Policy = new(1, [new("mac", 1, 1, 4, 4096, ["fixture"]),
+            new("pc", 1, 1, 4, 4096, ["fixture"])]) };
+        var engine = new CoordinationEngine(state, when);
+        var sender = new CoordinationPrincipal("caller", "client", "unused", ["sample"], "pc");
+        var host = new CoordinationPrincipal("host", "host", "unused", ["sample"], "mac");
+        var request = Send with { Provider = "claude", Mode = "queue" };
+        engine.SendThreadMessage(request, sender, false);
+        Assert.Empty(engine.ThreadMessagesToDeliver(host, 0, Sender).Items);
+        Assert.Empty(engine.ThreadMessagesToDeliver(host with { Projects = ["other"] }, 0, Recipient).Items);
+        const string attempt = "message-0123456789abcdef0123456789abcdef";
+        var claim = new CoordinationWakeDeliveryCommand(attempt, "sending", CoordinationWakeDeliveryCommand.ClaudeMessageClaim) {
+            QueueTranscriptStartByte = 900
+        };
+        engine.RecordThreadMessageDelivery(request.Id, claim, host);
+        var responder = new CoordinationPrincipal("recipient", "client", "unused", ["sample"], "mac");
+        var reply = new CoordinationThreadMessageReply("pending-reply", "response", "queue", "claude", Recipient);
+        Assert.Throws<CoordinationConflictException>(() =>
+            engine.ReplyToThreadMessage(request.Id, reply with { Mode = "now" }, responder, false));
+        Assert.Equal("held", engine.ReplyToThreadMessage(request.Id, reply, responder, false).State);
+        var waiting = state.ThreadMessages[reply.Id];
+        Assert.Equal("waiting", waiting.State);
+        Assert.Null(waiting.DueAtUtc);
+        Assert.Null(waiting.Repo);
+        Assert.Throws<CoordinationConflictException>(() => engine.RecordThreadMessageDelivery(request.Id,
+            new(attempt, "submitted", "claude-turn-" + Guid.NewGuid()), host));
+        var later = new CoordinationEngine(state, when.AddMinutes(state.Policy.Ask.DeliveryUnconfirmedMinutes + 1));
+        later.ApplyWakes();
+        if (rolledBack) {
+            var message = state.ThreadMessages[request.Id];
+            var legacy = message.Delivery! with { EvidenceRef = "delivery-unconfirmed" };
+            foreach (var invalid in new[] {
+                legacy with { QueueTranscriptStartByte = null }, legacy with { AttemptId = "hook-" + attempt[8..] },
+                legacy with { AttemptId = "message-invalid" }, legacy with { EvidenceRef = "other" }
+            }) Assert.Empty(CoordinationEngine.PendingClaudeMessages([message with { Delivery = invalid }], host, null, Recipient).Items);
+            state.ThreadMessages[request.Id] = message with { Delivery = legacy };
+        }
+        Assert.Equal("uncertain", later.ThreadMessageStatus(request.Id, sender).State);
+        Assert.Equal("held", later.ReplyToThreadMessage(request.Id, reply, responder, false).State);
+        var senderHost = host with { Id = "pc-host", MachineId = "pc" };
+        Assert.Empty(later.ThreadMessagesToDeliver(senderHost, 0).Items);
+        Assert.Empty(later.ThreadMessagesToDeliver(host, 0, Recipient).Items);
+        var pending = Assert.Single(CoordinationEngine.PendingClaudeMessages(state.ThreadMessages.Values, host, null, Recipient).Items);
+        Assert.Equal(900, pending.Delivery!.QueueTranscriptStartByte);
+        Assert.Throws<CoordinationConflictException>(() =>
+            later.RecordThreadMessageDelivery(request.Id, claim with { AttemptId = "again" }, host));
+        var observed = new CoordinationWakeDeliveryCommand(attempt, "observed", "claude-turn-" + Guid.NewGuid());
+        Assert.Throws<CoordinationConflictException>(() =>
+            later.RecordThreadMessageDelivery(request.Id, observed with { AttemptId = "wrong" }, host));
+        later.RecordThreadMessageDelivery(request.Id, observed, host);
+        Assert.Equal("delivered", later.ThreadMessageStatus(request.Id, sender).State);
+        Assert.Equal(reply.Id, Assert.Single(later.ThreadMessagesToDeliver(senderHost, 0).Items).Id);
+        Assert.Empty(CoordinationEngine.PendingClaudeMessages(state.ThreadMessages.Values, host, null, Recipient).Items);
+    }
+
+    [Fact]
+    public async Task ClaudeAddressedDeliveryRequiresEnrollmentAndNativeObservationBeforeReleasingAReply() {
+        var hostToken = new string('h', 32);
+        var senderToken = new string('c', 32);
+        var recipientToken = new string('m', 32);
+        var sourceHostToken = new string('s', 32);
+        await CoordinationHttpTests.WithService(new() {
+            InitialPolicy = new(1, [new("mac", 1, 1, 4, 4096, ["fixture"]), new("pc", 1, 1, 4, 4096, ["fixture"])]),
+            Principals = [new("host", "host", hostToken, ["sample"], "mac"),
+                new("source-host", "host", sourceHostToken, ["sample"], "pc"),
+                new("target", "client", recipientToken, ["sample"], "mac"),
+                new("source", "client", senderToken, ["sample"], "pc")]
+        }, async (endpoint, settings, token) => {
+            using var sender = LedgerReadClient.ForCoordination(new(endpoint, senderToken));
+            using var recipient = LedgerReadClient.ForCoordination(new(endpoint, recipientToken));
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var sourceHost = LedgerReadClient.ForCoordination(new(endpoint, sourceHostToken));
+            var hostConfig = Path.Combine(settings.DataDirectory, "host.json");
+            var agentConfig = Path.Combine(settings.DataDirectory, "agent.json");
+            var transcript = Path.Combine(settings.DataDirectory, Recipient + ".jsonl");
+            await File.WriteAllTextAsync(hostConfig, JsonSerializer.Serialize(new CoordinationClientSettings(endpoint, hostToken), LedgerJson.Options), token);
+            await File.WriteAllTextAsync(agentConfig, JsonSerializer.Serialize(new {
+                machineId = "mac", coordinationConfig = hostConfig, stateDirectory = settings.DataDirectory
+            }), token);
+            await File.WriteAllTextAsync(Path.Combine(settings.DataDirectory, "boot.json"), """{"BootId":"fixture-boot"}""", token);
+            using var output = new StringWriter();
+            async Task<int> Hook(string name, string? file = null, string? prompt = null, string? path = null, string session = Recipient) {
+                output.GetStringBuilder().Clear();
+                var input = JsonSerializer.Serialize(new { session_id = session, hook_event_name = name, file_path = file,
+                    prompt, transcript_path = path, permission_mode = "default" });
+                return await LedgerInbox.RunAsync(agentConfig, new StringReader(input), output);
+            }
+            var tools = new ThreadMessageTools(sender);
+            Task<CoordinationThreadMessageStatus> Submit(bool apply) => tools.Send(Send.Id, Send.Project, Send.Machine, "claude",
+                Recipient, Send.Text, "queue", apply, Sender, "codex", token);
+            await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => Submit(false));
+            Assert.Empty((await host.ThreadMessagesAsync(0, token)).Items);
+            Assert.Equal("accepted", (await Submit(true)).State);
+            Assert.Empty((await host.WakesAsync(token)).Items);
+            await host.ThreadMessageDeliveryAsync(Send.Id, new("check", "held", "claude-session-not-enrolled"), token);
+            Assert.Equal(("held", "claude-session-not-enrolled"), await State(sender, Send.Id, token));
+            await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
+                host.ThreadMessageDeliveryAsync(Send.Id, new("fake", "sending"), token));
+            await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
+                host.ThreadMessageDeliveryAsync(Send.Id, new("fake", "sending", CoordinationWakeDeliveryCommand.ClaudeNativeClaim), token));
+            Assert.Equal(0, await Hook("SessionStart"));
+            var signal = LedgerInbox.WakeSignalPath(settings.DataDirectory, Recipient);
+            Assert.Equal(0, await Hook("FileChanged", signal, session: Sender));
+            Assert.Equal(2, await Hook("FileChanged", signal));
+            var trigger = output.ToString().Trim();
+            Assert.Contains("Ledger message signal", trigger);
+            Assert.DoesNotContain(Send.Text, trigger);
+            Assert.Equal(0, await Hook("UserPromptSubmit", prompt: trigger, path: Path.Combine(settings.DataDirectory, Sender + ".jsonl")));
+            Assert.Empty(output.ToString());
+            Assert.Equal(0, await Hook("UserPromptSubmit", prompt: "ordinary", path: transcript));
+            Assert.DoesNotContain(Send.Text, output.ToString());
+            Assert.Equal(0, await Hook("UserPromptSubmit", prompt: trigger, path: transcript));
+            using var submitted = JsonDocument.Parse(output.ToString());
+            var text = submitted.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString()!;
+            Assert.Contains(Send.Text, text);
+            Assert.Contains("[Ledger message receipt ", text);
+            Assert.DoesNotContain("[Ledger wake receipt ", text);
+            Assert.Equal(("queued", CoordinationWakeDeliveryCommand.ClaudeMessageQueued), await State(sender, Send.Id, token));
+            Assert.Empty((await host.ThreadMessagesAsync(0, token)).Items);
+            Assert.Equal(0, await Hook("FileChanged", signal));
+            var replies = new ThreadMessageTools(recipient);
+            Task<CoordinationThreadMessageStatus> Reply(string session) =>
+                replies.Reply("reply", Send.Id, "answer", "queue", true, session, "claude", token);
+            await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => Reply(Sender));
+            Assert.Equal("held", (await Reply(Recipient)).State);
+            Assert.Equal("awaiting-original-observation", (await recipient.ThreadMessageStatusAsync("reply", token)).Reason);
+            Assert.Empty((await sourceHost.ThreadMessagesAsync(0, token)).Items);
+            string Row(object row) => JsonSerializer.Serialize(row) + "\n";
+            await File.WriteAllTextAsync(transcript, Row(new { type = "attachment", sessionId = Recipient, attachment = new {
+                type = "hook_additional_context", hookEvent = "UserPromptSubmit", content = new[] { text }
+            } }) + Row(new { type = "assistant", sessionId = Sender, uuid = Guid.NewGuid(), requestId = "wrong" }), token);
+            Assert.Equal(0, await Hook("Stop", path: transcript));
+            Assert.Equal("queued", (await sender.ThreadMessageStatusAsync(Send.Id, token)).State);
+            Assert.Empty((await sourceHost.ThreadMessagesAsync(0, token)).Items);
+            var turn = Guid.NewGuid();
+            await File.AppendAllTextAsync(transcript, Row(new { type = "assistant", sessionId = Recipient, uuid = turn, requestId = "native" }), token);
+            Assert.Equal(0, await Hook("Stop", path: transcript));
+            Assert.Equal(("delivered", "claude-turn-" + turn), await State(sender, Send.Id, token));
+            var returned = Assert.Single((await sourceHost.ThreadMessagesAsync(0, token)).Items);
+            Assert.Equal(("reply", Sender, "codex"), (returned.Id, returned.SessionId, returned.Provider));
+            Assert.Equal("accepted", (await Reply(Recipient)).State);
         });
     }
 

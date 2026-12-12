@@ -34,21 +34,33 @@ public sealed partial class LedgerStore {
     }
 
     internal Task<OwnerCard?> UpdateTopicAsync(TopicUpdate input, DateTimeOffset now, CancellationToken token) =>
-        ChangeCardAsync(null, cards => OwnerTopics.Update(input, cards, now), now, token);
+        ChangeCardAsync(null, cards => Task.FromResult(OwnerTopics.Update(input, cards, now)), now, token);
 
-    internal Task<OwnerCard?> RespondAsync(OwnerReceipt input, Func<OwnerCard?>? liveBoard, DateTimeOffset now, CancellationToken token) =>
-        ChangeCardAsync(input.Device, cards => {
+    internal async Task<string?> DiscussionAnswerAsync(string id, string revision, CancellationToken token) {
+        await using var db = await _database.OpenSessionAsync(path, token);
+        var rows = await db.QueryAsListAsync("SELECT json FROM owner_current WHERE id=@id",
+            row => Read<OwnerCard>(row.GetString(0)), new Dictionary<string, object?> {
+                ["id"] = OwnerDiscussions.CardId(id)
+            }, cancellationToken: token);
+        return rows.SingleOrDefault() is { Receipt: "answered" } card && card.Revision == revision ? card.Answer : null;
+    }
+
+    internal Task<OwnerCard?> RespondAsync(OwnerReceipt input, Func<OwnerCard?>? liveBoard, DateTimeOffset now, CancellationToken token,
+        Func<CancellationToken, Task<OwnerCard?>>? liveDiscussion = null) =>
+        ChangeCardAsync(input.Device, async cards => {
             var current = cards.GetValueOrDefault(input.Id);
-            if (input.Id.StartsWith("board:", StringComparison.Ordinal) || input.Id.StartsWith("issue:", StringComparison.Ordinal)) {
+            var discussion = input.Id.StartsWith(OwnerDiscussions.Prefix, StringComparison.Ordinal);
+            if (discussion || input.Id.StartsWith("board:", StringComparison.Ordinal) || input.Id.StartsWith("issue:", StringComparison.Ordinal)) {
                 // Resolve the current projection only after entering the serialized write.
-                var board = liveBoard?.Invoke();
-                if (board == null || input.Revision != board.Revision) return null;
-                if (current?.Revision != board.Revision) current = board;
+                if (discussion && liveDiscussion == null) return null;
+                var projected = discussion ? await liveDiscussion!(token) : liveBoard?.Invoke();
+                if (projected == null || input.Revision != projected.Revision) return null;
+                if (current?.Revision != projected.Revision) current = projected;
             }
             return current == null ? null : OwnerTopics.Respond(current, input, now);
         }, now, token);
 
-    private async Task<OwnerCard?> ChangeCardAsync(string? device, Func<Dictionary<string, OwnerCard>, OwnerCard?> update,
+    private async Task<OwnerCard?> ChangeCardAsync(string? device, Func<Dictionary<string, OwnerCard>, Task<OwnerCard?>> update,
         DateTimeOffset now, CancellationToken token) {
         await _gate.WaitAsync(token);
         try {
@@ -56,7 +68,7 @@ public sealed partial class LedgerStore {
             return await db.RunInTransactionAsync(async (tx, ct) => {
                 var cards = (await tx.QueryAsListAsync("SELECT json FROM owner_current",
                     row => Read<OwnerCard>(row.GetString(0)), cancellationToken: ct)).ToDictionary(c => c.Id);
-                var card = update(cards);
+                var card = await update(cards);
                 if (card == null || ReferenceEquals(card, cards.GetValueOrDefault(card.Id))) return card;
                 var args = new Dictionary<string, object?> { ["id"] = card.Id, ["json"] = Json(card) };
                 await tx.ExecuteNonQueryAsync("INSERT OR REPLACE INTO owner_current(id,json) VALUES (@id,@json)", args, ct);

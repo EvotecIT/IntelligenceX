@@ -65,10 +65,13 @@ public static partial class LedgerInbox {
                 return 0;
             }
             if (eventName != "UserPromptSubmit" || BootId(stateDirectory) is not { } bootId) return 0;
-            var wakeEvidence = hook.RootElement.TryGetProperty("prompt", out var prompt) && prompt.ValueKind == JsonValueKind.String &&
-                prompt.GetString()!.Contains(WakeTrigger, StringComparison.Ordinal) ? "claude-hook-rewake" : "claude-hook-prompt";
-            var transcriptStart = wakeEvidence == "claude-hook-rewake" && TranscriptPath(hook.RootElement, session) is { } path
+            var prompt = StringProperty(hook.RootElement, "prompt") ?? "";
+            var messageSignal = prompt.Contains(MessageTrigger, StringComparison.Ordinal);
+            var wakeEvidence = messageSignal ? CoordinationWakeDeliveryCommand.ClaudeMessageQueued :
+                prompt.Contains(WakeTrigger, StringComparison.Ordinal) ? "claude-hook-rewake" : "claude-hook-prompt";
+            var transcriptStart = (messageSignal || wakeEvidence == "claude-hook-rewake") && TranscriptPath(hook.RootElement, session) is { } path
                 ? TranscriptLength(path) : null;
+            if (messageSignal && (transcriptStart is null || !File.Exists(WakeSignalPath(stateDirectory, session)))) return 0;
             using var collect = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
             collect.CancelAfter(CollectBudget - OutputReserve);
             using var wakes = CancellationTokenSource.CreateLinkedTokenSource(collect.Token);
@@ -192,7 +195,7 @@ public static partial class LedgerInbox {
         var run = Guid.NewGuid().ToString("N");
         const string evidence = "claude-hook-prompt";
         var nativeWake = wakeEvidence == "claude-hook-rewake";
-        if (nativeWake) {
+        if (nativeWake || wakeEvidence == CoordinationWakeDeliveryCommand.ClaudeMessageQueued) {
             await CollectWakesAsync(ledger, machineId, session, run, wakeEvidence, transcriptStart, collected,
                 budget, token, wakeToken).ConfigureAwait(false);
             return;
@@ -259,23 +262,30 @@ public static partial class LedgerInbox {
         long? transcriptStart, Collected collected, InboxBudget budget, CancellationToken outer, CancellationToken token) {
         Func<CancellationToken, Task>? inFlight = null;
         string? inFlightPart = null;
+        var messages = evidence == CoordinationWakeDeliveryCommand.ClaudeMessageQueued;
         try {
             long after = 0;
             for (var page = 0; page < 8; page++) {
-                var wakes = await ledger.WakesAsync(token, after, session).ConfigureAwait(false);
-                foreach (var wake in wakes.Items.Where(w => w.MachineId == machineId && w.Provider == "claude" && w.MatchesSession(session))) {
-                    var attempt = "hook-" + Hash(wake.Id, wake.Delivery?.AttemptId, run)[..32];
+                var wakes = messages ? await ledger.ClaudeMessagesAsync(Guid.Parse(session), after, token).ConfigureAwait(false)
+                    : await ledger.WakesAsync(token, after, session).ConfigureAwait(false);
+                foreach (var wake in wakes.Items.Where(w => (w.Message != null) == messages &&
+                    w.MachineId == machineId && w.Provider == "claude" && w.MatchesSession(session))) {
+                    Task Record(CoordinationWakeDeliveryCommand command, CancellationToken ct) => messages
+                        ? ledger.ThreadMessageDeliveryAsync(wake.Id, command, ct) : ledger.WakeDeliveryAsync(wake.Id, command, ct);
+                    var attempt = (messages ? "message-" : "hook-") + Hash(wake.Id, wake.Delivery?.AttemptId, run)[..32];
                     var nativeWake = evidence == "claude-hook-rewake";
                     var outcome = wake.Outcome is { Length: > 512 } detail ? detail[..512] + "…" : wake.Outcome;
-                    var part = "Wake " + wake.Id + ": " + outcome + "\n\n" + wake.Prompt +
+                    var part = wake.Message is { } origin
+                        ? origin.Envelope(wake.Id, wake.Prompt) + "\n\n" + MessageReceiptTag(attempt)
+                        : "Wake " + wake.Id + ": " + outcome + "\n\n" + wake.Prompt +
                         (nativeWake ? "\n\n" + WakeReceiptTag(attempt) : "");
                     if (!budget.TryReserve(part)) continue;
-                    Func<CancellationToken, Task> undo = t => ledger.WakeDeliveryAsync(wake.Id, new(attempt, "not-submitted", evidence), t);
+                    Func<CancellationToken, Task> undo = t => Record(new(attempt, "not-submitted", evidence), t);
                     collected.Undo.Add(undo);
                     inFlight = undo;
                     inFlightPart = part;
                     try {
-                        await ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending",
+                        await Record(new(attempt, "sending", messages ? CoordinationWakeDeliveryCommand.ClaudeMessageClaim :
                             nativeWake ? CoordinationWakeDeliveryCommand.ClaudeNativeClaim : null) {
                             QueueTranscriptStartByte = transcriptStart
                         }, token).ConfigureAwait(false);
@@ -284,7 +294,7 @@ public static partial class LedgerInbox {
                     inFlight = null;
                     inFlightPart = null;
                     collected.Parts.Add(part);
-                    collected.Receipts.Add(t => ledger.WakeDeliveryAsync(wake.Id, new(attempt, nativeWake ? "queued" : "submitted", evidence) {
+                    collected.Receipts.Add(t => Record(new(attempt, nativeWake || messages ? "queued" : "submitted", evidence) {
                         QueueTranscriptStartByte = transcriptStart
                     }, t));
                 }

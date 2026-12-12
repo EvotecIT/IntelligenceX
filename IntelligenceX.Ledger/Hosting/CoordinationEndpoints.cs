@@ -13,6 +13,8 @@ internal static partial class CoordinationEndpoints {
             UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
         }) ?? throw new InvalidDataException("Missing coordination configuration.");
         CoordinationValidation.Policy(config.InitialPolicy);
+        if (config.DiscussionExchangeLimit is < 0 or > 12)
+            throw new InvalidDataException("discussionExchangeLimit must be between 0 and 12.");
         if (config.Principals is not { Length: > 0 and <= 256 } || config.Principals.Any(p =>
             !CoordinationValidation.Id(p.Id) || p.Role is not ("client" or "host" or "operator") || p.Token is null || p.Token.Length < 32 ||
             p.Token.Any(char.IsWhiteSpace) || p.Token == settings.ReadToken || p.Token == settings.WriteToken || p.Token == settings.OwnerToken || p.Token == settings.TopicToken ||
@@ -28,7 +30,7 @@ internal static partial class CoordinationEndpoints {
     }
 
     internal static CoordinationPrincipal Caller(HttpContext context) => (CoordinationPrincipal)context.Items[typeof(CoordinationPrincipal)]!;
-    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/pr-watches", "/messages", "/images", "/imports" }
+    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/pr-watches", "/messages", "/discussions", "/images", "/imports" }
         .Any(suffix => path.StartsWithSegments(Prefix + suffix));
 
     internal static async Task<bool> AuthenticateAsync(HttpContext context, string bearer, CoordinationConfiguration config,
@@ -73,6 +75,7 @@ internal static partial class CoordinationEndpoints {
         MapWakes(app, store);
         MapPrWatches(app, store, merges);
         MapThreadMessages(app, store);
+        MapDiscussions(app, store);
         app.MapGet(Prefix + "/requests/checkout-project", (string project, string repository, HttpContext http) => {
             var caller = Caller(http);
             var matches = CoordinationProjects.RepositoryOwner(repository) is not null && caller.AllowsProject(repository) &&
@@ -180,7 +183,9 @@ internal static partial class CoordinationEndpoints {
             var p = Caller(http);
             var visible = await store.ExecuteAsync((_, s) => changes.Where(c => {
                 if (p.Role == "operator") return true;
-                if (c.Stage == "policy-updated") return false;
+                if (c.Stage == "policy-updated" || c.Stage.StartsWith("discussion-", StringComparison.Ordinal) ||
+                    c.Stage.StartsWith("thread-message-", StringComparison.Ordinal) ||
+                    c.Stage.StartsWith("wake-", StringComparison.Ordinal)) return false;
                 if (c.Stage is "goal-updated" or "goal-paused" or "goal-stopped")
                     return s.Goals.TryGetValue(c.RequestId, out var goal) && goal.Owner == p.Id;
                 return s.Work.TryGetValue(c.RequestId, out var w) &&
