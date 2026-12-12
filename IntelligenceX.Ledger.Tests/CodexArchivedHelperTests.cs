@@ -51,6 +51,48 @@ public sealed class CodexArchivedHelperTests {
     }
 
     [Fact]
+    public async Task RestoreDuringLastTurnReadKeepsTheWorkspace() {
+        var id = Guid.NewGuid();
+        var checkout = Path.GetTempPath();
+        var turns = 0;
+        Task<JsonElement> Request(string method, JsonObject? _, TimeSpan __, CancellationToken ___) {
+            if (method == "thread/list") {
+                var match = new { id, cwd = checkout, status = new { type = "notLoaded" } };
+                return Task.FromResult(JsonSerializer.SerializeToElement(new {
+                    data = turns == 2 ? [] : new[] { match }, nextCursor = (string?)null
+                }));
+            }
+            turns++;
+            return Task.FromResult(JsonSerializer.SerializeToElement(new {
+                data = new[] { new { id = "accepted", status = "completed", completedAt = 123 } }
+            }));
+        }
+        Assert.False(await CodexRunner.ArchivedHelperEndedAsync(Request, id, checkout, default, "accepted"));
+        Assert.Equal(2, turns);
+    }
+
+    [Fact]
+    public async Task ReopenedAndRearchivedHelperCannotReleaseAnEarlierTurnsWorkspace() {
+        var id = Guid.NewGuid();
+        var checkout = Path.GetTempPath();
+        var first = true;
+        string LatestTurn() {
+            if (!first) return "new";
+            first = false;
+            return "old";
+        }
+        Task<JsonElement> Request(string method, JsonObject? _, TimeSpan __, CancellationToken ___) =>
+            Task.FromResult(method == "thread/list"
+                ? JsonSerializer.SerializeToElement(new {
+                    data = new[] { new { id, cwd = checkout, status = new { type = "notLoaded" } } },
+                    nextCursor = (string?)null
+                })
+                : JsonSerializer.SerializeToElement(new { data = new[] { new { id = LatestTurn(), status = "completed", completedAt = 123 } } }));
+        Assert.False(await CodexRunner.ArchivedHelperEndedAsync(Request, id, checkout, default, "old"));
+        Assert.True(await CodexRunner.ArchivedHelperEndedAsync(Request, id, checkout, default, "new"));
+    }
+
+    [Fact]
     public async Task MissingArchiveResultIsReportedAsUnavailable() {
         await Assert.ThrowsAsync<InvalidDataException>(() => CodexRunner.ArchivedHelperEndedAsync(
             (_, _, _, _) => Task.FromResult(default(JsonElement)), Guid.NewGuid(), Path.GetTempPath(), default));

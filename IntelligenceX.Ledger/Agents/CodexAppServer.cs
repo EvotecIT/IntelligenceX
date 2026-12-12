@@ -140,7 +140,7 @@ internal sealed class CodexAppServer : IAsyncDisposable {
     }
 
     public async Task<JsonElement> CallAsync(string method, JsonObject? parameters, TimeSpan timeout, CancellationToken token) {
-        if (_failure is not null) throw new IOException("Codex app server connection closed.", _failure);
+        if (_failure is not null) throw new CodexRequestNotSentException(_failure);
         var id = Interlocked.Increment(ref _next);
         var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[id] = completion;
@@ -307,3 +307,6 @@ internal sealed class CodexAppServer : IAsyncDisposable {
 internal sealed class CodexRpcException(string message, int code) : IOException(message) {
     public int Code { get; } = code;
 }
+
+/// <summary>Raised only before the request enters the transport. A failed write is always ambiguous.</summary>
+internal sealed class CodexRequestNotSentException(Exception cause) : IOException("Codex app server connection closed.", cause);
