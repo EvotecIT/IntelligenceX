@@ -102,7 +102,8 @@ public sealed class CoordinationRequesterCliTests {
         reservation.Stop();
         var endpoint = $"http://127.0.0.1:{port}/";
         using var listener = new HttpListener();
-        listener.Prefixes.Add(endpoint);
+        // Other runner traffic to the loopback root must not consume the enrollment request slot.
+        listener.Prefixes.Add(endpoint + "api/coordination/v1/");
         listener.Start();
         try {
             var config = Path.Combine(directory, "client.json");
