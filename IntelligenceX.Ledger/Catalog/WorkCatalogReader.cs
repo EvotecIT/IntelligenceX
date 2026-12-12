@@ -120,12 +120,19 @@ internal sealed class WorkCatalogReader(GitHubCatalogClient github, WorkCatalogS
         var reads = 0;
         foreach (var url in linked) {
             if (open.Contains(url)) continue; // The open list already describes it.
-            if (previous.PullStates.TryGetValue(url, out var known) && known.State == "merged") { states[url] = known; continue; }
+            // Before merge dates were recorded a cached merged row carried only its update date.
+            // Rehydrate just those that could be recent, still subject to the normal request cap.
+            if (previous.PullStates.TryGetValue(url, out var known) && known.State == "merged" &&
+                (known.MergedAtUtc.HasValue || known.UpdatedAtUtc < _clock.GetUtcNow().AddDays(-7))) {
+                states[url] = known;
+                continue;
+            }
             if (++reads > MaximumPullStateReads) { coverage.Add("pull-request-states-capped"); if (known is not null) states[url] = known with { Retained = true }; continue; }
             if (!PullRequestCatalog.TryParse(url, out var repo, out var number)) continue;
             var gap = "pull-request-state-unavailable:" + repo + "#" + number;
             var row = await Guard(gap, async () => {
-                if (await github.ReadOneAsync(Api + "repos/" + repo + "/pulls/" + number, MapPullState, token) is not { } element) {
+                if (await github.ReadOneAsync(Api + "repos/" + repo + "/pulls/" + number, MapPullState, token,
+                    refresh: known is { State: "merged", MergedAtUtc: null }) is not { } element) {
                     Gap(gap + ":not-found"); return null;
                 }
                 // A 304 returns the cached row; the check time is when this read confirmed it.
@@ -135,6 +142,7 @@ internal sealed class WorkCatalogReader(GitHubCatalogClient github, WorkCatalogS
             else if (known is not null) states[url] = known with { Retained = true }; // Not confirmed by this pass.
         }
 
+        KeepRecentMerges(previous, states, repositories, _clock.GetUtcNow());
         if (budgetExhausted) coverage.Insert(0, "github-budget-exhausted");
         return new() {
             CapturedAtUtc = _clock.GetUtcNow(), Repositories = repositories.ToArray(),
@@ -143,6 +151,18 @@ internal sealed class WorkCatalogReader(GitHubCatalogClient github, WorkCatalogS
             Board = board, BoardReadAtUtc = boardReadAt, IssueReferences = references, UnconfirmedReferences = unconfirmed.ToArray(), PullStates = states,
             Coverage = coverage.Distinct(StringComparer.Ordinal).ToArray(), Requests = github.Requests, NotModified = github.NotModified
         };
+    }
+
+    // A verified merge remains an outcome after its task leaves the active lookup.
+    // Drop history from repositories no longer visible in this catalog.
+    internal static void KeepRecentMerges(WorkCatalogSnapshot previous, Dictionary<string, CatalogPullState> states,
+        IEnumerable<CatalogRepository> repositories, DateTimeOffset now) {
+        var visible = repositories.Select(r => r.Repo).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var (url, state) in previous.PullStates) {
+            if (state is { State: "merged", Retained: false, MergedAtUtc: { } at } &&
+                at >= now.AddDays(-7) && at <= now && PullRequestCatalog.TryParse(url, out var repo, out _) &&
+                visible.Contains(repo)) states.TryAdd(url, state);
+        }
     }
 
     internal static bool IsTaskIssue(WorkCatalogSettings settings, CatalogIssue issue) => !issue.PullRequest &&
@@ -188,6 +208,7 @@ internal sealed class WorkCatalogReader(GitHubCatalogClient github, WorkCatalogS
 
     internal static JsonElement? MapPullState(JsonElement row) => Compact(new CatalogPullState(
         Time(row, "merged_at") is not null ? "merged" : Text(row, "state") ?? "unknown", Time(row, "updated_at"), DateTimeOffset.UtcNow) {
+        MergedAtUtc = Time(row, "merged_at"),
         Title = Bound(Text(row, "title")), Draft = row.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True,
         HeadBranch = row.TryGetProperty("head", out var head) ? Text(head, "ref") : null, HeadRepo = HeadRepo(row)
     });

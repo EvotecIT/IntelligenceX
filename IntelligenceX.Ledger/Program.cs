@@ -60,6 +60,9 @@ public static class Program {
             return await LocalReporter.RunNotifyChainAsync(args[2], args[3]);
         if (args.Length > 0 && args[0] == "capabilities") return await CapabilityCommand.RunAsync(args);
         if (args.Length > 0 && args[0] == "pr-submit") return await PrSubmitCommand.RunAsync(args);
+        if (args.Length > 0 && args[0] == "housekeeping") return await Catalog.HousekeepingCommand.RunAsync(args[1..]);
+        if (args.Length > 0 && args[0] == "topic-closeout") return await Catalog.TopicCloseoutCommand.RunAsync(args[1..]);
+        if (args.Length > 0 && args[0] == "topic-update") return await Catalog.TopicCommand.RunAsync(args[1..]);
         if (args.Length > 0 && args[0] == "archive-cleanup") return await ArchiveCleanupCommand.RunAsync(args);
         if (args.Length > 0 && args[0] == "cleanup") return ScratchCleanupCommand.Run(args);
         if (args is ["codex-queue", "--thread", var thread] && Guid.TryParseExact(thread, "D", out var threadId))
@@ -75,7 +78,8 @@ public static class Program {
                 "       IntelligenceX.Ledger agent-enroll --service <service-json-file> --machine <id> --out <folder> [--local] [--apply]\n" +
                 "       IntelligenceX.Ledger backup --config <local-json-file> --out <new-backup-path>\n" +
                 "       IntelligenceX.Ledger restore --config <local-json-file> --from <backup-path>\n" +
-                "       IntelligenceX.Ledger compact --config <local-json-file>\n" + LeaseApprovalCommand.Usage + "\n" + ArchiveCleanupCommand.Usage + "\n" + ScratchCleanupCommand.Usage);
+                "       IntelligenceX.Ledger compact --config <local-json-file>\n" + LeaseApprovalCommand.Usage + "\n" + ArchiveCleanupCommand.Usage + "\n" + ScratchCleanupCommand.Usage +
+                "\n" + Catalog.TopicCloseoutCommand.Usage + "\n" + Catalog.TopicCommand.Usage + "\n" + Catalog.HousekeepingCommand.Usage);
             return 2;
         }
         if (args[0] == "report") ReportPriority(ProcessPriority.EnsureNormal());
@@ -133,7 +137,10 @@ public static class Program {
         var merges = new PrWatchMergeExecutor(settings.PullRequestMerges, Path.Combine(settings.DataDirectory, "coordination-results"));
         var runtime = new LedgerRuntime(store, settings, coordinationStore);
         if (coordinationStore is not null) builder.Services.AddHostedService(_ => new WakeWatcher(coordinationStore, readiness, merges, runtime));
+        var owner = new Catalog.OwnerService(catalog, runtime, store, settings.WorkCatalog);
+        builder.Services.AddHostedService(_ => owner);
         var app = builder.Build();
+        app.UseRouting();
         app.Use(async (context, next) => {
             context.Response.Headers.CacheControl = "no-store";
             var header = context.Request.Headers.Authorization.ToString();
@@ -143,8 +150,12 @@ public static class Program {
                     context.Response.StatusCode = 401; return;
                 }
             } else {
-                var expected = HttpMethods.IsPost(context.Request.Method) ? settings.WriteToken : settings.ReadToken;
-                if (!LedgerRuntime.TokenEquals(bearer, expected)) { context.Response.StatusCode = 401; return; }
+                var expected = context.GetEndpoint()?.Metadata.OfType<Catalog.OwnerService.Scope>().Cast<Catalog.OwnerService.Scope?>().SingleOrDefault() switch {
+                    Catalog.OwnerService.Scope.Owner => settings.OwnerToken,
+                    Catalog.OwnerService.Scope.Topic => settings.TopicToken,
+                    _ => HttpMethods.IsPost(context.Request.Method) ? settings.WriteToken : settings.ReadToken
+                };
+                if (expected is null || !LedgerRuntime.TokenEquals(bearer, expected)) { context.Response.StatusCode = 401; return; }
             }
             try { await next(context); }
             catch (CoordinationConflictException error) { context.Response.StatusCode = 409; await context.Response.WriteAsJsonAsync(new { error = error.Message }); }
@@ -203,6 +214,7 @@ public static class Program {
             return Results.Ok(await store.TakeOverSessionAsync(command, now, links, asks, ct));
         });
         LeaseEndpoints.Map(app, store, settings, coordinationStore);
+        Catalog.OwnerService.Map(app, owner, store);
         Catalog.WorkCatalogEndpoints.Map(app, catalog, runtime);
         if (coordinationStore is not null) {
             CoordinationEndpoints.Map(app, coordinationStore, settings.DataDirectory, (link, ct) => store.RecordLinksAsync([link], ct),

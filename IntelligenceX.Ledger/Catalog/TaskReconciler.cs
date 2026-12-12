@@ -91,6 +91,13 @@ internal sealed class TaskReconciler(WorkCatalogSettings settings, IReadOnlyColl
         draft.Evidence.Add("board-status:" + (status ?? "none"));
         var markDone = done ? null : "mark-board-done:" + item.Id;
 
+        // Board holds and linked merges can short-circuit the verdict before the session branch.
+        var claimed = !string.IsNullOrWhiteSpace(item.Agent);
+        var assigned = claimed ? SessionFor(item, context, draft) : null;
+        if (assigned?.Current is { Value: "needs-you" } question && assigned.Session?.Archived != true) {
+            draft.Evidence.Add("attention-episode:" + question.EpisodeId + ":" + question.SinceUtc.ToString("O"));
+            row = row with { SessionItemId = assigned.Id, SessionVerdict = question.Value };
+        }
         if (item.Archived) return Finish(row, V.Archived, "board-item-archived", draft, null, null);
         if (issueClosed) {
             draft.Evidence.Add("issue-closed");
@@ -121,8 +128,7 @@ internal sealed class TaskReconciler(WorkCatalogSettings settings, IReadOnlyColl
         }
 
         // An agent claim: provider:session-id names the session; anything else is a claim without one.
-        var claimed = !string.IsNullOrWhiteSpace(item.Agent);
-        if (claimed && SessionFor(item, context, draft) is { } session) {
+        if (assigned is { } session) {
             row = row with { SessionItemId = session.Id, SessionVerdict = session.Current?.Value };
             if (session.Current?.LastKnown == true) {
                 draft.Evidence.Add("session-verdict-last-known");
@@ -131,7 +137,9 @@ internal sealed class TaskReconciler(WorkCatalogSettings settings, IReadOnlyColl
             var where = Where(session);
             if (session.Session?.Archived == true) return Finish(row with { Where = where }, V.NeedsReplacement, "agent-archived", draft, null, "reassign:" + row.Id);
             switch (session.Current?.Value) {
-                case "needs-you": return Finish(row with { Where = where }, V.WaitingOnYou, "session-" + session.Current.ReasonCode, draft, null, null);
+                case "needs-you":
+                    return Finish(row with { Where = where, UpdatedAtUtc = session.Current.SinceUtc > updated ? session.Current.SinceUtc : updated },
+                        V.WaitingOnYou, "session-" + session.Current.ReasonCode, draft, null, null);
                 case "stuck": return Finish(row with { Where = where }, V.NeedsReplacement, "session-" + session.Current.ReasonCode, draft, null, "reassign:" + row.Id);
                 case "working" or "waiting": return Finish(row with { Where = where }, V.InProgress, "session-" + session.Current.Value, draft, null, null);
             }

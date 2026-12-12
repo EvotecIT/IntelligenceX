@@ -16,12 +16,12 @@ internal static class LedgerRunner {
         if (args.Length > 0 && args[0] is "who" or "machine_status" or "budget_status" or "github_budget" or "auth_state" or "session_status" or "pr_ready" or "pr_overview" or "cleanup" or "lease_acquire" or "lease_renew" or "lease_release" or
             "session_tree" or "session_trail" or "session_takeover")
             return await LedgerLeaseRunner.RunAsync(args).ConfigureAwait(false);
-        if (args.Length > 0 && args[0] is "work" or "projects" or "context" or "search" or "project_status" or "work_reconcile")
+        if (args.Length > 0 && args[0] is "work" or "projects" or "context" or "search" or "project_status" or "work_reconcile" or "owner_dashboard")
             return await LedgerContextRunner.RunAsync(args).ConfigureAwait(false);
         if (args.Length > 0 && args[0] == "declare") return LedgerDeclarationRunner.Run(args);
         if (args.Length == 0 || args[0] is "--help" or "-h" || args[0] is not ("status" or "needs-you" or "stuck" or "item" or "report" or "mark")) {
             Console.WriteLine("ix ledger work|projects|context <project> [topic]|search <project> <topic> --config <local-client.json>");
-            Console.WriteLine("ix ledger project_status [owner/repo]|work_reconcile [verdict] [owner/repo] --config <local-client.json>");
+            Console.WriteLine("ix ledger owner_dashboard [owner/repo]|project_status [owner/repo]|work_reconcile [verdict] [owner/repo] --config <local-client.json>");
             Console.WriteLine("ix ledger status|needs-you|stuck|item <id> [--config <local-client-json>]");
             Console.WriteLine("ix ledger who <key> [--prefix]|machine_status <id>|budget_status|github_budget|auth_state [machine] --config <read-json>");
             Console.WriteLine("ix ledger session_status <session-id-or-title>|cleanup --dry-run [--machine <id>] --config <read-json>");

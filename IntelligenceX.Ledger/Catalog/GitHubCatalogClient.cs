@@ -41,7 +41,9 @@ internal sealed class GitHubCatalogClient(HttpClient client, GitHubRequestBudget
     }
 
     /// <summary>Reads one object endpoint (for example a single PR) through the same cache and budget.</summary>
-    internal async Task<JsonElement?> ReadOneAsync(string url, Func<JsonElement, JsonElement?> map, CancellationToken token) {
+    internal async Task<JsonElement?> ReadOneAsync(string url, Func<JsonElement, JsonElement?> map, CancellationToken token,
+        bool refresh = false) {
+        if (refresh) cache.TryRemove(url, out _);
         var page = await ReadPageAsync(url, new Uri(url).AbsolutePath, map, token, DefaultApiVersion, single: true);
         return page.Rows.Length == 0 ? null : page.Rows[0];
     }
