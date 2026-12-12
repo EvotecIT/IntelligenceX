@@ -108,14 +108,16 @@ public sealed class HelperRetirementTests : IDisposable {
     }
 
     [Theory]
-    [InlineData(true, "archived")]
-    [InlineData(false, "checkpoint-changed")]
-    public async Task DeferredHelperRequiresTheAcceptedTurnEvenWhenAlreadyArchived(bool same, string expected) {
+    [InlineData(true, false, "archived")]
+    [InlineData(false, false, "checkpoint-changed")]
+    [InlineData(true, true, "archive-unconfirmed")]
+    public async Task DeferredHelperRequiresTheAcceptedTurnEvenWhenAlreadyArchived(bool same, bool restored, string expected) {
+        var reads = 0;
         var target = new ArchiveCleanupRegistration(_helper.Thread, "test", "root", DateTimeOffset.UtcNow, _root, null, []);
         var job = new DeferredArchiveRequest(Guid.NewGuid(), target, _helper.Turn.ToString("D"), null) { Helper = _helper };
         Task<JsonElement> Call(string method, JsonObject? parameters, TimeSpan timeout, CancellationToken token) =>
             Task.FromResult(method == "thread/list"
-                ? JsonSerializer.SerializeToElement(new { data = new[] { new { id = _helper.Thread, cwd = _root } }, nextCursor = (string?)null })
+                ? JsonSerializer.SerializeToElement(new { data = restored && ++reads > 1 ? [] : new[] { new { id = _helper.Thread, cwd = _root } }, nextCursor = (string?)null })
                 : JsonSerializer.SerializeToElement(new {
                     data = new[] { new { id = same ? _helper.Turn : Guid.NewGuid(), status = "completed", completedAt = 123 } }
                 }));

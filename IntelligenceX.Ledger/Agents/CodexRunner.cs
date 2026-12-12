@@ -562,10 +562,12 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 thread.TryGetProperty("status", out var state) && DeferredCodexArchive.Field(state, "type") == "notLoaded", token);
         if (!await IsArchivedAsync().ConfigureAwait(false)) return false;
 
-        var ended = await VerifyArchiveTurnAsync(request, threadId, expectedTurn, token).ConfigureAwait(false);
-        // The user can restore, resume and rearchive a chat during the first turn read.
-        if (!ended || !await IsArchivedAsync().ConfigureAwait(false)) return false;
-        return expectedTurn is null || await VerifyArchiveTurnAsync(request, threadId, expectedTurn, token).ConfigureAwait(false);
+        // The native API has no atomic archive-and-turn read. Repeat the pinned check to detect
+        // a restore/resume/rearchive during verification, and always end on the archive listing.
+        async Task<bool> ConfirmAsync() =>
+            await VerifyArchiveTurnAsync(request, threadId, expectedTurn, token).ConfigureAwait(false) &&
+            await IsArchivedAsync().ConfigureAwait(false);
+        return await ConfirmAsync().ConfigureAwait(false) && (expectedTurn is null || await ConfirmAsync().ConfigureAwait(false));
     }
 
     // Empty is an explicit zero-turn checkpoint. An absent turn alone is never permission to archive.

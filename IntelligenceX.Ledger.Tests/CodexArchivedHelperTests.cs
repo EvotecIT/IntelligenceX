@@ -51,6 +51,27 @@ public sealed class CodexArchivedHelperTests {
     }
 
     [Fact]
+    public async Task RestoreDuringLastTurnReadKeepsTheWorkspace() {
+        var id = Guid.NewGuid();
+        var checkout = Path.GetTempPath();
+        var turns = 0;
+        Task<JsonElement> Request(string method, JsonObject? _, TimeSpan __, CancellationToken ___) {
+            if (method == "thread/list") {
+                var match = new { id, cwd = checkout, status = new { type = "notLoaded" } };
+                return Task.FromResult(JsonSerializer.SerializeToElement(new {
+                    data = turns == 2 ? [] : new[] { match }, nextCursor = (string?)null
+                }));
+            }
+            turns++;
+            return Task.FromResult(JsonSerializer.SerializeToElement(new {
+                data = new[] { new { id = "accepted", status = "completed", completedAt = 123 } }
+            }));
+        }
+        Assert.False(await CodexRunner.ArchivedHelperEndedAsync(Request, id, checkout, default, "accepted"));
+        Assert.Equal(2, turns);
+    }
+
+    [Fact]
     public async Task ReopenedAndRearchivedHelperCannotReleaseAnEarlierTurnsWorkspace() {
         var id = Guid.NewGuid();
         var checkout = Path.GetTempPath();

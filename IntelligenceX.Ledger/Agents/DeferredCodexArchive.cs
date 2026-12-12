@@ -141,16 +141,16 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         DeferredArchiveRequest job, DeferredArchiveAttempt attempt) {
         if (job.Helper is null) return "archived";
         var id = job.Target.ThreadId;
-        async Task<string> CheckTurnAsync() {
+        // Each snapshot ends with the archive listing. A restored chat still reports its completed turn.
+        async Task<string> CheckAsync() {
             var turn = await LatestTurnAsync(request, Target(id), attempt.Token).ConfigureAwait(false);
             if (!IsCompleted(turn)) return "archive-unconfirmed";
-            return Field(turn, "id") == job.TurnId ? "archived" : "checkpoint-changed";
+            if (Field(turn, "id") != job.TurnId) return "checkpoint-changed";
+            return await ArchiveListedAsync(request, id, job.Target.WorkingDirectory, attempt).ConfigureAwait(false)
+                ? "archived" : "archive-unconfirmed";
         }
-        var first = await CheckTurnAsync().ConfigureAwait(false);
-        if (first != "archived") return first;
-        if (!await ArchiveListedAsync(request, id, job.Target.WorkingDirectory, attempt).ConfigureAwait(false))
-            return "archive-unconfirmed";
-        return await CheckTurnAsync().ConfigureAwait(false);
+        var first = await CheckAsync().ConfigureAwait(false);
+        return first == "archived" ? await CheckAsync().ConfigureAwait(false) : first;
     }
 
     internal async Task<string> CleanupAsync(DeferredArchiveRequest job, DeferredArchiveAttempt attempt) {
