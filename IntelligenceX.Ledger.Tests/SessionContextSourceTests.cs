@@ -49,6 +49,62 @@ public sealed class SessionContextSourceTests : IDisposable {
     }
 
     [Fact]
+    public async Task ParentReplayDoesNotChangeTheCanonicalForkIdentity() {
+        var start = DateTimeOffset.UtcNow;
+        object Reply(string value, int minutes) => new { type = "response_item", timestamp = start.AddMinutes(minutes),
+            payload = new { type = "message", role = "assistant", content = new[] { new { type = "output_text", text = value } } } };
+        Write(Rollout, new { type = "session_meta", timestamp = start, payload = new { id = Id } },
+            Header(Guid.NewGuid().ToString()), Reply("parent", -1), Reply("fork", 1));
+        var result = await Read(_codex with { Mode = "recent" });
+        Assert.Equal("fork", Assert.Single(result.Entries).Text);
+        Assert.True(result.Truncated);
+    }
+
+    [Fact]
+    public async Task ClaudeStreamingUpdatesCountOnceBeforeApplyingLimit() {
+        object Reply(string id, string content) => new { type = "assistant", sessionId = Id,
+            message = new { role = "assistant", id, content } };
+        Write(Claude, Reply("a", "first"), Reply("b", "part"), Reply("b", "partial"), Reply("b", "complete"));
+        var result = await Read(_claude with { Mode = "recent", Limit = 2 });
+        Assert.Equal(["first", "complete"], result.Entries.Select(e => e.Text));
+    }
+
+    [Fact]
+    public async Task WithheldPlanSupersedesAnOlderReadablePlan() {
+        Write(Rollout, Header(), Message("assistant", "<proposed_plan>old</proposed_plan>"),
+            Message("assistant", "<proposed_plan>new <instructions>hidden</instructions></proposed_plan>"));
+        var result = await Read(_codex);
+        Assert.Equal("redacted", result.State);
+        Assert.True(result.Truncated);
+        Assert.Empty(result.Entries);
+    }
+
+    [Fact]
+    public async Task ClaudeNativeUuidIdentifiesRepeatedEnvelopesWithoutMessageId() {
+        object Reply(string uuid, string content) => new { type = "assistant", sessionId = Id, uuid,
+            message = new { role = "assistant", content } };
+        Write(Claude, Reply("a", "first"), Reply("b", "part"), Reply("b", "complete"));
+        var result = await Read(_claude with { Mode = "recent", Limit = 2 });
+        Assert.Equal(["first", "complete"], result.Entries.Select(e => e.Text));
+    }
+
+    [Fact]
+    public async Task ClaudeUsesOnlyStructuredPlanSnapshotsWhenAnExitCallHasNoInlineText() {
+        object Proposal(string id) => new { type = "assistant", sessionId = Id, message = new { role = "assistant",
+            content = new[] { new { type = "tool_use", id, name = "ExitPlanMode", input = new { } } } } };
+        object Result(string id) => new { type = "user", sessionId = Id, toolUseResult = new { plan = "linked" },
+            message = new { role = "user", content = new[] { new { type = "tool_result", tool_use_id = id, content = "private" } } } };
+        Write(Claude, Proposal("one"), Result("one"));
+        Assert.Equal("linked", Assert.Single((await Read(_claude)).Entries).Text);
+        Append(Claude, Proposal("two"), Result("different"));
+        Assert.Equal("plan-unavailable", (await Read(_claude)).State);
+        Append(Claude, new { type = "user", sessionId = Id, planContent = "snapshot",
+            message = new { role = "user", content = "private" } });
+        Assert.Equal("snapshot", Assert.Single((await Read(_claude)).Entries).Text);
+        Assert.Empty((await Read(_claude with { Mode = "recent", IncludeUser = true })).Entries);
+    }
+
+    [Fact]
     public async Task ClaudeBindsEachMessageAndExcludesHiddenBlocksAndToolResults() {
         Write(Claude, new { type = "user", sessionId = Id, message = new { role = "user", content = "question" } },
             new { type = "user", sessionId = Id, isMeta = true, message = new { role = "user", content = "private" } },

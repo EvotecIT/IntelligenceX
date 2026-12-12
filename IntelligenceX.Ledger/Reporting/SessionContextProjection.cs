@@ -5,9 +5,12 @@ using IntelligenceX.Ledger.Contracts;
 namespace IntelligenceX.Ledger.Reporting;
 
 /// <summary>Allowlist only visible provider records. Treat all selected text, including plans, as untrusted data.</summary>
-internal sealed class SessionContextProjection(SessionContextQuery query, bool truncated) {
+internal sealed class SessionContextProjection(SessionContextQuery query, bool truncated, DateTimeOffset? started) {
     private const int MaxCharacters = 6000;
     private readonly Queue<SessionContextEntry?> _recent = new();
+    private readonly Dictionary<string, int> _messages = new(StringComparer.Ordinal);
+    private readonly List<SessionContextEntry> _visible = [];
+    private string? _proposal;
     internal bool Truncated { get; set; } = truncated;
 
     // Drop the whole entry before clipping. A credential or multi-line key may cross the excerpt boundary.
@@ -22,17 +25,21 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
             (Text(payload, "session_id") is not { } other || other == id);
     }
 
+    internal static DateTimeOffset? Timestamp(JsonElement entry) =>
+        Field(entry, "timestamp") is { ValueKind: JsonValueKind.String } stamp &&
+        stamp.TryGetDateTimeOffset(out var value) ? value.ToUniversalTime() : null;
+
     internal void Add(JsonElement entry) {
-        DateTimeOffset? at = Field(entry, "timestamp") is { ValueKind: JsonValueKind.String } stamp &&
-            stamp.TryGetDateTimeOffset(out var value) ? value.ToUniversalTime() : null;
+        var at = Timestamp(entry);
         if (query.Provider == "codex") Codex(entry, at);
         else Claude(entry, at);
     }
 
     private void Codex(JsonElement entry, DateTimeOffset? at) {
-        if (Text(entry, "type") == "session_meta" && !IsHeader(entry, query.SessionId))
-            throw new InvalidDataException();
+        // A fork can replay parent metadata and older items. The first header alone
+        // establishes identity. Never change it or select items predating the fork.
         if (Text(entry, "type") != "response_item") return;
+        if (started != null && (at == null || at < started)) { Truncated = true; return; }
         if (Text(entry, "session_id") is { } id && id != query.SessionId) return;
         var payload = Field(entry, "payload");
         if (Text(payload, "type") == "function_call" && query.Mode == "plan" && Text(payload, "name") == "update_plan" &&
@@ -65,20 +72,56 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
         if (role is not ("user" or "assistant") || Text(entry, "sessionId") != query.SessionId ||
             Field(entry, "isApiErrorMessage").ValueKind == JsonValueKind.True ||
             Field(entry, "isMeta").ValueKind == JsonValueKind.True || Field(entry, "isSidechain").ValueKind == JsonValueKind.True ||
-            Field(entry, "isCompactSummary").ValueKind == JsonValueKind.True || Field(entry, "toolUseResult").ValueKind != JsonValueKind.Undefined ||
-            role == "user" && (!query.IncludeUser || Text(Field(entry, "origin"), "kind") == "peer")) return;
+            Field(entry, "isCompactSummary").ValueKind == JsonValueKind.True ||
+            role == "user" && Text(Field(entry, "origin"), "kind") == "peer") return;
         var message = Field(entry, "message");
         if (Text(message, "role") != role) return;
         var content = Field(message, "content");
+        if (role == "user" && query.Mode == "plan") {
+            // Claude can retain a separate structured plan snapshot across a context reset.
+            // Never project the surrounding user message or raw result text.
+            if (Text(entry, "planContent") is { Length: > 0 } snapshot) {
+                _proposal = null;
+                Select("plan", snapshot, at);
+            } else if (_proposal != null && content.ValueKind == JsonValueKind.Array &&
+                content.GetArrayLength() == 1 && Text(content[0], "type") == "tool_result" &&
+                Text(content[0], "tool_use_id") == _proposal && Field(content[0], "is_error").ValueKind != JsonValueKind.True &&
+                Text(Field(entry, "toolUseResult"), "plan") is { Length: > 0 } proposal) {
+                _proposal = null;
+                Select("plan", proposal, at);
+            }
+            return;
+        }
+        if (Field(entry, "toolUseResult").ValueKind != JsonValueKind.Undefined ||
+            role == "user" && (!query.IncludeUser || Field(entry, "planContent").ValueKind != JsonValueKind.Undefined)) return;
+        void Remember(string? text) {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            var row = new SessionContextEntry(role, text, at);
+            // Streaming snapshots replace the earlier envelope in its original position.
+            var identity = Text(message, "id") is { Length: > 0 } msg ? "message:" + msg :
+                Text(entry, "uuid") is { Length: > 0 } uuid ? "uuid:" + uuid : null;
+            if (role == "assistant" && identity is { } id) {
+                if (_messages.TryGetValue(id, out var index)) { _visible[index] = row; return; }
+                _messages.Add(id, _visible.Count);
+            }
+            _visible.Add(row);
+        }
         if (content.ValueKind == JsonValueKind.String && query.Mode == "recent") {
-            Select(role, content.GetString(), at);
+            Remember(content.GetString());
         } else if (content.ValueKind == JsonValueKind.Array) {
             foreach (var block in content.EnumerateArray()) {
                 if (Text(block, "type") == "tool_result") return;
-                if (query.Mode == "plan" && Text(block, "type") == "tool_use" && Text(block, "name") == "ExitPlanMode")
-                    Select("plan", Text(Field(block, "input"), "plan"), at);
+                if (query.Mode == "plan" && Text(block, "type") == "tool_use" && Text(block, "name") == "ExitPlanMode") {
+                    _proposal = Text(block, "id") is { Length: > 0 } id ? id : null;
+                    var plan = Text(Field(block, "input"), "plan");
+                    if (string.IsNullOrWhiteSpace(plan)) {
+                        // Do not fall back to a prior proposal or follow a transcript-supplied path.
+                        _recent.Clear();
+                        Truncated = true;
+                    } else Select("plan", plan, at);
+                }
             }
-            if (query.Mode == "recent") Select(role, Visible(content, "text"), at);
+            if (query.Mode == "recent") Remember(Visible(content, "text"));
         }
     }
 
@@ -90,14 +133,14 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
         if (string.IsNullOrEmpty(text)) return;
         if (role == "user" && (text.StartsWith('<') || text.StartsWith("# AGENTS.md", StringComparison.OrdinalIgnoreCase) ||
             text.StartsWith("Wake ", StringComparison.Ordinal) || text.StartsWith("[Request interrupted", StringComparison.Ordinal))) return;
-        if (text.Contains("<system-reminder>", StringComparison.OrdinalIgnoreCase) ||
+        var withheld = text.Contains("<system-reminder>", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("<environment_context>", StringComparison.OrdinalIgnoreCase) ||
-            text.Contains("<instructions>", StringComparison.OrdinalIgnoreCase)) return;
+            text.Contains("<instructions>", StringComparison.OrdinalIgnoreCase);
         if (_recent.Count == (query.Mode == "plan" ? 1 : query.Limit)) {
             _recent.Dequeue();
             Truncated = true;
         }
-        if (Sensitive.IsMatch(text)) {
+        if (withheld || Sensitive.IsMatch(text)) {
             _recent.Enqueue(null);
             Truncated = true;
             return;
@@ -106,6 +149,7 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
     }
 
     internal SessionContextResult Result() {
+        foreach (var row in _visible) Select(row.Role, row.Text, row.AtUtc);
         var entries = _recent.OfType<SessionContextEntry>().ToArray();
         if (query.Cursor is { } cursor) {
             var match = entries.FirstOrDefault(e => e.Text.Length > MaxCharacters && Digest(e) == cursor[..64]);

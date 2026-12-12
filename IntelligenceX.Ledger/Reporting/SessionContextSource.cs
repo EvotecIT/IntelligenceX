@@ -33,6 +33,7 @@ internal static class SessionContextSource {
             CheckPath(file);
             var length = stream.Length;
             if (length == 0) return new("empty", []);
+            DateTimeOffset? started = null;
             if (query.Provider == "codex") {
                 var header = new byte[Math.Min(length, HeaderBytes)];
                 await stream.ReadExactlyAsync(header, token);
@@ -40,19 +41,20 @@ internal static class SessionContextSource {
                 if (end < 0 && length > header.Length) return new("unavailable", []);
                 using var first = JsonDocument.Parse(header.AsMemory(0, end < 0 ? header.Length : end));
                 if (!SessionContextProjection.IsHeader(first.RootElement, query.SessionId)) return new("unavailable", []);
+                started = SessionContextProjection.Timestamp(first.RootElement);
             }
             var buffer = new byte[Math.Min(length, TailBytes)];
             stream.Position = length - buffer.Length;
             await stream.ReadExactlyAsync(buffer, token);
-            return Project(query, buffer, length > buffer.Length, token);
+            return Project(query, buffer, length > buffer.Length, started, token);
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
             JsonException or ArgumentException or NotSupportedException or InvalidOperationException) {
             return new("unavailable", []);
         }
     }
 
-    private static SessionContextResult Project(SessionContextQuery query, ReadOnlyMemory<byte> tail, bool cut, CancellationToken token) {
-        var projection = new SessionContextProjection(query, cut);
+    private static SessionContextResult Project(SessionContextQuery query, ReadOnlyMemory<byte> tail, bool cut, DateTimeOffset? started, CancellationToken token) {
+        var projection = new SessionContextProjection(query, cut, started);
         // Discard the first fragment, even if it happens to contain a valid nested JSON object.
         if (cut) {
             var start = tail.Span.IndexOf((byte)'\n');
@@ -77,26 +79,30 @@ internal static class SessionContextSource {
     }
 
     private static IEnumerable<string> Candidates(SessionContextQuery query, IEnumerable<string> roots, CancellationToken token) {
-        var remaining = 4096;
+        // Flat archives can hold many years of sessions. Count every directory entry, including misses.
+        var remaining = 65_536;
         foreach (var root in roots.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)) {
             token.ThrowIfCancellationRequested();
             if (--remaining < 0) throw new InvalidDataException();
             if (!Present(root)) continue;
             if (query.Provider == "claude") {
                 // Claude stores one file per session under the encoded project, alongside separate subagent trees.
-                foreach (var project in Directory.EnumerateDirectories(root)) {
+                foreach (var project in Directory.EnumerateFileSystemEntries(root)) {
                     token.ThrowIfCancellationRequested();
                     if (--remaining < 0) throw new InvalidDataException();
-                    if ((File.GetAttributes(project) & FileAttributes.ReparsePoint) != 0) continue;
+                    if ((File.GetAttributes(project) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory) continue;
                     var path = Path.Combine(project, query.SessionId + ".jsonl");
                     if (File.Exists(path)) yield return path;
                 }
             } else {
                 foreach (var folder in CodexFolders(root, Guid.Parse(query.SessionId))) {
                     if (!Present(folder)) continue;
-                    foreach (var file in Directory.EnumerateFiles(folder, $"rollout-*-{query.SessionId}.jsonl")) {
+                    foreach (var file in Directory.EnumerateFileSystemEntries(folder)) {
                         token.ThrowIfCancellationRequested();
-                        yield return file;
+                        if (--remaining < 0) throw new InvalidDataException();
+                        var name = Path.GetFileName(file);
+                        if (name.StartsWith("rollout-", StringComparison.Ordinal) &&
+                            name.EndsWith("-" + query.SessionId + ".jsonl", StringComparison.Ordinal)) yield return file;
                     }
                 }
             }

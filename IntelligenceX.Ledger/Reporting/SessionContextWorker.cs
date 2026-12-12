@@ -40,9 +40,15 @@ internal static class SessionContextWorker {
 
     private static async Task ReceiveAsync(HttpClient client, string machine, CancellationToken stop) {
         var prefix = "api/ledger/v1/session-context/" + machine;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         using var response = await client.PostAsync(prefix + "/take", null, stop);
         response.EnsureSuccessStatusCode();
-        if (response.StatusCode == HttpStatusCode.NoContent) return;
+        if (response.StatusCode == HttpStatusCode.NoContent) {
+            // Another source process can win the assignment. Avoid polling a busy slot.
+            var delay = TimeSpan.FromSeconds(1) - System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            if (delay > TimeSpan.Zero) await Task.Delay(delay, stop);
+            return;
+        }
         var job = await response.Content.ReadFromJsonAsync<SessionContextJob>(LedgerJson.Options, stop);
         if (job?.Query == null || !job.Query.Valid() || job.Query.Machine != machine || job.Id == Guid.Empty)
             throw new InvalidDataException();
