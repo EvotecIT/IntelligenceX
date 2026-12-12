@@ -1,4 +1,6 @@
 using DBAClientX;
+using IntelligenceX.Ledger.Hosting;
+using IntelligenceX.Ledger.Catalog;
 using IntelligenceX.Ledger.Context;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
@@ -76,6 +78,30 @@ public sealed class SessionReadTests : IDisposable {
         Assert.Equal(2, counts.Count);
         Assert.Equal(new SessionReadCounts(0, 0, 0, 3), counts[""]);
         Assert.Equal(new SessionReadCounts(0, 0, 0, 1), counts["sample"]);
+        var runtime = new LedgerRuntime(store, new LedgerSettings { DataDirectory = _root,
+            ReadToken = new('r', 32), WriteToken = new('w', 32) });
+        using var owner = new OwnerService(null, runtime, store, null, projects: catalog);
+        await store.RecordContextReadAsync(query, ok, catalog, DateTimeOffset.UtcNow, default);
+        var scoped = await owner.ReadAsync("Example/Repo", null, default);
+        Assert.True(scoped.Metrics["coordinationContextReads"] > 0);
+        Assert.DoesNotContain("coordinationExchangeLimit", scoped.Metrics.Keys);
+        Assert.Equal(0, (await owner.ReadAsync("Other/Repo", null, default)).Metrics["coordinationContextReads"]);
+    }
+
+    [Fact]
+    public async Task BusyWriterDoesNotBlockEitherReadEndpoint() {
+        using var store = new LedgerStore(Database, new(new()));
+        await store.InitializeAsync();
+        await store.WriterGate.WaitAsync();
+        try {
+            var handoff = store.RecordHandoffReadAsync("read", new([Item("sample", false)]), Caller, Now,
+                default, bestEffort: true);
+            var context = store.RecordContextReadAsync(new("pc", "codex", Guid.NewGuid().ToString()),
+                new("ok", [new("plan", "private-context")]), new ProjectContextService(null), Now,
+                default, bestEffort: true);
+            await Task.WhenAll(handoff, context).WaitAsync(TimeSpan.FromSeconds(5));
+        } finally { store.WriterGate.Release(); }
+        Assert.Empty(await store.SessionReadsAsync(Now));
     }
 
     [Fact]

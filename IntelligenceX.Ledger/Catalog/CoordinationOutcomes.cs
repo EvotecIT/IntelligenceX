@@ -10,7 +10,7 @@ internal static class CoordinationOutcomes {
     private const int MaximumLimit = 12;
 
     internal static void Add(OwnerDashboard dashboard, string? repo, DiscussionFacts[] discussions,
-        ProjectContextService.RepositoryAliasSnapshot? aliases, Dictionary<string, SessionReadCounts> reads, int limit) {
+        ProjectContextService.RepositoryAliasSnapshot? aliases, Dictionary<string, SessionReadCounts> reads, int? configuredLimit) {
         var metrics = dashboard.Metrics;
         var now = dashboard.AsOfUtc;
         bool Match(string key) => repo == null ||
@@ -24,6 +24,7 @@ internal static class CoordinationOutcomes {
         metrics["coordinationPassiveReads"] = Count(totals.Sum(r => r.Passive));
         metrics["coordinationContextReads"] = Count(totals.Sum(r => r.Context));
         metrics["coordinationInboxReads"] = Count(totals.Sum(r => r.Inbox));
+        if (configuredLimit is not { } limit) return;
         metrics["coordinationSampleSize"] = rows.Length;
         metrics["coordinationNotices"] = rows.Where(v => v.Notify).Sum(v => v.Round);
         metrics["coordinationAutomaticNotices"] = rows.Where(v => v.TaskId != null).Sum(v => v.Round);
@@ -57,15 +58,22 @@ internal static class CoordinationOutcomes {
         foreach (var group in agreements.GroupBy(v => v.Round))
             metrics["coordinationAgreedIn" + group.Key.ToString(System.Globalization.CultureInfo.InvariantCulture)] = group.Count();
         metrics["coordinationExchangeLimit"] = limit;
-        Recommend(metrics, selected, limit);
+        Recommend(metrics, discussions, limit, Match);
     }
 
-    private static void Recommend(Dictionary<string, int> metrics, DiscussionFacts[] facts, int limit) {
+    private static void Recommend(Dictionary<string, int> metrics, DiscussionFacts[] facts, int limit, Func<string, bool> matches) {
         // Each goal and unordered pair casts one observation, including prior spending.
         // Count only comparable, resolved or demonstrably capped automatic tasks.
-        var sample = facts.Where(f => f.View.TaskId != null && f.View.Notify && f.View.ExchangeLimit == limit &&
-                (f.HitLimit || f.View.State is "completed" or "agreed"))
+        var sample = facts.Where(f => f.View.TaskId != null && f.View.Notify)
             .GroupBy(f => CoordinationEngine.DiscussionBudget(f.View.TaskId!, f.View.Initiator, f.View.Peer))
+            .Where(g => g.All(f => matches(f.View.Project) && f.View.ExchangeLimit == limit))
+            .Where(g => {
+                // A later discussion spends the same task budget, even in the opposite direction.
+                // Only its last outcome can qualify the pair. Keep any earlier evidence of a cap.
+                var latest = g.Max(f => f.View.PriorExchanges + f.View.Round);
+                return g.Where(f => f.View.PriorExchanges + f.View.Round == latest)
+                    .All(f => f.HitLimit || f.View.State is "completed" or "agreed");
+            })
             .Select(g => (Used: g.Max(f => f.View.PriorExchanges + f.View.Round), Capped: g.Any(f => f.HitLimit)))
             .OrderBy(x => x.Used).ToArray();
         metrics["coordinationTaskSample"] = sample.Length;

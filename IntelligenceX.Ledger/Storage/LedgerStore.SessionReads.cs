@@ -37,19 +37,26 @@ public sealed partial class LedgerStore {
     }
 
     internal Task RecordHandoffReadAsync(string action, DiscussionResult result, CoordinationPrincipal caller,
-        DateTimeOffset now, CancellationToken token) {
+        DateTimeOffset now, CancellationToken token, bool bestEffort = false) {
         if (action is not ("read" or "inbox") || result.Items.Length == 0) return Task.CompletedTask;
         var projects = new Dictionary<string, bool>(StringComparer.Ordinal) { [""] = result.Items.Any(item => !item.Notify) };
         foreach (var item in result.Items) {
             var key = caller.ProjectKey(item.Project);
             if (CoordinationValidation.ProjectId(key)) projects[key] = projects.GetValueOrDefault(key) || !item.Notify;
         }
-        return RecordSessionReadsAsync(action, projects, now, token);
+        return bestEffort ? Hosting.ReadAccounting.TryRecordAsync(t => RecordSessionReadsAsync(action, projects, now, t), token)
+            : RecordSessionReadsAsync(action, projects, now, token);
     }
 
-    internal async Task RecordContextReadAsync(SessionContextQuery query, SessionContextResult result,
-        ProjectContextService catalog, DateTimeOffset now, CancellationToken token) {
-        if (result.State != "ok" || result.Entries.Length == 0) return;
+    internal Task RecordContextReadAsync(SessionContextQuery query, SessionContextResult result,
+        ProjectContextService catalog, DateTimeOffset now, CancellationToken token, bool bestEffort = false) {
+        if (result.State != "ok" || result.Entries.Length == 0) return Task.CompletedTask;
+        return bestEffort ? Hosting.ReadAccounting.TryRecordAsync(t => RecordContextProjectAsync(query, catalog, now, t), token)
+            : RecordContextProjectAsync(query, catalog, now, token);
+    }
+
+    private async Task RecordContextProjectAsync(SessionContextQuery query, ProjectContextService catalog,
+        DateTimeOffset now, CancellationToken token) {
         var projects = new Dictionary<string, bool>(StringComparer.Ordinal) { [""] = false };
         // Use the writer's exact native lookup and its existing repository index. A short name or ambiguous
         // match cannot establish a project. No selector or session text is carried into the write transaction.

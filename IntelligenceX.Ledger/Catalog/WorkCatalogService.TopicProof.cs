@@ -31,10 +31,11 @@ internal sealed partial class WorkCatalogService {
                 !snapshot.Repositories.Any(r => !r.Archived && !r.Fork &&
                     r.Repo.Equals(candidate.Card.Repo, StringComparison.OrdinalIgnoreCase))) continue;
             var url = candidate.Card.PullRequests[0];
-            if (snapshot.PullRequests.Any(p => p.Url.Equals(url, StringComparison.OrdinalIgnoreCase)) ||
-                snapshot.IssueReferences.Values.Any(urls => urls.Contains(url, StringComparer.OrdinalIgnoreCase)) ||
-                snapshot.Board.Any(item => !item.Archived && (string.Equals(item.ContentUrl, url, StringComparison.OrdinalIgnoreCase) ||
-                    WorkCatalogReader.PullRequestLinks(item.PullRequestLinks).Contains(url, StringComparer.OrdinalIgnoreCase)))) continue;
+            bool Linked(string? other) => TopicReconciliation.SamePull(url, other);
+            if (snapshot.PullRequests.Any(p => Linked(p.Url)) ||
+                snapshot.IssueReferences.Values.Any(urls => urls.Any(Linked)) ||
+                snapshot.Board.Any(item => !item.Archived && (Linked(item.ContentUrl) ||
+                    WorkCatalogReader.PullRequestLinks(item.PullRequestLinks).Any(Linked)))) continue;
             try {
                 var proof = await new TopicProofReader(http, _budget, _clock).VerifyAsync(candidate, token);
                 if (proof != null) await _store.CompleteVerifiedTopicAsync(candidate, proof, _clock, token);

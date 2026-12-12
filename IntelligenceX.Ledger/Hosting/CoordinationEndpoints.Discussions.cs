@@ -18,7 +18,7 @@ internal static partial class CoordinationEndpoints {
                 }
             }
             if (sessionReads != null)
-                await ReadAccounting.TryRecordAsync(t => sessionReads.RecordHandoffReadAsync(command.Action, result, caller, DateTimeOffset.UtcNow, t), ct);
+                await sessionReads.RecordHandoffReadAsync(command.Action, result, caller, DateTimeOffset.UtcNow, ct, bestEffort: true);
             return Results.Ok(result);
         });
     }

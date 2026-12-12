@@ -143,7 +143,8 @@ public sealed partial class CoordinationEngine {
         wake = wake with { State = closed, ClosedAtUtc = now };
         WakeTable(wake)[wake.Id] = wake;
         Note(wake.Id, "wake-" + closed, principal, 0,
-            wake.Message != null && CoordinationThreadMessageOrigin.IsDiscussionNotice(wake.Id) ? "discussion-notice" : null);
+            wake.Message != null && wake.Delivery is { Stage: "observed" or "submitted" or "refused" } &&
+            CoordinationThreadMessageOrigin.IsDiscussionNotice(wake.Id) ? "discussion-notice" : null);
         return wake;
     }
 

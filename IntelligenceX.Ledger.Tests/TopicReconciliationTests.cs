@@ -17,6 +17,14 @@ public sealed class TopicReconciliationTests : IDisposable {
         Steps: ["Review", "Deploy"], Evidence: ["Review passed"], AutoClose: new(Head, "production"));
     private readonly string _root = LedgerTestPaths.NewDirectory("topic-proof");
 
+    [Theory]
+    [InlineData("Org/App/pull/42", true)]
+    [InlineData("org/app/pull/042", true)]
+    [InlineData("Org/App/pull/43", false)]
+    [InlineData("Org/Other/pull/42", false)]
+    public void LinkedPullUsesRepositoryAndNumber(string path, bool same) =>
+        Assert.Equal(same, TopicReconciliation.SamePull(Work.PullRequests![0], "https://github.com/" + path));
+
     [Fact]
     public void AutomaticCompletionRequiresAnUnlinkedActiveFinalStepAndOneExactPull() {
         var cards = new Dictionary<string, OwnerCard>();

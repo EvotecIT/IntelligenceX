@@ -131,6 +131,19 @@ public sealed class DiscussionTaskTests {
     }
 
     [Fact]
+    public async Task ExpiringAnUnclaimedNoticeIsNotAHostRefusal() {
+        using var fixture = new TaskStore();
+        using var store = fixture.Open(3);
+        await InitializeTask(store);
+        var open = await fixture.Send(store, Owner, OpenTask("timeout", Owner));
+        await store.ExecuteAsync((engine, state) => {
+            engine.ApplyWakes();
+            return true;
+        }, open.ExpiresAtUtc.AddMinutes(1));
+        Assert.Equal(0, Assert.Single(await store.DiscussionFactsAsync(default)).Refused);
+    }
+
+    [Fact]
     public async Task ReauthorizationDoesNotRevivePendingTermsEvenForTheSameTwoSessions() {
         using var fixture = new TaskStore();
         using var store = fixture.Open(3);

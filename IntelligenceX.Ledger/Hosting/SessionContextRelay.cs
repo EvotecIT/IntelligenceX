@@ -87,7 +87,7 @@ internal sealed class SessionContextRelay {
         const string prefix = "/api/ledger/v1/session-context";
         app.MapPost(prefix, async (SessionContextQuery input, CancellationToken ct) => {
             var result = await relay.ReadAsync(input, ct);
-            await ReadAccounting.TryRecordAsync(t => store.RecordContextReadAsync(input, result, catalog, DateTimeOffset.UtcNow, t), ct);
+            await store.RecordContextReadAsync(input, result, catalog, DateTimeOffset.UtcNow, ct, bestEffort: true);
             return result;
         })
             .WithMetadata(Scope.Operator);

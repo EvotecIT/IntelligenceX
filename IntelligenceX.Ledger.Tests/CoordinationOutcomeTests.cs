@@ -64,12 +64,32 @@ public sealed class CoordinationOutcomeTests {
             ExchangeLimit = limit, Round = i < capped ? limit : 1, State = i < capped ? "needs-owner" : "completed"
         }, i < capped, 0, 0)).ToList();
         var first = rows[0].View;
-        rows.Add(new(first with { Id = "reversed", Initiator = first.Peer, Peer = first.Initiator }, false, 0, 0));
+        rows.Add(new(first with { Id = "reversed", Initiator = first.Peer, Peer = first.Initiator }, rows[0].HitLimit, 0, 0));
         rows.Add(new(Row("unrelated") with { TaskId = null }, false, 0, 0));
         CoordinationOutcomes.Add(dashboard, null, rows.ToArray(), null, new(), limit);
         Assert.Equal(count, dashboard.Metrics["coordinationTaskSample"]);
         Assert.Equal(suggested, dashboard.Metrics.GetValueOrDefault("coordinationSuggestedLimit"));
         Assert.Equal(limit, dashboard.Metrics["coordinationExchangeLimit"]);
+    }
+
+    [Theory]
+    [InlineData("open", 3, 0)]
+    [InlineData("declined", 3, 0)]
+    [InlineData("completed", 4, 0)]
+    [InlineData("completed", 3, 10)]
+    public void LaterTaskSpendingPreventsAdviceBasedOnEarlySuccess(string state, int limit, int expected) {
+        var dashboard = Dashboard();
+        var rows = new List<DiscussionFacts>();
+        for (var i = 0; i < 10; i++) {
+            var first = Row("task-" + i);
+            rows.Add(new(first, false, 1, 0));
+            rows.Add(new(first with { Id = "next-" + i, PriorExchanges = 1, Round = 2,
+                State = state, ExchangeLimit = limit, Initiator = first.Peer, Peer = first.Initiator }, false, 2, 0));
+        }
+        CoordinationOutcomes.Add(dashboard, null, rows.ToArray(), null, new(), 3);
+        Assert.Equal(expected, dashboard.Metrics["coordinationTaskSample"]);
+        if (expected > 0) Assert.Equal(3, dashboard.Metrics["coordinationTaskP90"]);
+        Assert.DoesNotContain("coordinationSuggestedLimit", dashboard.Metrics.Keys);
     }
 
     [Fact]
@@ -78,7 +98,13 @@ public sealed class CoordinationOutcomeTests {
         await Hosting.ReadAccounting.TryRecordAsync(_ => throw new IOException("fixture"), default);
         await Hosting.ReadAccounting.TryRecordAsync(ct => Task.Delay(Timeout.Infinite, ct), default)
             .WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.True(Hosting.ReadAccounting.Missed >= before + 2);
+        Assert.True(Hosting.ReadAccounting.Missed > before);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try {
+            await Hosting.ReadAccounting.TryRecordAsync(_ => release.Task, default)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(release.Task.IsCompleted);
+        } finally { release.SetResult(); }
         using var caller = new CancellationTokenSource();
         caller.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>

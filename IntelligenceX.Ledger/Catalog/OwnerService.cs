@@ -7,7 +7,7 @@ namespace IntelligenceX.Ledger.Catalog;
 
 /// <summary>Reconcile locally without holding up a display or polling GitHub on each request.</summary>
 internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime runtime, LedgerStore store,
-    WorkCatalogSettings? settings, CoordinationStore? coordination = null) : BackgroundService {
+    WorkCatalogSettings? settings, CoordinationStore? coordination = null, Context.ProjectContextService? projects = null) : BackgroundService {
     private sealed record Snapshot(WorkReconcileView View, OwnerCard[] Merges);
     private Snapshot _current = new(new(DateTimeOffset.MinValue, null, [], [],
         [catalog == null ? "work-catalog-not-configured" : "projection-starting"], false), []);
@@ -59,15 +59,15 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
         var current = Volatile.Read(ref _current);
         var saved = await store.OwnerCardsAsync(token);
         var facts = coordination == null ? [] : await coordination.DiscussionFactsAsync(token);
-        var aliases = coordination?.ProjectContext is { } context && (repo != null || facts.Any(d => d.View.State == "needs-owner"))
+        var aliases = (projects ?? coordination?.ProjectContext) is { } context && (repo != null || facts.Any(d => d.View.State == "needs-owner"))
             ? await context.RepositoryAliasesAsync(token) : null;
         var now = DateTimeOffset.UtcNow;
         var discussions = facts.Select(d => OwnerDiscussions.Card(d.View, now, aliases)).OfType<OwnerCard>().ToArray();
         var result = OwnerProjection.Build(current.View, saved, now, repo, current.Merges, id, discussions);
         await store.AddOwnerMetricsAsync(result, repo, token);
-        if (coordination != null && id == null)
+        if (id == null)
             CoordinationOutcomes.Add(result, repo, facts, aliases, await store.SessionReadsAsync(now, token),
-                coordination.DiscussionExchangeLimit);
+                coordination?.DiscussionExchangeLimit);
         if (repo == null && id == null && ReadAccounting.Missed is > 0 and var missed)
             result.Metrics["coordinationMissedReadsSinceStart"] = missed;
         return result;

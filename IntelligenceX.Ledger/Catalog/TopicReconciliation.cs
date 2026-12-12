@@ -13,6 +13,12 @@ internal static class TopicReconciliation {
         confirmed <= now && now - confirmed <= TimeSpan.FromDays(1);
     internal static bool Sha(string? sha) => sha is { Length: 40 } && sha.All(char.IsAsciiHexDigitLower) && sha.Any(c => c != '0');
 
+    internal static bool SamePull(string pull, string? other) =>
+        other != null && (string.Equals(pull, other, StringComparison.OrdinalIgnoreCase) ||
+            PullRequestCatalog.TryParse(pull, out var repo, out var number) &&
+            PullRequestCatalog.TryParse(other, out var linkedRepo, out var linkedNumber) &&
+            number == linkedNumber && repo.Equals(linkedRepo, StringComparison.OrdinalIgnoreCase));
+
     internal static bool Qualified(OwnerCard card, TopicAutoClose policy, IEnumerable<OwnerCard> cards) {
         if (card is not { Kind: "work", Status: "active", Url: null, NextAction: null, ParentId: null,
                 GoalId: null, RequestId: null, Receipt: null, Answer: null, Answers.Length: 0, PullRequests: [var pull] } ||
@@ -23,8 +29,8 @@ internal static class TopicReconciliation {
             !WorkCatalogSettings.ValidName(env) || env.Equals(Writer, StringComparison.OrdinalIgnoreCase) &&
                 (env != Writer || !repo.Equals("EvotecIT/IntelligenceX", StringComparison.OrdinalIgnoreCase))) return false;
         return !cards.Any(other => other.Id != card.Id && !OwnerTopics.Terminal(other) &&
-            (other.ParentId == card.Id || other.PullRequests.Contains(pull, StringComparer.OrdinalIgnoreCase) ||
-                string.Equals(other.Url, pull, StringComparison.OrdinalIgnoreCase)));
+            (other.ParentId == card.Id || other.PullRequests.Any(link => SamePull(pull, link)) ||
+                SamePull(pull, other.Url)));
     }
 
     internal static OwnerCard? Complete(TopicCandidate candidate, TopicProof proof, IReadOnlyDictionary<string, OwnerCard> cards,
