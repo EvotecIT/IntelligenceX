@@ -42,6 +42,7 @@ public static class AgentHost {
             using var stop = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
             using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; stop.Cancel(); });
+            var closeouts = Catalog.TopicCloseoutQueue.RunAsync(settings.StateDirectory, Path.GetFullPath(configPath), stop.Token);
             var deliveries = PrDeliveryQueue.RunAsync(settings.StateDirectory, Path.GetFullPath(configPath), stop.Token);
             var cleaning = Task.Run(() => new ScratchCleanupStore(settings).RunAsync(stop.Token), stop.Token);
             using var publisher = new SignInPublisher(settings.ReporterConfig);
@@ -51,6 +52,7 @@ public static class AgentHost {
             await RunAsync(settings, settings.MachineId, stop.Token, publisher.Publish, codexRefresh).ConfigureAwait(false);
             await local.ConfigureAwait(false);
             try { await publishing.ConfigureAwait(false); } catch (OperationCanceledException) { }
+            try { await closeouts.ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await deliveries.ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await cleaning.ConfigureAwait(false); } catch (OperationCanceledException) { }
             return 0;

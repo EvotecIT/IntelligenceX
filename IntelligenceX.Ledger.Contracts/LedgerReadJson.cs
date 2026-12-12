@@ -41,6 +41,7 @@ namespace IntelligenceX.Ledger.Contracts;
 [JsonSerializable(typeof(RepositoryOverlap))]
 [JsonSerializable(typeof(LedgerWorkView))]
 [JsonSerializable(typeof(ProjectStatusView))]
+[JsonSerializable(typeof(OwnerDashboard))]
 [JsonSerializable(typeof(WorkReconcileView))]
 [JsonSerializable(typeof(ProjectContextView))]
 [JsonSerializable(typeof(ProjectContextView[]))]

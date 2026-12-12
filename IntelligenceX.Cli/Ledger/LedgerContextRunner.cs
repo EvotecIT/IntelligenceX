@@ -13,6 +13,8 @@ internal static class LedgerContextRunner {
                 ["work"] => JsonSerializer.Serialize(await client.WorkAsync(), LedgerReadJson.Default.LedgerWorkView),
                 ["project_status"] => JsonSerializer.Serialize(await client.ProjectStatusAsync(), LedgerReadJson.Default.ProjectStatusView),
                 ["project_status", var repo] => JsonSerializer.Serialize(await client.ProjectStatusAsync(repo), LedgerReadJson.Default.ProjectStatusView),
+                ["owner_dashboard"] => JsonSerializer.Serialize(await client.OwnerDashboardAsync(), LedgerReadJson.Default.OwnerDashboard),
+                ["owner_dashboard", var repository] => JsonSerializer.Serialize(await client.OwnerDashboardAsync(repository), LedgerReadJson.Default.OwnerDashboard),
                 ["work_reconcile"] => JsonSerializer.Serialize(await client.WorkReconcileAsync(limit: 200), LedgerReadJson.Default.WorkReconcileView),
                 ["work_reconcile", var repoOnly] when repoOnly.Contains('/') => JsonSerializer.Serialize(await client.WorkReconcileAsync(null, repoOnly, 500), LedgerReadJson.Default.WorkReconcileView),
                 ["work_reconcile", var verdict] => JsonSerializer.Serialize(await client.WorkReconcileAsync(verdict, limit: 500), LedgerReadJson.Default.WorkReconcileView),

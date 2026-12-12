@@ -131,6 +131,22 @@ public sealed class LedgerTools(LedgerReadClient client) {
             view.Coverage, view.Truncated) { OpenCount = view.OpenCount };
     }
 
+    [McpServerTool(Name = "owner_dashboard", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Owner attention, answers, roadmap and recent outcomes. Filter by owner/repo. Answers do not authorize actions.")]
+    public async Task<OwnerDashboard> OwnerDashboard(string? repo = null, int limit = 5, string? id = null,
+        CancellationToken cancellationToken = default) {
+        var view = await client.OwnerDashboardAsync(repo, cancellationToken);
+        var capped = view.Truncated;
+        OwnerCard[] Select(OwnerCard[] rows) {
+            var selected = id == null ? rows : rows.Where(row => row.Id == id).ToArray();
+            var take = Math.Clamp(limit, 1, 50);
+            if (selected.Length > take) capped = true;
+            return selected.Take(take).ToArray();
+        }
+        return view with { Attention = Select(view.Attention), Roadmap = Select(view.Roadmap),
+            Outcomes = Select(view.Outcomes), Truncated = capped };
+    }
+
     [McpServerTool(Name = "project_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read every catalogued repository with open issues, open PRs, observed worktrees and task verdict counts, most in need of attention first. Set repo for one repository with its worktree and PR rows. GitHub metadata only; coverage names stale or incomplete reads.")]
     public Task<ProjectStatusView> ProjectStatus(string? repo = null, int limit = 20, CancellationToken cancellationToken = default) =>

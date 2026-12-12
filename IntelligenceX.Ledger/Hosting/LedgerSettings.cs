@@ -11,6 +11,8 @@ public sealed record LedgerSettings {
     public required string DataDirectory { get; init; }
     public required string ReadToken { get; init; }
     public required string WriteToken { get; init; }
+    public string? OwnerToken { get; init; }
+    public string? TopicToken { get; init; }
     public string? LanAddress { get; init; }
     public int Port { get; init; } = 7348;
     public string? CertificatePath { get; init; }
@@ -37,6 +39,9 @@ public sealed record LedgerSettings {
             settings.WriteToken.Length < 32 || settings.ReadToken == settings.WriteToken ||
             settings.Port is < 1024 or > 65535 || settings.ExpectedReporters.Count == 0)
             throw new InvalidDataException("Invalid ledger settings.");
+        var tokens = new[] { settings.ReadToken, settings.WriteToken, settings.OwnerToken, settings.TopicToken }.OfType<string>().ToArray();
+        if (tokens.Any(t => t.Length < 32 || t.Any(char.IsWhiteSpace)) || tokens.Distinct().Count() != tokens.Length)
+            throw new InvalidDataException("Ledger credentials must be distinct.");
         settings.WorkCatalog?.Validate();
         settings.PullRequestMerges?.Validate();
         _ = ProjectContextService.NormalizeRepositoryProjects(settings.CoordinationRepositoryProjects);
