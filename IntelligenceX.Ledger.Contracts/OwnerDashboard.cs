@@ -4,7 +4,12 @@ namespace IntelligenceX.Ledger.Contracts;
 public sealed record TopicUpdate(string Id, string? ExpectedRevision, string Repo, string Title, string Kind,
     string Status, string Reason, string? NextAction = null, string? ParentId = null, string? Url = null,
     string? SessionId = null, string[]? PullRequests = null, string[]? Steps = null, string[]? Evidence = null,
-    string[]? Answers = null, string? GoalId = null, string? RequestId = null, string? ConsumedAnswer = null);
+    string[]? Answers = null, string? GoalId = null, string? RequestId = null, string? ConsumedAnswer = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    TopicAutoClose? AutoClose = null);
+
+/// <summary>Opt in to verifying the final deployment step of a single-PR internal work topic.</summary>
+public sealed record TopicAutoClose(string HeadSha, string Environment);
 
 /// <summary>One revision of a shared topic. A response never grants execution permission.</summary>
 public sealed record OwnerCard(string Id, string Revision, string Title, string Repo, string Kind, string Status,

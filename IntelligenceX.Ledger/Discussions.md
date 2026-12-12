@@ -68,3 +68,39 @@ the machine's operating system account and its local agent. Protect that account
 files. Do not copy keys between machines or commit them. A missing or replaced key cannot take over an
 existing binding. An offline agent or writer must hold the operation. Discussions never fork into a
 local coordination database.
+
+## Read the coordination summary
+
+Use `ix_ledger.owner_dashboard` without an item ID. An optional qualified repository
+limits the summary to that repository and its unambiguous project mapping. The metrics
+contain counts only. There are two observation windows.
+
+- `coordinationHandoffReads` and `coordinationContextReads` count successful nonempty reads
+  over the last 30 UTC calendar days. Inbox and passive reads are subsets of handoff reads.
+  An inbox counts once globally and once for each represented project. Ambiguous context
+  stays global. Accounting is best effort. The service reports missed writes since startup
+  in `coordinationMissedReadsSinceStart` and limits project buckets to 4,096 per day.
+- Outcome counts cover retained discussions, including qualification exercises. Notices
+  count queued proposals. Delivered and refused count confirmed addressed receipts from
+  this version onward. A notice can be withdrawn, expire or remain uncertain.
+  `coordinationAgreedIn1` through `coordinationAgreedIn12` count current agreements and
+  completed discussions by proposal round. Missing buckets are zero. Repeats use the
+  same pair, project, task and case-insensitive public topic. Counts distinguish refused
+  notices, declined and cancelled proposals, expiry and counters at the limit.
+
+`coordinationNoWakeTransitions` counts passive proposals, current acceptances and their
+completion receipts. This measures operations that require no additional wake. It cannot
+establish how many model turns, tokens or dollars would otherwise have been spent.
+
+With ten or more distinct automatic task and pair samples at the configured limit,
+the writer reports the nearest-rank 90th percentile of total notices used per task and pair,
+including prior rounds across discussions. Only agreements and proven limit hits qualify.
+If at least one fifth hit the cap, the advisory limit rises by one. With no hits and a
+90th percentile below the limit, it falls by one. Otherwise there is no suggestion.
+This never changes configuration, overrides a hold or enables a disabled writer setting.
+
+An open proposal idle for 24 hours or an agreement without both receipts idle for seven
+days counts as stale. Check active goals after 14 days without a checkpoint. Review
+milestones missing evidence after seven days. These prompts preserve existing next actions,
+owner decisions and status. See [verified internal completion](../InternalDocs/ledger-topic-reconciliation.md)
+for the separate opt-in deployment check.

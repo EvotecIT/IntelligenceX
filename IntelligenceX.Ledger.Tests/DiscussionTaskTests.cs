@@ -95,8 +95,52 @@ public sealed class DiscussionTaskTests {
         await fixture.Send(restarted, Owner, Respond(held, Owner, "cancel"));
         var failure = await Assert.ThrowsAsync<CoordinationConflictException>(() => fixture.Send(restarted, Owner, OpenTask("third", Owner)));
         Assert.Equal("discussion-exchange-limit", failure.Message);
+        var outcomes = await restarted.DiscussionFactsAsync(default);
+        Assert.Equal("second", Assert.Single(outcomes, f => f.HitLimit).View.Id);
+        Assert.Equal(3, outcomes.Sum(f => f.View.Round));
         var notices = (await restarted.ChangesAsync(0, 100)).Where(change => change.Stage == "discussion-notice");
         Assert.Equal(new long[] { 1, 1, 2 }, notices.Select(change => change.Generation));
+    }
+
+    [Fact]
+    public async Task ExpirationRetainsLimitEvidenceAndSelfWakeCannotImpersonateDelivery() {
+        using var fixture = new TaskStore();
+        using var store = fixture.Open(1);
+        await InitializeTask(store);
+        var first = await fixture.Send(store, Owner, OpenTask("capped", Owner));
+        var notice = CoordinationEngine.NoticeId(first.Id, 1);
+        await store.ExecuteAsync((engine, state) => {
+            state.Wakes[notice] = new(notice, "sender", Helper.Machine, "codex", Helper.SessionId, null,
+                "Unrelated wake", null, null, Now, Now, Now.AddHours(1), "due");
+            engine.RecordWakeDelivery(notice, new("w", "sending"), fixture.Destination);
+            return engine.RecordWakeDelivery(notice, new("w", "submitted", "codex-turn-abc"), fixture.Destination);
+        }, Now);
+        Assert.Equal(0, Assert.Single(await store.DiscussionFactsAsync(default)).Delivered);
+        await store.ExecuteAsync((engine, _) => {
+            engine.RecordThreadMessageDelivery(notice, new("m", "sending", CoordinationWakeDeliveryCommand.ClaudeMessageClaim) {
+                QueueTranscriptStartByte = 0
+            }, fixture.Destination);
+            return engine.RecordThreadMessageDelivery(notice, new("m", "observed", "claude-turn-" + Guid.NewGuid()), fixture.Destination);
+        }, Now);
+        await fixture.Send(store, Helper, Respond(first, Helper, "counter", "New terms"));
+        await store.ExecuteAsync((engine, _) => { engine.SweepDiscussions(); return true; }, first.ExpiresAtUtc.AddMinutes(1));
+        var row = Assert.Single(await store.DiscussionFactsAsync(default));
+        Assert.Equal("expired", row.View.State);
+        Assert.True(row.HitLimit);
+        Assert.Equal(1, row.Delivered);
+    }
+
+    [Fact]
+    public async Task ExpiringAnUnclaimedNoticeIsNotAHostRefusal() {
+        using var fixture = new TaskStore();
+        using var store = fixture.Open(3);
+        await InitializeTask(store);
+        var open = await fixture.Send(store, Owner, OpenTask("timeout", Owner));
+        await store.ExecuteAsync((engine, state) => {
+            engine.ApplyWakes();
+            return true;
+        }, open.ExpiresAtUtc.AddMinutes(1));
+        Assert.Equal(0, Assert.Single(await store.DiscussionFactsAsync(default)).Refused);
     }
 
     [Fact]

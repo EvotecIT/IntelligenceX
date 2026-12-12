@@ -140,7 +140,7 @@ public static class Program {
         var merges = new PrWatchMergeExecutor(settings.PullRequestMerges, Path.Combine(settings.DataDirectory, "coordination-results"));
         var runtime = new LedgerRuntime(store, settings, coordinationStore);
         if (coordinationStore is not null) builder.Services.AddHostedService(_ => new WakeWatcher(coordinationStore, readiness, merges, runtime));
-        var owner = new Catalog.OwnerService(catalog, runtime, store, settings.WorkCatalog, coordinationStore);
+        var owner = new Catalog.OwnerService(catalog, runtime, store, settings.WorkCatalog, coordinationStore, contextService);
         builder.Services.AddHostedService(_ => owner);
         var app = builder.Build();
         app.UseRouting();
@@ -168,7 +168,7 @@ public static class Program {
             catch (JsonException) { context.Response.StatusCode = 400; }
             catch (ArgumentException) { context.Response.StatusCode = 400; }
         });
-        SessionContextRelay.Map(app, settings);
+        SessionContextRelay.Map(app, settings, store, contextService);
         const string prefix = "/api/ledger/v1";
         app.MapGet(prefix + "/capabilities", () => Results.Ok(new LedgerCapabilities(1,
             ["pr-ready", "pr-feedback", "pr-preflight", "checkout-inventory"],
@@ -224,7 +224,7 @@ public static class Program {
         Catalog.WorkCatalogEndpoints.Map(app, catalog, runtime);
         if (coordinationStore is not null) {
             CoordinationEndpoints.Map(app, coordinationStore, settings.DataDirectory, (link, ct) => store.RecordLinksAsync([link], ct),
-                (machine, ct) => LeaseEndpoints.HelperLoadHoldAsync(store, settings, machine, ct), merges);
+                (machine, ct) => LeaseEndpoints.HelperLoadHoldAsync(store, settings, machine, ct), merges, sessionReads: store);
         }
         app.MapGet(prefix + "/policy", async (CancellationToken ct) => Results.Ok(await ReadPolicy(ct)));
         app.MapPost(prefix + "/events", async (LedgerEvent[] events, CancellationToken ct) => {

@@ -43,12 +43,22 @@ internal static class OwnerProjection {
             .OrderByDescending(c => c.UpdatedAtUtc).ThenBy(c => c.Id, StringComparer.Ordinal).ToArray();
         var attention = all.Where(OwnerTopics.Attention).OrderBy(c => c.Receipt is "answered" or "acknowledged" or "snoozed").ToArray();
         // Addressed agent issues belong to reconciliation, not the owner's portfolio.
+        bool StaleGoal(OwnerCard card) => card.Status == "active" &&
+            (card.GoalId != null || card.Kind == "initiative") && card.UpdatedAtUtc <= now.AddDays(-14);
+        static bool MissingEvidence(OwnerCard card) => card.Kind == "milestone" && card.Status == "active" &&
+            (card.TotalSteps == 0 || card.CompletedSteps < card.TotalSteps);
+        OwnerCard Review(OwnerCard card) => card.NextAction != null ? card :
+            StaleGoal(card) ? card with { NextAction = "Check goal activity and dependencies. No checkpoint in 14 days." } :
+            MissingEvidence(card) && card.UpdatedAtUtc <= now.AddDays(-7)
+                ? card with { NextAction = "Verify outstanding delivery evidence before closing this milestone." } : card;
         var roadmap = all.Where(c => !OwnerTopics.Terminal(c) && !OwnerTopics.Attention(c) &&
                 !c.Id.StartsWith("issue:", StringComparison.Ordinal))
-            .OrderByDescending(c => c.Id.StartsWith("topic:", StringComparison.Ordinal)).ToArray();
+            .OrderByDescending(c => c.Id.StartsWith("topic:", StringComparison.Ordinal)).Select(Review).ToArray();
         var outcomes = all.Where(OwnerTopics.Terminal).Concat(recent.Where(c => Match(c.Repo)))
             .OrderByDescending(c => c.UpdatedAtUtc).ThenBy(c => c.Id, StringComparer.Ordinal).ToArray();
         var metrics = new Dictionary<string, int> {
+            ["staleGoals"] = roadmap.Count(StaleGoal),
+            ["milestonesMissingEvidence"] = roadmap.Count(MissingEvidence),
             ["waitingOnOwner"] = attention.Count(c => c.Receipt is null or "displayed"),
             ["activeTopics"] = all.Count(c => c.Status == "active"),
             ["needsReplacement"] = all.Count(c => c.Status == V.NeedsReplacement),

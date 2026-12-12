@@ -13,7 +13,7 @@ namespace IntelligenceX.Ledger.Catalog;
 /// Keeps the work catalog current in the service process, persists it with its page ETags so a restart costs
 /// no full re-read, and answers project and task views by joining it with session verdicts and checkouts.
 /// </summary>
-internal sealed class WorkCatalogService : BackgroundService {
+internal sealed partial class WorkCatalogService : BackgroundService {
     private sealed record Persisted(WorkCatalogSnapshot Snapshot, Dictionary<string, GitHubCatalogClient.Page> Pages);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly TimeSpan WorktreeWindow = TimeSpan.FromDays(30);
@@ -69,6 +69,7 @@ internal sealed class WorkCatalogService : BackgroundService {
         Volatile.Write(ref _snapshot, snapshot);
         Volatile.Write(ref _lastError, null);
         Save(snapshot);
+        await ReconcileTopicsAsync(snapshot, http, token);
     }
 
     // Cached pages for repositories that no longer have open work, or a board page that moved, are never read again.

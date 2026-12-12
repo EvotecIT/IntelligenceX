@@ -34,7 +34,7 @@ public sealed partial class LedgerStore {
     }
 
     internal Task<OwnerCard?> UpdateTopicAsync(TopicUpdate input, DateTimeOffset now, CancellationToken token) =>
-        ChangeCardAsync(null, cards => Task.FromResult(OwnerTopics.Update(input, cards, now)), now, token);
+        ChangeCardAsync(null, cards => Task.FromResult(OwnerTopics.Update(input, cards, now)), now, token, input.AutoClose);
 
     internal async Task<string?> DiscussionAnswerAsync(string id, string revision, CancellationToken token) {
         await using var db = await _database.OpenSessionAsync(path, token);
@@ -61,7 +61,7 @@ public sealed partial class LedgerStore {
         }, now, token);
 
     private async Task<OwnerCard?> ChangeCardAsync(string? device, Func<Dictionary<string, OwnerCard>, Task<OwnerCard?>> update,
-        DateTimeOffset now, CancellationToken token) {
+        DateTimeOffset now, CancellationToken token, TopicAutoClose? autoClose = null) {
         await _gate.WaitAsync(token);
         try {
             await using var db = await _database.OpenSessionAsync(path, token);
@@ -73,6 +73,13 @@ public sealed partial class LedgerStore {
                 var args = new Dictionary<string, object?> { ["id"] = card.Id, ["json"] = Json(card) };
                 await tx.ExecuteNonQueryAsync("INSERT OR REPLACE INTO owner_current(id,json) VALUES (@id,@json)", args, ct);
                 args["revision"] = card.Revision;
+                if (autoClose != null) {
+                    await tx.ExecuteNonQueryAsync("INSERT OR REPLACE INTO owner_auto_close(id,revision,json) VALUES (@id,@revision,@policy)",
+                        new Dictionary<string, object?> { ["id"] = card.Id, ["revision"] = card.Revision, ["policy"] = Json(autoClose) }, ct);
+                } else if (device == null) {
+                    await tx.ExecuteNonQueryAsync("DELETE FROM owner_auto_close WHERE id=@id",
+                        new Dictionary<string, object?> { ["id"] = card.Id }, ct);
+                }
                 args["recorded"] = now.ToString("O");
                 args["device"] = device;
                 await tx.ExecuteNonQueryAsync("""

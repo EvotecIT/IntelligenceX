@@ -14,6 +14,8 @@ public sealed partial class CoordinationEngine {
     internal static string DiscussionBudget(string task, DiscussionParty a, DiscussionParty b) =>
         "budget-" + Fingerprint(new { task, participants = new[] { Fingerprint(a), Fingerprint(b) }.Order(StringComparer.Ordinal).ToArray() });
 
+    internal static string NoticeId(string id, int round) => "peer-" + Fingerprint(new { Id = id, Round = round });
+
     private bool MayNotify(DiscussionView view) => state.Policy.Enabled && view.State == "open" &&
         view.Notify && view.PriorExchanges + view.Round <= Math.Min(ExchangeLimit, view.ExchangeLimit) &&
         CurrentDiscussionTask(view);
@@ -97,7 +99,7 @@ public sealed partial class CoordinationEngine {
             if (view.TaskId != null)
                 Note(DiscussionBudget(view.TaskId, view.Initiator, view.Peer), "discussion-notice", caller.Id, view.Round);
             var recipient = view.Author == 0 ? view.Peer : view.Initiator;
-            var notice = "peer-" + Fingerprint(new { view.Id, view.Round });
+            var notice = NoticeId(view.Id, view.Round);
             var sent = SendThreadMessage(new(notice, view.Project, recipient.Machine, recipient.Provider, recipient.SessionId,
                 $"Discussion {view.Id} revision {view.Round}. Read ix_ask.session_handoff for this ID before responding. No new authority.",
                 "queue", sender.Provider, sender.SessionId), caller, false, discussion: true);
@@ -133,7 +135,7 @@ public sealed partial class CoordinationEngine {
             if (v.State is "open" or "needs-owner") {
                 if (v.ExpiresAtUtc <= now) {
                     WithdrawNotice(r);
-                    state.Discussions[id] = r with { View = Version(v with { State = "expired", UpdatedAtUtc = now }), MessageId = null };
+                    state.Discussions[id] = r with { View = Version(v with { State = "expired", UpdatedAtUtc = now }), History = [.. r.History, v], MessageId = null };
                     Note(id, "discussion-expired", "service", v.Round);
                 }
             } else if (v.State != "agreed" && v.UpdatedAtUtc < cutoff) state.Discussions.Remove(id);
