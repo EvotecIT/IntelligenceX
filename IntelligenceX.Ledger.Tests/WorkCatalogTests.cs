@@ -224,6 +224,64 @@ public sealed class WorkCatalogTests {
     }
 
     [Fact]
+    public void RepeatedQuestionInSameSessionDoesNotInheritAnEarlierAcknowledgement() {
+        var id = Guid.NewGuid();
+        var catalog = new WorkCatalogSnapshot { Board = [Item(1, agent: "codex:" + id)] };
+        var session = Session(id, "needs-you", "question");
+        TaskVerdictRow TaskFor(string episode) => Assert.Single(Reconcile(catalog, session with {
+            Current = session.Current! with { EpisodeId = episode }
+        }));
+        var first = OwnerProjection.Board(TaskFor("first")) with { Receipt = "acknowledged" };
+        var next = OwnerProjection.Build(new(Now, Now, [], [TaskFor("second")], [], false), [first], Now, null, []);
+        var alert = Assert.Single(next.Attention);
+        Assert.Equal(first.Id, alert.Id);
+        Assert.NotEqual(first.Revision, alert.Revision);
+        Assert.Null(alert.Receipt);
+    }
+
+    [Fact]
+    public void CompletedBoardWorkRetainsOnlyVisibleRecentObservedMerges() {
+        var state = new CatalogPullState("merged", Now, Now) { MergedAtUtc = Now.AddDays(-3) };
+        const string url = "https://github.com/Sample/Project/pull/42";
+        var prior = new WorkCatalogSnapshot {
+            PullStates = new() {
+                [url] = state,
+                ["https://github.com/Sample/Project/pull/43"] = state with { MergedAtUtc = Now.AddDays(-8) },
+                ["https://github.com/Sample/Hidden/pull/44"] = state,
+                ["https://github.com/Sample/Project/pull/45"] = state with { Retained = true }
+            }
+        };
+        var current = new Dictionary<string, CatalogPullState>();
+        WorkCatalogReader.KeepRecentMerges(prior, current, [new(Repo, "Sample", false, false, 0, Now)], Now);
+        Assert.Equal(url, Assert.Single(current).Key);
+    }
+
+    [Fact]
+    public async Task RecentMergeMigrationBypassesAnOlderMappedResponseOnce() {
+        const string url = "https://api.github.com/repos/Sample/Project/pulls/42";
+        var cache = new ConcurrentDictionary<string, GitHubCatalogClient.Page>(StringComparer.Ordinal);
+        cache[url] = new("\"old\"", [JsonSerializer.SerializeToElement(new { state = "merged" })], null, 1);
+        using var http = new HttpClient(new MergeHandler());
+        var client = new GitHubCatalogClient(http, new GitHubRequestBudget(2, 0), cache);
+        var row = await client.ReadOneAsync(url, WorkCatalogReader.MapPullState, default, refresh: true);
+        Assert.Equal(10, row!.Value.GetProperty("mergedAtUtc").GetDateTimeOffset().Day);
+        Assert.Equal(12, row.Value.GetProperty("updatedAtUtc").GetDateTimeOffset().Day);
+        await client.ReadOneAsync(url, WorkCatalogReader.MapPullState, default);
+        Assert.Equal(1, client.NotModified);
+    }
+
+    private sealed class MergeHandler : HttpMessageHandler {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
+            if (request.Headers.IfNoneMatch.Any()) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
+            var response = new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent("""{"merged_at":"2026-11-10T00:00:00Z","updated_at":"2026-11-12T00:00:00Z"}""")
+            };
+            response.Headers.ETag = new("\"new\"");
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
     public async Task UnchangedPagesAnswer304FromCacheWithoutSpendingTheBudget() {
         var handler = new PagedHandler();
         var cache = new ConcurrentDictionary<string, GitHubCatalogClient.Page>(StringComparer.Ordinal);

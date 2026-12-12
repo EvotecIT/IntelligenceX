@@ -131,7 +131,10 @@ internal sealed class TaskReconciler(WorkCatalogSettings settings, IReadOnlyColl
             var where = Where(session);
             if (session.Session?.Archived == true) return Finish(row with { Where = where }, V.NeedsReplacement, "agent-archived", draft, null, "reassign:" + row.Id);
             switch (session.Current?.Value) {
-                case "needs-you": return Finish(row with { Where = where }, V.WaitingOnYou, "session-" + session.Current.ReasonCode, draft, null, null);
+                case "needs-you":
+                    draft.Evidence.Add("attention-episode:" + session.Current.EpisodeId + ":" + session.Current.SinceUtc.ToString("O"));
+                    return Finish(row with { Where = where, UpdatedAtUtc = session.Current.SinceUtc > updated ? session.Current.SinceUtc : updated },
+                        V.WaitingOnYou, "session-" + session.Current.ReasonCode, draft, null, null);
                 case "stuck": return Finish(row with { Where = where }, V.NeedsReplacement, "session-" + session.Current.ReasonCode, draft, null, "reassign:" + row.Id);
                 case "working" or "waiting": return Finish(row with { Where = where }, V.InProgress, "session-" + session.Current.Value, draft, null, null);
             }

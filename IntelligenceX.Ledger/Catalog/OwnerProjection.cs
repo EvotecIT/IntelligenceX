@@ -13,7 +13,8 @@ internal static class OwnerProjection {
             _ => null
         };
         var version = OwnerTopics.Revision(new { task.Id, task.Title, task.Repo, task.BoardStatus, task.Verdict,
-            task.Reason, task.UpdatedAtUtc, task.Url, task.Agent, task.PullRequests });
+            task.Reason, task.UpdatedAtUtc, task.Url, task.Agent, task.PullRequests, task.SessionItemId,
+            episode = task.Evidence.FirstOrDefault(e => e.StartsWith("attention-episode:", StringComparison.Ordinal)) });
         return new(task.Id, version, task.Title, task.Repo ?? "", waiting ? "decision" : "task",
             waiting ? "waiting" : task.Verdict, task.BoardStatus ?? task.Reason,
             task.Url, task.UpdatedAtUtc, null, action, 0, 0) { PullRequests = task.PullRequests };
