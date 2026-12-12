@@ -92,6 +92,19 @@ public sealed class CoordinationOutcomeTests {
         Assert.DoesNotContain("coordinationSuggestedLimit", dashboard.Metrics.Keys);
     }
 
+    [Theory]
+    [InlineData(0, 8, 0)]
+    [InlineData(2, 10, 4)]
+    public void CapsMustHaveReachedTheConfiguredTaskBudget(int prior, int expected, int suggested) {
+        var dashboard = Dashboard();
+        var rows = Enumerable.Range(0, 10).Select(i => new DiscussionFacts(Row("goal-" + i) with {
+            PriorExchanges = i < 2 ? prior : 0, State = i < 2 ? "needs-owner" : "completed"
+        }, i < 2, 0, 0)).ToArray();
+        CoordinationOutcomes.Add(dashboard, null, rows, null, new(), 3);
+        Assert.Equal(expected, dashboard.Metrics["coordinationTaskSample"]);
+        Assert.Equal(suggested, dashboard.Metrics.GetValueOrDefault("coordinationSuggestedLimit"));
+    }
+
     [Fact]
     public async Task OptionalCountersHaveTheirOwnDeadlineAndRespectCallerCancellation() {
         var before = Hosting.ReadAccounting.Missed;

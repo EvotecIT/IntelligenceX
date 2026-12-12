@@ -66,7 +66,9 @@ internal static class CoordinationOutcomes {
         // Count only comparable, resolved or demonstrably capped automatic tasks.
         var sample = facts.Where(f => f.View.TaskId != null && f.View.Notify)
             .GroupBy(f => CoordinationEngine.DiscussionBudget(f.View.TaskId!, f.View.Initiator, f.View.Peer))
-            .Where(g => g.All(f => matches(f.View.Project) && f.View.ExchangeLimit == limit))
+            // A restart can temporarily lower the effective cap without changing the saved limit.
+            .Where(g => g.All(f => matches(f.View.Project) && f.View.ExchangeLimit == limit &&
+                (!f.HitLimit || f.View.PriorExchanges + f.View.Round == limit)))
             .Where(g => {
                 // A later discussion spends the same task budget, even in the opposite direction.
                 // Only its last outcome can qualify the pair. Keep any earlier evidence of a cap.
