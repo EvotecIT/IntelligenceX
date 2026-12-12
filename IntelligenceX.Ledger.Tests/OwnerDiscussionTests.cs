@@ -1,5 +1,6 @@
 using System.Text.Json;
 using IntelligenceX.Ledger.Catalog;
+using IntelligenceX.Ledger.Context;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Storage;
 using Xunit;
@@ -13,6 +14,27 @@ public sealed class OwnerDiscussionTests {
         new("private-proposal", "private-assignment", "private-task"), OwnerTopics.Revision("one"),
         3, 0, false, false, "needs-owner", Now, Now.AddHours(1), true, InitiatorEvidence: "private-evidence");
     private static readonly WorkReconcileView Empty = new(Now, Now, [], [], [], false);
+
+    [Fact]
+    public async Task RepositoryFilterUsesUniqueProjectMappingEvenAfterAnUnqualifiedReceipt() {
+        var context = new ProjectContextService(null, null, new Dictionary<string, string> {
+            ["ExampleOrg/Widget"] = "Widget",
+            ["ExampleOrg/Shared"] = "Shared",
+            ["OtherOrg/Shared"] = "Shared"
+        });
+        var aliases = await context.RepositoryAliasesAsync(default);
+        var discussion = Escalation with { Project = "Widget" };
+        var saved = Assert.IsType<OwnerCard>(OwnerDiscussions.Card(discussion, Now)) with { Receipt = "displayed" };
+        var card = Assert.IsType<OwnerCard>(OwnerDiscussions.Card(discussion, Now, aliases));
+        var filtered = OwnerProjection.Build(Empty, [saved], Now, "ExampleOrg/Widget", [], discussions: [card]);
+        var visible = Assert.Single(filtered.Attention);
+        Assert.Equal("exampleorg/widget", visible.Repo);
+        Assert.Equal("displayed", visible.Receipt);
+        Assert.Equal(Escalation.Project, OwnerDiscussions.Card(Escalation, Now, aliases)?.Repo);
+        var shared = Assert.IsType<OwnerCard>(OwnerDiscussions.Card(Escalation with { Project = "Shared" }, Now, aliases));
+        Assert.Equal("Shared", shared.Repo);
+        Assert.Empty(OwnerProjection.Build(Empty, [], Now, "ExampleOrg/Shared", [], discussions: [shared]).Attention);
+    }
 
     [Fact]
     public void OnlyCurrentEscalationsExposeThePublicQuestion() {

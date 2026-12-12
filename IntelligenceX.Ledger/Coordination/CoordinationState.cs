@@ -115,4 +115,6 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
 public sealed record CoordinationConfiguration {
     public required CoordinationPrincipal[] Principals { get; init; }
     public required CoordinationPolicy InitialPolicy { get; init; }
+    /// <summary>Maximum notices per shared task and participant pair. Zero keeps all discussions passive.</summary>
+    public int DiscussionExchangeLimit { get; init; } = 3;
 }

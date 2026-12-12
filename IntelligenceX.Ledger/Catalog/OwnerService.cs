@@ -73,8 +73,10 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
     private async Task<OwnerCard[]> DiscussionsAsync(CancellationToken token) {
         if (coordination is null) return [];
         var discussions = await coordination.ReadDiscussionsAsync(token);
+        var aliases = coordination.ProjectContext is { } context && discussions.Any(d => d.State == "needs-owner")
+            ? await context.RepositoryAliasesAsync(token) : null;
         var now = DateTimeOffset.UtcNow;
-        return discussions.Select(d => OwnerDiscussions.Card(d, now)).OfType<OwnerCard>().ToArray();
+        return discussions.Select(d => OwnerDiscussions.Card(d, now, aliases)).OfType<OwnerCard>().ToArray();
     }
 
     private OwnerCard? CurrentBoard(string id) {

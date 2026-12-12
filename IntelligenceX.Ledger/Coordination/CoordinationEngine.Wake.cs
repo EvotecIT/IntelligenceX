@@ -299,7 +299,7 @@ public sealed partial class CoordinationEngine {
         if (command.Stage == "sending") {
             if (current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id) return wake;
             Require(wake.Message is null || wake.ExpiresAtUtc > now, "message-delivery-expired");
-            Require(wake.Message is null || !CoordinationThreadMessageOrigin.IsDiscussionNotice(wake.Id) || state.Policy.Enabled,
+            Require(wake.Message is null || NoticeAllowed(wake),
                 "discussion-paused");
             Require(wake.Message is null || MessageMachineEnabled(wake.MachineId), "target-machine-unavailable");
             Require(wake.State == "due" && current is null or { Stage: "held" } && current?.AttemptId != command.AttemptId,

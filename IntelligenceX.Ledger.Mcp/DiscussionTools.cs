@@ -15,12 +15,12 @@ public sealed class DiscussionTools(LedgerReadClient client, DiscussionSigner si
         Run((p, s) => new(id == null ? "inbox" : "read", id ?? "", p, s, DateTimeOffset.UtcNow, After: after), true, token);
 
     [McpServerTool(Name = "discussion_start", Destructive = false)]
-    [Description("Propose and accept terms for an authorized topic with one exact existing session verified by session_status. Use an owner-safe public topic. Omit secrets and user messages. Passive by default. Only enable notify when explicitly authorized to start peer turns for up to three proposal revisions. Stable id and operationId, apply=true.")]
+    [Description("Propose and accept terms for an authorized topic with one exact existing session verified by session_status. Use an owner-safe public topic. Omit secrets and user messages. Passive by default. Supply taskId for automatic notices within a verified shared active Ledger goal. Otherwise enable notify only with explicit permission for peer turns. Default limit three including the opening. Stable id and operationId, apply=true.")]
     public Task<DiscussionResult> Start(string id, string operationId, string project, string topic, string peerMachine,
-        string peerProvider, string peerSessionId, DiscussionTerms terms, bool notify = false, bool apply = false,
+        string peerProvider, string peerSessionId, DiscussionTerms terms, bool notify = false, bool apply = false, string? taskId = null,
         CancellationToken token = default) =>
         Run((p, s) => new("start", id, p, s, DateTimeOffset.UtcNow, operationId, Project: project, Topic: topic,
-            Peer: new(peerMachine, peerProvider, peerSessionId), Terms: terms, Notify: notify), apply, token);
+            Peer: new(peerMachine, peerProvider, peerSessionId), Terms: terms, Notify: notify, TaskId: taskId), apply, token);
 
     [McpServerTool(Name = "discussion_respond", Destructive = false)]
     [Description("Use the exact latest revision, stable operationId and apply=true. Accept, counter with complete replacement terms (explicit acceptance by you), decline, cancel, escalate or complete with your evidence. Use lowercase actions. Both participants must complete. Agreement cannot authorize new work.")]
@@ -39,7 +39,7 @@ public sealed class DiscussionTools(LedgerReadClient client, DiscussionSigner si
             var (provider, id) = signer.Identity();
             signed = signer.Sign(create(provider, id));
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or CryptographicException) {
-            throw new McpException("discussion-session-unavailable: use an enrolled client with exactly one native session identity.");
+            throw new McpException("discussion-session-unavailable: use an enrolled client with one current native session identity. Reconnect MCP after a Claude session change.");
         }
         try {
             var host = local.Current() ?? throw new McpException("discussion-local-agent-required");
@@ -50,6 +50,6 @@ public sealed class DiscussionTools(LedgerReadClient client, DiscussionSigner si
             throw new McpException("discussion-access-unavailable: verify local agent enrollment and project access.");
         }
         catch (CoordinationCommandRejectedException ex) { throw new McpException(ex.ErrorCode); }
-        catch (LedgerUnreachableException ex) { throw Unreachable.Exception(ex, signed.Id, "discussion", retried: false); }
+        catch (LedgerUnreachableException ex) { throw Unreachable.Exception(ex, signed.Id, "discussion", retried: true); }
     }
 }

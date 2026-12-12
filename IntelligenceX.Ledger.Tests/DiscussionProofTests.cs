@@ -49,6 +49,32 @@ public sealed class DiscussionProofTests {
     }
 
     [Fact]
+    public void ClearedClaudeSessionCannotUseTheExistingSigner() {
+        var profile = Directory.CreateTempSubdirectory();
+        try {
+            var registrations = Directory.CreateDirectory(Path.Combine(profile.FullName, "sessions"));
+            var path = Path.Combine(registrations.FullName, $"{Environment.ProcessId}.json");
+            void Write(string id) => File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(
+                new { pid = Environment.ProcessId, sessionId = id }));
+            var registration = new ClaudeSessionRegistration();
+            Assert.Throws<InvalidOperationException>(() => registration.Verify(profile.FullName, Session));
+            Write(Session);
+            File.SetLastWriteTimeUtc(path, DateTime.UnixEpoch);
+            Assert.Throws<InvalidOperationException>(() => registration.Verify(profile.FullName, Session));
+            Write(Session);
+            registration.Verify(profile.FullName, Session);
+            var duplicate = Path.Combine(registrations.FullName, $"0{Environment.ProcessId}.json");
+            File.Copy(path, duplicate);
+            Assert.Throws<InvalidOperationException>(() => registration.Verify(profile.FullName, Session));
+            File.Delete(duplicate);
+            Write(Guid.NewGuid().ToString("D"));
+            Assert.Throws<InvalidOperationException>(() => registration.Verify(profile.FullName, Session));
+            File.Delete(path);
+            Assert.Throws<InvalidOperationException>(() => registration.Verify(profile.FullName, Session));
+        } finally { profile.Delete(true); }
+    }
+
+    [Fact]
     public void KeysPersistSeparatelyAndUnsafeOrDamagedFilesAreNeverReplaced() {
         var directory = Directory.CreateTempSubdirectory();
         try {

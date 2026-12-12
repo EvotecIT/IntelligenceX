@@ -79,7 +79,7 @@ public sealed partial class CoordinationEngine {
         Require(caller.Role == "host", "messages-role-denied");
         if (!MessageMachineEnabled(caller.MachineId)) return new([], null);
         var items = state.ThreadMessages.Values.Where(w => w.Order > afterOrder && w.State == "due" && w.MachineId == caller.MachineId &&
-            (state.Policy.Enabled || !CoordinationThreadMessageOrigin.IsDiscussionNotice(w.Id)) &&
+            NoticeAllowed(w) &&
             (claudeSession == null || w.Provider == "claude" && w.MatchesSession(claudeSession)) &&
             w.ExpiresAtUtc > now && caller.AllowsProject(w.Message!.Project) &&
             w.Delivery is null or { Stage: "held" }).OrderBy(w => w.Order).Take(17).ToArray();

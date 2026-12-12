@@ -120,6 +120,10 @@ public sealed class CoordinationThreadMessageTests {
         var notice = request with { Id = "peer-" + new string('a', 64) };
         Assert.False(CoordinationThreadMessageOrigin.IsDiscussionNotice("peer-" + new string('A', 64)));
         engine.SendThreadMessage(notice, sender, false, discussion: true);
+        state.Discussions["fixture"] = new(new("fixture", "sample", "test",
+            new("pc", "codex", Sender), new("mac", "claude", Recipient), new("terms", "first", "second"),
+            "revision", 1, 0, true, false, "open", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5), true),
+            "key", null, [], [], notice.Id);
         engine.SendThreadMessage(request, sender, false);
         state.Policy = state.Policy with { Enabled = false };
         foreach (var session in new string?[] { null, Recipient })

@@ -13,6 +13,8 @@ internal static partial class CoordinationEndpoints {
             UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
         }) ?? throw new InvalidDataException("Missing coordination configuration.");
         CoordinationValidation.Policy(config.InitialPolicy);
+        if (config.DiscussionExchangeLimit is < 0 or > 12)
+            throw new InvalidDataException("discussionExchangeLimit must be between 0 and 12.");
         if (config.Principals is not { Length: > 0 and <= 256 } || config.Principals.Any(p =>
             !CoordinationValidation.Id(p.Id) || p.Role is not ("client" or "host" or "operator") || p.Token is null || p.Token.Length < 32 ||
             p.Token.Any(char.IsWhiteSpace) || p.Token == settings.ReadToken || p.Token == settings.WriteToken || p.Token == settings.OwnerToken || p.Token == settings.TopicToken ||

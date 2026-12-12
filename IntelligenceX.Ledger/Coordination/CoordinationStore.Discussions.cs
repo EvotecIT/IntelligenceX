@@ -6,9 +6,12 @@ namespace IntelligenceX.Ledger.Coordination;
 
 public sealed partial class CoordinationEngine {
     internal bool DiscussionIdRetired { get; init; }
+    internal int PriorExchanges { get; init; }
+    internal int ExchangeLimit { get; init; } = 3;
 }
 
 public sealed partial class CoordinationStore {
+    internal int DiscussionExchangeLimit { get; init; } = 3;
     private sealed record DiscussionSnapshot(long Revision, string Json);
     private DiscussionSnapshot _discussionSnapshot = new(0, "{}");
 
@@ -22,8 +25,8 @@ public sealed partial class CoordinationStore {
     }
 
     internal Task<T> DiscussionAsync<T>(string id, Func<CoordinationEngine, T> command, DateTimeOffset now,
-        CancellationToken token) =>
-        ExecuteAsync(null, (engine, _, _) => command(engine), now, token, null, discussionId: id);
+        CancellationToken token, string? budget = null) =>
+        ExecuteAsync(null, (engine, _, _) => command(engine), now, token, null, discussionId: id, discussionBudget: budget);
 
     internal static Dictionary<string, DiscussionRecord> ReadDiscussions(string json) {
         var records = JsonSerializer.Deserialize<Dictionary<string, DiscussionRecord>>(json, Json);

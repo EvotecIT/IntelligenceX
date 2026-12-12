@@ -94,7 +94,9 @@ public static class Program {
         var coordination = settings.CoordinationConfigPath is null ? null : CoordinationEndpoints.Load(settings.CoordinationConfigPath, settings);
         var contextService = new ProjectContextService(settings.ProjectCatalogPath, null, settings.CoordinationRepositoryProjects);
         using var coordinationStore = coordination is null ? null : new CoordinationStore(
-            Path.Combine(settings.DataDirectory, "coordination.sqlite"), coordination.InitialPolicy, coordination.Principals) { ProjectContext = contextService };
+            Path.Combine(settings.DataDirectory, "coordination.sqlite"), coordination.InitialPolicy, coordination.Principals) {
+                ProjectContext = contextService, DiscussionExchangeLimit = coordination.DiscussionExchangeLimit
+            };
         if (coordinationStore is not null) await coordinationStore.InitializeAsync();
         // Session, machine, budget and repository reads need only the committed policy, not the command writer.
         async Task<CoordinationPolicy> ReadPolicy(CancellationToken ct) => coordinationStore is null

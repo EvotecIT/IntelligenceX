@@ -14,13 +14,23 @@ public sealed partial class CoordinationEngine {
         Require(cmd.Peer is { } peer && ValidParty(peer) && peer != sender && MessageMachineEnabled(peer.Machine),
             "invalid-discussion-peer");
         Require(state.Discussions.Count < 512, "discussion-limit");
+        if (cmd.TaskId != null) {
+            Require(Id(cmd.TaskId) && SharedDiscussionTask(cmd.TaskId, project, sender, cmd.Peer!), "discussion-shared-task-required");
+            Require(!state.Discussions.Values.Any(r => r.View.TaskId == cmd.TaskId &&
+                r.View.State is "open" or "agreed" or "needs-owner" && Participant(r.View, sender) &&
+                Participant(r.View, cmd.Peer!)), "discussion-task-active");
+        }
+        var notify = cmd.Notify || cmd.TaskId != null;
+        Require(!notify || PriorExchanges < ExchangeLimit, "discussion-exchange-limit");
         Require(!state.Discussions.Values.Any(r => r.View.State is "open" or "agreed" or "needs-owner" &&
             caller.ProjectKey(r.View.Project) == caller.ProjectKey(project) &&
             string.Equals(r.View.Topic, cmd.Topic, StringComparison.OrdinalIgnoreCase) &&
             Participant(r.View, sender) && Participant(r.View, cmd.Peer!)), "discussion-already-active");
         var expires = now.AddHours(state.Policy.Ask.WakeExpiryHours);
         var view = new DiscussionView(cmd.Id, project, cmd.Topic!, sender, cmd.Peer!, cmd.Terms!, "", 1, 0,
-            true, false, "open", now, expires, cmd.Notify);
+            true, false, "open", now, expires, notify, TaskId: cmd.TaskId,
+            ExchangeLimit: notify ? ExchangeLimit : 0, PriorExchanges: PriorExchanges,
+            TaskRevision: cmd.TaskId == null ? 0 : ControlRevision(state.Goals[cmd.TaskId]));
         return new(Version(view), key, null, [], []);
     }
 
@@ -31,7 +41,7 @@ public sealed partial class CoordinationEngine {
     private DiscussionRecord Respond(DiscussionCommand cmd, DiscussionRecord record, DiscussionParty sender, string key) {
         var v = record.View;
         Require(cmd.Revision == v.Revision, "discussion-revision-conflict");
-        Require(cmd.Peer == null && cmd.Project == null && cmd.Topic == null && !cmd.Notify &&
+        Require(cmd.TaskId == null && cmd.Peer == null && cmd.Project == null && cmd.Topic == null && !cmd.Notify &&
             (cmd.Action == "counter" || cmd.Terms == null) && (cmd.Action == "complete" || cmd.Evidence == null),
             "invalid-discussion-response");
         var first = v.Initiator == sender;
@@ -49,6 +59,7 @@ public sealed partial class CoordinationEngine {
             if (cmd.Action == "escalate") next = v with { State = "needs-owner" };
             else if (cmd.Action == "decline") next = v with { State = "declined" };
             else {
+                Require(CurrentDiscussionTask(v), "discussion-task-inactive");
                 Require(actor != v.Author, "discussion-awaiting-peer");
                 if (cmd.Action == "accept") {
                     next = v with { InitiatorAccepted = true, PeerAccepted = true, State = "agreed" };
@@ -56,7 +67,8 @@ public sealed partial class CoordinationEngine {
                     Require(cmd.Action == "counter", "invalid-discussion-action");
                     CheckTerms(cmd.Terms);
                     Require(cmd.Terms != v.Terms, "discussion-unchanged");
-                    next = v.Round >= DiscussionRounds ? v with { State = "needs-owner" } :
+                    var limit = v.Notify ? Math.Min(ExchangeLimit, v.ExchangeLimit) - v.PriorExchanges : PassiveRoundLimit;
+                    next = v.Round >= limit ? v with { State = "needs-owner" } :
                         v with { Round = v.Round + 1, Author = actor, Terms = cmd.Terms!, InitiatorAccepted = first, PeerAccepted = !first };
                 }
             }

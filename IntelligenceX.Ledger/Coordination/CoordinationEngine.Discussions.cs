@@ -9,7 +9,23 @@ internal sealed record DiscussionRecord(DiscussionView View, string FirstKey, st
     Dictionary<string, string> Receipts, DiscussionView[] History, string? MessageId = null);
 
 public sealed partial class CoordinationEngine {
-    private const int DiscussionRounds = 3;
+    private const int PassiveRoundLimit = 12;
+
+    internal static string DiscussionBudget(string task, DiscussionParty a, DiscussionParty b) =>
+        "budget-" + Fingerprint(new { task, participants = new[] { Fingerprint(a), Fingerprint(b) }.Order(StringComparer.Ordinal).ToArray() });
+
+    private bool MayNotify(DiscussionView view) => state.Policy.Enabled && view.State == "open" &&
+        view.Notify && view.PriorExchanges + view.Round <= Math.Min(ExchangeLimit, view.ExchangeLimit) &&
+        CurrentDiscussionTask(view);
+
+    private bool CurrentDiscussionTask(DiscussionView view) => view.TaskId == null ||
+        (SharedDiscussionTask(view.TaskId, view.Project, view.Initiator, view.Peer) &&
+         ControlRevision(state.Goals[view.TaskId]) == view.TaskRevision);
+
+    private bool NoticeAllowed(CoordinationWake wake) =>
+        !CoordinationThreadMessageOrigin.IsDiscussionNotice(wake.Id) ||
+        state.Discussions.Values.Any(d => d.MessageId == wake.Id && MayNotify(d.View));
+
     private const int InboxLimit = 12;
     private static string Fingerprint<T>(T value) =>
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
@@ -77,6 +93,9 @@ public sealed partial class CoordinationEngine {
         updated.Receipts.Add(cmd.OperationId, intent);
         if (record != null) WithdrawNotice(record);
         if (view.Notify && view.State == "open") {
+            Require(MayNotify(view), "discussion-notification-held");
+            if (view.TaskId != null)
+                Note(DiscussionBudget(view.TaskId, view.Initiator, view.Peer), "discussion-notice", caller.Id, view.Round);
             var recipient = view.Author == 0 ? view.Peer : view.Initiator;
             var notice = "peer-" + Fingerprint(new { view.Id, view.Round });
             var sent = SendThreadMessage(new(notice, view.Project, recipient.Machine, recipient.Provider, recipient.SessionId,

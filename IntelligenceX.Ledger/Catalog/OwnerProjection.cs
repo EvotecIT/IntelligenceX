@@ -27,8 +27,10 @@ internal static class OwnerProjection {
         var coverage = catalog.Coverage.ToList();
         if (now - catalog.AsOfUtc > TimeSpan.FromMinutes(6)) coverage.Add("projection-stale");
         var byId = saved.ToDictionary(c => c.Id);
+        // The current directory may now resolve a project that was unqualified at receipt time.
         OwnerCard WithReceipt(OwnerCard card) =>
-            byId.TryGetValue(card.Id, out var savedCard) && card.Revision == savedCard.Revision ? savedCard : card;
+            byId.TryGetValue(card.Id, out var savedCard) && card.Revision == savedCard.Revision
+                ? savedCard with { Repo = card.Repo } : card;
         // A stored discussion receipt alone never keeps an escalation visible.
         var explicitTopics = saved.Where(c => OwnerTopics.ValidId(c.Id))
             .Concat((discussions ?? []).Select(WithReceipt)).ToArray();

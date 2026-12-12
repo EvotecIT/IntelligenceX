@@ -8,7 +8,17 @@ public sealed class DiscussionSigner(string configPath) {
     private readonly string? _codex = Environment.GetEnvironmentVariable("CODEX_THREAD_ID");
     private readonly string? _claude = Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID");
 
-    internal (string Provider, string SessionId) Identity() => ParseIdentity(_codex, _claude);
+    private readonly ClaudeSessionRegistration _registration = new();
+
+    internal (string Provider, string SessionId) Identity() {
+        var native = ParseIdentity(_codex, _claude);
+        if (native.Provider == "claude") {
+            var profile = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ??
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+            _registration.Verify(profile, native.SessionId);
+        }
+        return native;
+    }
 
     internal static (string Provider, string SessionId) ParseIdentity(string? codex, string? claude) {
         var value = codex ?? claude;

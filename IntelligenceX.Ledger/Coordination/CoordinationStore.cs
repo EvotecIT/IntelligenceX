@@ -131,7 +131,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
 
     private async Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
         DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,
-        bool checkLegacyImport = false, bool includePrWatches = false, string? discussionId = null) {
+        bool checkLegacyImport = false, bool includePrWatches = false, string? discussionId = null, string? discussionBudget = null) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         var aliases = ProjectContext is null ? null : await ProjectContext.RepositoryAliasesAsync(token);
         await _gate.WaitAsync(token);
@@ -226,6 +226,10 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     await tx.ExecuteScalarAsync("SELECT 1 FROM coordination_changes WHERE request=@request AND stage='thread-message-accepted' LIMIT 1",
                         new Dictionary<string, object?> { ["request"] = messageId }, cancellationToken: ct) is not null;
                 var engine = new CoordinationEngine(state, now, configuredPrincipals) {
+                    ExchangeLimit = DiscussionExchangeLimit,
+                    PriorExchanges = discussionBudget == null ? 0 : Convert.ToInt32(await tx.ExecuteScalarAsync(
+                        "SELECT COUNT(*) FROM coordination_changes WHERE request=@budget AND stage='discussion-notice'",
+                        new Dictionary<string, object?> { ["budget"] = discussionBudget }, ct), System.Globalization.CultureInfo.InvariantCulture),
                     DiscussionIdRetired = discussionId is not null &&
                         await tx.ExecuteScalarAsync("SELECT 1 FROM coordination_retired_discussions WHERE id=@id",
                             new Dictionary<string, object?> { ["id"] = discussionId }, ct) is not null,
