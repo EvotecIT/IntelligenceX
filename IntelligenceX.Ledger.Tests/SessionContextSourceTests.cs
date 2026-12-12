@@ -13,7 +13,8 @@ public sealed class SessionContextSourceTests : IDisposable {
         Assert.All(Telemetry.Agents.LocalAgentWorkStateService.DiscoverNativeRoots(provider), root => {
             Assert.Equal(provider, root.ProviderId);
             Assert.Equal(Telemetry.Usage.UsageSourceKind.LocalLogs, root.SourceKind);
-            Assert.False(root.Path.StartsWith(@"\\", StringComparison.Ordinal) || root.Path.StartsWith("//", StringComparison.Ordinal));
+            Assert.False(root.Path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase));
+            Assert.False(root.Path.StartsWith(@"\\wsl$", StringComparison.OrdinalIgnoreCase));
         });
     }
 
@@ -147,6 +148,24 @@ public sealed class SessionContextSourceTests : IDisposable {
         Assert.Equal("native", Assert.Single(result.Entries).Text);
         var other = await SessionContextSource.ReadAsync(_codex with { Mode = "recent" }, [foreign], default);
         Assert.Equal("unavailable", other.State);
+    }
+
+    [Fact]
+    public async Task ExtendedLocalDrivesRemainAvailableAlongsideExcludedNetworkRoots() {
+        if (!OperatingSystem.IsWindows()) return;
+        Write(Rollout, Header(), Message("assistant", "native"));
+        var result = await SessionContextSource.ReadAsync(_codex with { Mode = "recent" },
+            [@"\\?\UNC\server\share", @"\\?\" + _root], default);
+        Assert.Equal("native", Assert.Single(result.Entries).Text);
+    }
+
+    [Fact]
+    public async Task UnphasedRepliesNeedRecentModeBecauseCompletionIsUnknown() {
+        Write(Rollout, Header(), Message("assistant", "older format"));
+        var final = await Read(_codex with { Mode = "final" });
+        Assert.Empty(final.Entries);
+        Assert.True(final.Truncated);
+        Assert.Equal("older format", Assert.Single((await Read(_codex with { Mode = "recent" })).Entries).Text);
     }
 
     [Fact]

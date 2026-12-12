@@ -127,17 +127,21 @@ public sealed class LedgerReadConcurrencyTests : IDisposable {
         using var store = new CoordinationStore(Path.Combine(_directory, "coordination.sqlite"),
             new(3, [new("synthetic-machine", 2, 1, 4, 4096, ["build"])]));
         await store.InitializeAsync();
-        using var entered = new ManualResetEventSlim();
+        // The command deliberately blocks. Keep the test worker free while waiting for it to enter.
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
-        var command = Task.Run(() => store.ExecuteAsync((_, state) => {
-            entered.Set();
+        var command = Task.Factory.StartNew(() => store.ExecuteAsync((_, state) => {
+            entered.SetResult();
             release.Wait();
             return state.Policy.Revision;
-        }, DateTimeOffset.UtcNow));
+        }, DateTimeOffset.UtcNow), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
         try {
-            Assert.True(entered.Wait(Bound));
+            await entered.Task.WaitAsync(Bound);
             Assert.Equal(3, await store.ReadAsync(state => state.Policy.Revision).WaitAsync(Bound));
-        } finally { release.Set(); }
+        } finally {
+            release.Set();
+            await command.WaitAsync(Bound);
+        }
         Assert.Equal(3, await command);
     }
 

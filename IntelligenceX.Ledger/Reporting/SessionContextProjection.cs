@@ -60,7 +60,11 @@ internal sealed class SessionContextProjection(SessionContextQuery query, bool t
         if (Text(payload, "type") != "message" || Field(payload, "content") is not { ValueKind: JsonValueKind.Array } content ||
             Text(payload, "role") is not ("assistant" or "user") || Text(payload, "recipient") is not (null or "all")) return;
         var user = Text(payload, "role") == "user";
-        if (query.Mode == "final" && Text(payload, "phase") != "final_answer") return;
+        if (query.Mode == "final" && Text(payload, "phase") != "final_answer") {
+            // Older unphased messages can also be progress updates. Only recent mode can safely label them.
+            if (!user && Text(payload, "phase") == null) Truncated = true;
+            return;
+        }
         if (user && !query.IncludeUser || !user && Text(payload, "phase") is not (null or "final_answer" or "commentary")) return;
         var text = Visible(content, user ? "input_text" : "output_text");
         if (query.Mode == "plan") {

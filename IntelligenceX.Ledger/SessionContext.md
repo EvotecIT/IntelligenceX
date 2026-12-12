@@ -10,7 +10,9 @@ require shell access to the other machine.
   proposal found in the covered records. A proposal does not imply approval.
 - For a plan written as an ordinary reply use `mode="final"`. It selects Codex
   final answers and Claude end-turn or stop-sequence messages behind progress
-  updates. It reads at most the last 32 MiB of native history.
+  updates. It reads at most the last 32 MiB of native history. Older Codex
+  replies without a phase set `truncated` and are available through `recent`
+  within its shorter window.
 - Use `mode="recent"` for visible messages including progress updates.
   The limit defaults to three and caps at eight.
   Only set `includeUser=true` when the user explicitly asks for user messages.

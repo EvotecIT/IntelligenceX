@@ -85,10 +85,13 @@ internal static class SessionContextSource {
     private static IEnumerable<string> Candidates(SessionContextQuery query, IEnumerable<string> roots, CancellationToken token) {
         // Flat archives can hold many years of sessions. Count every directory entry, including misses.
         var remaining = 65_536;
-        foreach (var root in roots.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)) {
+        var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var candidate in roots) {
             token.ThrowIfCancellationRequested();
-            // A network profile is outside this reporter's native scope. Never probe it.
-            if (root.StartsWith(@"\\", StringComparison.Ordinal) || root.StartsWith("//", StringComparison.Ordinal)) continue;
+            // Normalize extended drive paths before joining dated folders and detecting aliases.
+            if (UsageTelemetryRootDiscoverySupport.IsNetworkPath(candidate)) continue;
+            if (!ArchiveCleanupStore.TryNormalize(candidate, out var root)) throw new InvalidDataException();
+            if (!seen.Add(root)) continue;
             if (--remaining < 0) throw new InvalidDataException();
             if (!Present(root)) continue;
             if (query.Provider == "claude") {

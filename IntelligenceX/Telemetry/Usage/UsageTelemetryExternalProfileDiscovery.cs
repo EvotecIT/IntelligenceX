@@ -181,8 +181,12 @@ internal sealed record UsageTelemetryDiscoveredRootCandidate(
     string? MachineLabel = null);
 
 internal static class UsageTelemetryRootDiscoverySupport {
-    private static bool IsNetworkPath(string path) =>
-        path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal);
+    internal static bool IsNetworkPath(string path) {
+        if (path.Length < 2 || path[0] is not ('\\' or '/') || path[1] is not ('\\' or '/')) return false;
+        // Allow only the local drive form of the Win32 extended-length namespace.
+        return !(Path.DirectorySeparatorChar == '\\' && path.Length >= 7 && path.StartsWith(@"\\?\", StringComparison.Ordinal) &&
+            (path[4] is >= 'A' and <= 'Z' or >= 'a' and <= 'z') && path[5] == ':' && path[6] == '\\');
+    }
 
     public static IReadOnlyList<SourceRootRecord> BuildRoots(
         string providerId,
