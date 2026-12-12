@@ -19,6 +19,16 @@ public static class LocalAgentWorkStateService {
         new CodexDefaultSourceRootDiscovery(UsageTelemetryExternalProfileDiscovery.RunningWslOnly).DiscoverRoots()
             .Concat(new ClaudeDefaultSourceRootDiscovery(UsageTelemetryExternalProfileDiscovery.RunningWslOnly).DiscoverRoots()).ToArray();
 
+    /// <summary>Discovers only this account's native provider roots, without enumerating WSL or recovered profiles.</summary>
+    public static IReadOnlyList<SourceRootRecord> DiscoverNativeRoots(string provider) {
+        var native = new UsageTelemetryExternalProfileDiscovery(static () => Array.Empty<UsageTelemetryExternalProfile>());
+        return provider switch {
+            "codex" => new CodexDefaultSourceRootDiscovery(native).DiscoverRoots(true),
+            "claude" => new ClaudeDefaultSourceRootDiscovery(native).DiscoverRoots(true),
+            _ => Array.Empty<SourceRootRecord>()
+        };
+    }
+
     /// <summary>Reads local logs and title indexes. Explicit roots replace automatic discovery.</summary>
     /// <param name="roots">Optional telemetry source roots. An empty list reads nothing.</param>
     /// <param name="nowUtc">Evaluation time; defaults to UTC now after all local sources have been read.</param>

@@ -8,15 +8,21 @@ require shell access to the other machine.
 
 - `mode="plan"` returns the latest structured Codex plan or Claude ExitPlanMode
   proposal found in the covered records. A proposal does not imply approval.
-- For plans written as ordinary replies, use `mode="recent"` and start with
-  `limit=1`. The limit counts visible messages, defaults to three and caps at eight.
+- For a plan written as an ordinary reply use `mode="final"`. It selects Codex
+  final answers and Claude end-turn or stop-sequence messages behind progress
+  updates. It reads at most the last 32 MiB of native history. Older Codex
+  replies without a phase set `truncated` and are available through `recent`
+  within its shorter window.
+- Use `mode="recent"` for visible messages including progress updates.
+  The limit defaults to three and caps at eight.
   Only set `includeUser=true` when the user explicitly asks for user messages.
-  It is unavailable in plan mode.
+  Only recent mode accepts this flag.
 - For a longer message pass its `nextCursor` as `cursor` with the same selectors.
   Each piece covers at most 6,000 UTF-16 code units. A changed or displaced
   message can produce `cursor-expired`. Start again with a fresh read.
   `truncated` also covers skipped and incomplete records. The reader examines
-  the final 4 MiB and checks Codex identity against its header. Live Codex
+  the final 4 MiB in recent and plan modes and checks Codex identity against
+  its header. WSL and recovered profiles are outside this native scope. Live Codex
   lookup requires a UUIDv7 local rollout. Claude lookup uses local project
   transcripts. Unavailable, ambiguous, redacted and offline sources do not
   establish that no plan exists.

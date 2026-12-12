@@ -181,15 +181,24 @@ internal sealed record UsageTelemetryDiscoveredRootCandidate(
     string? MachineLabel = null);
 
 internal static class UsageTelemetryRootDiscoverySupport {
+    internal static bool IsNetworkPath(string path) {
+        if (path.Length < 2 || path[0] is not ('\\' or '/') || path[1] is not ('\\' or '/')) return false;
+        // Allow only the local drive form of the Win32 extended-length namespace.
+        return !(Path.DirectorySeparatorChar == '\\' && path.Length >= 7 && path.StartsWith(@"\\?\", StringComparison.Ordinal) &&
+            (path[4] is >= 'A' and <= 'Z' or >= 'a' and <= 'z') && path[5] == ':' && path[6] == '\\');
+    }
+
     public static IReadOnlyList<SourceRootRecord> BuildRoots(
         string providerId,
-        IEnumerable<UsageTelemetryDiscoveredRootCandidate> candidates) {
+        IEnumerable<UsageTelemetryDiscoveredRootCandidate> candidates, bool nativeOnly = false) {
         return (candidates ?? Array.Empty<UsageTelemetryDiscoveredRootCandidate>())
             .Where(static candidate => candidate is not null && !string.IsNullOrWhiteSpace(candidate.Path))
+            .Where(candidate => !nativeOnly || !IsNetworkPath(candidate.Path))
             .Select(static candidate => new {
                 Candidate = candidate,
                 NormalizedPath = UsageTelemetryIdentity.NormalizePath(candidate.Path)
             })
+            .Where(entry => !nativeOnly || !IsNetworkPath(entry.NormalizedPath))
             .Where(static entry => Directory.Exists(entry.NormalizedPath))
             .GroupBy(
                 static entry => entry.Candidate.SourceKind + "|" + entry.NormalizedPath,
