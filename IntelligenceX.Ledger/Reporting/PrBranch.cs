@@ -17,6 +17,7 @@ internal sealed class PrBranch(string root, string remote, string reference, str
 
     internal async Task<string> RetireLocalAsync() {
         var local = await InspectAsync();
+        if (local == "absent" && await HasLocalConfigAsync()) return "config-retained";
         if (local != "available") return local;
         // A detached checkout can be rebasing or bisecting this branch. Leave it to Git.
         var registrations = await Git("worktree", "list", "--porcelain", "-z");
@@ -27,7 +28,21 @@ internal sealed class PrBranch(string root, string remote, string reference, str
         local = await InspectAsync();
         if (local != "available") return local;
         await Git("update-ref", "--no-deref", "-d", reference, head);
+        local = await InspectAsync();
+        if (local != "absent") return local;
+        if (await HasLocalConfigAsync()) {
+            if (await InspectAsync() != "absent") return "changed";
+            await Git("config", "--local", "--remove-section", Section);
+        }
         return await InspectAsync();
+    }
+
+    private string Section => "branch." + reference["refs/heads/".Length..];
+
+    private async Task<bool> HasLocalConfigAsync() {
+        var keys = await Git("config", "--local", "--name-only", "--list", "-z");
+        return keys.Split('\0').Any(key => key.LastIndexOf('.') == Section.Length &&
+            key.StartsWith(Section + ".", StringComparison.Ordinal));
     }
 
     private async Task<string> InspectAsync() {

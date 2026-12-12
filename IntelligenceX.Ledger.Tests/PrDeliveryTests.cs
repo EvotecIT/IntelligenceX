@@ -151,7 +151,13 @@ public sealed class PrDeliveryTests {
             Assert.Equal("retained-by-git", await updated.RetireLocalAsync());
             Assert.Equal(first, await Git("rev-parse", "HEAD"));
             await Git("merge", "--ff-only", Plan.Branch);
+            var key = "branch." + Plan.Branch;
+            await Git("config", "--local", key + ".remote", "stale");
+            await Git("config", "--local", key + ".other.remote", "keep");
             Assert.Equal("absent", await updated.RetireLocalAsync());
+            Assert.Equal("absent", await updated.RetireLocalAsync());
+            Assert.Equal("keep", await Git("config", "--local", key + ".other.remote"));
+            Assert.DoesNotContain(key + ".remote", await Git("config", "--local", "--name-only", "--list"));
         } finally {
             if (OperatingSystem.IsWindows())
                 foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
