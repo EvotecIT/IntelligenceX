@@ -47,11 +47,25 @@ public sealed partial class LedgerStore {
     }
 
     /// <summary>Groups all live and recent sessions by checkout. The default window is two hours, with 24 hours opt-in.</summary>
-    public async Task<RepositoryActivity> RepositoryActivityAsync(string repo, DateTimeOffset now, CancellationToken token = default, bool recent24h = false, bool details = false) {
+    public Task<RepositoryActivity> RepositoryActivityAsync(string repo, DateTimeOffset now, CancellationToken token = default, bool recent24h = false, bool details = false) =>
+        RepositoryActivityAsync(repo, now, token, recent24h, details, null);
+
+    internal async Task<RepositoryActivity> RepositoryActivityAsync(string repo, DateTimeOffset now, CancellationToken token,
+        bool recent24h, bool details, IReadOnlyDictionary<string, string[]>? expectedReporters) {
         repo = RepositoryOverlapEvaluator.NormalizeRepo(repo);
         var policy = await ReadPolicyAsync(token);
         var workingWindow = TimeSpan.FromMinutes(policy.Lease.LiveWithinMinutes);
         await using var db = await _database.OpenSessionAsync(path, token);
+        var coverage = new List<string>();
+        if (!repo.Contains('/')) {
+            // Resolve read-only aliases from observed repositories. Never guess across owners.
+            var matches = await db.QueryAsListAsync("""
+                SELECT repo FROM (SELECT repo FROM repository_sessions UNION SELECT repo FROM checkouts)
+                WHERE repo=@name OR substr(repo, -length(@name)-1)='/' || @name LIMIT 2
+                """, row => row.GetString(0), new Dictionary<string, object?> { ["name"] = repo }, cancellationToken: token);
+            if (matches.Count == 1) repo = matches[0];
+            else coverage.Add(matches.Count == 0 ? "repository-name-unknown" : "repository-name-ambiguous");
+        }
         var args = new Dictionary<string, object?> {
             ["repo"] = repo, ["cutoff"] = now.AddHours(recent24h ? -24 : -2).ToUniversalTime().ToString("O"),
             ["workingCutoff"] = (now - workingWindow).ToUniversalTime().ToString("O"),
@@ -86,7 +100,6 @@ public sealed partial class LedgerStore {
             """, row => row.GetString(0), cancellationToken: token);
         sessions = sessions.Select(session => session.PullRequestsKnown == true && unavailablePrSources.Contains(session.Machine)
             ? session with { PullRequestsKnown = null } : session).ToList();
-        var coverage = new List<string>();
         if (sessions.Count == 0) coverage.Add("repository-sessions-unobserved");
         var freshness = await db.QueryAsListAsync("""
             SELECT DISTINCT CASE WHEN activity IS NULL THEN 'session-activity-unobserved' ELSE 'stale-open-sessions' END
@@ -110,7 +123,7 @@ public sealed partial class LedgerStore {
         if (worktrees.Any(worktree => worktree.PullRequestsKnown != true)) coverage.Add("pull-requests-unobserved");
         // Scan freshness lives in checkoutScans and the summary, not in coverage: coverage gaps make overlap verdicts cautious,
         // and a missing scan says nothing about the sessions those verdicts compare.
-        var (checkouts, scans) = await ReadCheckoutsAsync(db, repo, token);
+        var (checkouts, scans) = await ReadCheckoutsAsync(db, repo, expectedReporters, token);
         var summary = RepositoryOverlapEvaluator.Summary(worktrees) + CheckoutSummary(checkouts, scans, now);
         var result = new RepositoryActivity(summary, repo, worktrees, leases.ToArray(), coverage.ToArray()) {
             Checkouts = scans.Length == 0 ? null : checkouts, CheckoutScans = scans.Length == 0 ? null : scans

@@ -1357,7 +1357,7 @@
     if (normalized === "x-high" || normalized === "x_high") {
       normalized = "xhigh";
     }
-    if (normalized === "minimal" || normalized === "low" || normalized === "medium" || normalized === "high" || normalized === "xhigh" || normalized === "max" || normalized === "ultra") {
+    if (normalized === "minimal" || normalized === "low" || normalized === "medium" || normalized === "high" || normalized === "xhigh" || normalized === "max" || normalized === "ultra" || normalized === "persistent") {
       return normalized;
     }
     return "";
@@ -1381,6 +1381,9 @@
 
   function resolveReasoningSupport(transport, compatiblePreset) {
     var normalizedTransport = normalizeLocalTransport(transport);
+    if (normalizedTransport === "compatible-http" && (compatiblePreset === "anthropic-bridge" || compatiblePreset === "gemini-bridge")) {
+      return { supported: false, reason: "Bridge sessions use provider-default reasoning." };
+    }
     if (normalizedTransport === "copilot-native") {
       return {
         supported: true,
@@ -1805,28 +1808,20 @@
 
   function detectCompatibleProviderPreset(baseUrl) {
     var normalized = String(baseUrl || "").trim().toLowerCase();
-    if (!normalized) {
-      return "manual";
+    try {
+      var endpoint = new URL(normalized);
+      var host = endpoint.hostname;
+      var loopback = host === "localhost" || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host);
+      if (loopback && endpoint.port === "1234") return "lmstudio";
+      if (loopback && endpoint.port === "11434") return "ollama";
+      if (host === "api.openai.com" || host.endsWith(".api.openai.com")) return "openai";
+      if (host.endsWith(".openai.azure.com")) return "azure-openai";
+      if (host.includes("anthropic")) return "anthropic-bridge";
+      if (host.includes("gemini") || host.endsWith(".googleapis.com")) return "gemini-bridge";
+    } catch (_) {
+      // The host accepts a Claude alias even without an absolute endpoint.
     }
-    if (normalized.indexOf("127.0.0.1:1234") >= 0 || normalized.indexOf("localhost:1234") >= 0) {
-      return "lmstudio";
-    }
-    if (normalized.indexOf("127.0.0.1:11434") >= 0 || normalized.indexOf("localhost:11434") >= 0) {
-      return "ollama";
-    }
-    if (normalized.indexOf("api.openai.com") >= 0) {
-      return "openai";
-    }
-    if (normalized.indexOf(".openai.azure.com") >= 0) {
-      return "azure-openai";
-    }
-    if (normalized.indexOf("anthropic") >= 0 || normalized.indexOf("claude") >= 0) {
-      return "anthropic-bridge";
-    }
-    if (normalized.indexOf("gemini") >= 0 || normalized.indexOf("googleapis.com") >= 0) {
-      return "gemini-bridge";
-    }
-    return "manual";
+    return normalized.includes("claude") ? "anthropic-bridge" : "manual";
   }
 
   function formatUtcDateTime(value) {
@@ -2683,9 +2678,9 @@
 
     var effortSelect = byId("optReasoningEffort");
     if (effortSelect) {
-      var optionsEfforts = supportedReasoningEfforts.length > 0
+      var optionsEfforts = !supportsReasoningControls ? [] : supportedReasoningEfforts.length > 0
         ? supportedReasoningEfforts
-        : ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+        : ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
       var effortLabels = {
         minimal: "Minimal",
         low: "Low",
@@ -2693,7 +2688,8 @@
         high: "High",
         xhigh: "XHigh",
         max: "Max",
-        ultra: "Ultra"
+        ultra: "Ultra",
+        persistent: "Persistent"
       };
       effortSelect.innerHTML = "";
       var providerDefaultOption = document.createElement("option");

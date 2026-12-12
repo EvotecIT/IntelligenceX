@@ -1,4 +1,5 @@
 using System;
+using IntelligenceX.OpenAI.Chat;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -142,6 +143,9 @@ public sealed class OpenAIRealtimeClient : IDisposable {
             .Add("type", "realtime")
             .Add("model", session.Model)
             .Add("output_modalities", outputModalities);
+        if (session.ReasoningEffort is { } effort) {
+            sessionPayload.Add("reasoning", new JsonObject().Add("effort", effort.ToApiString()));
+        }
         if (!string.IsNullOrWhiteSpace(session.Instructions)) {
             sessionPayload.Add("instructions", session.Instructions);
         }

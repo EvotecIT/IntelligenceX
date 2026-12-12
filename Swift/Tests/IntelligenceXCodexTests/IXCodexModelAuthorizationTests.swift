@@ -2,6 +2,11 @@ import Foundation
 import Testing
 @testable import IntelligenceXCodex
 
+@Test func persistentEffortPreservesCatalogIdentifier() {
+    #expect(IXCodexReasoningEffort(rawValue: " Persistent ") == .persistent)
+    #expect(IXCodexReasoningEffort.persistent.rawValue == "persistent")
+}
+
 @Test func modelCatalogReusesCredentialsRefreshedByConcurrentUsage() async throws {
     let credentials = IXMemoryCodexCredentialStore(bundle: .init(
         accessToken: "old", refreshToken: "refresh", expiresAt: .distantFuture, accountID: "account"))

@@ -627,6 +627,35 @@ public sealed class CoordinationAskTests {
     }
 
     [Fact]
+    public void OverallOverflowPreservesRepresentableUsageGroups() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.Ask(Ask(), Sessions);
+        engine.Ask(Ask("other"), Sessions);
+        engine.RecordUsage("ask-1", new("wake", "codex", "gpt-6", long.MaxValue, 0, 0, long.MaxValue, "pc", Now), PcHost);
+        engine.RecordUsage("other", new("delivery", "claude", "haiku", 1, 0, 0, 1, "pc", Now), PcHost);
+        var report = engine.UsageReport(DateOnly.FromDateTime(Now.UtcDateTime), _ => true);
+        Assert.Null(report.Total);
+        Assert.Equal([long.MaxValue, 1L], report.ByRequest.Select(row => row.InputTokens).ToArray());
+        Assert.Equal([1L, long.MaxValue], report.ByKind.Select(row => row.TotalTokens).ToArray());
+    }
+
+    [Fact]
+    public void NonfiniteOverallCostDoesNotPreventSerializingGroups() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.Ask(Ask(), Sessions);
+        engine.Ask(Ask("other"), Sessions);
+        engine.RecordUsage("ask-1", new("wake", "codex", "gpt-6", 1, 0, 0, 1, "pc", Now, double.MaxValue), PcHost);
+        engine.RecordUsage("other", new("delivery", "claude", "haiku", 1, 0, 0, 1, "pc", Now, double.MaxValue), PcHost);
+        var report = engine.UsageReport(DateOnly.FromDateTime(Now.UtcDateTime), _ => true);
+        Assert.Null(report.Total);
+        Assert.Equal(2, report.ByKind.Length);
+        Assert.All(report.ByRequest, row => Assert.Equal(double.MaxValue, row.CostUsd));
+        Assert.NotEmpty(System.Text.Json.JsonSerializer.Serialize(report));
+    }
+
+    [Fact]
     public void UsageIsRecordedOnceAndTotalledByDay() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);
@@ -635,13 +664,18 @@ public sealed class CoordinationAskTests {
         engine.RecordUsage("ask-1", wake, PcHost);
         engine.RecordUsage("ask-1", wake, PcHost);
         engine.RecordUsage("ask-1", new("delivery", "claude", "haiku", 3000, 0, 40, 3040, "pc", Now, 0.004), PcHost);
+        engine.RecordUsage("ask-1", new("delivery", "claude", "-synthetic-", 0, 0, 0, 0, "pc", Now, 0d), PcHost);
         Assert.Equal("usage-owner-conflict", Assert.Throws<CoordinationConflictException>(() =>
             engine.RecordUsage("ask-1", wake with { MachineId = "elsewhere" }, PcHost)).Message);
-        Assert.Equal(2, state.Usage["ask-1"].Count);
+        Assert.Equal(3, state.Usage["ask-1"].Count);
         var report = engine.UsageReport(DateOnly.FromDateTime(Now.UtcDateTime), _ => true);
         var total = Assert.Single(report.ByRequest);
-        Assert.Equal((2, 4330L, 0.004), (total.Count, total.TotalTokens, total.CostUsd));
-        Assert.Equal(["delivery/claude/haiku", "wake/codex/gpt-6"], report.ByKind.Select(row => row.Key).ToArray());
+        Assert.Equal(1, total.UnknownCostCount);
+        Assert.Equal(total with { Key = "all" }, report.Total);
+        Assert.Equal(1, total.SyntheticCount);
+        Assert.Equal((3, 4330L, 0.004), (total.Count, total.TotalTokens, total.CostUsd));
+        Assert.Equal(new int?[] { 1, 0, 0 }, report.ByKind.Select(row => row.SyntheticCount).ToArray());
+        Assert.Equal(["delivery/claude/-synthetic-", "delivery/claude/haiku", "wake/codex/gpt-6"], report.ByKind.Select(row => row.Key).ToArray());
     }
 
     [Fact]

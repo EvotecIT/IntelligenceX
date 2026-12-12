@@ -78,24 +78,48 @@ internal sealed class ReporterWorkspaceCache {
             status is null ? null : status.Length != 0, published is null ? null : string.IsNullOrWhiteSpace(published), head);
     }
 
-    internal static async Task<string?> GitAsync(string directory, string[] arguments, CancellationToken token, TimeSpan? timeout = null, bool nonInteractive = false) {
+    internal static Task<string?> GitAsync(string directory, string[] arguments, CancellationToken token, TimeSpan? timeout = null, bool nonInteractive = false) =>
+        RunBoundedAsync("git", directory, ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory, .. arguments],
+            token, timeout, nonInteractive);
+
+    internal static async Task<string?> RunBoundedAsync(string executable, string directory, string[] arguments,
+        CancellationToken token, TimeSpan? timeout, bool nonInteractive,
+        Func<Process, CancellationToken, Task>? exchange = null, string? workingDirectory = null) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(3));
-        using var process = new Process { StartInfo = new("git") { UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true } };
+        using var process = new Process { StartInfo = new(executable) { WorkingDirectory = workingDirectory ?? (executable == "gh" ? directory : ""), UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = exchange is not null, RedirectStandardOutput = true, RedirectStandardError = true } };
+        foreach (var key in new[] { "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE",
+            "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+            "GIT_SHALLOW_FILE", "GIT_COMMON_DIR", "GIT_NAMESPACE" })
+            process.StartInfo.Environment.Remove(key);
         process.StartInfo.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         if (nonInteractive) process.StartInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
-        foreach (var arg in new[] { "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory }.Concat(arguments)) process.StartInfo.ArgumentList.Add(arg);
+        if (executable == "gh") {
+            process.StartInfo.Environment["GH_PROMPT_DISABLED"] = "1";
+            process.StartInfo.Environment["GH_HOST"] = "github.com";
+        }
+        foreach (var arg in arguments) process.StartInfo.ArgumentList.Add(arg);
         Task<string>? output = null, errorOutput = null;
         try {
             process.Start();
-            output = BoundedOutputAsync(process.StandardOutput, deadline.Token);
             errorOutput = BoundedOutputAsync(process.StandardError, deadline.Token);
+            if (exchange is not null) {
+                try { await exchange(process, deadline.Token); }
+                finally {
+                    // EOF aborts any uncommitted transaction and lets Git release its locks.
+                    process.StandardInput.Close();
+                    await process.WaitForExitAsync(deadline.Token);
+                }
+            }
+            output = BoundedOutputAsync(process.StandardOutput, deadline.Token);
             await process.WaitForExitAsync(deadline.Token);
             var text = await output;
             await errorOutput;
             return process.ExitCode == 0 ? text : null;
-        } catch (Exception error) when (!token.IsCancellationRequested && error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) {
+        } catch (Exception error) when (!token.IsCancellationRequested && error is not PrHold &&
+            error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) {
             return null;
         } finally {
             try { if (process.Id > 0 && !process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); } }

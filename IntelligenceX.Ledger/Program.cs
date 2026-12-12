@@ -58,6 +58,8 @@ public static class Program {
             return await LedgerInbox.RunAsync(args[2], Console.In, Console.Out);
         if (args.Length == 4 && args[0] == "notify" && args[1] == "--config")
             return await LocalReporter.RunNotifyChainAsync(args[2], args[3]);
+        if (args.Length > 0 && args[0] == "capabilities") return await CapabilityCommand.RunAsync(args);
+        if (args.Length > 0 && args[0] == "pr-submit") return await PrSubmitCommand.RunAsync(args);
         if (args.Length > 0 && args[0] == "archive-cleanup") return await ArchiveCleanupCommand.RunAsync(args);
         if (args.Length > 0 && args[0] == "cleanup") return ScratchCleanupCommand.Run(args);
         if (args is ["codex-queue", "--thread", var thread] && Guid.TryParseExact(thread, "D", out var threadId))
@@ -65,6 +67,7 @@ public static class Program {
         if (LeaseApprovalCommand.Matches(args)) return await LeaseApprovalCommand.RunAsync(args);
         if (args.Length != 3 || args[1] != "--config" || args[0] is not ("serve" or "report" or "hook")) {
             Console.Error.WriteLine("Usage: IntelligenceX.Ledger serve|report|hook --config <local-json-file>\n" +
+                "       IntelligenceX.Ledger " + PrSubmitCommand.Usage + "\n" +
                 "       IntelligenceX.Ledger agent|agent-check|inbox --config <agent-json-file>\n" +
                 "       IntelligenceX.Ledger auth-check --config <reporter-json-file>\n" +
                 "       IntelligenceX.Ledger codex-queue --thread <chat-uuid>\n" +
@@ -150,6 +153,10 @@ public static class Program {
             catch (ArgumentException) { context.Response.StatusCode = 400; }
         });
         const string prefix = "/api/ledger/v1";
+        app.MapGet(prefix + "/capabilities", () => Results.Ok(new LedgerCapabilities(1,
+            ["pr-ready", "pr-feedback", "pr-preflight", "checkout-inventory"],
+            coordinationStore is null ? [] : ["observe", "attention", "notify", "review"],
+            CoordinationValidation.Effort("persistent") ? ["ultra", "persistent"] : ["ultra"])));
         ProjectContextEndpoints.Map(app, contextService, runtime);
         app.MapPost(prefix + "/codex-queues", async (CodexQueueReport report, CancellationToken ct) => {
             var now = DateTimeOffset.UtcNow;
@@ -159,6 +166,10 @@ public static class Program {
         });
         app.MapGet(prefix + "/actions-job", async (string repo, long jobId, CancellationToken ct) =>
             Results.Ok(await readiness.ReadActionsJobAsync(repo, jobId, ct)));
+        app.MapGet(prefix + "/pr-feedback", async (string repo, int pr, string? since, string? revision, int? offset, CancellationToken ct) =>
+            Results.Ok(readiness.FeedbackPages.Read(await readiness.ReadAsync(repo, pr, ct), since, revision, offset ?? 0)));
+        app.MapGet(prefix + "/pr-preflight", async (string repo, int pr, CancellationToken ct) =>
+            Results.Ok(await readiness.ReadAsync(repo, pr, ct, forceRefresh: true)));
         app.MapGet(prefix + "/pr-ready", async (string repo, int pr, CancellationToken ct) =>
             Results.Ok(await readiness.ReadAsync(repo, pr, ct)));
         app.MapGet(prefix + "/pr-overview", async (string repo, string? after, CancellationToken ct) =>

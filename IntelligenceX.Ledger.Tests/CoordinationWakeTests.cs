@@ -259,6 +259,41 @@ public sealed class CoordinationWakeTests {
     }
 
     [Fact]
+    public void QuietMonitorBatchesInitialFailuresAndFeedbackAndSuppressesRoutineTransitions() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        foreach (var action in new[] { "attention", "observe" })
+            engine.WatchPullRequest(new(action, "sample", "EvotecIT/Sample", 7, "codex", "Thread-A", Action: action), Sessions);
+        var read = new PullRequestReadiness {
+            Repo = "EvotecIT/Sample", Pr = 7, State = "open", Checks = "failing", FailingChecks = ["linux"],
+            RecheckedAfterObservedHead = true, HeadSha = new('a', 40), BaseSha = new('b', 40), CheckedAtUtc = Now,
+            UnresolvedThreads = 1, UnresolvedThreadIds = ["first"]
+        };
+        Assert.Equal(1, engine.ObservePullRequest(read, Now));
+        var notice = Assert.Single(engine.WakesToDeliver(PcHost, 0).Items);
+        Assert.Contains("checks-failing", notice.Outcome);
+        Assert.Contains("review-thread", notice.Outcome);
+        Assert.Equal("agent-required", engine.PullRequestWatchStatus("observe", Sessions).Decision!.State);
+        Assert.Equal(0, engine.ObservePullRequest(read with { CheckedAtUtc = Now.AddMinutes(1) }, Now));
+        Assert.Empty(state.PrWatches["attention"].Pending!);
+        var added = read with { CheckedAtUtc = Now.AddSeconds(70), UnresolvedThreads = 2,
+            UnresolvedThreadIds = ["first", "transient"] };
+        engine.ObservePullRequest(added, Now);
+        Assert.Single(state.PrWatches["attention"].Pending!);
+        engine.ObservePullRequest(read with { CheckedAtUtc = Now.AddSeconds(80) }, Now);
+        Assert.Empty(state.PrWatches["attention"].Pending!);
+        var ready = read with { Checks = "green", FailingChecks = [], UnresolvedThreads = 0, UnresolvedThreadIds = [],
+            Mergeable = "mergeable", Verdict = "ready", CheckedAtUtc = Now.AddMinutes(2) };
+        Assert.Equal(0, engine.ObservePullRequest(ready, Now));
+        Assert.Equal("ready", engine.PullRequestWatchStatus("observe", Sessions).Decision!.State);
+        Assert.Equal(0, engine.ObservePullRequest(ready with { State = "merged", CheckedAtUtc = Now.AddMinutes(3) }, Now));
+        Assert.Equal(0, engine.PullRequestWatchStatus("observe", Sessions).Decision!.Notifications);
+        Assert.Equal(2, engine.PullRequestWatchStatus("observe", Sessions).Decision!.ActionableBatches);
+        Assert.Equal(1, engine.PullRequestWatchStatus("attention", Sessions).Decision!.Notifications);
+        Assert.Empty(state.Work);
+    }
+
+    [Fact]
     public async Task PullRequestWatchPersistsTransitionsAndDetectsNewThreadWithUnchangedCount() {
         var directory = LedgerTestPaths.NewDirectory("pr-watch-restart");
         var path = Path.Combine(directory, "coordination.sqlite");
@@ -274,6 +309,8 @@ public sealed class CoordinationWakeTests {
                 await store.InitializeAsync();
                 await store.PrWatchAsync(engine => engine.WatchPullRequest(new("sample-watch", "sample",
                     "EvotecIT/Sample", 7, "codex", "Thread-A"), Sessions), Now, default);
+                await store.PrWatchAsync(engine => engine.WatchPullRequest(new("pilot", "sample",
+                    "EvotecIT/Sample", 7, "codex", "Thread-A", Action: "observe"), Sessions), Now, default);
                 Assert.Equal(0, await store.PrWatchAsync(engine => engine.ObservePullRequest(before, Now), Now.AddMinutes(1), default));
             }
 
@@ -285,6 +322,10 @@ public sealed class CoordinationWakeTests {
             Assert.Equal(0, await recovered.PrWatchAsync(engine => engine.ObservePullRequest(mixed, at), at, default));
             Assert.Equal(1, await recovered.PrWatchAsync(engine => engine.ObservePullRequest(changed, at), at, default));
             Assert.Equal(0, await recovered.PrWatchAsync(engine => engine.ObservePullRequest(changed, at), at, default));
+            var pilot = await recovered.PrWatchAsync(engine => engine.PullRequestWatchStatus("pilot", Sessions), at, default);
+            Assert.Equal(2, pilot.Decision!.ActionableBatches);
+            Assert.Equal(2, pilot.Decision.Observations);
+            Assert.Null(pilot.NotificationId);
             var display = await recovered.PrWatchAsync(engine => engine.PullRequestWatchStatus("sample-watch", Sessions), at, default);
             var notice = Assert.Single(await recovered.ExecuteAsync((engine, _) => engine.WakesToDeliver(PcHost, 0).Items, at));
             Assert.Equal(display.NotificationId, notice.Id);

@@ -119,7 +119,7 @@ public sealed partial class CoordinationEngine {
             provider = route.FirstOrDefault(p => state.Policy.Machines.Any(m => Offers(m, p)));
         }
         Require(provider is not null && state.Policy.Machines.Any(m => Offers(m, provider)), "ask-provider-unavailable");
-        Require(provider != "claude" || ask.Effort != "ultra", "ask-effort-unsupported");
+        Require(provider != "claude" || !CodexOnlyEffort(ask.Effort), "ask-effort-unsupported");
         var choice = state.Policy.Ask.Models.TryGetValue(kind, out var byProvider) && byProvider.TryGetValue(provider!, out var chosen) ? chosen : null;
         // Everything is resolved now, including Codex's older global defaults, so a later policy edit never changes this ask.
         var model = ask.Model ?? choice?.Model ?? (provider == "codex" ? state.Policy.Ask.CodexModel : null);
@@ -357,12 +357,21 @@ public sealed partial class CoordinationEngine {
         static CoordinationUsageTotal Total(string key, IEnumerable<CoordinationUsage> items) {
             var list = items.ToArray();
             return new(key, list.Length, list.Sum(u => u.InputTokens), list.Sum(u => u.CachedInputTokens),
-                list.Sum(u => u.OutputTokens), list.Sum(u => u.TotalTokens), list.Sum(u => u.CostUsd ?? 0));
+                list.Sum(u => u.OutputTokens), list.Sum(u => u.TotalTokens), list.Sum(u => u.CostUsd ?? 0)) {
+                UnknownCostCount = list.Count(u => u.CostUsd is null),
+                SyntheticCount = list.Count(u => u.Model == "-synthetic-")
+            };
         }
+        CoordinationUsageTotal? overall;
+        try {
+            overall = Total("all", rows.Select(row => row.u));
+            if (!double.IsFinite(overall.CostUsd)) overall = null;
+        }
+        catch (OverflowException) { overall = null; } // Individual groups may still fit.
         return new(day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             rows.GroupBy(r => r.Key, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => Total(g.Key, g.Select(r => r.u))).ToArray(),
             rows.GroupBy(r => r.u.Kind + "/" + r.u.Provider + "/" + r.u.Model, StringComparer.Ordinal)
-                .OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => Total(g.Key, g.Select(r => r.u))).ToArray());
+                .OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => Total(g.Key, g.Select(r => r.u))).ToArray()) { Total = overall };
     }
 }

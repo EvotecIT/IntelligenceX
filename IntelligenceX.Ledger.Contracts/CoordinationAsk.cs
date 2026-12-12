@@ -203,5 +203,11 @@ public sealed record CoordinationUsage(string Kind, string Provider, string Mode
 /// <summary>Usage recorded for one request, and totals for a day by request, kind, provider and model.</summary>
 public sealed record CoordinationUsageView(string RequestId, CoordinationUsage[] Items);
 public sealed record CoordinationUsageTotal(string Key, int Count, long InputTokens, long CachedInputTokens,
-    long OutputTokens, long TotalTokens, double CostUsd);
-public sealed record CoordinationUsageReport(string Date, CoordinationUsageTotal[] ByRequest, CoordinationUsageTotal[] ByKind);
+    long OutputTokens, long TotalTokens, double CostUsd) {
+    public int? UnknownCostCount { get; init; }
+    public int? SyntheticCount { get; init; }
+}
+public sealed record CoordinationUsageReport(string Date, CoordinationUsageTotal[] ByRequest, CoordinationUsageTotal[] ByKind) {
+    /// <summary>Observed records only. Synthetic deliveries do not establish a counterfactual token saving.</summary>
+    public CoordinationUsageTotal? Total { get; init; }
+}

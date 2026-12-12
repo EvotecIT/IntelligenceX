@@ -34,7 +34,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         "sessionAddress: this session's own name and ref exactly as ListAgents shows it (\"This session is <name> [<ref>]\"). " +
         "continues: the id of an earlier Codex ask of yours; the helper carries on from that conversation (a forked copy) on the same machine. " +
         "The Ledger policy picks a model and effort for each kind of work and provider (for example Sonnet for reviews, Opus for " +
-        "implementation and design reviews); model and effort (low, medium, high, xhigh, max; ultra is Codex only) override that " +
+        "implementation and design reviews); model and effort (low, medium, high, xhigh, max; ultra and persistent are Codex only) override that " +
         "choice for this ask, for Codex or Claude, such as model \"opus\" for a risky review. kind: engine (default), review, visual, quick. " +
         "output: \"review\" for a merge-gate review of the branch at the commit, returned as JSON with pass, verdict, failedChecks, findings and validation. " +
         "output: \"visual-review\" asks Claude for a design verdict (approve, changes or blocked, with findings) on the images you attach and, " +
@@ -215,11 +215,11 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     public Task<CoordinationWake> WakeCancel(string id, CancellationToken token = default) => Command(client.CancelWakeAsync(id, token));
 
     [McpServerTool(Name = "pr_watch", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Watch an enrolled project's PR. Action notify is the default; review schedules a local read-only review once per ready head and base. Reuse the same id after an uncertain registration.")]
+    [Description("Watch an enrolled project's PR. Action observe records decisions silently. Action attention wakes only for changed failures, conflicts or inline feedback. Both use fixed events. Action notify is the default. Action review schedules a local read-only review once per ready head and base. Reuse the same id after an uncertain registration.")]
     public Task<CoordinationPrWatch> WatchPullRequest(string id, string project, string repo, int number,
         string[]? events = null, string action = "notify", bool notifyOwnerOnBaseChange = false,
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {
-        if (action is not ("notify" or "review")) throw new ArgumentException("Use notify or review.");
+        if (action is not ("notify" or "review" or "attention" or "observe")) throw new ArgumentException("Use notify, observe, attention or review.");
         var (provider, session) = CurrentSession(sessionId, sessionProvider);
         return Command(client.WatchPullRequestAsync(new(id, project, repo, number, provider, session, sessionAddress, events, action,
                 NotifyOwnerOnBaseChange: notifyOwnerOnBaseChange), token),

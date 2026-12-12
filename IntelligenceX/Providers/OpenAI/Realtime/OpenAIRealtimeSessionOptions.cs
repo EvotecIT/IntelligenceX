@@ -1,4 +1,5 @@
 using System;
+using IntelligenceX.OpenAI.Chat;
 
 namespace IntelligenceX.OpenAI.Realtime;
 
@@ -27,6 +28,9 @@ public sealed class OpenAIRealtimeSessionOptions {
     /// </summary>
     public string? Voice { get; set; }
 
+    /// <summary>Optional Realtime reasoning level from minimal through xhigh. Omit to use the service default.</summary>
+    public ReasoningEffort? ReasoningEffort { get; set; }
+
     /// <summary>
     /// Gets or sets input transcription. Leave null when the client does not
     /// need user-audio transcript events.
@@ -42,6 +46,10 @@ public sealed class OpenAIRealtimeSessionOptions {
         Model = NormalizeRequired(Model, nameof(Model));
         Instructions = NormalizeOptional(Instructions);
         Voice = NormalizeOptional(Voice);
+        if (ReasoningEffort is { } effort && effort is not (Chat.ReasoningEffort.Minimal or Chat.ReasoningEffort.Low or
+            Chat.ReasoningEffort.Medium or Chat.ReasoningEffort.High or Chat.ReasoningEffort.XHigh)) {
+            throw new ArgumentOutOfRangeException(nameof(ReasoningEffort));
+        }
         InputTranscription?.Validate();
 
         if (OutputModalities is null || OutputModalities.Length != 1) {

@@ -59,7 +59,9 @@ public sealed partial class LedgerRules(RuleSettings settings) {
         }
         if (item.Kind == "sign-in" && item.SignIn is { } signIn) {
             if (reporterSilent && item.Current is not null) return LastKnown(item.Current, now);
-            var state = Match(item, signIn.Required ? "needs-you" : "done",
+            var limited = signIn.Reason == "usage-limit";
+            var state = Match(item, limited ? "waiting" : signIn.Required ? "needs-you" : "done",
+                limited ? "usage-limit" :
                 signIn.Required ? "sign-in-required" : signIn.Reason == "unknown" ? "sign-in-unknown" : "signed-in",
                 signIn.SinceUtc, "source-event", "sign-in:" + signIn.Provider + ":" + signIn.SinceUtc.ToUnixTimeSeconds(), item.SignInEvidence);
             return new(state.Verdict, state.ReasonCode, state.SinceUtc, state.SinceBasis, now, Version, [], false) {

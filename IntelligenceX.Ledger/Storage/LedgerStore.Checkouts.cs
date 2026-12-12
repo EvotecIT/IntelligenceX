@@ -90,17 +90,29 @@ public sealed partial class LedgerStore {
     // Paths come from Windows and macOS alike, so split on both separators whatever the service runs on.
     private static string LeafName(string path) => path.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } parts ? parts[^1] : path;
 
-    private static async Task<(RepositoryCheckout[] Checkouts, CheckoutScan[] Scans)> ReadCheckoutsAsync(SQLiteAsyncSession db, string repo, CancellationToken token) {
-        var args = new Dictionary<string, object?> { ["repo"] = repo };
-        var checkouts = await db.QueryAsListAsync("SELECT json FROM checkouts WHERE repo=@repo",
-            row => Read<RepositoryCheckout>(row.GetString(0)), args, cancellationToken: token);
-        var scans = await db.QueryAsListAsync("SELECT json FROM checkout_scans",
-            row => Read<CheckoutScan>(row.GetString(0)), cancellationToken: token);
-        // Two reporters can see the same checkout; keep the newer reading. A machine's scan time is its oldest reporter's,
-        // so a fresh scan from one reporter never hides a stale one from another.
+    private static async Task<(RepositoryCheckout[] Checkouts, CheckoutScan[] Scans)> ReadCheckoutsAsync(
+        SQLiteAsyncSession db, string repo, IReadOnlyDictionary<string, string[]>? expected, CancellationToken token) {
+        // Both halves of this statement share one SQLite snapshot, including reporters with no matching checkout.
+        var rows = await db.QueryAsListAsync("""
+            SELECT reporter, machine, 0, json FROM checkout_scans
+            UNION ALL
+            SELECT reporter, machine, 1, json FROM checkouts WHERE repo=@repo
+            """, row => (Reporter: row.GetString(0), Machine: row.GetString(1), Checkout: row.GetInt32(2) == 1, Json: row.GetString(3)),
+            new Dictionary<string, object?> { ["repo"] = repo }, cancellationToken: token);
+        var scans = new List<CheckoutScan>();
+        var checkouts = new List<RepositoryCheckout>();
+        foreach (var row in rows) {
+            if (expected is not null && (!expected.TryGetValue(row.Machine, out var reporters) ||
+                !reporters.Contains(row.Reporter, StringComparer.Ordinal))) continue;
+            if (row.Checkout) checkouts.Add(Read<RepositoryCheckout>(row.Json));
+            else scans.Add(Read<CheckoutScan>(row.Json));
+        }
+        // Each (machine, reporter) can have only one census. Missing reporters make a partial machine
+        // incomplete. Machines with no census stay absent so the caller can detect the missing machine.
         var unique = checkouts.GroupBy(c => (c.Machine, c.Checkout.Path)).Select(g => g.MaxBy(c => c.ObservedAtUtc)!);
         var machines = scans.GroupBy(scan => scan.Machine, StringComparer.Ordinal).Select(g =>
-            new CheckoutScan(g.Key, g.Min(scan => scan.ObservedAtUtc), g.Any(scan => scan.Truncated)));
+            new CheckoutScan(g.Key, g.Min(scan => scan.ObservedAtUtc), g.Any(scan => scan.Truncated) ||
+                expected is not null && g.Count() != expected[g.Key].Length));
         // Main checkouts first, then worktrees, so the repository-wide facts lead each machine's rows.
         return (unique.OrderBy(c => c.Machine, StringComparer.Ordinal).ThenByDescending(c => c.Checkout.Primary)
             .ThenBy(c => c.Checkout.Path, StringComparer.Ordinal).ToArray(),

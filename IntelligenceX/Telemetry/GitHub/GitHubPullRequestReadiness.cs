@@ -32,13 +32,19 @@ public enum GitHubReadinessCheckState {
 /// <param name="Conclusion">Original check-run conclusion, when present.</param>
 /// <param name="IsRequired">GitHub's required-check evidence, when present.</param>
 public sealed record GitHubReadinessCheck(string Name, GitHubReadinessCheckState State, string Status,
-    string? Conclusion, bool? IsRequired);
+    string? Conclusion, bool? IsRequired) {
+    /// <summary>Link to the check run, if supplied.</summary>
+    public string? DetailsUrl { get; init; }
+}
 
 /// <summary>Small preview of an unresolved thread, including outdated threads.</summary>
 /// <param name="Path">Repository-relative source path.</param>
 /// <param name="Text">Whitespace-normalized first comment, limited to 240 characters.</param>
 /// <param name="IsOutdated">Whether GitHub marks the diff location outdated.</param>
-public sealed record GitHubReadinessThread(string Path, string Text, bool IsOutdated);
+public sealed record GitHubReadinessThread(string Path, string Text, bool IsOutdated) {
+    /// <summary>Stable GitHub thread identifier.</summary>
+    public string Id { get; init; } = "";
+}
 
 /// <summary>Observable pending-review evidence.</summary>
 /// <param name="Actor">Login or qualified team slug, when available.</param>
@@ -91,6 +97,8 @@ public sealed record GitHubPullRequestReadiness {
     public string? HeadRepository { get; init; }
     /// <summary>The resulting commit when GitHub reports a merged pull request.</summary>
     public string? MergeCommit { get; init; }
+    internal sealed record Feedback(string Id, string Path, string Body, bool Outdated, int Comments, string Latest);
+    internal Feedback[] FeedbackItems { get; init; } = Array.Empty<Feedback>();
     internal string[] UnresolvedThreadIds { get; init; } = Array.Empty<string>();
     /// <summary>Repository in owner/name form.</summary>
     public string Repository { get; init; } = string.Empty;

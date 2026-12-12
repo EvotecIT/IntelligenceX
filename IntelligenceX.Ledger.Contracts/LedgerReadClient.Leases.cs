@@ -6,6 +6,9 @@ namespace IntelligenceX.Ledger.Contracts;
 
 public sealed partial class LedgerReadClient {
     private string? _leaseWriteToken;
+    public Task<LedgerCapabilities> CapabilitiesAsync(CancellationToken token = default) =>
+        GetAsync("api/ledger/v1/capabilities", LedgerReadJson.Default.LedgerCapabilities, token);
+
 
     /// <summary>Enables only the explicit lease mutation methods with separate write credentials.</summary>
     public static LedgerReadClient ForLeases(LeaseClientSettings settings) => new(settings.ReadSettings()) { _leaseWriteToken = settings.WriteToken };
@@ -31,6 +34,14 @@ public sealed partial class LedgerReadClient {
     public Task<ActionsJobStatus> ActionsJobAsync(string repo, long jobId, CancellationToken token = default) =>
         GetAsync("api/ledger/v1/actions-job?repo=" + Uri.EscapeDataString(repo) + "&jobId=" + jobId,
             LedgerReadJson.Default.ActionsJobStatus, token);
+    public Task<FeedbackPage> FeedbackAsync(string repo, int pr, string? since, string? revision, int offset, CancellationToken token) =>
+        GetAsync("api/ledger/v1/pr-feedback?repo=" + Uri.EscapeDataString(repo) + "&pr=" + pr +
+            "&since=" + Uri.EscapeDataString(since ?? "") + "&revision=" + Uri.EscapeDataString(revision ?? "") +
+            "&offset=" + offset, LedgerReadJson.Default.FeedbackPage, token);
+
+    public Task<PullRequestReadiness> FreshReadinessAsync(string repo, int pr, CancellationToken token = default) =>
+        GetAsync("api/ledger/v1/pr-preflight?repo=" + Uri.EscapeDataString(repo) + "&pr=" + pr, LedgerReadJson.Default.PullRequestReadiness, token);
+
     public Task<PullRequestReadiness> PullRequestReadinessAsync(string repo, int pr, CancellationToken token = default) =>
         GetAsync("api/ledger/v1/pr-ready?repo=" + Uri.EscapeDataString(repo) + "&pr=" + pr, LedgerReadJson.Default.PullRequestReadiness, token);
     /// <summary>Reads compact readiness observations and qualified owners for the repository's open pull requests.</summary>

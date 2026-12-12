@@ -82,6 +82,19 @@ public sealed class CoordinationModelTests {
     }
 
     [Fact]
+    public void PersistentEffortIsExplicitAndCodexOnly() {
+        var engine = Engine(out _);
+        var work = engine.Ask(Ask("long") with {
+            Provider = "codex", Model = "gpt-6.3-astra", Effort = "persistent"
+        }, Sessions);
+        Assert.Equal("persistent", work.Request.Helper!.Effort);
+        Assert.Equal("ask-effort-unsupported", Assert.Throws<CoordinationConflictException>(() =>
+            engine.Ask(Ask("wrong") with { Provider = "claude", Effort = "persistent" }, Sessions)).Message);
+        var claude = engine.Ask(Ask("alias") with { Provider = "claude", Model = "fable", Effort = "max" }, Sessions);
+        Assert.Equal(("fable", "max"), (claude.Request.Helper!.Model, claude.Request.Helper.Effort));
+    }
+
+    [Fact]
     public void TheClaudeHelperIsStartedWithTheChosenModelAndEffort() {
         var arguments = ClaudeRunner.Arguments("session", false, new JsonObject(), "sonnet", "bypassPermissions", "medium").ToArray();
         Assert.Equal(["--model", "sonnet", "--effort", "medium"], arguments[^4..]);
