@@ -223,10 +223,12 @@ public sealed class WorkCatalogTests {
         Assert.Throws<InvalidDataException>(() => WorkCatalogReader.MapBoardItem(Settings.Board!, document.RootElement));
     }
 
-    [Fact]
-    public void RepeatedQuestionInSameSessionDoesNotInheritAnEarlierAcknowledgement() {
+    [Theory]
+    [InlineData("Active")]
+    [InlineData("Waiting for owner")]
+    public void RepeatedQuestionInSameSessionDoesNotInheritAnEarlierAcknowledgement(string status) {
         var id = Guid.NewGuid();
-        var catalog = new WorkCatalogSnapshot { Board = [Item(1, agent: "codex:" + id)] };
+        var catalog = new WorkCatalogSnapshot { Board = [Item(1, status, "codex:" + id)] };
         var session = Session(id, "needs-you", "question");
         TaskVerdictRow TaskFor(string episode) => Assert.Single(Reconcile(catalog, session with {
             Current = session.Current! with { EpisodeId = episode }

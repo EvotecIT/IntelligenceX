@@ -58,8 +58,7 @@ internal static class OwnerProjection {
 
         // Stay under the bounded CLI/MCP response limit, preserving space for each section.
         var truncated = catalog.Truncated;
-        OwnerCard[] Fit(OwnerCard[] rows, int budget) {
-            if (id != null) rows = rows.Where(c => c.Id == id).ToArray();
+        T[] Fit<T>(T[] rows, int budget) {
             var n = 0;
             foreach (var row in rows) {
                 budget -= System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(row, LedgerJson.Options).Length + 1;
@@ -68,9 +67,13 @@ internal static class OwnerProjection {
             }
             return rows[..n];
         }
-        var inbox = Fit(attention, 700_000);
-        var plan = Fit(roadmap, 800_000);
-        var results = Fit(outcomes, 400_000);
-        return new(now, catalog.CatalogAtUtc, coverage.ToArray(), truncated, inbox, plan, results, metrics);
+        // The four variable sections total at most 2,000,000 bytes. Reserve the rest
+        // of the 2 MiB limit for keys, dates and the fixed set of service metrics.
+        OwnerCard[] SelectRows(OwnerCard[] rows) => id == null ? rows : rows.Where(c => c.Id == id).ToArray();
+        var gaps = Fit(coverage.ToArray(), 100_000);
+        var inbox = Fit(SelectRows(attention), 700_000);
+        var plan = Fit(SelectRows(roadmap), 800_000);
+        var results = Fit(SelectRows(outcomes), 400_000);
+        return new(now, catalog.CatalogAtUtc, gaps, truncated, inbox, plan, results, metrics);
     }
 }

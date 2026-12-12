@@ -36,10 +36,12 @@ public sealed partial class LedgerStore {
     internal Task<OwnerCard?> UpdateTopicAsync(TopicUpdate input, DateTimeOffset now, CancellationToken token) =>
         ChangeCardAsync(null, cards => OwnerTopics.Update(input, cards, now), now, token);
 
-    internal Task<OwnerCard?> RespondAsync(OwnerReceipt input, OwnerCard? board, DateTimeOffset now, CancellationToken token) =>
+    internal Task<OwnerCard?> RespondAsync(OwnerReceipt input, Func<OwnerCard?>? liveBoard, DateTimeOffset now, CancellationToken token) =>
         ChangeCardAsync(input.Device, cards => {
             var current = cards.GetValueOrDefault(input.Id);
             if (input.Id.StartsWith("board:", StringComparison.Ordinal) || input.Id.StartsWith("issue:", StringComparison.Ordinal)) {
+                // Resolve the current projection only after entering the serialized write.
+                var board = liveBoard?.Invoke();
                 if (board == null || input.Revision != board.Revision) return null;
                 if (current?.Revision != board.Revision) current = board;
             }

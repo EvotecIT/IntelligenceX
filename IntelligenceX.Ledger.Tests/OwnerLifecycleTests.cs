@@ -17,6 +17,29 @@ public sealed class OwnerLifecycleTests : IDisposable {
     private static readonly WorkReconcileView Empty = new(Now, Now, [], [], [], false);
 
     [Fact]
+    public void CoverageGapsAreBoundedWithinTheDashboardEnvelope() {
+        var catalog = Empty with { Coverage = Enumerable.Repeat(new string('界', 160), 3000).ToArray() };
+        var view = OwnerProjection.Build(catalog, [], Now, null, []);
+        Assert.True(view.Truncated);
+        Assert.NotEmpty(view.Coverage);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(view, LedgerJson.Options).Length < 2 * 1024 * 1024);
+    }
+
+    [Fact]
+    public async Task LateReceiptCannotDisplaceANewerBoardAcknowledgement() {
+        using var store = Open();
+        await store.InitializeAsync();
+        var current = new OwnerCard("board:1", "r2", "Task", "org/project", "decision", "waiting",
+            "Review", null, Now, null, null, 0, 0);
+        var receipt = new OwnerReceipt(current.Id, current.Revision, "acknowledged", "strip");
+        Assert.NotNull(await store.RespondAsync(receipt, () => current, Now, default));
+        Assert.Null(await store.RespondAsync(receipt with { Revision = "r1" }, () => current, Now, default));
+        var stored = Assert.Single(await store.OwnerCardsAsync(default));
+        Assert.Equal("r2", stored.Revision);
+        Assert.Equal("acknowledged", stored.Receipt);
+    }
+
+    [Fact]
     public async Task AnswerSurvivesRestartIsBoundToRevisionAndNeedsExplicitConsumption() {
         string revision;
         using (var store = Open()) {

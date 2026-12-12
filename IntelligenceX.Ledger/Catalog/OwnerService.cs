@@ -61,16 +61,20 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
         return result;
     }
 
-    internal async Task<OwnerCard?> RespondAsync(OwnerReceipt input, CancellationToken token) {
+    internal Task<OwnerCard?> RespondAsync(OwnerReceipt input, CancellationToken token) {
         if (string.IsNullOrWhiteSpace(input.Id)) throw new ArgumentException("Missing identity.");
+        return store.RespondAsync(input, () => CurrentBoard(input.Id), DateTimeOffset.UtcNow, token);
+    }
+
+    private OwnerCard? CurrentBoard(string id) {
         var current = Volatile.Read(ref _current).View;
-        var board = current.Tasks.FirstOrDefault(t => t.Id == input.Id);
+        var board = current.Tasks.FirstOrDefault(t => t.Id == id);
         if (board != null && (catalog?.Snapshot?.CapturedAtUtc != current.CatalogAtUtc ||
             DateTimeOffset.UtcNow - current.AsOfUtc > TimeSpan.FromMinutes(6) ||
             current.Coverage.Any(c => c is "catalog-stale" or "projection-failed" or "board-not-read" ||
                 c.StartsWith("board-incomplete", StringComparison.Ordinal) || c.StartsWith("refresh-failed", StringComparison.Ordinal)) ||
             board.MissingFacts.Contains("board-observation-stale"))) return null;
-        return await store.RespondAsync(input, board == null ? null : OwnerProjection.Board(board), DateTimeOffset.UtcNow, token);
+        return board == null ? null : OwnerProjection.Board(board);
     }
 
     internal enum Scope { Owner, Topic }
