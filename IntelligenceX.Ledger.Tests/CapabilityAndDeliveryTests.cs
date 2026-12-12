@@ -86,8 +86,11 @@ public sealed class CapabilityAndDeliveryTests {
         } finally { root.Delete(true); }
     }
 
-    [Fact]
-    public async Task BusyBranchSchedulesRetryAndStillHonorsPause() {
+    [Theory]
+    [InlineData(null, "branch-busy")]
+    [InlineData("settling", "explicit-enqueue-required")]
+    [InlineData("agent-required", "agent-required")]
+    public async Task BusyBranchRetriesOnlyUnstoppedJobs(string? stoppedState, string expected) {
         var root = Directory.CreateTempSubdirectory("ix-lock-");
         try {
             var dir = root.FullName;
@@ -108,13 +111,34 @@ public sealed class CapabilityAndDeliveryTests {
             File.WriteAllText(file, source);
             var digest = LedgerScope.Id(source);
             var path = PrDeliveryQueue.Enqueue(queue, file, digest, leases, config);
+            var alternate = Path.Combine(dir, "AGENT.json");
+            Assert.Throws<PrHold>(() => PrDeliveryQueue.Enqueue(queue, file, digest, leases, config + ".other"));
+            if (OperatingSystem.IsWindows()) {
+                Assert.Equal(path, PrDeliveryQueue.Enqueue(queue, file, digest, leases, alternate));
+                config = alternate;
+            } else {
+                Assert.Throws<PrHold>(() => PrDeliveryQueue.Enqueue(queue, file, digest, leases, alternate));
+                var original = File.ReadAllText(path);
+                await PrDeliveryQueue.StepAsync(path, alternate, default);
+                Assert.Equal(original, File.ReadAllText(path));
+            }
+            var receiptPath = Path.Combine(queue, digest + ".json");
+            var receipt = JsonSerializer.Serialize(new PrProgress(digest, stoppedState ?? "new", 17, QueueStopped: true), LedgerJson.Options);
+            if (stoppedState is not null) File.WriteAllText(receiptPath, receipt);
             var key = LedgerScope.Id(plan.Repo, plan.Branch);
             using var held = new FileStream(Path.Combine(queue, key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             var before = DateTimeOffset.UtcNow;
             await PrDeliveryQueue.StepAsync(path, config, default);
             PrDeliveryQueue.Job Read() => JsonSerializer.Deserialize<PrDeliveryQueue.Job>(File.ReadAllText(path), LedgerJson.Options)!;
             var busy = Read();
-            Assert.Equal("branch-busy", busy.State);
+            Assert.Equal(expected, busy.State);
+            if (stoppedState is not null) {
+                Assert.Null(busy.Next);
+                Assert.Equal(17, busy.Number);
+                Assert.Equal(0, busy.QuietWaits);
+                Assert.Equal(receipt, File.ReadAllText(receiptPath));
+                return;
+            }
             Assert.InRange(busy.Next!.Value, before.AddSeconds(15), DateTimeOffset.UtcNow.AddSeconds(15));
             Assert.False(File.Exists(Path.Combine(queue, digest + ".json")));
             File.WriteAllText(file + ".pause", "");

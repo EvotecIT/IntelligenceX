@@ -46,6 +46,14 @@ internal sealed record PrProgress(string Digest, string State = "new", int? Numb
     string? Snapshot = null, DateTimeOffset? GreenSince = null, string? MergeCommit = null,
     string? Remote = null, string? Local = null, string? Scratch = null, string? Worktree = null, string? Lease = null, string? Watch = null, string? Discussion = null, string? ResourceKey = null, bool QueueStopped = false) {
     internal bool CanWait => State is "waiting" or "settling" or "cleanup-pending";
+    internal PrProgress StoppedResult() => CanWait ? this with { State = "explicit-enqueue-required" } : this;
+
+    internal static PrProgress? ReadReceipt(string path, string digest) {
+        if (LocalFiles.ReadShared(path) is not { } json) return null;
+        var receipt = JsonSerializer.Deserialize<PrProgress>(json, LedgerJson.Options);
+        if (receipt is null || receipt.Digest != digest) throw new PrHold("receipt-mismatch");
+        return receipt;
+    }
 }
 
 internal static class PrSubmitCommand {
@@ -85,13 +93,20 @@ internal static class PrSubmitCommand {
             var config = Path.GetFullPath(count == 8 ? args[7] : AgentHost.DefaultConfigPath());
             var settings = AgentHost.Load(config);
             var directory = Path.Combine(settings.StateDirectory, "pr-delivery");
-            if (queueDirectory is not null && Path.GetFullPath(directory) != Path.GetFullPath(queueDirectory))
+            if (queueDirectory is not null && !PrDeliveryQueue.SamePath(Path.GetFullPath(directory), Path.GetFullPath(queueDirectory)))
                 throw new PrHold("queue-directory-changed");
             using var ledger = LedgerReadClient.ForLeases(LeaseClientSettings.Load(args[5]));
             Directory.CreateDirectory(directory);
             var key = LedgerScope.Id(plan.Repo.ToLowerInvariant(), plan.Branch);
+            var path = Path.Combine(directory, digest + ".json");
             using var locked = OpenBranchLock(Path.Combine(directory, key + ".lock"), observed is not null);
             if (locked is null) {
+                // A foreground inspection may own the branch. Observe its atomic receipt
+                // without changing it or making a stopped job eligible for another retry.
+                if (PrProgress.ReadReceipt(path, digest) is { QueueStopped: true } stopped) {
+                    observed!(stopped.StoppedResult(), TimeSpan.Zero);
+                    return 1;
+                }
                 if (DateTimeOffset.UtcNow >= plan.Expires || File.Exists(file + ".pause"))
                     throw new PrHold("plan-expired-paused-or-changed");
                 observed!(new(digest, "branch-busy"), TimeSpan.FromSeconds(15));
@@ -104,11 +119,8 @@ internal static class PrSubmitCommand {
                 Console.WriteLine(JsonSerializer.Serialize(new { state = "queued", digest, jobFile }));
                 return 0;
             }
-            var path = Path.Combine(directory, digest + ".json");
-            var prior = LocalFiles.ReadShared(path);
-            var state = prior is null ? new PrProgress(digest) :
-                JsonSerializer.Deserialize<PrProgress>(prior, LedgerJson.Options) ?? throw new InvalidDataException();
-            if (state.Digest != digest) throw new InvalidDataException("receipt-mismatch");
+            var prior = PrProgress.ReadReceipt(path, digest);
+            var state = prior ?? new PrProgress(digest);
             if (prior is null && plan.CleanupFrom is { } old) {
                 var receipt = JsonSerializer.Deserialize<PrProgress>(File.ReadAllText(Path.Combine(directory, old + ".json")), LedgerJson.Options);
                 if (receipt?.Digest != old || receipt.ResourceKey != plan.ResourceKey || receipt.MergeCommit is null ||

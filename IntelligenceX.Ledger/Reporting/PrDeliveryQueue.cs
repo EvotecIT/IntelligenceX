@@ -18,6 +18,10 @@ internal static class PrDeliveryQueue {
         }
     }
 
+    // Enrollment and the agent already supply full paths. Keep digest comparisons ordinal.
+    internal static bool SamePath(string? first, string second) =>
+        string.Equals(first, second, ArchiveCleanupStore.PathComparison);
+
     private static void Save(string path, Job job) =>
         LocalFiles.WriteAtomic(path, JsonSerializer.Serialize(job, LedgerJson.Options));
 
@@ -25,14 +29,12 @@ internal static class PrDeliveryQueue {
         var path = Path.Combine(directory, digest + ".job");
         using var guard = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var receiptPath = Path.Combine(directory, digest + ".json");
-        var receipt = LocalFiles.ReadShared(receiptPath) is { } json
-            ? JsonSerializer.Deserialize<PrProgress>(json, LedgerJson.Options) ?? throw new InvalidDataException()
-            : null;
-        if (receipt is not null && receipt.Digest != digest) throw new PrHold("receipt-mismatch");
+        var receipt = PrProgress.ReadReceipt(receiptPath, digest);
         var job = new Job(file, digest, leases, config, DateTimeOffset.UtcNow);
         if (File.Exists(path)) {
             var prior = Read(path);
-            if (prior.Digest != digest || prior.Plan != file || prior.Leases != leases || prior.Config != config)
+            if (prior.Digest != digest || !SamePath(prior.Plan, file) || !SamePath(prior.Leases, leases) ||
+                !SamePath(prior.Config, config))
                 throw new PrHold("queue-identity-mismatch");
             if (prior.Next.HasValue && receipt?.QueueStopped != true) return path;
             job = prior with { State = "queued", Next = job.Next };
@@ -53,7 +55,7 @@ internal static class PrDeliveryQueue {
     internal static async Task StepAsync(string path, string config, CancellationToken stop) {
         using var guard = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var job = Read(path);
-        if (job.Next is not { } due || due > DateTimeOffset.UtcNow || job.Config != config ||
+        if (job.Next is not { } due || due > DateTimeOffset.UtcNow || !SamePath(job.Config, config) ||
             job.Digest != Path.GetFileNameWithoutExtension(path)) return;
         var next = job.Advance(new(job.Digest, "invalid-plan"), DateTimeOffset.UtcNow);
         await PrSubmitCommand.RunAsync(["pr-submit", job.Plan, "--apply", job.Digest, "--leases", job.Leases, "--config", config],
@@ -79,7 +81,7 @@ internal static class PrDeliveryQueue {
                         if (running.ContainsKey(path)) continue;
                         try {
                             var job = Read(path);
-                            if (job.Config != config || job.Digest != Path.GetFileNameWithoutExtension(path) ||
+                            if (!SamePath(job.Config, config) || job.Digest != Path.GetFileNameWithoutExtension(path) ||
                                 job.Next is not { } due || due > DateTimeOffset.UtcNow) continue;
                             cursor = path;
                             var execution = ExecuteAsync(path, config, stop);

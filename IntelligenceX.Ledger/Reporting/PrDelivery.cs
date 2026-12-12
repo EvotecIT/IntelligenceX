@@ -49,7 +49,7 @@ internal sealed class PrDelivery(PrDeliveryPlan plan, PrProgress state, IPrDeliv
 
     internal async Task<PrProgress> StepAsync(bool background = false, Action? active = null) {
         if (background && _state.QueueStopped)
-            return _state.CanWait ? _state with { State = "explicit-enqueue-required" } : _state;
+            return _state.StoppedResult();
         try {
             active?.Invoke();
             return await AdvanceAsync();
