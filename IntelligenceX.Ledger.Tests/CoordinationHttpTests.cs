@@ -872,7 +872,7 @@ public sealed class CoordinationHttpTests {
         var endpoint = $"http://127.0.0.1:{port}/";
         var enrollmentPath = Path.Combine(directory, "enrollment.json");
         await File.WriteAllTextAsync(enrollmentPath, JsonSerializer.Serialize(enrollment, Json));
-        var settings = new LedgerSettings { DataDirectory = directory, Port = port,
+        var settings = new LedgerSettings { DataDirectory = directory, Port = port, GitHub = false,
             ReadToken = new('r', 32), WriteToken = new('w', 32), CoordinationConfigPath = enrollmentPath,
             ExpectedReporters = new() { ["synthetic-machine"] = ["synthetic-reporter"] } };
         var config = Path.Combine(directory, "settings.json");

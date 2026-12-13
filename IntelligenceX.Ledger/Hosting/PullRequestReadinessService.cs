@@ -6,7 +6,7 @@ using IntelligenceX.Telemetry.GitHub;
 namespace IntelligenceX.Ledger.Hosting;
 
 /// <summary>Bounded 60-second GitHub cache, joined with the reporter's existing checkout evidence.</summary>
-internal sealed partial class PullRequestReadinessService(LedgerStore store, GitHubUsageMeter? usage = null) {
+internal sealed partial class PullRequestReadinessService(LedgerStore store, GitHubUsageMeter? usage = null, bool enabled = true) {
     private sealed class Flight {
         internal readonly SemaphoreSlim Gate = new(1, 1);
         internal int Users;
@@ -126,6 +126,7 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
 
     private async Task<T> ReadGitHubAsync<T>(string repo, Func<GitHubDashboardService, Task<T>> read, CancellationToken token) {
         const string component = "ledger-readiness";
+        if (!enabled) throw new InvalidOperationException("GitHub reads are turned off.");
         var credentials = await GitHubCredentialResolver.ResolveRepositoryAccessAsync(token);
         if (!credentials.HasToken) throw new InvalidOperationException("GitHub credentials unavailable.");
         return await _route.ReadAsync(repo, () => CreateGitHubClient(credentials, component),
