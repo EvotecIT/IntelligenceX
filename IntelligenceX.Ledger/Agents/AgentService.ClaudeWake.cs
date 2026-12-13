@@ -42,6 +42,7 @@ internal sealed partial class AgentService {
         var signals = LoadClaudeSignals();
         var now = DateTimeOffset.UtcNow;
         foreach (var session in items.GroupBy(item => item.SessionId, StringComparer.OrdinalIgnoreCase)) {
+            if (Deferred("signal:" + session.Key)) continue;
             var path = LedgerInbox.WakeSignalPath(_settings.HookState, session.Key);
             var evidence = path is null ? "claude-native-session-id-required" : !File.Exists(path) ? "claude-session-not-enrolled" : null;
             var due = evidence is null ? session.Where(item => ClaudeSignalDue(signals.GetValueOrDefault(item.Id), _policy, now)).ToArray() : [];
@@ -50,14 +51,17 @@ internal sealed partial class AgentService {
             if (due.Length > 0) {
                 // Recorded first: a lost signal leaves the item for the next one, a repeated one could start a turn each sweep.
                 LocalFiles.WriteAtomic(ClaudeSignalsFile, JsonSerializer.Serialize(signals));
-                try { LocalFiles.WriteAtomic(path!, Guid.NewGuid().ToString("N")); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
-                    // No signal went out, so it doesn't count as one.
+                try {
+                    LocalFiles.WriteAtomic(path!, Guid.NewGuid().ToString("N"));
+                    Succeeded("signal:" + session.Key);
+                } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                    // No signal went out, so it doesn't count as one; it is tried again less and less often.
                     foreach (var item in due) {
                         if (before.TryGetValue(item.Id, out var prior)) signals[item.Id] = prior;
                         else signals.Remove(item.Id);
                     }
                     LocalFiles.WriteAtomic(ClaudeSignalsFile, JsonSerializer.Serialize(signals));
+                    Backoff("signal:" + session.Key);
                     Log("claude-signal-failed", session.Key + " " + error.GetType().Name);
                     continue;
                 }
