@@ -45,11 +45,22 @@ internal sealed partial class AgentService {
             var path = LedgerInbox.WakeSignalPath(_settings.HookState, session.Key);
             var evidence = path is null ? "claude-native-session-id-required" : !File.Exists(path) ? "claude-session-not-enrolled" : null;
             var due = evidence is null ? session.Where(item => ClaudeSignalDue(signals.GetValueOrDefault(item.Id), _policy, now)).ToArray() : [];
+            var before = due.Where(item => signals.ContainsKey(item.Id)).ToDictionary(item => item.Id, item => signals[item.Id]);
             foreach (var item in due) signals[item.Id] = new(now, (signals.GetValueOrDefault(item.Id)?.Count ?? 0) + 1);
             if (due.Length > 0) {
                 // Recorded first: a lost signal leaves the item for the next one, a repeated one could start a turn each sweep.
                 LocalFiles.WriteAtomic(ClaudeSignalsFile, JsonSerializer.Serialize(signals));
-                LocalFiles.WriteAtomic(path!, Guid.NewGuid().ToString("N"));
+                try { LocalFiles.WriteAtomic(path!, Guid.NewGuid().ToString("N")); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                    // No signal went out, so it doesn't count as one.
+                    foreach (var item in due) {
+                        if (before.TryGetValue(item.Id, out var prior)) signals[item.Id] = prior;
+                        else signals.Remove(item.Id);
+                    }
+                    LocalFiles.WriteAtomic(ClaudeSignalsFile, JsonSerializer.Serialize(signals));
+                    Log("claude-signal-failed", session.Key + " " + error.GetType().Name);
+                    continue;
+                }
             }
             foreach (var item in session.Except(due)) {
                 // The session gets a minute to collect before the item says that it waits.

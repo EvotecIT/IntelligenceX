@@ -15,10 +15,11 @@ public sealed partial class CoordinationEngine {
     private void DeliveryHost(CoordinationResultOutbox result, CoordinationPrincipal caller) =>
         Require(caller.Role == "host" && caller.MachineId == result.ReturnTo.MachineId, "result-host-conflict");
 
-    /// <summary>False while the request's goal is paused, stopped or changed, or its requester is held. Such a result isn't
-    /// offered to the hosts, which would be refused on every attempt; it returns to their feed once that is lifted.</summary>
+    /// <summary>False while the request's goal is paused, stopped or changed. Such a result isn't offered to the hosts, which
+    /// would be refused on every attempt; it returns to their feed once that is lifted. A requester that isn't ready doesn't
+    /// hide it, because the host refreshes the requester before it begins the delivery.</summary>
     internal bool DeliveryAllowed(CoordinationWork work) => state.Goals.TryGetValue(work.Request.GoalId, out var goal) &&
-        !goal.Stopped && !goal.Paused && Authorized(work, goal) && RequesterReady(work);
+        !goal.Stopped && !goal.Paused && Authorized(work, goal);
 
     /// <summary>Persists the exclusive send intent before a destination host invokes its supported client.
     /// A persisted sending/uncertain attempt cannot be retried, including after restart. A new attempt id is
@@ -33,7 +34,7 @@ public sealed partial class CoordinationEngine {
         Require(attempts is null || attempts.Generation != generation || !attempts.AttemptIds.Contains(attemptId),
             "delivery-needs-reconciliation");
         var work = state.Work[id];
-        Require(DeliveryAllowed(work) &&
+        Require(DeliveryAllowed(work) && RequesterReady(work) &&
             MatchesRecipient(result.ReturnTo, out var recipient, IsAsk(work) || RootRequesterRecipient(work.Requester, result.ReturnTo)) &&
             Available(recipient), "result-recipient-held");
         if (result.ReturnTo.ParentRequestId is { } parentId) {
