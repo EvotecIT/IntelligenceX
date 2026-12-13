@@ -34,7 +34,9 @@ internal static partial class CoordinationEndpoints {
             var project = caller.ProjectKeyForSubmission(request.Repo);
             CoordinationValidation.Require(caller.AllowsProject(request.Repo) || caller.Role == "operator" &&
                 (CoordinationProjects.RepositoryOwner(project) is null || caller.HasConfiguredOwner(request.Repo)), "project-not-authorized");
+            // The repository is named in full and authorized above, so its own short name is enough for the project.
             CoordinationValidation.Require(project == caller.ProjectKey(request.Project) ||
+                string.Equals(request.Project, request.Repo[(request.Repo.IndexOf('/') + 1)..], StringComparison.OrdinalIgnoreCase) ||
                 caller.HasExplicitRepositoryMapping(request.Repo, request.Project), "pr-watch-repository-not-enrolled");
             request = request with { Project = project, Repo = CoordinationProjects.ProjectKey(request.Repo) };
             CoordinationValidation.Require(request.Action != "merge" || merges?.EnabledFor(request.Repo) == true,

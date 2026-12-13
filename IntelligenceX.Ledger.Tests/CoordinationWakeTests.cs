@@ -638,7 +638,7 @@ public sealed class CoordinationWakeTests {
         Assert.Equal("waiting", state.Wakes["wake-1"].State);
 
         engine.ChecksFinished("EvotecIT/Sample", 7, "Passed.", Now);
-        engine.Wake(new("timer", "Later.", "claude", "session-b", AfterMinutes: 5), Sessions);
+        engine.Wake(new("timer", "Later.", "codex", "thread-a", AfterMinutes: 5), Sessions);
         Assert.Equal("wake-limit-reached", Assert.Throws<CoordinationConflictException>(() =>
             engine.Wake(Ci("wake-2", pr: 8), Sessions)).Message);
 
@@ -656,10 +656,27 @@ public sealed class CoordinationWakeTests {
         engine.Wake(Ci(), Sessions);
         Assert.Equal("waiting", engine.Wake(Ci("wake-2"), Sessions).State);
         Assert.Equal("cancelled", state.Wakes["wake-1"].State);
-        // A Claude session that shares the Codex thread's id is a different session: nothing to replace, so the limit holds.
-        Assert.Equal("wake-limit-reached", Assert.Throws<CoordinationConflictException>(() =>
-            engine.Wake(new("claude-ci", "Same PR, other provider.", "claude", "thread-a", Repo: "EvotecIT/Sample", Pr: 7), Sessions)).Message);
+        // A Claude session that shares the Codex thread's id is a different session: nothing to replace, and a limit of its own.
+        engine.Wake(new("claude-ci", "Same PR, other provider.", "claude", "thread-a", Repo: "EvotecIT/Sample", Pr: 7), Sessions);
         Assert.Equal("waiting", state.Wakes["wake-2"].State);
+        Assert.Equal("wake-limit-reached", Assert.Throws<CoordinationConflictException>(() =>
+            engine.Wake(new("claude-timer", "Later.", "claude", "thread-a", AfterMinutes: 5), Sessions)).Message);
+    }
+
+    [Fact]
+    public void ADueWakeNoSessionPicksUpStopsCountingAfterTheExpiry() {
+        var state = CreateState();
+        state.Policy.Ask = state.Policy.Ask with { MaximumWakes = 1 };
+        new CoordinationEngine(state, Now).Wake(new("timer", "Later.", "claude", "session-b", AfterMinutes: 60), Sessions);
+        var due = Now.AddMinutes(60);
+        new CoordinationEngine(state, due).ApplyWakes();
+
+        new CoordinationEngine(state, due.AddHours(state.Policy.Ask.WakeExpiryHours).AddMinutes(-1)).ApplyWakes();
+        Assert.Equal("due", state.Wakes["timer"].State);
+        var expired = new CoordinationEngine(state, due.AddHours(state.Policy.Ask.WakeExpiryHours));
+        expired.ApplyWakes();
+        Assert.Equal(("refused", "wake-not-picked-up"), (state.Wakes["timer"].State, state.Wakes["timer"].Outcome));
+        Assert.Equal("waiting", expired.Wake(new("next", "Later.", "claude", "session-b", AfterMinutes: 5), Sessions).State);
     }
 
     [Theory]

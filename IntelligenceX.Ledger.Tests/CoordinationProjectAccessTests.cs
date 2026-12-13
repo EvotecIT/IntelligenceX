@@ -142,6 +142,8 @@ public sealed class CoordinationProjectAccessTests {
             var watch = new CoordinationPrWatchRequest("approved-owner-watch", "ExampleOrg/Widget", "exampleorg/WIDGET", 1,
                 "codex", "requester-thread");
             Assert.Equal("exampleorg/widget", (await sessions.WatchPullRequestAsync(watch, token)).Repo);
+            Assert.Equal("exampleorg/widget", (await sessions.WatchPullRequestAsync(
+                watch with { Id = "short-name-watch", Project = "Widget" }, token)).Repo);
             var mismatched = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
                 sessions.WatchPullRequestAsync(watch with { Id = "different-owner-watch", Project = "SecondOrg/Widget" }, token));
             Assert.Equal("pr-watch-repository-not-enrolled", mismatched.ErrorCode);
