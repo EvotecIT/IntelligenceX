@@ -10,6 +10,16 @@ public sealed partial class CoordinationEngine {
     private static readonly Regex RepoName = new("^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$", RegexOptions.CultureInvariant);
     private static bool WakeClosed(CoordinationWake wake) => wake.State is "delivered" or "uncertain" or "cancelled" or "refused";
 
+    // Every session on a machine shares one client, so the limit is per session: a busy or closed session can't use up the
+    // others' wakes. The client's own ceiling, for wakes and for pull request watches, only keeps the state bounded.
+    private const int MaximumClientWakes = 1024;
+
+    private bool WithinWakeLimit(string owner, string provider, string session, int replaced = 0) {
+        var open = state.Wakes.Values.Where(w => w.Owner == owner && !WakeClosed(w)).ToArray();
+        return open.Length - replaced < MaximumClientWakes &&
+            open.Count(w => w.Provider == provider && w.MatchesSession(session)) - replaced < state.Policy.Ask.MaximumWakes;
+    }
+
     private static bool CodexBackgroundHold(string? evidence) =>
         evidence is "codex-background-connection-unavailable" or "codex-background-resume-unavailable" or
             "codex-background-queue-busy" or "codex-background-queue-unavailable";
@@ -83,10 +93,9 @@ public sealed partial class CoordinationEngine {
         // A newer CI wake for the same session (provider and id) and pull request replaces the waiting one.
         var replaced = ci ? state.Wakes.Values.Where(w => w.State == "waiting" && w.Owner == caller.Id && w.Provider == request.SessionProvider &&
             w.MatchesSession(session) && string.Equals(w.Repo, request.Repo, StringComparison.OrdinalIgnoreCase) && w.Pr == request.Pr).ToArray() : [];
-        // Due wakes count until delivered, so a host that stays offline can't let a client build an unbounded backlog. The
-        // count is taken after the replacement, so replacing a wake at the limit is allowed.
-        Require(state.Wakes.Values.Count(w => w.Owner == caller.Id && w.State is "waiting" or "due") - replaced.Length < state.Policy.Ask.MaximumWakes,
-            "wake-limit-reached");
+        // Due wakes count until delivered or expired. The count is taken after the replacement, so replacing a wake at the
+        // limit is allowed.
+        Require(WithinWakeLimit(caller.Id, request.SessionProvider, session, replaced.Length), "wake-limit-reached");
         foreach (var older in replaced)
             Close(older with { Outcome = "Replaced by wake " + request.Id + "." }, "cancelled", caller.Id);
         // A timed wake's only deadline is its time; the expiry applies to waiting for checks.
@@ -117,8 +126,8 @@ public sealed partial class CoordinationEngine {
         return Close(wake, "cancelled", caller.Id);
     }
 
-    /// <summary>Every pull request that waiting wakes watch, for the service's checks reader. A client may hold
-    /// ask.maximumWakes, so the list stays bounded; each read is cached for a minute.</summary>
+    /// <summary>Every pull request that waiting wakes watch, for the service's checks reader. The wake limits keep the list
+    /// bounded; each read is cached for a minute.</summary>
     public (string Repo, int Pr)[] WatchedPullRequests() => state.Wakes.Values
         .Where(w => w.State == "waiting" && w.Repo is not null && w.Pr is not null)
         .Select(w => (w.Repo!.ToLowerInvariant(), w.Pr!.Value)).Distinct().ToArray();
@@ -151,7 +160,8 @@ public sealed partial class CoordinationEngine {
     private Dictionary<string, CoordinationWake> WakeTable(CoordinationWake wake) =>
         wake.Message is null ? state.Wakes : state.ThreadMessages;
 
-    /// <summary>Timed wakes fall due, wakes past their expiry are delivered as expired, a delivery left sending past the
+    /// <summary>Timed wakes fall due, wakes past their expiry are delivered as expired, due wakes no session picks up are
+    /// closed, a delivery left sending past the
     /// policy's wait becomes uncertain (never resent), and closed wakes are dropped after the retention period.</summary>
     internal void ApplyWakes() {
         var unconfirmed = TimeSpan.FromMinutes(state.Policy.Ask.DeliveryUnconfirmedMinutes);
@@ -171,6 +181,10 @@ public sealed partial class CoordinationEngine {
                 wake.Id.StartsWith("pr-note-", StringComparison.Ordinal) && wake.ExpiresAtUtc <= now &&
                 wake.Delivery is null or { Stage: "held" })
                 Close(wake with { Outcome = "pr-notice-expired" }, "refused", "service");
+            // The session may never open again, so a due wake gets the same time to be picked up as it had to fall due.
+            else if (wake.Message is null && wake.State == "due" && wake.Delivery is null or { Stage: "held" } &&
+                wake.DueAtUtc is { } due && now - due >= TimeSpan.FromHours(state.Policy.Ask.WakeExpiryHours))
+                Close(wake with { Outcome = "wake-not-picked-up" }, "refused", "service");
             else if (wake.Message is not null && wake.State == "due" && wake.Delivery is null or { Stage: "held" }) {
                 var reason = !MessageMachineEnabled(wake.MachineId) ? "target-machine-unavailable"
                     : wake.ExpiresAtUtc <= now ? "target-did-not-accept-before-deadline" : null;

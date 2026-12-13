@@ -91,6 +91,15 @@ public sealed class CoordinationProjectAccessTests {
     }
 
     [Fact]
+    public void AShortProjectNameStandsForItsRepositoryUnlessItNamesAnother() {
+        var caller = new CoordinationPrincipal("sessions", "client", "unused", ["sample"], "synthetic-machine");
+        Assert.True(caller.IsShortNameOf("Widget", "ExampleOrg/widget"));
+        Assert.False(caller.IsShortNameOf("Gadget", "ExampleOrg/Widget"));
+        var mapped = caller with { ExplicitRepositoryProjects = new Dictionary<string, string> { ["otherorg/other"] = "Widget" } };
+        Assert.False(mapped.IsShortNameOf("Widget", "ExampleOrg/Widget"));
+    }
+
+    [Fact]
     public async Task ConfiguredOwnersGrantOnlyQualifiedRepositoriesAndKeepOtherOwnersOut() {
         var clientToken = new string('s', 32);
         var operatorToken = new string('o', 32);
@@ -142,6 +151,9 @@ public sealed class CoordinationProjectAccessTests {
             var watch = new CoordinationPrWatchRequest("approved-owner-watch", "ExampleOrg/Widget", "exampleorg/WIDGET", 1,
                 "codex", "requester-thread");
             Assert.Equal("exampleorg/widget", (await sessions.WatchPullRequestAsync(watch, token)).Repo);
+            Assert.Equal("exampleorg/widget", (await sessions.WatchPullRequestAsync(
+                watch with { Id = "short-name-watch", Project = "Widget" }, token)).Repo);
+            Assert.Null((await sessions.PullRequestReviewStatusAsync("Widget", "ExampleOrg/Widget", 1, Commit, new('a', 40), token)).Review);
             var mismatched = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
                 sessions.WatchPullRequestAsync(watch with { Id = "different-owner-watch", Project = "SecondOrg/Widget" }, token));
             Assert.Equal("pr-watch-repository-not-enrolled", mismatched.ErrorCode);

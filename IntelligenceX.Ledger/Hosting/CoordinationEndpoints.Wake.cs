@@ -35,6 +35,7 @@ internal static partial class CoordinationEndpoints {
             CoordinationValidation.Require(caller.AllowsProject(request.Repo) || caller.Role == "operator" &&
                 (CoordinationProjects.RepositoryOwner(project) is null || caller.HasConfiguredOwner(request.Repo)), "project-not-authorized");
             CoordinationValidation.Require(project == caller.ProjectKey(request.Project) ||
+                caller.IsShortNameOf(request.Project, request.Repo) ||
                 caller.HasExplicitRepositoryMapping(request.Repo, request.Project), "pr-watch-repository-not-enrolled");
             request = request with { Project = project, Repo = CoordinationProjects.ProjectKey(request.Repo) };
             CoordinationValidation.Require(request.Action != "merge" || merges?.EnabledFor(request.Repo) == true,
@@ -49,6 +50,8 @@ internal static partial class CoordinationEndpoints {
             var key = caller.ProjectKey(project);
             var mappingUnknown = !caller.RepositoryCatalogAvailable && CoordinationProjects.RepositoryOwner(key) is null &&
                 caller.Projects.Contains(key, StringComparer.Ordinal);
+            // While the project directory is unavailable, a granted project keeps the key its reviews were stored under.
+            if (!mappingUnknown && caller.IsShortNameOf(project, repo)) key = caller.ProjectKey(repo);
             var mappedExplicitly = caller.HasExplicitRepositoryMapping(repo, key);
             CoordinationValidation.Require(key == caller.ProjectKey(repo) || mappedExplicitly || mappingUnknown, "pr-watch-repository-not-enrolled");
             repo = CoordinationProjects.ProjectKey(repo);

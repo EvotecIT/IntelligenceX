@@ -101,6 +101,16 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
         ExplicitRepositoryProjects?.GetValueOrDefault(CoordinationProjects.ProjectKey(repository)) == project &&
         Projects.Contains(project, StringComparer.Ordinal);
 
+    // The short name of a repository named in full is enough, unless that name already stands for another repository.
+    internal bool IsShortNameOf(string project, string repository) {
+        var key = CoordinationProjects.ProjectKey(repository);
+        return string.Equals(project, key[(key.IndexOf('/') + 1)..], StringComparison.OrdinalIgnoreCase) &&
+            !(RepositoryAliases ?? Empty).Concat(ExplicitRepositoryProjects ?? Empty).Any(pair =>
+                pair.Key != key && string.Equals(pair.Value, project, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly IReadOnlyDictionary<string, string> Empty = new Dictionary<string, string>();
+
     internal CoordinationPrincipal WithProjectPolicy(CoordinationPolicy policy) {
         var scoped = WithAddedProjects(policy.Projects);
         return scoped.AllowedRepositoryOwners.Length == 0 && policy.AllowedRepositoryOwners.Length == 0 ? scoped

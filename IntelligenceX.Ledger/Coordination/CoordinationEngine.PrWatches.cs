@@ -41,7 +41,10 @@ public sealed partial class CoordinationEngine {
                 Same(existing.Request with { Project = request.Project }, request), "pr-watch-id-conflict");
             return existing.View;
         }
-        Require(state.PrWatches.Values.Count(entry => entry.Owner == caller.Id && entry.View.State == "watching") <
+        var watching = state.PrWatches.Values.Where(entry => entry.Owner == caller.Id && entry.View.State == "watching").ToArray();
+        Require(watching.Length < MaximumClientWakes && watching.Count(entry =>
+            entry.Request.SessionProvider == request.SessionProvider &&
+            CoordinationWake.SameSession(request.SessionProvider, entry.Request.SessionId, request.SessionId)) <
             state.Policy.Ask.MaximumWakes, "pr-watch-limit-reached");
         var view = new CoordinationPrWatch(request.Id, request.Repo, request.Number, "watching", now, request.Events) {
             Action = request.Action, Merge = request.ExpectedHead is { } head ? new("waiting", head) : null
@@ -170,7 +173,7 @@ public sealed partial class CoordinationEngine {
         if (entry.Pending is not { Length: > 0 } pending ||
             entry.View.NotificationId is { } id && state.Wakes.TryGetValue(id, out var wake) && !WakeClosed(wake) ||
             entry.OwnerNotificationId is { } copy && state.ThreadMessages.TryGetValue(copy, out var message) && !WakeClosed(message) ||
-            state.Wakes.Values.Count(w => w.Owner == entry.Owner && !WakeClosed(w)) >= state.Policy.Ask.MaximumWakes) return false;
+            !WithinWakeLimit(entry.Owner, entry.Request.SessionProvider, entry.Request.SessionId)) return false;
         var notice = pending[0];
         var pr = entry.Request;
         var observation = notice.Observation;

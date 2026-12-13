@@ -51,9 +51,10 @@ public sealed record AskPolicy {
     /// after that it waits for the session's next turn (inbox hook).</summary>
     public int UnreachableRetries { get; set; } = 1;
     public double UnreachableRetryMinutes { get; set; } = 30;
-    /// <summary>How long a wake waits for its pull request's checks before it is delivered as expired.</summary>
+    /// <summary>How long a wake waits for its pull request's checks before it is delivered as expired, and how long a due
+    /// wake waits for its session before it is closed.</summary>
     public double WakeExpiryHours { get; set; } = 72;
-    /// <summary>Waiting wakes one session client may hold.</summary>
+    /// <summary>Waiting and due wakes one session may hold, and pull requests it may watch.</summary>
     public int MaximumWakes { get; set; } = 64;
 }
 
