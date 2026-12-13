@@ -259,6 +259,17 @@ public sealed class CoordinationWakeTests {
     }
 
     [Fact]
+    public void AWatchOfAnUnreadableRepositorySaysSoOnceAndStays() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.WatchPullRequest(new("watch", "sample", "EvotecIT/Sample", 7, "codex", "Thread-A"), Sessions);
+        Assert.Equal(1, engine.PullRequestNotReadable("evotecit/sample", 7, "Can't read it."));
+        Assert.Equal(0, engine.PullRequestNotReadable("evotecit/sample", 7, "Can't read it."));
+        Assert.Equal("Can't read it.", Assert.Single(engine.WakesToDeliver(PcHost, 0).Items).Outcome);
+        Assert.Equal("watching", engine.PullRequestWatchStatus("watch", Sessions).State);
+    }
+
+    [Fact]
     public void QuietMonitorBatchesInitialFailuresAndFeedbackAndSuppressesRoutineTransitions() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);

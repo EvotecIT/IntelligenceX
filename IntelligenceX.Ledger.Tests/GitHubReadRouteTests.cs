@@ -35,6 +35,19 @@ public sealed class GitHubReadRouteTests {
         Assert.Equal((2, 3), (app, user));
     }
 
+    [Fact]
+    public async Task TheAppIsTriedAgainWhenTheUserLosesAccess() {
+        var route = new GitHubReadRoute(() => DateTimeOffset.UnixEpoch);
+        string app = Refused, user = "{}", body = "";
+        Task<string> Read() => route.ReadAsync("example/private", () => Client(body = app), () => Client(body = user), async github => {
+            if (body == Refused) await github.FetchPullRequestReadinessAsync("example/private", 7);
+            return body;
+        });
+        await Read();
+        (app, user) = ("{ }", Refused);
+        Assert.Equal("{ }", await Read());
+    }
+
     [Theory]
     [InlineData(NoPullRequest, true)]
     [InlineData(Refused, false)]

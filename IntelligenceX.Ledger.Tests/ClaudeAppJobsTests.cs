@@ -87,9 +87,40 @@ public sealed class ClaudeAppJobsTests : IDisposable {
         await Until(() => File.Exists(job), limit.Token);
         await limit.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => turn);
-        File.SetLastWriteTimeUtc(job, DateTime.UtcNow.AddMinutes(-3));
+        Assert.False(File.Exists(job));
         Assert.Equal(0, (await HookAsync(Chat, "FileChanged")).Exit);
         Assert.DoesNotContain("Ledger job.", (await HookAsync(Chat, "UserPromptSubmit", "hello")).Text);
+    }
+
+    // Protects the workspace: a job that ran too long or was cancelled still runs in the chat until the chat says otherwise,
+    // also after the chat stopped taking new jobs.
+    [Fact]
+    public async Task NothingElseRunsUntilTheChatConfirmsTheStop() {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await TurnOnAsync();
+        var folder = Path.Combine(ClaudeAppJobs.Root(_state), Job, "one");
+        var answer = Path.Combine(folder, ClaudeAppJobs.AnswerFile);
+        var started = false;
+        var turn = Run("one", false, () => started = true, limit.Token);
+        await Until(() => File.Exists(Path.Combine(folder, ClaudeAppJobs.JobFile)), limit.Token);
+        await HookAsync(Chat, "UserPromptSubmit", "hello");
+        await Until(() => started, limit.Token);
+        await HookAsync(Chat, "UserPromptSubmit", ClaudeAppJobs.Off);
+
+        File.WriteAllText(answer, "{}");
+        await Task.Delay(200, limit.Token);
+        Assert.False(turn.IsCompleted);
+        File.Delete(answer);
+        File.SetLastWriteTimeUtc(Path.Combine(folder, ClaudeAppJobs.ClaimFile), DateTime.UtcNow.AddHours(-4));
+        await Until(() => File.Exists(Path.Combine(folder, ClaudeAppJobs.StopFile)), limit.Token);
+        Assert.False(turn.IsCompleted);
+        Assert.False(new ClaudeAppRunner(_state).Stop(Job, DateTimeOffset.UtcNow));
+        Assert.Equal(2, (await HookAsync(Chat, "FileChanged")).Exit);
+        Assert.Contains("Ledger job to stop", (await HookAsync(Chat, "UserPromptSubmit", ClaudeAppJobs.Trigger)).Text);
+        Assert.DoesNotContain("Ledger job to stop", (await HookAsync(Chat, "UserPromptSubmit", "hello")).Text);
+        File.WriteAllText(answer, ClaudeAppJobs.Stopped);
+        Assert.Equal("timed-out", (await turn).Status);
+        Assert.True(new ClaudeAppRunner(_state).Stop(Job, DateTimeOffset.UtcNow));
     }
 
     [Fact]
@@ -119,6 +150,8 @@ public sealed class ClaudeAppJobsTests : IDisposable {
         Assert.True(service.CanCreateHelper("claude"));
         await HookAsync(Chat, "UserPromptSubmit", ClaudeAppJobs.Off);
         Assert.Null(ClaudeAppJobs.Host(_state));
+        service.CheckAppChat(DateTimeOffset.UtcNow);
+        Assert.False(service.CanCreateHelper("claude"));
     }
 
     public void Dispose() { try { Directory.Delete(_state, recursive: true); } catch (IOException) { } }

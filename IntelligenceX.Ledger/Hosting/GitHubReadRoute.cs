@@ -14,8 +14,14 @@ internal sealed class GitHubReadRoute(Func<DateTimeOffset>? clock = null) {
     internal async Task<T> ReadAsync<T>(string repository, Func<GitHubDashboardService> primary, Func<GitHubDashboardService>? user,
         Func<GitHubDashboardService, Task<T>> read) {
         if (user is not null && PrefersUser(repository)) {
-            using var remembered = user();
-            return await read(remembered).ConfigureAwait(false);
+            try {
+                using var remembered = user();
+                return await read(remembered).ConfigureAwait(false);
+            } catch (GitHubRepositoryAccessException) {
+                // The user lost access meanwhile; the App may have gained it.
+                lock (_userUntil) _userUntil.Remove(repository);
+                user = null;
+            }
         }
         try {
             using var github = primary();

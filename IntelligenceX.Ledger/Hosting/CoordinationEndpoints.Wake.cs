@@ -6,14 +6,13 @@ namespace IntelligenceX.Ledger.Hosting;
 internal static partial class CoordinationEndpoints {
     private static void MapWakes(WebApplication app, CoordinationStore store, PullRequestReadinessService? readiness) {
         app.MapPost(Prefix + "/wakes", async (CoordinationWakeRequest wake, HttpContext http, CancellationToken ct) => {
-            var accepted = await store.ExecuteAsync((engine, _) => engine.Wake(wake, Caller(http)), DateTimeOffset.UtcNow, ct);
-            // Checked after the engine has validated the request. Said now instead of waiting days for checks nobody can read.
-            if (accepted is { State: "waiting", Repo: { } repo, Pr: { } pr } && readiness is not null &&
-                await readiness.CannotWatchAsync(repo, pr, ct)) {
-                await store.ExecuteAsync((engine, _) => engine.CancelWake(accepted.Id, Caller(http)), DateTimeOffset.UtcNow, ct);
-                CoordinationValidation.Require(false, PullRequestReadinessService.RepositoryNotReadable);
-            }
-            return Results.Ok(accepted);
+            var caller = Caller(http);
+            // Said now instead of waiting days for checks nobody can read, and before the new wake replaces an older one.
+            // Anything invalid is left to the engine, and a repeated id gets its existing wake.
+            if (readiness is not null && caller.Role == "client" && wake is { Id: not null, Repo: { } repo, Pr: > 0 and var pr } &&
+                CoordinationProjects.GitHubProject(repo) is not null && !await store.ReadAsync(state => state.Wakes.ContainsKey(wake.Id), ct))
+                CoordinationValidation.Require(!await readiness.CannotWatchAsync(repo, pr, ct), PullRequestReadinessService.RepositoryNotReadable);
+            return Results.Ok(await store.ExecuteAsync((engine, _) => engine.Wake(wake, caller), DateTimeOffset.UtcNow, ct));
         });
         app.MapGet(Prefix + "/wakes", async (long? afterOrder, string? sessionId, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((engine, _) => engine.WakesToDeliver(Caller(http), Math.Max(0, afterOrder ?? 0),
@@ -48,8 +47,10 @@ internal static partial class CoordinationEndpoints {
             request = request with { Project = project, Repo = CoordinationProjects.ProjectKey(request.Repo) };
             CoordinationValidation.Require(request.Action != "merge" || merges?.EnabledFor(request.Repo) == true,
                 "pr-merge-not-configured");
-            CoordinationValidation.Require(readiness is null || !await readiness.CannotWatchAsync(request.Repo, request.Number, ct),
-                PullRequestReadinessService.RepositoryNotReadable);
+            // A repeated id gets its existing watch, whatever GitHub says now.
+            CoordinationValidation.Require(readiness is null || request.Id is null ||
+                await store.PrWatchAsync(engine => engine.HasPullRequestWatch(request.Id), DateTimeOffset.UtcNow, ct) ||
+                !await readiness.CannotWatchAsync(request.Repo, request.Number, ct), PullRequestReadinessService.RepositoryNotReadable);
             return Results.Ok(await store.PrWatchAsync(engine => engine.WatchPullRequest(request, Caller(http)), DateTimeOffset.UtcNow, ct));
         });
         app.MapGet(Prefix + "/pr-watches/{id}", async (string id, HttpContext http, CancellationToken ct) =>
@@ -118,6 +119,8 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
                     await MergeIfAuthorizedAsync(repo, pr, stop).ConfigureAwait(false);
             }
             if (Outcome(read) is not { } outcome) return;
+            if (subscriptions.Contains((repo, pr)) && read.Reasons.Contains(PullRequestReadinessService.RepositoryNotReadable))
+                await store.PrWatchAsync(engine => engine.PullRequestNotReadable(repo, pr, outcome), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
             var cutoff = read.CheckedAtUtc < started ? read.CheckedAtUtc : started;
             await store.ExecuteAsync((engine, _) => engine.ChecksFinished(repo, pr, outcome, cutoff), DateTimeOffset.UtcNow, stop)
                 .ConfigureAwait(false);

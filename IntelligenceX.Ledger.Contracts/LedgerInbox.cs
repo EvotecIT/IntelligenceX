@@ -53,7 +53,7 @@ public static partial class LedgerInbox {
                 return 0;
             }
             if (eventName == "FileChanged" && runsJobs && IsWakeSignal(stateDirectory, session, hook.RootElement) &&
-                ClaudeAppJobs.Offer(stateDirectory, DateTimeOffset.UtcNow)) {
+                ClaudeAppJobs.Offer(stateDirectory, session, DateTimeOffset.UtcNow)) {
                 // The turn this starts also collects whatever else waits for the session.
                 await output.WriteLineAsync(ClaudeAppJobs.Trigger.AsMemory(), timeout.Token).ConfigureAwait(false);
                 await output.FlushAsync(timeout.Token).ConfigureAwait(false);
@@ -84,7 +84,7 @@ public static partial class LedgerInbox {
             using var wakes = CancellationTokenSource.CreateLinkedTokenSource(collect.Token);
             wakes.CancelAfter(CollectBudget - WakeReserve);
             var budget = new InboxBudget();
-            var jobs = runsJobs ? ClaudeAppJobs.Claim(stateDirectory, DateTimeOffset.UtcNow, budget.TryReserve, budget.Release) : [];
+            var jobs = runsJobs ? ClaudeAppJobs.Claim(stateDirectory, session, DateTimeOffset.UtcNow, budget.TryReserve, budget.Release) : [];
             var held = await Task.WhenAll(
                 CollectStoreAsync(() => CoordinationClientSettings.Load(coordinationConfig), bootId, machineId, session,
                     wakeEvidence, transcriptStart, budget, collect.Token, wakes.Token),
@@ -98,11 +98,12 @@ public static partial class LedgerInbox {
                 // Once writing has started the session may have the text. A crash leaves those attempts sending.
                 if (parts.Length > 0) {
                     await output.WriteLineAsync(Format(eventName, Collected.Text(parts))).ConfigureAwait(false);
-                    await output.FlushAsync(timeout.Token).ConfigureAwait(false);
+                    // Set before the flush: a flush that runs out of time may still have delivered the text.
                     printed = true;
+                    await output.FlushAsync(timeout.Token).ConfigureAwait(false);
                 }
             } finally {
-                if (!printed) foreach (var job in jobs) File.Delete(Path.Combine(job.Folder, ClaudeAppJobs.ClaimFile));
+                ClaudeAppJobs.Delivered(jobs, printed);
                 await Task.WhenAll(held.Select(items => items.RecordAsync(printed))).ConfigureAwait(false);
             }
             return 0;

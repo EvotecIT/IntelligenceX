@@ -41,15 +41,24 @@ internal sealed partial class AgentService {
     /// <summary>The user chose a chat for Claude jobs, and it has been closed.</summary>
     internal const string AppChatClosed = "app-chat-closed";
     private DateTimeOffset _appChatPingAt = DateTimeOffset.MinValue;
+    private bool _appChatChosen;
 
     /// <summary>While a chat runs the Claude jobs, Claude is ready when that chat is open; the CLI's sign-in doesn't matter.</summary>
     internal void CheckAppChat(DateTimeOffset now) {
-        if (ClaudeAppJobs.Host(_settings.HookState) is null) return;
-        if (now - ClaudeAppJobs.LastSeen(_settings.HookState) > ClaudeAppJobs.PingAfter && now - _appChatPingAt > TimeSpan.FromMinutes(1)) {
-            _appChatPingAt = now;
-            ClaudeAppRunner.Ping(_settings.HookState);
+        if (ClaudeAppJobs.Host(_settings.HookState) is not { } host) {
+            if (!_appChatChosen) return;
+            // The app's sign-in says nothing about the CLI, which runs the jobs again: not ready until its own check passes.
+            _appChatChosen = false;
+            Observe("claude", false, "signed-out");
+            _signInCheckedAt = DateTimeOffset.MinValue;
+            return;
         }
-        var open = ClaudeAppJobs.Alive(_settings.HookState, now);
+        _appChatChosen = true;
+        if (now - ClaudeAppJobs.LastSeen(_settings.HookState, host) > ClaudeAppJobs.PingAfter && now - _appChatPingAt > TimeSpan.FromMinutes(1)) {
+            _appChatPingAt = now;
+            ClaudeAppRunner.Ping(_settings.HookState, host);
+        }
+        var open = ClaudeAppJobs.Alive(_settings.HookState, host, now);
         Observe("claude", open, open ? "app-chat" : AppChatClosed);
     }
 
