@@ -20,7 +20,7 @@ internal sealed partial class AgentService {
         await EnsureRecipientAsync(result.ReturnTo, stop).ConfigureAwait(false);
         var attempt = "result-" + LocalFiles.Hash(id, result.Generation, result.AttemptId)[..32];
         var pending = Unsent(new("result", id, result.Generation, 0, attempt, "uncertain", "delivery-interrupted"));
-        await _ledger.BeginResultAsync(id, new CoordinationDeliveryIntent(result.Generation, attempt), stop).ConfigureAwait(false);
+        await BeginAsync(pending, () => _ledger.BeginResultAsync(id, new CoordinationDeliveryIntent(result.Generation, attempt), stop)).ConfigureAwait(false);
         SaveReceipt(pending);
         var text = CoordinationResultNotice.Format(result, artifact);
         var (stage, evidence) = await SendToSessionAsync(id, result.ReturnTo, text, stop).ConfigureAwait(false);
@@ -34,7 +34,7 @@ internal sealed partial class AgentService {
         var id = question.RequestId;
         var attempt = "question-" + LocalFiles.Hash(id, question.Number, question.Delivery?.AttemptId)[..32];
         var pending = Unsent(new("question", id, question.Generation, question.Number, attempt, "uncertain", "delivery-interrupted"));
-        await _ledger.QuestionDeliveryAsync(id, question.Number, new("question", attempt, "sending"), stop).ConfigureAwait(false);
+        await BeginAsync(pending, () => _ledger.QuestionDeliveryAsync(id, question.Number, new("question", attempt, "sending"), stop)).ConfigureAwait(false);
         if (question.Kind == "question" && item.ReturnTo.Provider == "codex")
             pending = pending with { QuestionSendStartedAtUtc = DateTimeOffset.UtcNow };
         SaveReceipt(pending);
@@ -60,8 +60,8 @@ internal sealed partial class AgentService {
         var attempt = kind + "-" + LocalFiles.Hash(wake.Id, wake.Delivery?.AttemptId)[..32];
         var pending = Unsent(new(kind, wake.Id, 0, 0, attempt, "uncertain", "delivery-interrupted"));
         try {
-            if (wake.Message is null) await _ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending"), stop).ConfigureAwait(false);
-            else await _ledger.ThreadMessageDeliveryAsync(wake.Id, new(attempt, "sending"), stop).ConfigureAwait(false);
+            await BeginAsync(pending, () => wake.Message is null ? _ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending"), stop)
+                : _ledger.ThreadMessageDeliveryAsync(wake.Id, new(attempt, "sending"), stop)).ConfigureAwait(false);
         } catch (CoordinationCommandRejectedException error) when (error.ErrorCode == "codex-wake-awaiting-pickup") {
             // Another wake claimed this chat after the due feed was read. Nothing was sent.
             return;
@@ -142,15 +142,6 @@ internal sealed partial class AgentService {
 
     private const string MessageRetryPrefix = "message-deliver:";
 
-    /// <summary>The one-shot sender's permission mode and whether a SendMessage success then means the session has it. Under
-    /// ask.claudeSenderMode "recipient" the sender runs in the recipient's recorded mode; under "default" it runs in the
-    /// default mode. The desktop app holds a message from another mode for its user's approval, so a send counts only when
-    /// the two modes match; with no recorded mode nothing is known.</summary>
-    internal static (string? SenderMode, bool Matched) ClaudeDelivery(string policyMode, string? recipientMode) {
-        var sender = policyMode == "recipient" ? recipientMode : null;
-        return (sender, recipientMode is not null && (sender ?? "default") == recipientMode);
-    }
-
     private string ReceiptFile(PendingReceipt receipt) =>
         Path.Combine(_settings.StateDirectory, "receipts", LocalFiles.Hash(receipt.Kind, receipt.RequestId, receipt.Generation, receipt.Number)[..32] + ".json");
 
@@ -162,6 +153,15 @@ internal sealed partial class AgentService {
     private PendingReceipt Unsent(PendingReceipt sending) {
         SaveReceipt(sending with { Stage = "not-submitted", Evidence = "delivery-not-begun" });
         return sending;
+    }
+
+    /// <summary>Begins a delivery. A refused begin left nothing to settle, so its saved receipt goes too.</summary>
+    private async Task BeginAsync(PendingReceipt pending, Func<Task> begin) {
+        try { await begin().ConfigureAwait(false); }
+        catch (CoordinationCommandRejectedException) {
+            File.Delete(ReceiptFile(pending));
+            throw;
+        }
     }
 
     /// <summary>Saves the outcome, then records it in the Ledger; if that fails the file stays and the next sweep retries it.</summary>
@@ -212,42 +212,12 @@ internal sealed partial class AgentService {
     }
 
     /// <summary>Sends text into a session on this machine and records what it cost. Codex threads get a turn (or input
-    /// steered into the running turn) through the app server; Claude sessions get a SendMessage from a one-shot sender.</summary>
+    /// steered into the running turn) through the app server. Claude sessions collect theirs through their own hook.</summary>
     private async Task<(string Stage, string Evidence)> SendToSessionAsync(string requestId, CoordinationReturnBinding to, string text,
         CancellationToken stop, bool usage = true, CodexDeliveryMode mode = CodexDeliveryMode.Existing,
         CancellationToken? followToken = null) {
         var addressed = mode is CodexDeliveryMode.Now or CodexDeliveryMode.Queue;
         var retryKey = (addressed ? MessageRetryPrefix : "deliver:") + requestId;
-        if (to.Provider == "claude") {
-            // SendMessage addresses sessions by the name ListAgents shows; the asker supplied its own.
-            ClaudeSendOutcome sent;
-            var recorded = ClaudeSessionModes.Read(_settings.HookState, to.SessionId);
-            var (senderMode, matched) = ClaudeDelivery(_policy.ClaudeSenderMode, recorded);
-            try {
-                sent = await _claude.SendAsync(to.Address ?? to.SessionId, text, _policy.ClaudeDeliveryModel, stop, senderMode).ConfigureAwait(false);
-            }
-            catch (ClaudeLaunchException error) {
-                // The CLI didn't start, so nothing was sent: the delivery returns to pending and is retried after a pause.
-                Log("delivery-not-submitted", requestId + " claude " + error.Message);
-                Backoff(retryKey);
-                return ("not-submitted", "claude-cli-unavailable");
-            }
-            if (usage) await RecordUsageAsync(requestId, "delivery", "claude", sent.Model, sent.Tokens, sent.CostUsd, to.SessionId, stop).ConfigureAwait(false);
-            if (sent.Stage == "submitted") Succeeded(retryKey);
-            if (sent.Failure is { } failure) Observe("claude", false, failure);
-            else if (sent.Stage == "submitted") Observe("claude", true, "sent");
-            if (sent.Stage == "not-submitted") {
-                Defer(retryKey);
-                // The CLI worked but the session didn't answer: it has ended or isn't open. The message waits for the
-                // session's next turn (inbox hook), and is sent again only as often as the policy allows.
-                if (sent.Failure is null) MarkUnreachable(requestId);
-            }
-            // Sent from another mode, the app may hold it for the user's approval and tells only the sender, which has exited.
-            // A mode the session recorded during the send may not be the one the message met.
-            if (sent.Stage == "submitted" && (!matched || ClaudeSessionModes.Read(_settings.HookState, to.SessionId) != recorded))
-                return ("uncertain", "claude-may-be-held-for-approval");
-            return (sent.Stage, sent.Evidence);
-        }
         // One delivery per thread at a time. A turn this agent started stays open on its private server, which holds the
         // thread: a second delivery then would be refused by that server and queued where nothing reads it, so it waits.
         // The thread is reserved before the first await and released on every outcome except a started turn, whose

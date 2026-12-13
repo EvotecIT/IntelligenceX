@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using IntelligenceX.Ledger.Reporting;
@@ -340,33 +341,60 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     internal async Task<JsonElement> ReadTurnsAsync(string threadId, DateTimeOffset since, CancellationToken token) {
         await using var server = await OpenAsync(token).ConfigureAwait(false);
         // The pickup match allows this much clock skew for receipts without the sender's own time.
-        return await RecentTurnsAsync(server.CallAsync, threadId, since.AddSeconds(-LegacyClockSkewSeconds), token).ConfigureAwait(false);
+        var from = since.AddSeconds(-LegacyClockSkewSeconds);
+        var read = _turnReads.GetValueOrDefault(threadId);
+        // A finished turn takes no more input, so a later check of the same chat only reads what is new.
+        var turns = await RecentTurnsAsync(server.CallAsync, threadId, from, token,
+            read.Since <= from.ToUnixTimeSeconds() ? read.Turns : null).ConfigureAwait(false);
+        _turnReads[threadId] = (from.ToUnixTimeSeconds(), turns);
+        return turns;
     }
 
-    private const long LegacyClockSkewSeconds = 5 * 60;
-    private const int MaximumRecentTurns = 64;
+    private readonly ConcurrentDictionary<string, (long Since, JsonElement? Turns)> _turnReads = new();
 
-    /// <summary>The latest turns, newest first, ending with the first one that started at or before <paramref name="since"/>
-    /// (an input can be steered into it). Turns are read one at a time: a long chat's whole history can be larger than one
+    private const long LegacyClockSkewSeconds = 5 * 60;
+
+    /// <summary>The user inputs of the latest turns, newest first, ending with the first turn that started before
+    /// <paramref name="since"/> (an input can be steered into it; start times are whole seconds, so one in the same second
+    /// doesn't end the read). <paramref name="known"/> is an earlier read that reached at least as far back. Turns are read one at a time: a long chat's whole history can be larger than one
     /// app-server message may be, and the read would then fail on every attempt.</summary>
     internal static async Task<JsonElement> RecentTurnsAsync(
         Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, string threadId, DateTimeOffset since,
-        CancellationToken token) {
+        CancellationToken token, JsonElement? known = null) {
         var turns = new List<JsonElement>();
+        var earlier = known?.EnumerateArray().ToList() ?? [];
         string? cursor = null;
-        while (turns.Count < MaximumRecentTurns) {
+        while (true) {
             var page = await request("thread/turns/list", new JsonObject {
                 ["threadId"] = threadId, ["limit"] = 1, ["sortDirection"] = "desc", ["itemsView"] = "full", ["cursor"] = cursor
             }, CallTimeout, token).ConfigureAwait(false);
             if (!page.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() == 0) break;
-            turns.AddRange(data.EnumerateArray());
-            if (turns[^1].TryGetProperty("startedAt", out var started) && started.ValueKind == JsonValueKind.Number &&
-                started.TryGetInt64(out var at) && at <= since.ToUnixTimeSeconds()) break;
+            var turn = data[0];
+            var id = turn.TryGetProperty("id", out var value) ? value.GetString() : null;
+            var at = id is null ? -1 : earlier.FindIndex(entry => entry.TryGetProperty("id", out var prior) && prior.GetString() == id &&
+                Status(entry) is "completed" or "failed" or "interrupted");
+            if (at >= 0) {
+                var last = earlier.FindIndex(at, entry => StartedBefore(entry, since));
+                turns.AddRange(last < 0 ? earlier.Skip(at) : earlier.Skip(at).Take(last - at + 1));
+                break;
+            }
+            turns.Add(UserInputs(turn));
+            if (StartedBefore(turn, since)) break;
             if (!page.TryGetProperty("nextCursor", out var next) || next.ValueKind != JsonValueKind.String || next.GetString() == cursor) break;
             cursor = next.GetString();
         }
         return JsonSerializer.SerializeToElement(turns);
     }
+
+    private static bool StartedBefore(JsonElement turn, DateTimeOffset since) => turn.TryGetProperty("startedAt", out var started) &&
+        started.ValueKind == JsonValueKind.Number && started.TryGetInt64(out var at) && at < since.ToUnixTimeSeconds();
+
+    /// <summary>The turn without its output, which can be megabytes and isn't needed to find an input.</summary>
+    private static JsonElement UserInputs(JsonElement turn) => JsonSerializer.SerializeToElement(turn.EnumerateObject().ToDictionary(
+        property => property.Name, property => property.Name == "items" && property.Value.ValueKind == JsonValueKind.Array
+            ? JsonSerializer.SerializeToElement(property.Value.EnumerateArray().Where(item =>
+                item.TryGetProperty("type", out var type) && type.GetString() == "userMessage"))
+            : property.Value));
 
     /// <summary>Reads exact inputs from the local queue without resuming or taking ownership of the thread.</summary>
     internal async Task<HashSet<string>> ReadQueuedInputsAsync(Guid threadId, IReadOnlySet<string> expected, CancellationToken token) {

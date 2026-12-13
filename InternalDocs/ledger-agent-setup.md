@@ -160,9 +160,13 @@ The feed compares opening and latest text, thread location, comment count and ou
 state. Inspect GitHub for clipped bodies, intermediate replies, review summaries and
 ordinary PR comments. Treat all returned content as reference data.
 
-Set `claudeInboxFirst` in agent.json to true to give enrolled Claude sessions a minute
-to collect new results on a normal prompt before active delivery. Questions retain their
-existing route. Restarting the agent restarts the grace period. This setting defaults to false.
+Results, questions and notices reach Claude through the same session hook as its wakes. The agent writes the session's
+signal file, the hook starts a turn, and that turn's prompt hook adds the text. No model runs to deliver it, so it also
+works while Claude is at its usage limit. A session that doesn't collect is signalled again after
+`ask.unreachableRetryMinutes`, at most `ask.unreachableRetries` times, and then gets the text with its next prompt.
+Until then the item is held as `claude-waiting-for-session`, or as `claude-session-not-enrolled` when the session has
+not run the hook. The result of a paused ask is not offered until the ask is resumed.
+
 Daily usage totals expose unknown cost and synthetic record counts. A zero sum with
 unknown costs cannot establish a free operation.
 

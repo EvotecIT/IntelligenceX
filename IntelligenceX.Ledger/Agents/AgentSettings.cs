@@ -22,7 +22,7 @@ public sealed record AgentSettings {
     public string CodexExecutable { get; init; } = "codex";
     /// <summary>The Codex app's control socket. Null uses CODEX_HOME or ~/.codex.</summary>
     public string? CodexControlSocket { get; init; }
-    /// <summary>Allow an enrolled Claude inbox a minute to collect routine results before active delivery.</summary>
+    /// <summary>Accepted from existing agent.json files and ignored: the inbox is the only delivery to Claude.</summary>
     public bool ClaudeInboxFirst { get; init; }
     public string ClaudeExecutable { get; init; } = "claude";
     /// <summary>Permission mode for Claude helpers. Nobody is there to approve a tool call, so a helper that should build,

@@ -308,13 +308,7 @@ public sealed partial class CoordinationEngine {
             Require(CodexWakeAwaitingPickup(wake) || ClaudeWakeAwaitingObservation(wake), "delivery-needs-reconciliation");
             var delivered = Close(wake with { Delivery = new(command.AttemptId, "observed", caller.Id, command.EvidenceRef, now) },
                 "delivered", caller.Id);
-            if (wake.Message is not null) {
-                foreach (var reply in state.ThreadMessages.Values.Where(r => r.State == "waiting" && r.Message?.ReplyTo == id &&
-                    r.ExpiresAtUtc > now).ToArray()) {
-                    state.ThreadMessages[reply.Id] = reply with { State = "due", DueAtUtc = now, Outcome = null, Order = state.Sequence + 1 };
-                    Note(reply.Id, "thread-message-ready", caller.Id, 0);
-                }
-            }
+            ReleaseReplies(wake, caller);
             return delivered;
         }
         if (command.Stage == "sending") {
@@ -375,6 +369,7 @@ public sealed partial class CoordinationEngine {
                 var at = command.QueueSendStartedAtUtc;
                 if (command.Stage == "uncertain" && CodexMayQueue(wake) &&
                     UnconfirmedCodexEvidence(command.EvidenceRef)) at = current.AtUtc;
+                if (command.Stage == "submitted") ReleaseReplies(wake, caller);
                 return WakeDeliveryView(Close(wake with { Delivery = new(command.AttemptId, storedStage, caller.Id, command.EvidenceRef, at) {
                             QueueTranscriptStartByte = command.QueueTranscriptStartByte
                         } },
@@ -384,5 +379,15 @@ public sealed partial class CoordinationEngine {
         table[id] = wake;
         Note(id, "wake-" + command.Stage, caller.Id, 0, command.EvidenceRef);
         return wake;
+    }
+
+    /// <summary>Replies to a message wait until it has certainly arrived.</summary>
+    private void ReleaseReplies(CoordinationWake original, CoordinationPrincipal caller) {
+        if (original.Message is null) return;
+        foreach (var reply in state.ThreadMessages.Values.Where(r => r.State == "waiting" && r.Message?.ReplyTo == original.Id &&
+            r.ExpiresAtUtc > now).ToArray()) {
+            state.ThreadMessages[reply.Id] = reply with { State = "due", DueAtUtc = now, Outcome = null, Order = state.Sequence + 1 };
+            Note(reply.Id, "thread-message-ready", caller.Id, 0);
+        }
     }
 }

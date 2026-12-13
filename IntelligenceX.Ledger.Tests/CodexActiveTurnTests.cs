@@ -63,12 +63,22 @@ public sealed class CodexActiveTurnTests {
             asked.Add(cursor);
             var turn = int.Parse(cursor ?? "400", System.Globalization.CultureInfo.InvariantCulture);
             return Task.FromResult(JsonSerializer.SerializeToElement(new {
-                data = new[] { new { id = "turn-" + turn, startedAt = turn } }, nextCursor = (turn - 100).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                data = new[] { new { id = "turn-" + turn, startedAt = turn, status = turn == 400 ? "inProgress" : "completed" } }, nextCursor = (turn - 100).ToString(System.Globalization.CultureInfo.InvariantCulture)
             }));
         }
         var turns = await CodexRunner.RecentTurnsAsync(Request, "chat", DateTimeOffset.FromUnixTimeSeconds(250), CancellationToken.None);
         Assert.Equal(["turn-400", "turn-300", "turn-200"], turns.EnumerateArray().Select(turn => turn.GetProperty("id").GetString()));
         Assert.Equal([null, "300", "200"], asked);
+
+        // Start times are whole seconds, so a turn in the input's own second doesn't end the read.
+        turns = await CodexRunner.RecentTurnsAsync(Request, "chat", DateTimeOffset.FromUnixTimeSeconds(200), CancellationToken.None);
+        Assert.Equal("turn-100", turns[turns.GetArrayLength() - 1].GetProperty("id").GetString());
+
+        // A later check reads the running turn again and takes the finished ones from the earlier read.
+        asked.Clear();
+        var again = await CodexRunner.RecentTurnsAsync(Request, "chat", DateTimeOffset.FromUnixTimeSeconds(250), CancellationToken.None, turns);
+        Assert.Equal(["turn-400", "turn-300", "turn-200"], again.EnumerateArray().Select(turn => turn.GetProperty("id").GetString()));
+        Assert.Equal([null, "300"], asked);
     }
 
     // Protects a chat its user stopped: it takes no message, while one still running in the app does.

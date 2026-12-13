@@ -8,57 +8,9 @@ namespace IntelligenceX.Ledger.Agents;
 internal sealed record ProviderSignIn(string Provider, bool Ready, string Reason, DateTimeOffset SinceUtc, long RecoveryRevision);
 
 internal sealed partial class AgentService {
-    private const string SignInHold = "claude-sign-in-required";
-    private const string UnreachableHold = "claude-session-unreachable";
-    private readonly object _unreachableGate = new();
-    private DateTimeOffset _probeAt = DateTimeOffset.MinValue;
-
-    /// <summary>When SendMessage last couldn't reach a request's session and how many times it tried, kept on disk so a
-    /// restart doesn't resend everything at once.</summary>
-    internal sealed record UnreachableEntry(DateTimeOffset AtUtc, int Attempts);
-
-    private string UnreachableFile => Path.Combine(_settings.StateDirectory, "unreachable.json");
-
-    private Dictionary<string, UnreachableEntry> LoadUnreachable() {
-        try {
-            return File.Exists(UnreachableFile)
-                ? JsonSerializer.Deserialize<Dictionary<string, UnreachableEntry>>(File.ReadAllText(UnreachableFile)) ?? []
-                : [];
-        } catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return []; }
-    }
-
-    private void MarkUnreachable(string requestId) {
-        lock (_unreachableGate) {
-            var entries = LoadUnreachable();
-            entries[requestId] = new(DateTimeOffset.UtcNow, (entries.GetValueOrDefault(requestId)?.Attempts ?? 0) + 1);
-            LocalFiles.WriteAtomic(UnreachableFile, JsonSerializer.Serialize(entries));
-        }
-    }
-
-    /// <summary>A session SendMessage couldn't reach waits for its next turn; it is sent again at most the policy's number
-    /// of retries, the policy's interval apart.</summary>
-    private bool Unreachable(string requestId) {
-        lock (_unreachableGate) {
-            if (LoadUnreachable().GetValueOrDefault(requestId) is not { } entry) return false;
-            return entry.Attempts > _policy.UnreachableRetries ||
-                DateTimeOffset.UtcNow - entry.AtUtc < TimeSpan.FromMinutes(_policy.UnreachableRetryMinutes);
-        }
-    }
-
-    /// <summary>Forgets requests whose deliveries are settled, so the file holds only what is still waiting.</summary>
-    private void ForgetUnreachable(IEnumerable<string> waiting) {
-        lock (_unreachableGate) {
-            var entries = LoadUnreachable();
-            var keep = waiting.ToHashSet(StringComparer.Ordinal);
-            if (entries.Keys.All(keep.Contains)) return;
-            LocalFiles.WriteAtomic(UnreachableFile, JsonSerializer.Serialize(entries.Where(pair => keep.Contains(pair.Key))
-                .ToDictionary(pair => pair.Key, pair => pair.Value)));
-        }
-    }
     private readonly Dictionary<string, ProviderSignIn> _signIn = new(StringComparer.Ordinal);
     private object _signInGate => _codexRefresh.Gate;
     private DateTimeOffset _signInCheckedAt = DateTimeOffset.MinValue;
-    private int _claudeHeld;
 
     /// <summary>Consecutive signed-out status checks per provider; one alone is not enough to ask for sign-in.</summary>
     private readonly Dictionary<string, int> _signedOutChecks = new(StringComparer.Ordinal);
@@ -83,17 +35,6 @@ internal sealed partial class AgentService {
                     return true;
             }
             return state?.Ready == true;
-        }
-    }
-
-    /// <summary>A usage limit can only be seen to pass by trying, so while Claude is at its limit one held delivery is
-    /// let through per the policy's probe interval.</summary>
-    private bool ProbeUsageLimit() {
-        lock (_signInGate) {
-            if (!_signIn.TryGetValue("claude", out var state) || state.Ready || state.Reason != "usage-limit") return false;
-            if (DateTimeOffset.UtcNow - _probeAt < TimeSpan.FromMinutes(_policy.UsageLimitProbeMinutes)) return false;
-            _probeAt = DateTimeOffset.UtcNow;
-            return true;
         }
     }
 
@@ -185,8 +126,10 @@ internal sealed partial class AgentService {
         var prior = _signIn.GetValueOrDefault(provider);
         // A send or turn that worked is proof of sign-in, so earlier signed-out checks no longer count towards a prompt.
         if (ready && reason is not ("status" or "unknown")) _signedOutChecks.Remove(provider);
-        // A status check can't see a usage limit, so it doesn't clear one; a successful send does.
-        if (prior is { Ready: false, Reason: "usage-limit" } && ready && reason is "status" or "unknown") return null;
+        // A status check can't see a usage limit, so it doesn't clear one; a successful turn does. Nothing else tries
+        // Claude, so after the policy's interval a signed-in Claude may be tried again by the next helper.
+        if (prior is { Ready: false, Reason: "usage-limit" } && ready && reason is "status" or "unknown" &&
+            (provider != "claude" || reason != "status" || DateTimeOffset.UtcNow - prior.SinceUtc < TimeSpan.FromMinutes(_policy.UsageLimitProbeMinutes))) return null;
         var shown = !ready ? reason : reason == "unknown" ? "unknown" : "signed-in";
         var recoveryRevision = provider == "codex" ? _codexRefresh.RecoveryRevision : 0;
         if (prior is not null && prior.Ready == ready && prior.Reason == shown && prior.RecoveryRevision == recoveryRevision) return null;
@@ -216,16 +159,10 @@ internal sealed partial class AgentService {
     private void Publish(ProviderSignIn state) {
         try {
             _publishSignIn(new SignInFact(state.Provider, !state.Ready, state.Reason, SignInCommand(state.Provider), state.SinceUtc,
-                DateTimeOffset.UtcNow, state.Provider == "claude" ? Volatile.Read(ref _claudeHeld) : 0));
+                DateTimeOffset.UtcNow));
         } catch (Exception error) when (error is IOException or InvalidOperationException) {
             Log("sign-in-unpublished", state.Provider + " " + error.Message);
         }
-    }
-
-    /// <summary>Updates the count of Claude deliveries held for sign-in, republishing the state when it changes.</summary>
-    private void CountHeld(int held) {
-        if (Interlocked.Exchange(ref _claudeHeld, held) == held) return;
-        lock (_signInGate) if (_signIn.GetValueOrDefault("claude") is { Ready: false } state) Publish(state);
     }
 
     /// <summary>`claude auth status --json`. Null when the Claude CLI isn't installed here.</summary>

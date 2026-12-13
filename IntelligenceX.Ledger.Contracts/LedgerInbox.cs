@@ -47,11 +47,6 @@ public static partial class LedgerInbox {
             using var hook = JsonDocument.Parse(payload.Length > 1024 * 1024 ? "{}" : payload);
             if (!hook.RootElement.TryGetProperty("session_id", out var id) || id.GetString() is not { Length: > 0 } session) return 0;
             var eventName = hook.RootElement.TryGetProperty("hook_event_name", out var name) ? name.GetString() ?? "SessionStart" : "SessionStart";
-            // Results and questions still use the recorded permission mode for native SendMessage.
-            if (eventName is "SessionStart" or "UserPromptSubmit" &&
-                hook.RootElement.TryGetProperty("permission_mode", out var mode) && mode.ValueKind == JsonValueKind.String)
-                try { ClaudeSessionModes.Record(stateDirectory, session, mode.GetString()); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             if (eventName is "SessionStart" or "CwdChanged") {
                 await WatchWakesAsync(stateDirectory, session, eventName, output, timeout.Token).ConfigureAwait(false);
                 return 0;

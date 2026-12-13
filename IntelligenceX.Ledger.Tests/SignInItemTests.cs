@@ -55,18 +55,6 @@ public sealed class SignInItemTests : IDisposable {
         Assert.False(EventAdmission.Valid(valid with { SignIn = valid.SignIn! with { Command = "claude\nlogin" } }, settings, Now));
     }
 
-    [Theory]
-    [InlineData(401, null, "signed-out")]
-    [InlineData(429, null, "usage-limit")]
-    [InlineData(null, "Failed to authenticate: OAuth session expired and could not be refreshed", "expired")]
-    [InlineData(null, "Not logged in. Please run /login", "signed-out")]
-    public void TheSenderNamesWhyTheClaudeCliCouldNotRun(int? status, string? text, string failure) {
-        var result = new Dictionary<string, object?> { ["type"] = "result", ["is_error"] = true, ["result"] = text ?? "" };
-        if (status is not null) result["api_error_status"] = status;
-        var outcome = ClaudeSender.Parse([JsonSerializer.Serialize(result)], "haiku");
-        Assert.Equal(("not-submitted", failure), (outcome.Stage, outcome.Failure));
-    }
-
     [Fact]
     public void TheInboxHookAddsHeldMessagesAsSessionContext() {
         using var json = JsonDocument.Parse(LedgerInbox.Format("SessionStart", "Result of your ask a-1:\n\nDone."));

@@ -59,7 +59,7 @@ public sealed partial class CoordinationEngine {
         CoordinationPrincipal caller, bool idRetired) {
         Require(state.ThreadMessages.TryGetValue(id, out var original) && original.Message is { } &&
             !CoordinationThreadMessageOrigin.IsDiscussionNotice(id) &&
-            (original.State == "delivered" || reply.Mode == "queue" && (ClaudeWakeAwaitingObservation(original) || QueuedCodexWake(original))) &&
+            (original.State == "delivered" || reply.Mode == "queue" && (ClaudeWakeAwaitingObservation(original) || CodexMayQueue(original) && CodexWakeOccupiesQueue(original))) &&
             original.MachineId == caller.MachineId &&
             original.Provider == reply.SenderProvider && Guid.TryParseExact(reply.SenderSessionId, "D", out var sender) &&
             original.SessionId == sender.ToString("D"), "message-reply-recipient-conflict");
@@ -74,6 +74,7 @@ public sealed partial class CoordinationEngine {
             !CoordinationThreadMessageOrigin.IsDiscussionNotice(id) &&
             (caller.Role == "operator" || caller.Id == message.Owner && caller.AllowsProject(origin.Project)), "message-not-found");
         if (message.State == "cancelled") return ThreadMessageView(message);
+        Require(message.State is "waiting" or "due" || message.Delivery is not (null or { Stage: "held" }), "message-already-closed");
         Require(message.State is "waiting" or "due" && message.Delivery is null or { Stage: "held" }, "message-delivery-started");
         return ThreadMessageView(Close(message with { Delivery = null, Outcome = "cancelled-by-sender" }, "cancelled", caller.Id));
     }

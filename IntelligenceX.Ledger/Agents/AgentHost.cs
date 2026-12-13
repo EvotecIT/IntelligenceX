@@ -174,17 +174,15 @@ internal sealed partial class AgentService {
     private readonly string _machineId;
     private readonly LedgerReadClient _ledger;
     private readonly CodexRunner _codex;
-    private readonly ClaudeSender _claude;
     private readonly ClaudeRunner _claudeHelper;
-    private sealed record ActiveOperation(Task Task, string? DeliveryId);
-    private readonly ConcurrentDictionary<string, ActiveOperation> _active = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Task> _active = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _runs = new(StringComparer.Ordinal);
     /// <summary>The grant of each helper run in <see cref="_runs"/>, reported with every heartbeat so the service renews it.</summary>
     private readonly ConcurrentDictionary<string, CoordinationActiveGrant> _running = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _deferred = new(StringComparer.Ordinal);
     private readonly string _bootId;
     private CancellationToken _life;
-    private AskPolicy _policy = new();
+    internal AskPolicy _policy = new();
     private int _grantSeconds = 120;
     /// <summary>Set once the service acknowledged that it renews listed grants; until then heartbeats omit the list.</summary>
     private volatile bool _renewsActiveGrants;
@@ -205,7 +203,6 @@ internal sealed partial class AgentService {
         Directory.CreateDirectory(settings.StateDirectory);
         Directory.CreateDirectory(settings.WorkspaceRoot);
         _codexRefresh = codexRefresh ?? new(settings.StateDirectory, _publishSignIn);
-        _claude = new(settings.ClaudeExecutable, settings.StateDirectory);
         _claudeHelper = new(settings.ClaudeExecutable, settings.ClaudeHelperPermissionMode);
         _bootId = BootIdentity.Get(settings.HookState, machineId);
     }
@@ -252,7 +249,7 @@ internal sealed partial class AgentService {
             }
         } finally {
             await life.CancelAsync().ConfigureAwait(false);
-            await Task.WhenAll(_active.Values.Select(active => active.Task.ContinueWith(_ => { }, TaskScheduler.Default))).ConfigureAwait(false);
+            await Task.WhenAll(_active.Values.Select(task => task.ContinueWith(_ => { }, TaskScheduler.Default))).ConfigureAwait(false);
         }
     }
 
@@ -307,68 +304,34 @@ internal sealed partial class AgentService {
         }
         await RetryReceiptsAsync(stop).ConfigureAwait(false);
         await RetryUsageAsync(stop).ConfigureAwait(false);
-        var claudeReady = Ready("claude");
-        var probe = !claudeReady && ProbeUsageLimit();
-        var held = 0;
-        var waiting = new List<string>();
+        var claudeItems = new List<ClaudeInboxItem>();
         foreach (var result in await PageAsync(after => _ledger.ResultsAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
             if (result.ReturnTo.MachineId != _machineId || result.ConsumedAtUtc is not null || result.State is not ("intent" or "held") ||
                 result.ReturnTo.Provider is not ("codex" or "claude")) continue;
-            waiting.Add(result.RequestId);
-            if (result.ReturnTo.Provider == "claude" && result.State == "intent" && _settings.ClaudeInboxFirst &&
-                LedgerInbox.WakeSignalPath(_settings.HookState, result.ReturnTo.SessionId) is { } signal && File.Exists(signal) &&
-                _inboxGrace.Wait(result.RequestId, result.Generation, DateTimeOffset.UtcNow)) continue;
-            // Until the Claude CLI can send, a Claude delivery is held in the Ledger, never dropped; sign-in releases it.
-            // At a usage limit one delivery goes through now and then to see whether the limit has passed.
-            if (result.ReturnTo.Provider == "claude" && !claudeReady && probe && !Unreachable(result.RequestId) && !Deferred("deliver:" + result.RequestId)) {
-                probe = false;
-                Start("result:" + result.RequestId + ":" + result.Generation, () => DeliverResultAsync(result, stop), result.RequestId);
-                continue;
-            }
-            if (result.ReturnTo.Provider == "claude" && !claudeReady) {
-                held++;
-                if (result.State != "held" || result.HeldOn != SignInHold)
-                    Start("hold:" + result.RequestId, () => _ledger.ResultReceiptAsync(result.RequestId, new CoordinationDeliveryCommand(result.Generation,
-                        new CoordinationDeliveryReceipt("hold-" + LocalFiles.Hash(result.RequestId, result.Generation)[..24], "held", SignInHold)), stop));
-                continue;
-            }
-            if (result.ReturnTo.Provider == "claude" && Unreachable(result.RequestId)) {
-                if (result.State != "held" || result.HeldOn != UnreachableHold)
-                    Start("hold:" + result.RequestId, () => _ledger.ResultReceiptAsync(result.RequestId, new CoordinationDeliveryCommand(result.Generation,
-                        new CoordinationDeliveryReceipt("hold-" + LocalFiles.Hash(result.RequestId, result.Generation)[..24], "held", UnreachableHold)), stop));
+            if (result.ReturnTo.Provider == "claude") {
+                claudeItems.Add(new(result.RequestId + ":" + result.Generation, result.ReturnTo.SessionId, result.State == "held" ? result.HeldOn : null,
+                    evidence => _ledger.ResultReceiptAsync(result.RequestId, new CoordinationDeliveryCommand(result.Generation,
+                        new CoordinationDeliveryReceipt("hold-" + LocalFiles.Hash(result.RequestId, result.Generation)[..24], "held", evidence)), stop)));
                 continue;
             }
             if (Deferred("deliver:" + result.RequestId)) continue;
-            Start("result:" + result.RequestId + ":" + result.Generation, () => DeliverResultAsync(result, stop), result.RequestId);
+            Start("result:" + result.RequestId + ":" + result.Generation, () => DeliverResultAsync(result, stop));
         }
         foreach (var item in await PageAsync(after => _ledger.QuestionsAsync(stop, after), page => page.Items,
             page => page.NextOrder).ConfigureAwait(false)) {
             // Answer-side items are delivered by the helper's own run, which waits for them.
             if (item.Target != "question" || item.ReturnTo.Provider is not ("codex" or "claude")) continue;
             var question = item.Question;
-            waiting.Add(question.RequestId);
-            if (item.ReturnTo.Provider == "claude" && !claudeReady && probe && !Unreachable(question.RequestId) &&
-                !Deferred("deliver:" + question.RequestId)) {
-                probe = false;
-                Start("question:" + question.RequestId + "#" + question.Number, () => DeliverQuestionAsync(item, stop), question.RequestId);
-                continue;
-            }
-            if (item.ReturnTo.Provider == "claude" && !claudeReady) {
-                held++;
-                if (question.Delivery?.EvidenceRef != SignInHold)
-                    Start("hold:" + question.RequestId + "#" + question.Number, () => _ledger.QuestionDeliveryAsync(question.RequestId, question.Number,
-                        new("question", "hold-" + LocalFiles.Hash(question.RequestId, question.Number)[..24], "held", SignInHold), stop));
-                continue;
-            }
-            if (item.ReturnTo.Provider == "claude" && Unreachable(question.RequestId)) {
-                if (question.Delivery?.EvidenceRef != UnreachableHold)
-                    Start("hold:" + question.RequestId + "#" + question.Number, () => _ledger.QuestionDeliveryAsync(question.RequestId, question.Number,
-                        new("question", "hold-" + LocalFiles.Hash(question.RequestId, question.Number)[..24], "held", UnreachableHold), stop));
+            if (item.ReturnTo.Provider == "claude") {
+                claudeItems.Add(new(question.RequestId + "#" + question.Number, item.ReturnTo.SessionId, question.Delivery?.EvidenceRef,
+                    evidence => _ledger.QuestionDeliveryAsync(question.RequestId, question.Number,
+                        new("question", "hold-" + LocalFiles.Hash(question.RequestId, question.Number)[..24], "held", evidence), stop)));
                 continue;
             }
             if (Deferred("deliver:" + question.RequestId)) continue;
-            Start("question:" + question.RequestId + "#" + question.Number, () => DeliverQuestionAsync(item, stop), question.RequestId);
+            Start("question:" + question.RequestId + "#" + question.Number, () => DeliverQuestionAsync(item, stop));
         }
+        SignalClaudeInboxes(claudeItems);
         foreach (var wake in await PageAsync(after => _ledger.WakesAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
             if (wake.MachineId != _machineId) continue;
             if (wake.Provider == "claude") {
@@ -376,9 +339,8 @@ internal sealed partial class AgentService {
                 continue;
             }
             if (wake.Provider != "codex") continue;
-            waiting.Add(wake.Id);
             if (Deferred("deliver:" + wake.Id)) continue;
-            Start("wake:" + wake.Id, () => DeliverWakeAsync(wake, stop), wake.Id);
+            Start("wake:" + wake.Id, () => DeliverWakeAsync(wake, stop));
         }
         try {
             var messages = await PageAsync(after => _ledger.ThreadMessagesAsync(after, stop), page => page.Items,
@@ -397,11 +359,7 @@ internal sealed partial class AgentService {
         Start(ConfirmQueuedWakesKey, () => ConfirmQueuedWakesAsync(stop));
         Start(ConfirmQueuedQuestionsKey, () => ConfirmQueuedQuestionsAsync(stop));
         if (_cachesPolicy) Start("deferred-archives", () => SweepDeferredArchivesAsync(stop));
-        CountHeld(held);
-        // Deliveries in progress aren't in the feeds; their entries stay until the outcome is known.
-        waiting.AddRange(_active.Values.Select(active => active.DeliveryId).OfType<string>());
-        _inboxGrace.ForgetCompleted(waiting, DateTimeOffset.UtcNow);
-        ForgetUnreachable(waiting);
+        ForgetClaudeSignals(claudeItems.Select(item => item.Id));
         foreach (var job in await PageAsync(after => _ledger.RetirementsAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
             if (job.Binding.MachineId != _machineId || job.Binding.Provider is not ("codex" or "claude") || job.CompletedAtUtc is not null ||
                 Deferred("retire:" + job.Binding.RequestId)) continue;
@@ -426,25 +384,26 @@ internal sealed partial class AgentService {
 
     /// <summary>Starts one operation unless it is running or paused after a failure; a failed operation waits a minute
     /// before a sweep tries it again, so a persistent fault is retried and logged once a minute rather than every sweep.</summary>
-    private void Start(string key, Func<Task> operation, string? deliveryId = null) {
+    private void Start(string key, Func<Task> operation) {
         if (_active.ContainsKey(key) || Deferred(key)) return;
         // Registered before it runs, so a fast operation can't remove its key before the key is added.
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var task = Task.Run(async () => {
             if (!await gate.Task.ConfigureAwait(false)) return;
-            try { await operation().ConfigureAwait(false); }
+            try { await operation().ConfigureAwait(false); Succeeded(key); }
             catch (OperationCanceledException) { }
             catch (Exception error) {
-                Defer(key);
+                // The Ledger's refusal stands until something there changes, so it is tried less and less often.
+                if (error is CoordinationCommandRejectedException) Backoff(key);
+                else Defer(key);
                 Log("operation-held", key + " " + error.GetType().Name + ": " + error.Message);
             }
         });
-        var active = new ActiveOperation(task, deliveryId);
-        if (!_active.TryAdd(key, active)) {
+        if (!_active.TryAdd(key, task)) {
             gate.SetResult(false);
             return;
         }
-        _ = task.ContinueWith(_ => _active.TryRemove(new KeyValuePair<string, ActiveOperation>(key, active)), TaskScheduler.Default);
+        _ = task.ContinueWith(_ => _active.TryRemove(new KeyValuePair<string, Task>(key, task)), TaskScheduler.Default);
         gate.SetResult(true);
     }
 
