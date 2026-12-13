@@ -739,4 +739,12 @@ public sealed class CoordinationWakeTests {
         };
         Assert.Equal(expected, WakeWatcher.Outcome(read));
     }
+
+    // Protects private repositories: a wake on one the Ledger can't read used to wait three days without a word.
+    [Fact]
+    public void AWakeOnAnUnreadableRepositorySaysSoInsteadOfWaiting() {
+        PullRequestReadiness Unread(string reason) => new() { Repo = "example/private", Pr = 7, State = "unknown", Reasons = [reason] };
+        Assert.Contains("can't read example/private", WakeWatcher.Outcome(Unread(PullRequestReadinessService.RepositoryNotReadable)));
+        Assert.Null(WakeWatcher.Outcome(Unread("github-read-unavailable")));
+    }
 }

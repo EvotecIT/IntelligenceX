@@ -4,9 +4,17 @@ using IntelligenceX.Ledger.Coordination;
 namespace IntelligenceX.Ledger.Hosting;
 
 internal static partial class CoordinationEndpoints {
-    private static void MapWakes(WebApplication app, CoordinationStore store) {
-        app.MapPost(Prefix + "/wakes", async (CoordinationWakeRequest wake, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.ExecuteAsync((engine, _) => engine.Wake(wake, Caller(http)), DateTimeOffset.UtcNow, ct)));
+    private static void MapWakes(WebApplication app, CoordinationStore store, PullRequestReadinessService? readiness) {
+        app.MapPost(Prefix + "/wakes", async (CoordinationWakeRequest wake, HttpContext http, CancellationToken ct) => {
+            var accepted = await store.ExecuteAsync((engine, _) => engine.Wake(wake, Caller(http)), DateTimeOffset.UtcNow, ct);
+            // Checked after the engine has validated the request. Said now instead of waiting days for checks nobody can read.
+            if (accepted is { State: "waiting", Repo: { } repo, Pr: { } pr } && readiness is not null &&
+                await readiness.CannotWatchAsync(repo, pr, ct)) {
+                await store.ExecuteAsync((engine, _) => engine.CancelWake(accepted.Id, Caller(http)), DateTimeOffset.UtcNow, ct);
+                CoordinationValidation.Require(false, PullRequestReadinessService.RepositoryNotReadable);
+            }
+            return Results.Ok(accepted);
+        });
         app.MapGet(Prefix + "/wakes", async (long? afterOrder, string? sessionId, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((engine, _) => engine.WakesToDeliver(Caller(http), Math.Max(0, afterOrder ?? 0),
                 string.IsNullOrEmpty(sessionId) ? null : sessionId), DateTimeOffset.UtcNow, ct)));
@@ -26,7 +34,8 @@ internal static partial class CoordinationEndpoints {
                 DateTimeOffset.UtcNow, ct)));
     }
 
-    private static void MapPrWatches(WebApplication app, CoordinationStore store, PrWatchMergeExecutor? merges) {
+    private static void MapPrWatches(WebApplication app, CoordinationStore store, PrWatchMergeExecutor? merges,
+        PullRequestReadinessService? readiness) {
         app.MapPost(Prefix + "/pr-watches", async (CoordinationPrWatchRequest request, HttpContext http, CancellationToken ct) => {
             var caller = Caller(http);
             CoordinationValidation.Require(request.Repo is not null && request.Project is not null, "invalid-pr-watch");
@@ -39,6 +48,8 @@ internal static partial class CoordinationEndpoints {
             request = request with { Project = project, Repo = CoordinationProjects.ProjectKey(request.Repo) };
             CoordinationValidation.Require(request.Action != "merge" || merges?.EnabledFor(request.Repo) == true,
                 "pr-merge-not-configured");
+            CoordinationValidation.Require(readiness is null || !await readiness.CannotWatchAsync(request.Repo, request.Number, ct),
+                PullRequestReadinessService.RepositoryNotReadable);
             return Results.Ok(await store.PrWatchAsync(engine => engine.WatchPullRequest(request, Caller(http)), DateTimeOffset.UtcNow, ct));
         });
         app.MapGet(Prefix + "/pr-watches/{id}", async (string id, HttpContext http, CancellationToken ct) =>
@@ -144,6 +155,9 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
     /// read was incomplete. A head that moved during the read is read again on the next pass.</summary>
     internal static string? Outcome(PullRequestReadiness read) {
         var name = read.Repo + "#" + read.Pr;
+        if (read.Reasons.Contains(PullRequestReadinessService.RepositoryNotReadable))
+            return "The Ledger can't read " + read.Repo + " on GitHub, so it can't watch the checks on " + name +
+                ". Read them yourself or use a timed wake; the Ledger's GitHub App or user sign-in needs read access to the repository's contents, checks and pull requests.";
         if (read.State is "merged" or "closed") return name + " was " + read.State + ".";
         if (read.State != "open" || read.HeadSha is null || read.ChecksHeadSha is not null || !read.RecheckedAfterObservedHead) return null;
         var head = " on " + read.HeadSha[..Math.Min(7, read.HeadSha.Length)];

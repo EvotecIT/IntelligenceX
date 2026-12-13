@@ -16,6 +16,10 @@ internal sealed record GitHubActionsJob(long RunId, string Name, string Status, 
 internal sealed record GitHubRunnerInventory(string State, DateTimeOffset ObservedAtUtc,
     int? OnlineBusy = null, int? OnlineIdle = null, int? Offline = null, int? Unknown = null);
 
+/// <summary>The signed-in identity can't see the repository (GitHub reports that like one that doesn't exist) or lacks a
+/// permission the read needs.</summary>
+internal sealed class GitHubRepositoryAccessException(string message) : InvalidOperationException(message);
+
 internal sealed class GitHubActionsAccessException() : HttpRequestException("GitHub Actions access is unavailable.");
 
 public sealed partial class GitHubDashboardService {
