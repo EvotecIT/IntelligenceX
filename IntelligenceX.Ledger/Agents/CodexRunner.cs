@@ -343,7 +343,8 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         // The pickup match allows this much clock skew for receipts without the sender's own time.
         var from = since.AddSeconds(-LegacyClockSkewSeconds);
         var read = _turnReads.GetValueOrDefault(threadId);
-        // A finished turn takes no more input, so a later check of the same chat only reads what is new.
+        // A finished turn takes no more input, so a later check of the same chat only reads what is new. A turn still
+        // running in the app reads as interrupted from here, so interrupted ones are read again.
         var turns = await RecentTurnsAsync(server.CallAsync, threadId, from, token,
             read.Since <= from.ToUnixTimeSeconds() ? read.Turns : null).ConfigureAwait(false);
         _turnReads[threadId] = (from.ToUnixTimeSeconds(), turns);
@@ -372,7 +373,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             var turn = data[0];
             var id = turn.TryGetProperty("id", out var value) ? value.GetString() : null;
             var at = id is null ? -1 : earlier.FindIndex(entry => entry.TryGetProperty("id", out var prior) && prior.GetString() == id &&
-                Status(entry) is "completed" or "failed" or "interrupted");
+                Status(entry) is "completed" or "failed");
             if (at >= 0) {
                 var last = earlier.FindIndex(at, entry => StartedBefore(entry, since));
                 turns.AddRange(last < 0 ? earlier.Skip(at) : earlier.Skip(at).Take(last - at + 1));

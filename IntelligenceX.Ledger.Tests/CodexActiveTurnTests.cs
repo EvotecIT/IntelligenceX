@@ -63,7 +63,7 @@ public sealed class CodexActiveTurnTests {
             asked.Add(cursor);
             var turn = int.Parse(cursor ?? "400", System.Globalization.CultureInfo.InvariantCulture);
             return Task.FromResult(JsonSerializer.SerializeToElement(new {
-                data = new[] { new { id = "turn-" + turn, startedAt = turn, status = turn == 400 ? "inProgress" : "completed" } }, nextCursor = (turn - 100).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                data = new[] { new { id = "turn-" + turn, startedAt = turn, status = turn == 400 ? "interrupted" : "completed" } }, nextCursor = (turn - 100).ToString(System.Globalization.CultureInfo.InvariantCulture)
             }));
         }
         var turns = await CodexRunner.RecentTurnsAsync(Request, "chat", DateTimeOffset.FromUnixTimeSeconds(250), CancellationToken.None);
@@ -74,7 +74,7 @@ public sealed class CodexActiveTurnTests {
         turns = await CodexRunner.RecentTurnsAsync(Request, "chat", DateTimeOffset.FromUnixTimeSeconds(200), CancellationToken.None);
         Assert.Equal("turn-100", turns[turns.GetArrayLength() - 1].GetProperty("id").GetString());
 
-        // A later check reads the running turn again and takes the finished ones from the earlier read.
+        // A turn running in the app looks interrupted from outside: a later check reads it again and takes the finished ones from the earlier read.
         asked.Clear();
         var again = await CodexRunner.RecentTurnsAsync(Request, "chat", DateTimeOffset.FromUnixTimeSeconds(250), CancellationToken.None, turns);
         Assert.Equal(["turn-400", "turn-300", "turn-200"], again.EnumerateArray().Select(turn => turn.GetProperty("id").GetString()));
