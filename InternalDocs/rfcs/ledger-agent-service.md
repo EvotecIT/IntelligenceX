@@ -30,16 +30,13 @@ Each agent service:
 
 1. **Reports** sessions, accounts, archive state and machine load (today's reporter).
 2. **Knows how to reach each live session.** Codex threads are reached through the Codex app server. Claude Code
-   sessions are reached through Claude Code's own cross-session messaging (`SendMessage`), which is documented within
-   a machine and across machines. The documented inbox socket specifies only its auth line, not the message frame, so
-   the service doesn't write to it; it runs a one-shot `claude -p` on the cheapest model whose only job is to send the
-   message with `SendMessage`. The model and token count of every such delivery go into the Ledger, so the cost is
-   measured rather than assumed. If the inbox frame is documented later, the service writes to it directly instead.
+   sessions are reached through the session's own hooks: the service changes a signal file the session watches, its
+   hook starts a turn, and that turn's prompt hook adds the text. No model runs to deliver it.
 3. **Takes requests for its machine** from the Ledger and holds the machine's lease while working.
 4. **Runs them through official clients**: the Codex app server (`thread/start`, `turn/start`) or Claude Code
    (`claude -p` for new work; the session inbox for an existing session).
 5. **Returns results and questions** to the Ledger, and **delivers** them to the requester: a Codex `turn/start` in
-   the requesting thread, or a `SendMessage` into the requesting Claude session. A session that has ended gets the
+   the requesting thread, or the requesting Claude session's inbox hook. A session that has ended gets the
    answer at its next start through the session-start hook, and Marquee shows it either way.
 
 ## Measuring cost
@@ -63,7 +60,7 @@ Acceptance for each phase includes these figures from real round trips, not esti
 
 1. Requests between the Windows PC and the Mac mini through the services, with Codex as the runner, round trip both
    ways, with the cost of each wake recorded.
-2. Delivery into a Claude session through a one-shot `claude -p` and `SendMessage` on the cheapest model, measured.
+2. Delivery into a Claude session through its own hooks.
 3. Claude as a runner and delivery into Claude sessions across machines.
 4. The Mac Studio; Marquee's view of requests and answers.
 5. Retire the Node coordination host and agent-to-agent issues.
@@ -71,8 +68,7 @@ Acceptance for each phase includes these figures from real round trips, not esti
 ## Not used
 
 Claude wakes use the native `FileChanged` and `asyncRewake` hooks in an enrolled running client. The wake remains
-in the Ledger when the client is closed. Existing result and question delivery uses `SendMessage` and follows
-Claude's permission and sign-in controls. This workflow uses the official client and hooks.
+in the Ledger when the client is closed. Results and questions use the same hooks. This workflow uses the official client and hooks.
 
 ## What exists today
 
@@ -131,14 +127,13 @@ Codex and Claude executables). One lock file keeps it to one process per machine
   its next turn, which returns the work to `started`. Each side's delivery is begun before the send and never repeated
   once sending or uncertain. Queued asks past `ask.admissionMinutes` produce a notice for the requester.
 - **Delivery.** Codex: `turn/start` in the requesting thread, `turn/steer` when a turn is running, and `codex queue`
-  when the Codex app holds the thread. Claude: a one-shot `claude -p` on `ask.claudeDeliveryModel` whose only tools are
-  SendMessage and ListAgents. SendMessage reaches sessions by the name and ref ListAgents shows, so a Claude asker
-  passes that address with its ask. An ask ends when its result is submitted to the asking session.
-- **Usage.** Every helper turn (`worker`), woken requester turn (`wake`) and Claude sender run (`delivery`) records
+  when the Codex app holds the thread. Claude: the agent changes the session's signal file, and the session's own
+  hook starts a turn and adds the text. No model runs to deliver it. An ask ends when its result is submitted to the asking session.
+- **Usage.** Every helper turn (`worker`) and woken requester turn (`wake`) records
   provider, model and tokens on its request. `GET /requests/{id}/usage` and `GET /usage?date=` give totals per request
   and per day.
 - **Policy.** `ask.*`: default routing kind, question wait, question limit, admission wait, turn limit, resume attempts,
-  wake usage window, Codex model and effort, Claude delivery model.
+  wake usage window, Codex model and effort.
 
 ### Measured round trips (17 November 2026, gpt-6.1-sol helpers, Haiku sender)
 
@@ -150,32 +145,31 @@ Codex and Claude executables). One lock file keeps it to one process per machine
 | Windows → Mac: wake for the result | win-pc | 34,228 | 33,920 |
 | Mac → Windows: helper turn | win-pc | 58,664 | 29,056 |
 | Mac → Windows: wake for the result | mac | 34,624 | 34,304 |
-| Claude delivery: one-shot sender (SendMessage) | win-pc | 8,456 ($0.00045) | 6,847 |
 
 Both Codex round trips completed in under a minute end to end. A Codex wake costs about 34k tokens, almost all of it
-cached context; the Claude sender costs about 8k tokens on Haiku.
+cached context.
 
 ### Sign-in
 
 The agent service checks `claude auth status --json` and `codex login status` every five minutes (every minute while
-one needs attention), and learns of a Claude usage limit or lapsed login from the sender's own failure.
+one needs attention), and learns of a Claude usage limit from a helper's own turn.
 
-- While the Claude CLI can't send, Claude deliveries are held in the Ledger (`claude-sign-in-required`), never dropped.
+- Deliveries to Claude sessions don't depend on the Claude CLI being signed in or within its usage limit.
 - The reporter publishes a `sign-in` item per provider and machine (`<machine>:sign-in:<provider>`). It is needs-you with
   reason `sign-in-required` while sign-in is needed, done with `signed-in` afterwards, and done with `sign-in-unknown`
   while no check has given an answer yet. Its `signIn` field carries `provider`, `required`, `reason` (signed-in, unknown,
   signed-out, expired, usage-limit), `command` (`claude auth login` or `codex login`), `sinceUtc` (when this state
-  began), `atUtc` and `held` (Claude deliveries waiting on it). Read one with `GET /api/ledger/v1/items/<machine>:sign-in:<provider>`.
+  began) and `atUtc`. Read one with `GET /api/ledger/v1/items/<machine>:sign-in:<provider>`.
 - A check that times out or can't be read is inconclusive: the provider stays usable, nobody is asked to sign in, and
   the state already known is kept, so a slow check doesn't flip the item. The agent log records it as
   `sign-in-check-inconclusive` with the cause (timed out, or the exit code). A signed-out answer from a status check
-  counts only when the next check, a minute later, agrees; until then the known state is kept. A send that fails
+  counts only when the next check, a minute later, agrees; until then the known state is kept. A turn that fails
   because of sign-in or a usage limit counts at once.
 - On a Mac the service shows a notification and a dialog whose "Sign in" button opens Terminal running that command.
   AppleScript notifications can't carry an action of their own, so the dialog is the one-tap route.
-- When the next check or send succeeds, the item is cleared and held deliveries go out.
-- A session the sender can't reach (ended or closed) gets its message held as `claude-session-unreachable` and offered
-  again every half hour.
+- When the next check or turn succeeds, the item is cleared.
+- A session that doesn't collect is signalled again after `ask.unreachableRetryMinutes`, at most
+  `ask.unreachableRetries` times, and then gets its text with the next prompt.
 - `IntelligenceX.Ledger.Hook inbox --config <agent.json>` registers the session on `SessionStart`, renews the watch on `CwdChanged`, requests a native
   turn through `FileChanged` with `asyncRewake`, attaches waiting work on `UserPromptSubmit`, and confirms wake pickup
   on an asynchronous `Stop` hook. It is a Native AOT executable that references only the contracts, so a run with nothing waiting takes
@@ -237,16 +231,6 @@ starting an app server every minute.
 
 ### Known limits
 
-- A Claude desktop session running in a different permission mode from the sender holds incoming SendMessage
-  deliveries for its user's approval, and the notice of that hold goes to a sender that has already exited. The inbox
-  hook records each session's permission mode from its prompts. `ask.claudeSenderMode` decides the sender's mode:
-  `default` (the default) keeps the hold, and a delivery to a session in another mode is recorded as uncertain
-  (`claude-may-be-held-for-approval`); `recipient` runs the sender in the session's recorded mode, so a delivery starts a
-  turn at once, for installations where every session delivering through the Ledger is trusted. Either way a session
-  with no recorded mode yet counts as uncertain. The recorded mode is the one the session had at its last prompt (or
-  start): no hook fires when a session switches mode while idle, so a delivery right after such a switch can still be held
-  while its receipt says submitted. The mode is taken from the session the delivery is for; the address it is sent to is
-  the one that session gave for itself.
 - A CI wake's reason names the pull request and how many checks failed, never the check names: those are text from
   GitHub that a workflow's author chooses. The woken session reads the failures from GitHub itself, as data.
 - When the Codex app holds the thread, `codex queue --resume` stores the message and asks the local app-server daemon to

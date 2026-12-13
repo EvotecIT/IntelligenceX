@@ -26,14 +26,14 @@ internal static partial class CoordinationEndpoints {
             return Results.Ok(result);
         });
         app.MapGet(Prefix + "/results", async (long? afterOrder, string? provider, string? sessionId, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.ExecuteAsync((_, state) => {
+            Results.Ok(await store.ExecuteAsync((engine, state) => {
                 var caller = Caller(http);
                 var filtered = provider is not null || sessionId is not null;
                 CoordinationValidation.Require(!filtered || caller.Role == "host" && provider is "codex" or "claude" &&
                     CoordinationValidation.Id(sessionId), "invalid-delivery-recipient");
                 var page = state.ResultOutbox.Values.Where(result =>
                     state.Work.TryGetValue(result.RequestId, out var work) && ResultVisible(result, work, caller) &&
-                    work.Order > Math.Max(0, afterOrder ?? 0) && result.ConsumedAtUtc is null &&
+                    (caller.Role != "host" || engine.DeliveryAllowed(work)) && work.Order > Math.Max(0, afterOrder ?? 0) && result.ConsumedAtUtc is null &&
                     (!filtered || result.ReturnTo.MachineId == caller.MachineId && result.ReturnTo.Provider == provider &&
                         result.ReturnTo.SessionId == sessionId && result.State is "intent" or "held"))
                     .OrderBy(result => state.Work[result.RequestId].Order).Take(17).ToArray();

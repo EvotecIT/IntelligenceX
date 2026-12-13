@@ -13,8 +13,7 @@ internal static partial class CoordinationEndpoints {
         app.MapGet(Prefix + "/wakes/codex/archive-guard/{threadId:guid}", async (Guid threadId, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.CodexArchiveGuardAsync(Caller(http), threadId, ct)));
         app.MapGet(Prefix + "/wakes/codex/queued", async (long? afterOrder, HttpContext http, CancellationToken ct) =>
-            Results.Ok(await store.ReadAsync(state => CoordinationEngine.WakesAwaitingCodexPickup(state, Caller(http),
-                Math.Max(0, afterOrder ?? 0)), ct)));
+            Results.Ok(await store.WakesAwaitingCodexPickupAsync(Caller(http), Math.Max(0, afterOrder ?? 0), ct)));
         app.MapGet(Prefix + "/wakes/claude/queued", async (long? beforeOrder, Guid sessionId, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ReadAsync(state => CoordinationEngine.WakesAwaitingClaudePickup(state, Caller(http),
                 beforeOrder, sessionId.ToString("D")), ct)));

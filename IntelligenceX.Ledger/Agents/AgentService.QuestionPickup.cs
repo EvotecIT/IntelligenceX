@@ -43,7 +43,9 @@ internal sealed partial class AgentService {
             if (withoutQueueMatch.Length == 0) continue;
             JsonElement turns;
             try {
-                turns = await _codex.ReadTurnsAsync(group.Key, stop).ConfigureAwait(false);
+                var since = withoutQueueMatch.Min(candidate => candidate.Item.Question.Delivery?.AtUtc is { } sent &&
+                    sent < candidate.Item.Question.AskedAtUtc ? sent : candidate.Item.Question.AskedAtUtc);
+                turns = await _codex.ReadTurnsAsync(group.Key, since, stop).ConfigureAwait(false);
             } catch (Exception error) when (QuestionPickupReadUnavailable(error)) {
                 Log("question-turn-read-held", group.Key + " " + error.GetType().Name);
                 continue;

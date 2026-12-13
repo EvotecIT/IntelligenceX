@@ -106,38 +106,6 @@ public sealed class AgentServiceTests {
     }
 
     [Fact]
-    public void ClaudeSenderReadsTheSendMessageResultAndUsage() {
-        string[] transcript = [
-            Line(new { type = "system", subtype = "init" }),
-            Line(new { type = "assistant", message = new { model = "claude-haiku-5-5", content = new object[] {
-                new { type = "tool_use", id = "tool-1", name = "SendMessage", input = new { to = "session" } } } } }),
-            Line(new { type = "user", message = new { content = new object[] {
-                new { type = "tool_result", tool_use_id = "tool-1", content = new object[] {
-                    new { type = "text", text = "{\"success\":true,\"message\":\"delivered\"}" } } } } } }),
-            Line(new { type = "result", total_cost_usd = 0.0031, usage = new {
-                input_tokens = 20, cache_creation_input_tokens = 100, cache_read_input_tokens = 5000, output_tokens = 30 } })
-        ];
-        var outcome = ClaudeSender.Parse(transcript, "haiku");
-        Assert.Equal(("submitted", "claude-haiku-5-5", 0.0031), (outcome.Stage, outcome.Model, outcome.CostUsd));
-        Assert.Equal(new TurnTokens(120, 5000, 30, 5150), outcome.Tokens);
-    }
-
-    [Fact]
-    public void ClaudeSenderReportsARefusedSendAsNotSubmittedAndAnUnreadableOneAsUncertain() {
-        Assert.Equal("not-submitted", ClaudeSender.Parse([Line(new { type = "result", usage = new { input_tokens = 1 } })], "haiku").Stage);
-        string[] failed = [
-            Line(new { type = "assistant", message = new { content = new object[] { new { type = "tool_use", id = "t", name = "SendMessage" } } } }),
-            Line(new { type = "user", message = new { content = new object[] {
-                new { type = "tool_result", tool_use_id = "t", content = new object[] {
-                    new { type = "text", text = "{\"success\":false,\"message\":\"No agent named 'x' is reachable.\"}" } } } } } })
-        ];
-        Assert.Equal(("not-submitted", (string?)null), (ClaudeSender.Parse(failed, "haiku").Stage, ClaudeSender.Parse(failed, "haiku").Failure));
-        string[] unknown = [failed[0], Line(new { type = "user", message = new { content = new object[] {
-            new { type = "tool_result", tool_use_id = "t", content = "connection reset" } } } })];
-        Assert.Equal("uncertain", ClaudeSender.Parse(unknown, "haiku").Stage);
-    }
-
-    [Fact]
     public async Task TurnWatchSumsOnlyItsOwnTurnAndCompletesOnItsNotification() {
         var watch = new TurnWatch("thread");
         watch.Follow("turn-2");

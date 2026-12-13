@@ -21,6 +21,8 @@ internal static partial class CoordinationEndpoints {
                 engine.ApplyWakes();
                 return engine.ThreadMessageStatus(id, Caller(http));
             }, DateTimeOffset.UtcNow, ct)));
+        app.MapPost(Prefix + "/messages/{id}/cancel", async (string id, HttpContext http, CancellationToken ct) =>
+            Results.Ok(await store.ExecuteAsync((engine, _) => engine.CancelThreadMessage(id, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/messages/{id}/reply", async (string id, CoordinationThreadMessageReply command,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ThreadMessageAsync(command.Id, (engine, retired) =>
                 engine.ReplyToThreadMessage(id, command, Caller(http), retired), DateTimeOffset.UtcNow, ct)));

@@ -35,20 +35,17 @@ public sealed record AskPolicy {
         ["visual"] = new(StringComparer.Ordinal) { ["claude"] = new() { Model = "opus", Effort = "medium" } },
         ["quick"] = new(StringComparer.Ordinal) { ["claude"] = new() { Model = "sonnet", Effort = "low" }, ["codex"] = new() { Effort = "low" } }
     };
-    /// <summary>Model for the one-shot <c>claude -p</c> that only sends a message with SendMessage.</summary>
+    /// <summary>Unused; kept because stored policies contain it. Deliveries to Claude run no model.</summary>
     public string ClaudeDeliveryModel { get; set; } = "haiku";
-    /// <summary>The permission mode of that one-shot sender. "default" keeps the Claude desktop app's hold on a message from a
-    /// session in another mode (its user approves it), and such a delivery is recorded as uncertain. "recipient" runs the
-    /// sender in each session's recorded mode, so a delivery starts a turn at once, including in sessions that run with
-    /// permissions bypassed; set it only where every session that can deliver through this Ledger is trusted.</summary>
+    /// <summary>Unused; kept because stored policies contain it.</summary>
     public string ClaudeSenderMode { get; set; } = "default";
     /// <summary>How long a delivery may stay in sending before the service marks it uncertain and tells the requester
     /// where to read the result.</summary>
     public double DeliveryUnconfirmedMinutes { get; set; } = 30;
-    /// <summary>While the Claude CLI is at its usage limit, one held delivery is tried this often to see if it has passed.</summary>
+    /// <summary>How long a helper or a new assignment waits before trying a provider again after its usage limit.</summary>
     public double UsageLimitProbeMinutes { get; set; } = 15;
-    /// <summary>How many more times a delivery is sent to a Claude session SendMessage couldn't reach, and how long apart;
-    /// after that it waits for the session's next turn (inbox hook).</summary>
+    /// <summary>How many more times a Claude session is signalled about a waiting result or question, and how long apart;
+    /// after that it waits for the session's next prompt.</summary>
     public int UnreachableRetries { get; set; } = 1;
     public double UnreachableRetryMinutes { get; set; } = 30;
     /// <summary>How long a wake waits for its pull request's checks before it is delivered as expired, and how long a due

@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using IntelligenceX.Ledger.Reporting;
+using IntelligenceX.Telemetry.Agents;
+using IntelligenceX.Telemetry.Usage;
 
 namespace IntelligenceX.Ledger.Agents;
 
@@ -333,14 +336,66 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                     string.Equals(value.GetString()?.Trim(), text.Trim(), StringComparison.Ordinal)))
             : 0);
 
-    /// <summary>Reads native history without resuming or taking ownership of the thread.</summary>
-    internal async Task<JsonElement> ReadTurnsAsync(string threadId, CancellationToken token) {
+    /// <summary>Reads the thread's latest turns, back to the one running at <paramref name="since"/>, without resuming or
+    /// taking ownership of the thread.</summary>
+    internal async Task<JsonElement> ReadTurnsAsync(string threadId, DateTimeOffset since, CancellationToken token) {
         await using var server = await OpenAsync(token).ConfigureAwait(false);
-        var result = await server.CallAsync("thread/read",
-            new JsonObject { ["threadId"] = threadId, ["includeTurns"] = true }, CallTimeout, token).ConfigureAwait(false);
-        return result.TryGetProperty("thread", out var thread) && thread.TryGetProperty("id", out var id) &&
-            id.GetString() == threadId && thread.TryGetProperty("turns", out var turns) ? turns : default;
+        // The pickup match allows this much clock skew for receipts without the sender's own time.
+        var from = since.AddSeconds(-LegacyClockSkewSeconds);
+        var read = _turnReads.GetValueOrDefault(threadId);
+        // A finished turn takes no more input, so a later check of the same chat only reads what is new. A turn still
+        // running in the app reads as interrupted from here, so interrupted ones are read again.
+        var turns = await RecentTurnsAsync(server.CallAsync, threadId, from, token,
+            read.Since <= from.ToUnixTimeSeconds() ? read.Turns : null).ConfigureAwait(false);
+        _turnReads[threadId] = (from.ToUnixTimeSeconds(), turns);
+        return turns;
     }
+
+    private readonly ConcurrentDictionary<string, (long Since, JsonElement? Turns)> _turnReads = new();
+
+    private const long LegacyClockSkewSeconds = 5 * 60;
+
+    /// <summary>The user inputs of the latest turns, newest first, ending with the first turn that started before
+    /// <paramref name="since"/> (an input can be steered into it; start times are whole seconds, so one in the same second
+    /// doesn't end the read). <paramref name="known"/> is an earlier read that reached at least as far back. Turns are read one at a time: a long chat's whole history can be larger than one
+    /// app-server message may be, and the read would then fail on every attempt.</summary>
+    internal static async Task<JsonElement> RecentTurnsAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, string threadId, DateTimeOffset since,
+        CancellationToken token, JsonElement? known = null) {
+        var turns = new List<JsonElement>();
+        var earlier = known?.EnumerateArray().ToList() ?? [];
+        string? cursor = null;
+        while (true) {
+            var page = await request("thread/turns/list", new JsonObject {
+                ["threadId"] = threadId, ["limit"] = 1, ["sortDirection"] = "desc", ["itemsView"] = "full", ["cursor"] = cursor
+            }, CallTimeout, token).ConfigureAwait(false);
+            if (!page.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() == 0) break;
+            var turn = data[0];
+            var id = turn.TryGetProperty("id", out var value) ? value.GetString() : null;
+            var at = id is null ? -1 : earlier.FindIndex(entry => entry.TryGetProperty("id", out var prior) && prior.GetString() == id &&
+                Status(entry) is "completed" or "failed");
+            if (at >= 0) {
+                var last = earlier.FindIndex(at, entry => StartedBefore(entry, since));
+                turns.AddRange(last < 0 ? earlier.Skip(at) : earlier.Skip(at).Take(last - at + 1));
+                break;
+            }
+            turns.Add(UserInputs(turn));
+            if (StartedBefore(turn, since)) break;
+            if (!page.TryGetProperty("nextCursor", out var next) || next.ValueKind != JsonValueKind.String || next.GetString() == cursor) break;
+            cursor = next.GetString();
+        }
+        return JsonSerializer.SerializeToElement(turns);
+    }
+
+    private static bool StartedBefore(JsonElement turn, DateTimeOffset since) => turn.TryGetProperty("startedAt", out var started) &&
+        started.ValueKind == JsonValueKind.Number && started.TryGetInt64(out var at) && at < since.ToUnixTimeSeconds();
+
+    /// <summary>The turn without its output, which can be megabytes and isn't needed to find an input.</summary>
+    private static JsonElement UserInputs(JsonElement turn) => JsonSerializer.SerializeToElement(turn.EnumerateObject().ToDictionary(
+        property => property.Name, property => property.Name == "items" && property.Value.ValueKind == JsonValueKind.Array
+            ? JsonSerializer.SerializeToElement(property.Value.EnumerateArray().Where(item =>
+                item.TryGetProperty("type", out var type) && type.GetString() == "userMessage"))
+            : property.Value));
 
     /// <summary>Reads exact inputs from the local queue without resuming or taking ownership of the thread.</summary>
     internal async Task<HashSet<string>> ReadQueuedInputsAsync(Guid threadId, IReadOnlySet<string> expected, CancellationToken token) {
@@ -357,8 +412,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         bool exactText = false, string? expectedTurnId = null) {
         if (turns.ValueKind != JsonValueKind.Array) return null;
         // Legacy receipts lack a sender timestamp. Allow clock skew while keeping a boundary to reject old exact replays.
-        const long legacyClockSkewSeconds = 5 * 60;
-        var cutoff = usingWriterClock ? since.AddSeconds(-legacyClockSkewSeconds) : since;
+        var cutoff = usingWriterClock ? since.AddSeconds(-LegacyClockSkewSeconds) : since;
         var turnCutoff = cutoff.ToUnixTimeSeconds();
         var expected = exactText ? text : text.Trim();
         foreach (var turn in turns.EnumerateArray()) {
@@ -423,17 +477,18 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         try {
             var watch = new TurnWatch(threadId);
             server.Notification += watch.Observe;
-            async Task<JsonElement> ReadThreadAsync() => (await server.CallAsync("thread/read",
-                new JsonObject { ["threadId"] = threadId, ["includeTurns"] = true }, CallTimeout, token).ConfigureAwait(false)).GetProperty("thread");
-            static JsonElement LastTurn(JsonElement thread) =>
-                thread.TryGetProperty("turns", out var history) && history.ValueKind == JsonValueKind.Array
-                    ? history.EnumerateArray().LastOrDefault() : default;
-            var thread = await ReadThreadAsync().ConfigureAwait(false);
-            var running = LastTurn(thread);
+            Task<JsonElement> LastTurnAsync() => DeferredCodexArchive.LatestTurnAsync(server.CallAsync,
+                new JsonObject { ["threadId"] = threadId }, token);
+            var thread = (await server.CallAsync("thread/read", new JsonObject { ["threadId"] = threadId, ["includeTurns"] = false },
+                CallTimeout, token).ConfigureAwait(false)).GetProperty("thread");
+            var running = await LastTurnAsync().ConfigureAwait(false);
             if (addressed && await ArchivedAsync(server, threadId, token, requireComplete: true).ConfigureAwait(false))
                 throw new CodexDeliveryRefusedException("codex-thread-archived");
-            // How often the thread already holds this exact text as user input, before anything is queued.
-            var known = thread.TryGetProperty("turns", out var turns) ? InputCount(turns, text) : 0;
+            // How often the thread already holds this exact text as user input, before anything is queued. Only deliveries
+            // confirmed inline compare it.
+            var began = DateTimeOffset.UtcNow;
+            var known = mode == CodexDeliveryMode.Existing
+                ? InputCount(await RecentTurnsAsync(server.CallAsync, threadId, began, token).ConfigureAwait(false), text) : 0;
             // The Codex app (or the local daemon) holding the thread refuses this server's resume with "active writer", the
             // same answer turn/start gives; either way the message goes through the queue to the holder.
             string model;
@@ -441,22 +496,27 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 model = await ResumeAsync(server, threadId, thread.TryGetProperty("cwd", out var cwd) &&
                     cwd.ValueKind == JsonValueKind.String ? cwd.GetString()! : Environment.CurrentDirectory, token).ConfigureAwait(false);
             } catch (CodexRpcException error) when (ActiveWriter(error)) {
-                if (addressed)
+                if (mode == CodexDeliveryMode.Now)
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
-                return await QueueInsteadAsync(server, watch, threadId, text, "unknown", known, mode, token).ConfigureAwait(false);
+                // The desktop app keeps every open chat's writer, also between turns, so waiting for its release would wait
+                // until the user closes the chat. On Windows it offers no daemon either: its own queue is the only way in.
+                if (mode == CodexDeliveryMode.Queue || mode == CodexDeliveryMode.WakeAfterTurn && !server.Live && OperatingSystem.IsWindows())
+                    return await QueueForHolderAsync(server, watch, threadId, text,
+                        thread.TryGetProperty("path", out var log) ? log.GetString() : null, mode, token).ConfigureAwait(false);
+                return await QueueInsteadAsync(server, watch, threadId, text, "unknown", known, began, mode, token).ConfigureAwait(false);
             }
             // A private reader interprets an unfinished rollout owned by another writer as interrupted.
             // Check the turn only after resume establishes this writer, then recheck archive and goal controls.
             if (addressed) {
-                await CheckMessageTargetAsync(server, threadId, LastTurn(await ReadThreadAsync().ConfigureAwait(false)), token).ConfigureAwait(false);
+                await CheckMessageTargetAsync(server, threadId, await LastTurnAsync().ConfigureAwait(false), token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
             }
             if (mode == CodexDeliveryMode.WakeAfterTurn) {
                 // No turn/start has been sent yet. A failed read or a proven
                 // queue refusal must remain eligible for a later attempt.
-                var current = LastTurn(await ReadThreadAsync().ConfigureAwait(false));
+                var current = await LastTurnAsync().ConfigureAwait(false);
                 if (current.ValueKind == JsonValueKind.Object && Status(current) == "inProgress")
-                    return await QueueInsteadAsync(server, watch, threadId, text, model, known, mode, token).ConfigureAwait(false);
+                    return await QueueInsteadAsync(server, watch, threadId, text, model, known, began, mode, token).ConfigureAwait(false);
                 await EnsureNativeQueueEmptyAsync(server, threadId, token).ConfigureAwait(false);
             }
             try {
@@ -476,7 +536,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             } catch (CodexRpcException error) when (ActiveWriter(error) || mode == CodexDeliveryMode.WakeAfterTurn && ActiveTurnRefusal(error)) {
                 if (addressed)
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
-                return await QueueInsteadAsync(server, watch, threadId, text, model, known, mode, token).ConfigureAwait(false);
+                return await QueueInsteadAsync(server, watch, threadId, text, model, known, began, mode, token).ConfigureAwait(false);
             } catch (Exception error) when (error is TimeoutException or System.Net.WebSockets.WebSocketException ||
                 addressed && error is OperationCanceledException ||
                 error is IOException and not CodexRpcException) {
@@ -498,17 +558,61 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             throw new CodexDeliveryRefusedException("codex-thread-archived");
         if (turnStatus == "interrupted")
             throw new CodexDeliveryRefusedException("codex-thread-stopped");
+        await CheckGoalAsync(server, threadId, token).ConfigureAwait(false);
+        if (turnStatus == "inProgress")
+            throw new CodexDeliveryRefusedException("codex-thread-busy");
+    }
+
+    // A blocked goal is the chat saying it needs something, which a message may bring. Paused is its user's own hold.
+    private static async Task CheckGoalAsync(CodexAppServer server, string threadId, CancellationToken token) {
         try {
             var response = await server.CallAsync("thread/goal/get", new JsonObject { ["threadId"] = threadId }, CallTimeout, token).ConfigureAwait(false);
             if (response.TryGetProperty("goal", out var goal) && goal.ValueKind == JsonValueKind.Object &&
-                goal.TryGetProperty("status", out var status) && status.GetString() is "paused" or "blocked" or "usageLimited" or "budgetLimited")
+                goal.TryGetProperty("status", out var status) && status.GetString() is "paused" or "usageLimited" or "budgetLimited")
                 throw new CodexDeliveryRefusedException("codex-thread-held");
         } catch (CodexRpcException error) when (error.Code == -32601) {
             throw new CodexDeliveryRefusedException("codex-goal-controls-unavailable");
         }
-        if (turnStatus == "inProgress")
-            throw new CodexDeliveryRefusedException("codex-thread-busy");
     }
+
+    /// <summary>Leaves the text in the native queue of the client that holds the thread, which runs it as the next turn.
+    /// An addressed message keeps the stopped and goal controls it has on a free thread; a busy one simply takes it later.
+    /// The caller confirms the pickup from the thread's history and never sends again.</summary>
+    private async Task<(CodexDelivery, CodexAppServer, TurnWatch)> QueueForHolderAsync(CodexAppServer server, TurnWatch watch,
+        string threadId, string text, string? log, CodexDeliveryMode mode, CancellationToken token) {
+        if (mode == CodexDeliveryMode.Queue) {
+            if (StoppedByUser(log, token)) throw new CodexDeliveryRefusedException("codex-thread-stopped");
+            await CheckGoalAsync(server, threadId, token).ConfigureAwait(false);
+        }
+        await EnsureNativeQueueEmptyAsync(server, threadId, token).ConfigureAwait(false);
+        await server.DisposeAsync().ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        try {
+            var queued = await QueueAsync(threadId, text, requireResume: false, token).ConfigureAwait(false);
+            return (new(queued == QueueOutcome.Resumed ? "queue" : "queue-held", "queued", "unknown"), server, watch);
+        } catch (OperationCanceledException error) {
+            // The queue command had started, so the text may be stored already.
+            throw new DeliveryUncertainException("Codex queue outcome unknown.", error);
+        }
+    }
+
+    /// <summary>True when the thread's last turn was stopped by its user. Another client's running turn also reads as
+    /// interrupted through a private server, so the thread's own log decides.</summary>
+    internal static bool StoppedByUser(string? log, CancellationToken token) {
+        if (log is null || !File.Exists(log)) throw new CodexDeliveryRefusedException(StateUnavailable);
+        try {
+            var root = new SourceRootRecord("ledger-delivery", "codex", UsageSourceKind.LocalLogs, Path.GetDirectoryName(log)!);
+            return CodexAgentSessionReader.Read(log, root, _ => { }, token).Session.LastTurnOutcome == AgentTurnOutcome.Interrupted;
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+            throw new CodexDeliveryRefusedException(StateUnavailable);
+        }
+    }
+
+    internal const string StateUnavailable = "codex-thread-state-unavailable";
+
+    /// <summary>Holds that pass on their own: a queued message stays in the Ledger and is tried again.</summary>
+    internal static bool PassingHold(string reason) => reason is "codex-thread-busy" or "codex-thread-writer-held" or
+        "codex-background-queue-busy" or "codex-background-queue-unavailable" or StateUnavailable;
 
     /// <summary>Interrupts a running turn, if any, waits until it is seen stopped, and returns the thread's last agent
     /// message. Throws <see cref="TurnStillRunningException"/> when the turn can't be confirmed stopped.</summary>
@@ -617,7 +721,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     /// show that its holder reads the queue, so a message left with a holder counts as delivered only once the thread has
     /// a new turn (queue-app); otherwise it stays unconfirmed (queue-held).</summary>
     private async Task<(CodexDelivery, CodexAppServer, TurnWatch)> QueueInsteadAsync(CodexAppServer server, TurnWatch watch, string threadId,
-        string text, string model, int knownInputs, CodexDeliveryMode mode, CancellationToken token) {
+        string text, string model, int knownInputs, DateTimeOffset began, CodexDeliveryMode mode, CancellationToken token) {
         var requireResume = mode == CodexDeliveryMode.WakeAfterTurn;
         // Queue --resume can write input even when it cannot connect to its default daemon.
         // Leave scheduled input in Ledger unless the same native route already answered.
@@ -632,7 +736,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             // Scheduled wakes always use the durable pickup feed, even when the holder takes the
             // message immediately. Other callers keep their bounded inline confirmation.
             QueueOutcome.HolderOwned => !requireResume &&
-                await TookInputAsync(threadId, knownInputs, text, HolderConfirmTimeout, token).ConfigureAwait(false)
+                await TookInputAsync(threadId, knownInputs, text, began, HolderConfirmTimeout, token).ConfigureAwait(false)
                     ? "queue-app" : "queue-held",
             _ => "queue-parked"
         };
@@ -664,13 +768,12 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     /// <summary>True once the thread holds <paramref name="text"/> as user input more often than it did when the delivery
     /// began (<paramref name="knownInputs"/>), read without taking the thread: the same words already in its history, or a
     /// turn the user started meanwhile, don't confirm this delivery.</summary>
-    private async Task<bool> TookInputAsync(string threadId, int knownInputs, string text, TimeSpan timeout, CancellationToken token) {
+    private async Task<bool> TookInputAsync(string threadId, int knownInputs, string text, DateTimeOffset began, TimeSpan timeout, CancellationToken token) {
         var deadline = DateTimeOffset.UtcNow + timeout;
         try {
             await using var reader = await OpenAsync(token).ConfigureAwait(false);
             while (true) {
-                var read = await reader.CallAsync("thread/read", new JsonObject { ["threadId"] = threadId, ["includeTurns"] = true }, CallTimeout, token).ConfigureAwait(false);
-                if (read.GetProperty("thread").TryGetProperty("turns", out var turns) && InputCount(turns, text) > knownInputs) return true;
+                if (InputCount(await RecentTurnsAsync(reader.CallAsync, threadId, began, token).ConfigureAwait(false), text) > knownInputs) return true;
                 if (DateTimeOffset.UtcNow >= deadline) return false;
                 await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
             }

@@ -1,23 +1,7 @@
+using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 
 namespace IntelligenceX.Ledger.Agents;
-
-internal sealed class InboxGrace {
-    private readonly Dictionary<string, (long Generation, DateTimeOffset Until)> _windows = new();
-
-    internal bool Wait(string id, long generation, DateTimeOffset now) {
-        if (!_windows.TryGetValue(id, out var window) || window.Generation != generation)
-            _windows[id] = window = (generation, now.AddMinutes(1));
-        return now < window.Until;
-    }
-
-    internal void ForgetCompleted(IEnumerable<string> waiting, DateTimeOffset now) {
-        // Sending is temporarily absent from the delivery feed. Keep its original deadline across
-        // hook rollback, including a claim spanning the end of the grace window.
-        foreach (var id in _windows.Keys.Except(waiting).ToArray())
-            if (_windows[id].Until.AddMinutes(5) <= now) _windows.Remove(id);
-    }
-}
 
 // Coalesce repeated sweeps, but never let a previous signal consume a new message's pickup window.
 internal sealed class ClaudeMessageSignals {
@@ -33,7 +17,76 @@ internal sealed class ClaudeMessageSignals {
 
 internal sealed partial class AgentService {
     private readonly ClaudeMessageSignals _messageSignals = new();
-    private readonly InboxGrace _inboxGrace = new();
+
+    /// <summary>A result, question or notice waiting for a Claude session. Hold records why it still waits.</summary>
+    private sealed record ClaudeInboxItem(string Id, string SessionId, string? HeldOn, Func<string, Task> Hold);
+
+    /// <summary>When an item's session was last signalled and how often, kept on disk so a restart doesn't repeat it.</summary>
+    internal sealed record ClaudeSignal(DateTimeOffset AtUtc, int Count);
+
+    private string ClaudeSignalsFile => Path.Combine(_settings.StateDirectory, "claude-signals.json");
+
+    private Dictionary<string, ClaudeSignal> LoadClaudeSignals() {
+        try {
+            return File.Exists(ClaudeSignalsFile)
+                ? JsonSerializer.Deserialize<Dictionary<string, ClaudeSignal>>(File.ReadAllText(ClaudeSignalsFile)) ?? []
+                : [];
+        } catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// <summary>Tells sessions that their inbox has something, once per session however much waits. The session's own hook
+    /// wakes it and hands it the text, so no model runs to deliver it. An item is signalled again only as often as the
+    /// policy allows, because each signal can start a turn; after that it waits for the session's next prompt.</summary>
+    private void SignalClaudeInboxes(IReadOnlyCollection<ClaudeInboxItem> items) {
+        if (items.Count == 0) return;
+        var signals = LoadClaudeSignals();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var session in items.GroupBy(item => item.SessionId, StringComparer.OrdinalIgnoreCase)) {
+            if (Deferred("signal:" + session.Key)) continue;
+            var path = LedgerInbox.WakeSignalPath(_settings.HookState, session.Key);
+            var evidence = path is null ? "claude-native-session-id-required" : !File.Exists(path) ? "claude-session-not-enrolled" : null;
+            var due = evidence is null ? session.Where(item => ClaudeSignalDue(signals.GetValueOrDefault(item.Id), _policy, now)).ToArray() : [];
+            var before = due.Where(item => signals.ContainsKey(item.Id)).ToDictionary(item => item.Id, item => signals[item.Id]);
+            foreach (var item in due) signals[item.Id] = new(now, (signals.GetValueOrDefault(item.Id)?.Count ?? 0) + 1);
+            if (due.Length > 0) {
+                // Recorded first: a lost signal leaves the item for the next one, a repeated one could start a turn each sweep.
+                LocalFiles.WriteAtomic(ClaudeSignalsFile, JsonSerializer.Serialize(signals));
+                try {
+                    LocalFiles.WriteAtomic(path!, Guid.NewGuid().ToString("N"));
+                    Succeeded("signal:" + session.Key);
+                } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                    // No signal went out, so it doesn't count as one; it is tried again less and less often.
+                    foreach (var item in due) {
+                        if (before.TryGetValue(item.Id, out var prior)) signals[item.Id] = prior;
+                        else signals.Remove(item.Id);
+                    }
+                    LocalFiles.WriteAtomic(ClaudeSignalsFile, JsonSerializer.Serialize(signals));
+                    Backoff("signal:" + session.Key);
+                    Log("claude-signal-failed", session.Key + " " + error.GetType().Name);
+                    continue;
+                }
+            }
+            foreach (var item in session.Except(due)) {
+                // The session gets a minute to collect before the item says that it waits.
+                if (evidence is null && now - signals[item.Id].AtUtc < TimeSpan.FromMinutes(1)) continue;
+                var hold = evidence ?? "claude-waiting-for-session";
+                if (item.HeldOn != hold) Start("hold:" + item.Id, () => item.Hold(hold));
+            }
+        }
+    }
+
+    internal static bool ClaudeSignalDue(ClaudeSignal? last, AskPolicy policy, DateTimeOffset now) =>
+        last is null || last.Count <= policy.UnreachableRetries && now - last.AtUtc >= TimeSpan.FromMinutes(policy.UnreachableRetryMinutes);
+
+    /// <summary>Forgets settled items. One being collected is briefly missing from the feed, so its entry stays a while.</summary>
+    private void ForgetClaudeSignals(IEnumerable<string> waiting) {
+        var signals = LoadClaudeSignals();
+        var keep = waiting.ToHashSet(StringComparer.Ordinal);
+        var settled = signals.Where(pair => !keep.Contains(pair.Key) && DateTimeOffset.UtcNow - pair.Value.AtUtc > TimeSpan.FromMinutes(5)).ToArray();
+        if (settled.Length == 0) return;
+        foreach (var (id, _) in settled) signals.Remove(id);
+        LocalFiles.WriteAtomic(ClaudeSignalsFile, JsonSerializer.Serialize(signals));
+    }
 
     /// <summary>Signals a Claude hook without taking the wake off the durable delivery feed.</summary>
     private void SignalClaudeWake(CoordinationWake wake, CancellationToken stop) {

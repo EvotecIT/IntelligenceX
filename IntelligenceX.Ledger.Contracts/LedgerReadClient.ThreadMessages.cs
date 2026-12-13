@@ -25,6 +25,11 @@ public sealed partial class LedgerReadClient {
     public Task<CoordinationThreadMessageStatus> ThreadMessageStatusAsync(string id, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/messages/" + Uri.EscapeDataString(id), LedgerReadJson.Default.CoordinationThreadMessageStatus, token, readRejection: true);
 
+    /// <summary>Withdraws an addressed message whose delivery hasn't begun.</summary>
+    public Task<CoordinationThreadMessageStatus> CancelThreadMessageAsync(string id, CancellationToken token = default) =>
+        PostAsync("messages/" + Uri.EscapeDataString(id) + "/cancel", new CoordinationAcknowledgement(true),
+            LedgerReadJson.Default.CoordinationAcknowledgement, LedgerReadJson.Default.CoordinationThreadMessageStatus, token);
+
     /// <summary>Replies to the original sender of an addressed message.</summary>
     public Task<CoordinationThreadMessageStatus> ReplyToThreadMessageAsync(string id, CoordinationThreadMessageReply command,
         CancellationToken token = default) =>

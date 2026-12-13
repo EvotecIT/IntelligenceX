@@ -14,6 +14,7 @@ public sealed class CoordinationInboxFeedTests {
         const string machine = "synthetic-machine";
         const string id = "local-before-recovery";
         const string wakeId = "local-wake-during-stall";
+        var desired = Guid.NewGuid().ToString("D");
         var wakeSession = Guid.NewGuid().ToString("D");
         var path = LedgerTestPaths.NewDirectory("local-inbox");
         try {
@@ -36,13 +37,16 @@ public sealed class CoordinationInboxFeedTests {
                 var now = DateTimeOffset.UtcNow;
                 await store.ExecuteAsync((_, state) => {
                     var source = new WorkCheckpoint("sample", "main", new string('a', 40), null, "checkpoint", "validate");
-                    var recipient = new CoordinationReturnBinding("claude-desired", machine, "claude", "desired", source);
+                    var recipient = new CoordinationReturnBinding("claude-desired", machine, "claude", desired, source);
                     var request = new CoordinationRequest(id, "goal", "help", "reservation", machine, null, new(AgentSlots: 1),
                         source, [], 1, "authorization", ReturnTo: recipient);
                     state.Goals["goal"] = new("goal", machine + "-sessions", 1, false, false, "authorization", ["result"], ControlRevision: 1);
                     state.Work[id] = new CoordinationWork(request, machine + "-sessions", 1, "succeeded", now, Generation: 1,
                         Machine: machine, GrantId: "grant", ResultRef: result.ResultRef) { Origin = "ask" };
                     state.ResultOutbox[id] = new(id, 1, result.ResultRef, source, recipient);
+                    state.Goals["paused"] = state.Goals["goal"] with { Id = "paused", Paused = true };
+                    state.Work["paused-ask"] = state.Work[id] with { Request = request with { Id = "paused-ask", GoalId = "paused" } };
+                    state.ResultOutbox["paused-ask"] = state.ResultOutbox[id] with { RequestId = "paused-ask" };
                     state.Questions[id + "#1"] = new(id, 1, 1, "notice", "Local result notice", now, Order: 2);
                     state.Wakes[wakeId] = new(wakeId, "fixture", machine, "claude", wakeSession, null, "Wake locally", null, null,
                         now, now, now, State: "due", Outcome: "Fixture timer elapsed", Order: 3);
@@ -58,12 +62,22 @@ public sealed class CoordinationInboxFeedTests {
             using var host = LedgerReadClient.ForCoordination(new(local.Endpoint, local.HostToken));
             await host.HostAsync(new(machine, "shared-boot", DateTimeOffset.UtcNow, ["reservation"]));
 
-            const string payload = """{"session_id":"desired","hook_event_name":"UserPromptSubmit"}""";
+            // A paused ask's result isn't offered: its host would be refused on every attempt.
+            Assert.Equal(id, Assert.Single((await host.ResultsAsync(0, "claude", desired)).Items).RequestId);
+
+            // The agent's signal alone starts the turn that collects the result; nothing is claimed until that turn.
+            using var resultTrigger = new StringWriter();
+            Assert.Equal(2, await LedgerInbox.RunAsync(config, new StringReader(JsonSerializer.Serialize(new { session_id = desired,
+                hook_event_name = "FileChanged", file_path = LedgerInbox.WakeSignalPath(settings.StateDirectory, desired) })), resultTrigger));
+            Assert.DoesNotContain("Local helper result", resultTrigger.ToString(), StringComparison.Ordinal);
+            Assert.Single((await host.ResultsAsync(0, "claude", desired)).Items);
+
+            var payload = JsonSerializer.Serialize(new { session_id = desired, hook_event_name = "UserPromptSubmit", prompt = resultTrigger.ToString() });
             using var output = new StringWriter();
             await LedgerInbox.RunAsync(config, new StringReader(payload), output);
             Assert.Contains("Local helper result", output.ToString(), StringComparison.Ordinal);
             Assert.Contains("Local result notice", output.ToString(), StringComparison.Ordinal);
-            Assert.Empty((await host.QuestionsAsync(0, "claude", "desired")).Items);
+            Assert.Empty((await host.QuestionsAsync(0, "claude", desired)).Items);
             var recorded = await host.RequestAsync(id);
             Assert.Equal("submitted", recorded.Result?.State);
             using var repeated = new StringWriter();
@@ -341,6 +355,7 @@ public sealed class CoordinationInboxFeedTests {
                     number == 131 ? "codex" : "claude", session, source);
                 var request = new CoordinationRequest(id, "goal", "help", "reservation", machine, null, new(AgentSlots: 1),
                     source, [], 1, "authorization", ReturnTo: recipient);
+                state.Goals[request.GoalId] = new(request.GoalId, "sessions", 1, false, false, request.AuthorizationRef, ["result"], ControlRevision: request.ControlRevision);
                 state.Work[id] = new(request, "sessions", number, "succeeded", now, Generation: 1, Machine: machine);
                 if (number < 133) state.ResultOutbox[id] = new(id, 1, "result", source, recipient);
                 state.Questions[id + "#1"] = new(id, 1, 1, "notice", "Test notice", now, Order: number);

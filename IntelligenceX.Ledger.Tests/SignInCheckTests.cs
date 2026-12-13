@@ -108,6 +108,22 @@ public sealed class SignInCheckTests : IDisposable {
         Assert.Null(new CodexRefreshIncident(path, _published.Add).SinceUtc);
     }
 
+    // Protects Claude helpers after a usage limit: nothing else tries Claude, so a limit that never lapsed would end them for good.
+    [Fact]
+    public void AClaudeUsageLimitLapsesAfterThePolicysInterval() {
+        Directory.CreateDirectory(_directory);
+        var service = Service(new CodexRefreshIncident(_directory, _published.Add));
+        service.ObserveCheck("claude", "signed-in");
+        service.Observe("claude", false, "usage-limit");
+        service.ObserveCheck("claude", "signed-in");
+        Assert.False(service.CanCreateHelper("claude"));
+        service._policy = new() { UsageLimitProbeMinutes = 0 };
+        service.ObserveCheck("claude", "unknown");
+        Assert.False(service.CanCreateHelper("claude"));
+        service.ObserveCheck("claude", "signed-in");
+        Assert.True(service.CanCreateHelper("claude"));
+    }
+
     [Fact]
     public void SharedRecoverySeparatesSignedOutConfirmations() {
         Directory.CreateDirectory(_directory);
