@@ -29,6 +29,20 @@ public sealed class ClaudeSignalTests {
         Assert.False(AgentService.ClaudeSignalDue(new(now, 2), policy, now.AddDays(1)));
     }
 
+    // Protects delivery: a session woken while the Ledger was slow got nothing, and then waited half an hour for the next signal.
+    [Fact]
+    public void AMissedPickupIsSignalledAgainSoonButNotForever() {
+        var policy = new AskPolicy { UnreachableRetries = 1, UnreachableRetryMinutes = 30 };
+        var now = DateTimeOffset.UnixEpoch;
+        var signal = AgentService.NextClaudeSignal(null, now, missed: false);
+        for (var i = 0; i < 3; i++) {
+            Assert.True(AgentService.ClaudeSignalDue(signal, policy, now, missed: true));
+            signal = AgentService.NextClaudeSignal(signal, now, missed: true);
+        }
+        Assert.False(AgentService.ClaudeSignalDue(signal, policy, now, missed: true));
+        Assert.True(AgentService.ClaudeSignalDue(signal, policy, now.AddMinutes(30)));
+    }
+
     [Fact]
     public void AFailedCiWakeLeavesOutCheckNamesFromGitHub() {
         var read = new PullRequestReadiness {

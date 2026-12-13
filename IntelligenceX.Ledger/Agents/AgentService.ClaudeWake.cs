@@ -21,8 +21,11 @@ internal sealed partial class AgentService {
     /// <summary>A result, question or notice waiting for a Claude session. Hold records why it still waits.</summary>
     private sealed record ClaudeInboxItem(string Id, string SessionId, string? HeldOn, Func<string, Task> Hold);
 
-    /// <summary>When an item's session was last signalled and how often, kept on disk so a restart doesn't repeat it.</summary>
-    internal sealed record ClaudeSignal(DateTimeOffset AtUtc, int Count);
+    /// <summary>When an item's session was last signalled and how often, kept on disk so a restart doesn't repeat it.
+    /// Missed counts the signals repeated because the session's hook got no answer from the Ledger.</summary>
+    internal sealed record ClaudeSignal(DateTimeOffset AtUtc, int Count, int Missed = 0);
+
+    private const int MissedPickupRetries = 3;
 
     private string ClaudeSignalsFile => Path.Combine(_settings.StateDirectory, "claude-signals.json");
 
@@ -45,17 +48,22 @@ internal sealed partial class AgentService {
             if (Deferred("signal:" + session.Key)) continue;
             var path = LedgerInbox.WakeSignalPath(_settings.HookState, session.Key);
             var evidence = path is null ? "claude-native-session-id-required" : !File.Exists(path) ? "claude-session-not-enrolled" : null;
-            var due = evidence is null ? session.Where(item => ClaudeSignalDue(signals.GetValueOrDefault(item.Id), _policy, now)).ToArray() : [];
+            var missedPath = evidence is null ? LedgerInbox.MissedPickupPath(_settings.HookState, session.Key) : null;
+            var missed = missedPath is not null && File.Exists(missedPath);
+            var due = evidence is null ? session.Where(item => ClaudeSignalDue(signals.GetValueOrDefault(item.Id), _policy, now, missed)).ToArray() : [];
             var before = due.Where(item => signals.ContainsKey(item.Id)).ToDictionary(item => item.Id, item => signals[item.Id]);
-            foreach (var item in due) signals[item.Id] = new(now, (signals.GetValueOrDefault(item.Id)?.Count ?? 0) + 1);
+            foreach (var item in due) signals[item.Id] = NextClaudeSignal(signals.GetValueOrDefault(item.Id), now, missed);
             if (due.Length > 0) {
                 // Recorded first: a lost signal leaves the item for the next one, a repeated one could start a turn each sweep.
                 LocalFiles.WriteAtomic(ClaudeSignalsFile, JsonSerializer.Serialize(signals));
                 try {
+                    // Cleared before the signal, so a note from the pickup this one starts is kept.
+                    if (missed) File.Delete(missedPath!);
                     LocalFiles.WriteAtomic(path!, Guid.NewGuid().ToString("N"));
                     Succeeded("signal:" + session.Key);
                 } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
                     // No signal went out, so it doesn't count as one; it is tried again less and less often.
+                    if (missed) LedgerInbox.MarkPickupMissed(_settings.HookState, session.Key);
                     foreach (var item in due) {
                         if (before.TryGetValue(item.Id, out var prior)) signals[item.Id] = prior;
                         else signals.Remove(item.Id);
@@ -75,8 +83,14 @@ internal sealed partial class AgentService {
         }
     }
 
-    internal static bool ClaudeSignalDue(ClaudeSignal? last, AskPolicy policy, DateTimeOffset now) =>
-        last is null || last.Count <= policy.UnreachableRetries && now - last.AtUtc >= TimeSpan.FromMinutes(policy.UnreachableRetryMinutes);
+    internal static bool ClaudeSignalDue(ClaudeSignal? last, AskPolicy policy, DateTimeOffset now, bool missed = false) =>
+        last is null || missed && last.Missed < MissedPickupRetries || last.Count <= policy.UnreachableRetries && now - last.AtUtc >= TimeSpan.FromMinutes(policy.UnreachableRetryMinutes);
+
+    /// <summary>A signal repeated after a missed pickup doesn't use up the ones the policy allows.</summary>
+    internal static ClaudeSignal NextClaudeSignal(ClaudeSignal? last, DateTimeOffset now, bool missed) =>
+        last is null ? new(now, 1) : missed && last.Missed < MissedPickupRetries
+            ? last with { AtUtc = now, Missed = last.Missed + 1 }
+            : last with { AtUtc = now, Count = last.Count + 1 };
 
     /// <summary>Forgets settled items. One being collected is briefly missing from the feed, so its entry stays a while.</summary>
     private void ForgetClaudeSignals(IEnumerable<string> waiting) {

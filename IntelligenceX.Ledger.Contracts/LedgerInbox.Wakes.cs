@@ -14,6 +14,18 @@ public static partial class LedgerInbox {
             ? Path.Combine(Path.GetFullPath(stateDirectory), "claude-wakes", id.ToString("D") + ".signal")
             : null;
 
+    /// <summary>Where the hook notes that a store didn't answer, so the agent signals the session again soon.</summary>
+    public static string? MissedPickupPath(string stateDirectory, string session) =>
+        WakeSignalPath(stateDirectory, session) is { } signal ? Path.ChangeExtension(signal, ".missed") : null;
+
+    /// <summary>Leaves that note. Failing to is harmless: the agent then keeps to its normal interval.</summary>
+    public static void MarkPickupMissed(string stateDirectory, string session) {
+        // Only an enrolled session can be signalled again.
+        if (MissedPickupPath(stateDirectory, session) is not { } path || !File.Exists(WakeSignalPath(stateDirectory, session))) return;
+        try { File.WriteAllText(path, ""); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
     private static async Task WatchWakesAsync(string stateDirectory, string session, string eventName, TextWriter output, CancellationToken token) {
         if (WakeSignalPath(stateDirectory, session) is not { } path) return;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -44,36 +56,44 @@ public static partial class LedgerInbox {
         var shared = InboxTriggerAsync(() => CoordinationClientSettings.Load(coordination), machine, session, lookups.Token);
         var local = InboxTriggerAsync(() => LocalHostSettings(coordination, state, machine), machine, session, lookups.Token);
         var first = await Task.WhenAny(shared, local).ConfigureAwait(false);
-        var trigger = await first.ConfigureAwait(false) ?? await (first == shared ? local : shared).ConfigureAwait(false);
-        if (trigger is null) return 0;
+        var (trigger, failed) = await first.ConfigureAwait(false);
+        if (trigger is null) {
+            var other = await (first == shared ? local : shared).ConfigureAwait(false);
+            (trigger, failed) = (other.Trigger, failed || other.Failed);
+        }
+        if (trigger is null) {
+            // An unanswered check isn't an empty inbox: no turn starts, so ask the agent to signal again.
+            if (failed) MarkPickupMissed(state, session);
+            return 0;
+        }
         await lookups.CancelAsync().ConfigureAwait(false);
         await output.WriteLineAsync(trigger.AsMemory(), token).ConfigureAwait(false);
         await output.FlushAsync(token).ConfigureAwait(false);
         return 2;
     }
 
-    private static async Task<string?> InboxTriggerAsync(Func<CoordinationClientSettings?> load, string machine, string session, CancellationToken token) {
+    private static async Task<(string? Trigger, bool Failed)> InboxTriggerAsync(Func<CoordinationClientSettings?> load, string machine, string session, CancellationToken token) {
         try {
-            if (load() is not { } config) return null;
+            if (load() is not { } config) return (null, false);
             using var ledger = LedgerReadClient.ForCoordination(config);
             // First, because the turn this starts collects the session's due wakes as well.
             if ((await ledger.ResultsAsync(0, "claude", session, token).ConfigureAwait(false)).Items.Any(r => r.ReturnTo.MachineId == machine) ||
                 (await ledger.QuestionsAsync(0, "claude", session, token).ConfigureAwait(false)).Items.Any(q => q.ReturnTo.MachineId == machine))
-                return ResultTrigger;
+                return (ResultTrigger, false);
             long after = 0;
             for (var page = 0; page < 8; page++) {
                 var due = await ledger.WakesAsync(token, after, session).ConfigureAwait(false);
-                if (due.Items.Any(item => item.MachineId == machine && item.Provider == "claude" && item.MatchesSession(session))) return WakeTrigger;
+                if (due.Items.Any(item => item.MachineId == machine && item.Provider == "claude" && item.MatchesSession(session))) return (WakeTrigger, false);
                 if (due.NextOrder is not { } next) break;
                 after = next;
             }
             if (Guid.TryParseExact(session, "D", out var id) && id != Guid.Empty) {
                 var due = await ledger.ClaudeMessagesAsync(id, 0, token).ConfigureAwait(false);
                 if (due.Items.Any(item => item.Message != null && item.MachineId == machine &&
-                    item.Provider == "claude" && item.MatchesSession(session))) return MessageTrigger;
+                    item.Provider == "claude" && item.MatchesSession(session))) return (MessageTrigger, false);
             }
         } catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidDataException or
-            CoordinationCommandRejectedException or OperationCanceledException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { }
-        return null;
+            CoordinationCommandRejectedException or OperationCanceledException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) { return (null, true); }
+        return (null, false);
     }
 }
