@@ -41,9 +41,10 @@ public sealed partial class CoordinationEngine {
                 Same(existing.Request with { Project = request.Project }, request), "pr-watch-id-conflict");
             return existing.View;
         }
-        Require(state.PrWatches.Values.Count(entry => entry.Owner == caller.Id && entry.View.State == "watching" &&
+        var watching = state.PrWatches.Values.Where(entry => entry.Owner == caller.Id && entry.View.State == "watching").ToArray();
+        Require(watching.Length < MaximumClientWakes && watching.Count(entry =>
             entry.Request.SessionProvider == request.SessionProvider &&
-            string.Equals(entry.Request.SessionId, request.SessionId, StringComparison.OrdinalIgnoreCase)) <
+            CoordinationWake.SameSession(request.SessionProvider, entry.Request.SessionId, request.SessionId)) <
             state.Policy.Ask.MaximumWakes, "pr-watch-limit-reached");
         var view = new CoordinationPrWatch(request.Id, request.Repo, request.Number, "watching", now, request.Events) {
             Action = request.Action, Merge = request.ExpectedHead is { } head ? new("waiting", head) : null

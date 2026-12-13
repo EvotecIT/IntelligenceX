@@ -664,6 +664,21 @@ public sealed class CoordinationWakeTests {
     }
 
     [Fact]
+    public void PullRequestWatchesAreLimitedPerSessionAndBoundedPerClient() {
+        var state = CreateState();
+        state.Policy.Ask = state.Policy.Ask with { MaximumWakes = 1 };
+        var engine = new CoordinationEngine(state, Now);
+        string Watch(string id, string session) => Record.Exception(() => engine.WatchPullRequest(
+            new(id, "sample", "EvotecIT/Sample", 7, "claude", session, Action: "observe"), Sessions))?.Message ?? "watching";
+
+        Assert.Equal("watching", Watch("first", "Session-B"));
+        Assert.Equal("pr-watch-limit-reached", Watch("again", "Session-B"));
+        Assert.Equal("watching", Watch("other-session", "session-b"));
+        for (var i = state.PrWatches.Count; i < 1024; i++) Assert.Equal("watching", Watch("watch-" + i, "session-" + i));
+        Assert.Equal("pr-watch-limit-reached", Watch("over-the-ceiling", "one-more-session"));
+    }
+
+    [Fact]
     public void ADueWakeNoSessionPicksUpStopsCountingAfterTheExpiry() {
         var state = CreateState();
         state.Policy.Ask = state.Policy.Ask with { MaximumWakes = 1 };

@@ -17,8 +17,10 @@ public sealed record CoordinationWake(string Id, string Owner, string MachineId,
     public CoordinationThreadMessageOrigin? Message { get; init; }
 
     /// <summary>Matches native Claude UUIDs regardless of hex casing, including existing stored wakes.</summary>
-    public bool MatchesSession(string session) => SessionId == session || Provider == "claude" &&
-        Guid.TryParseExact(SessionId, "D", out var stored) && Guid.TryParseExact(session, "D", out var native) && stored == native;
+    public bool MatchesSession(string session) => SameSession(Provider, SessionId, session);
+
+    internal static bool SameSession(string provider, string first, string second) => first == second || provider == "claude" &&
+        Guid.TryParseExact(first, "D", out var stored) && Guid.TryParseExact(second, "D", out var native) && stored == native;
 }
 
 /// <summary>A page of wakes and the cursor for the feed's order.</summary>

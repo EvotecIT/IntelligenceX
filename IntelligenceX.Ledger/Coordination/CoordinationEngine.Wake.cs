@@ -11,7 +11,7 @@ public sealed partial class CoordinationEngine {
     private static bool WakeClosed(CoordinationWake wake) => wake.State is "delivered" or "uncertain" or "cancelled" or "refused";
 
     // Every session on a machine shares one client, so the limit is per session: a busy or closed session can't use up the
-    // others' wakes. The client's own ceiling only keeps the state bounded.
+    // others' wakes. The client's own ceiling, for wakes and for pull request watches, only keeps the state bounded.
     private const int MaximumClientWakes = 1024;
 
     private bool WithinWakeLimit(string owner, string provider, string session, int replaced = 0) {
