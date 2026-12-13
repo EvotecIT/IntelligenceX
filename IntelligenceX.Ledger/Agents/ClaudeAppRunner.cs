@@ -11,6 +11,8 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
     internal static readonly TimeSpan PickupLimit = TimeSpan.FromMinutes(10);
     /// <summary>How long the chat must look closed before its running turn counts as lost; covers a Mac waking from sleep.</summary>
     internal static readonly TimeSpan ClosedLimit = TimeSpan.FromMinutes(3);
+    /// <summary>How long an answer may stay incomplete before the job is stopped.</summary>
+    internal TimeSpan InvalidLimit { get; init; } = TimeSpan.FromMinutes(1);
     private readonly TimeSpan _poll = poll ?? TimeSpan.FromSeconds(2);
 
     private string Folder(string session, string turn) => Path.Combine(ClaudeAppJobs.Root(stateDirectory), session, turn);
@@ -37,6 +39,7 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
             LocalFiles.WriteAtomic(job, new JsonObject { ["workspace"] = workspace, ["model"] = model, ["effort"] = effort }.ToJsonString());
         }
         var started = false;
+        string? invalid = null;
         TimeSpan waiting = default, unclaimed = default, nextSignal = default, closed = default, unreadable = default;
         try {
             while (true) {
@@ -50,10 +53,13 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
                 }
                 if (started) {
                     if (LocalFiles.ReadShared(Path.Combine(folder, ClaudeAppJobs.AnswerFile)) is { } answer) {
-                        if (IsStopped(answer)) return Outcome("timed-out", null, "It was stopped in the Claude chat, or that chat was closed.");
-                        if (Matches(answer, schema)) return Outcome("completed", answer);
-                        // It may still be being written.
-                        if ((unreadable += _poll) > TimeSpan.FromMinutes(1)) return Outcome("failed", answer, "Its answer isn't in the requested format.");
+                        if (Ended(folder, answer, schema)) {
+                            if (!IsStopped(answer)) return Outcome("completed", answer);
+                            return invalid is null ? Outcome("timed-out", null, "It was stopped in the Claude chat, or that chat was closed.")
+                                : Outcome("failed", invalid, "Its answer wasn't in the requested format.");
+                        }
+                        // It may still be being written. After a minute it's wrong, but whoever wrote it may still be working.
+                        if ((unreadable += _poll) > InvalidLimit) invalid = answer;
                     }
                     // The chat that took the job, whichever chat new jobs go to now.
                     var claimer = ClaudeAppJobs.Claimer(folder);
@@ -61,7 +67,7 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
                     closed = ClaudeAppJobs.Alive(stateDirectory, claimer, now) ? default : closed + _poll;
                     if (closed > ClosedLimit) End(folder);
                     // Returns only once the chat confirms the stop, so nothing else starts in the same workspace before that.
-                    else if (now.UtcDateTime - File.GetLastWriteTimeUtc(claim) > limit) RequestStop(folder);
+                    else if (invalid is not null || now.UtcDateTime - File.GetLastWriteTimeUtc(claim) > limit) RequestStop(folder);
                 } else if (!claimed) {
                     File.SetLastWriteTimeUtc(job, now.UtcDateTime);
                     var host = ClaudeAppJobs.Host(stateDirectory);
@@ -93,7 +99,7 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
         if (!Directory.Exists(root)) return true;
         var stopped = true;
         foreach (var folder in Directory.EnumerateDirectories(root)) {
-            if (!File.Exists(Path.Combine(folder, ClaudeAppJobs.JobFile)) || File.Exists(Path.Combine(folder, ClaudeAppJobs.AnswerFile)) || Withdraw(folder)) continue;
+            if (!File.Exists(Path.Combine(folder, ClaudeAppJobs.JobFile)) || Ended(folder) || Withdraw(folder)) continue;
             var claimer = ClaudeAppJobs.Claimer(folder);
             if (ClaudeAppJobs.Alive(stateDirectory, claimer, now)) {
                 _closedSince.TryRemove(folder, out _);
@@ -122,6 +128,19 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
 
     private static void End(string folder) => LocalFiles.WriteAtomic(Path.Combine(folder, ClaudeAppJobs.AnswerFile), ClaudeAppJobs.Stopped);
 
+    private static bool Ended(string folder) {
+        var schema = LocalFiles.ReadShared(Path.Combine(folder, ClaudeAppJobs.SchemaFile));
+        return LocalFiles.ReadShared(Path.Combine(folder, ClaudeAppJobs.AnswerFile)) is { } answer && schema is not null &&
+            Ended(folder, answer, JsonNode.Parse(schema)!.AsObject());
+    }
+
+    /// <summary>Whether this is a job's final answer or its confirmed stop. Anything else, such as half a file, proves nothing.</summary>
+    private static bool Ended(string folder, string answer, JsonObject schema) {
+        if (!IsStopped(answer) && !Matches(answer, schema)) return false;
+        File.Delete(Path.Combine(folder, ClaudeAppJobs.StopFile));
+        return true;
+    }
+
     private void RequestStop(string folder) {
         var stop = Path.Combine(folder, ClaudeAppJobs.StopFile);
         // Asked again now and then; the hook decides whether that starts another turn.
@@ -145,7 +164,7 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
     }
 
     private static bool IsStopped(string answer) {
-        try { using var json = JsonDocument.Parse(answer); return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("stopped", out _); }
+        try { using var json = JsonDocument.Parse(answer); return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("stopped", out var stopped) && stopped.ValueKind == JsonValueKind.True; }
         catch (JsonException) { return false; }
     }
 

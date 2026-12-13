@@ -14,7 +14,7 @@ public static class ClaudeAppJobs {
     public const string JobFile = "job.json", PromptFile = "prompt.md", SchemaFile = "schema.json", ClaimFile = "claimed", AnswerFile = "answer.json";
     /// <summary>Written once the chat has the job; a claim alone only reserves it.</summary>
     public const string StartedFile = "started";
-    /// <summary>The agent asks for a running job to be stopped with the first; the hook notes it told the chat with the second.</summary>
+    /// <summary>The agent asks for a running job to be stopped with the first, and removes it once the job has ended; the hook notes it told the chat with the second.</summary>
     public const string StopFile = "stop", StopSentFile = "stop-sent";
     /// <summary>The answer of a job that was stopped.</summary>
     public const string Stopped = "{\"stopped\":true}";
@@ -107,7 +107,7 @@ public static class ClaudeAppJobs {
 
     /// <summary>The jobs this chat runs that the agent wants stopped. Asked again when the chat didn't confirm it.</summary>
     private static string[] ToStop(string stateDirectory, string session, DateTimeOffset now) =>
-        Jobs(stateDirectory).Where(job => File.Exists(Path.Combine(job, StopFile)) && !File.Exists(Path.Combine(job, AnswerFile)) &&
+        Jobs(stateDirectory).Where(job => File.Exists(Path.Combine(job, StopFile)) &&
             string.Equals(Claimer(job), session, StringComparison.OrdinalIgnoreCase) &&
             now.UtcDateTime - File.GetLastWriteTimeUtc(Path.Combine(job, StopSentFile)) > StopAgainAfter).ToArray();
 
@@ -154,8 +154,8 @@ public static class ClaudeAppJobs {
 
     private static string StopInstructions(string job) =>
         "Ledger job to stop. The job in " + job + " was cancelled or ran too long. If the background subagent you started for it still runs, " +
-        "stop it, and any command it left running. Once you have checked that nothing of it runs any more, and " + Path.Combine(job, AnswerFile) +
-        " still doesn't exist, write exactly " + Stopped + " to that file. If you can't stop it, don't write the file; tell the user instead.";
+        "stop it, and any command it left running. Once you have checked that nothing of it runs any more, write exactly " + Stopped + " to " +
+        Path.Combine(job, AnswerFile) + ", unless that file already holds a complete answer that matches " + Path.Combine(job, SchemaFile) + ". If you can't stop it, don't write the file; tell the user instead.";
 
     private static string Instructions(string job) {
         var details = JsonNode.Parse(File.ReadAllText(Path.Combine(job, JobFile)))!.AsObject();

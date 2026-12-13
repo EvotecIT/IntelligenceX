@@ -267,6 +267,8 @@ public sealed class CoordinationWakeTests {
         Assert.Equal(0, engine.PullRequestNotReadable("evotecit/sample", 7, "Can't read it."));
         Assert.Equal("Can't read it.", Assert.Single(engine.WakesToDeliver(PcHost, 0).Items).Outcome);
         Assert.Equal("watching", engine.PullRequestWatchStatus("watch", Sessions).State);
+        engine.PullRequestWatchStatus("watch", Sessions, cancel: true);
+        Assert.Empty(engine.WakesToDeliver(PcHost, 0).Items);
     }
 
     [Fact]
