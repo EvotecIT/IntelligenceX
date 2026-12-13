@@ -47,9 +47,11 @@ internal static partial class CoordinationEndpoints {
         app.MapGet(Prefix + "/pr-watches/review", async (string project, string repo, int number, string head, string baseCommit,
             HttpContext http, CancellationToken ct) => {
             var caller = Caller(http);
-            var key = caller.ProjectKey(caller.IsShortNameOf(project, repo) ? repo : project);
+            var key = caller.ProjectKey(project);
             var mappingUnknown = !caller.RepositoryCatalogAvailable && CoordinationProjects.RepositoryOwner(key) is null &&
                 caller.Projects.Contains(key, StringComparer.Ordinal);
+            // While the project directory is unavailable, a granted project keeps the key its reviews were stored under.
+            if (!mappingUnknown && caller.IsShortNameOf(project, repo)) key = caller.ProjectKey(repo);
             var mappedExplicitly = caller.HasExplicitRepositoryMapping(repo, key);
             CoordinationValidation.Require(key == caller.ProjectKey(repo) || mappedExplicitly || mappingUnknown, "pr-watch-repository-not-enrolled");
             repo = CoordinationProjects.ProjectKey(repo);
