@@ -14,6 +14,17 @@ public static partial class LedgerInbox {
             ? Path.Combine(Path.GetFullPath(stateDirectory), "claude-wakes", id.ToString("D") + ".signal")
             : null;
 
+    /// <summary>Where the hook notes that a store didn't answer, so the agent signals the session again soon.</summary>
+    public static string? MissedPickupPath(string stateDirectory, string session) =>
+        WakeSignalPath(stateDirectory, session) is { } signal ? Path.ChangeExtension(signal, ".missed") : null;
+
+    private static void MarkPickupMissed(string stateDirectory, string session) {
+        // Only an enrolled session can be signalled again.
+        if (MissedPickupPath(stateDirectory, session) is not { } path || !File.Exists(WakeSignalPath(stateDirectory, session))) return;
+        try { File.WriteAllText(path, ""); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
     private static async Task WatchWakesAsync(string stateDirectory, string session, string eventName, TextWriter output, CancellationToken token) {
         if (WakeSignalPath(stateDirectory, session) is not { } path) return;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

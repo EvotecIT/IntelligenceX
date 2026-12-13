@@ -95,6 +95,18 @@ public sealed class CoordinationInboxFeedTests {
             Assert.Equal(2, await LedgerInbox.RunAsync(config, new StringReader(wakePayload), trigger));
             Assert.NotEmpty(trigger.ToString());
             Assert.Null(Assert.Single((await host.WakesAsync(sessionId: wakeSession)).Items).Delivery);
+
+            // A store that doesn't answer leaves a note for the agent; one that has nothing doesn't.
+            var missed = LedgerInbox.MissedPickupPath(settings.StateDirectory, desired)!;
+            Directory.CreateDirectory(Path.GetDirectoryName(missed)!);
+            File.WriteAllText(LedgerInbox.WakeSignalPath(settings.StateDirectory, desired)!, "");
+            await LedgerInbox.RunAsync(config, new StringReader(payload), repeated);
+            Assert.True(File.Exists(missed));
+            File.Delete(missed);
+            File.WriteAllText(settings.CoordinationConfig, JsonSerializer.Serialize(
+                new CoordinationClientSettings(local.Endpoint, local.HostToken), LedgerJson.Options));
+            await LedgerInbox.RunAsync(config, new StringReader(payload), repeated);
+            Assert.False(File.Exists(missed));
         } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(path); }
     }
 

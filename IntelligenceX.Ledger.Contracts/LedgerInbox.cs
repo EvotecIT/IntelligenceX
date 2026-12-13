@@ -78,6 +78,7 @@ public static partial class LedgerInbox {
                 CollectStoreAsync(() => LocalHostSettings(coordinationConfig, stateDirectory, machineId),
                     bootId, machineId, session, wakeEvidence, transcriptStart,
                     budget, collect.Token, wakes.Token)).ConfigureAwait(false);
+            if (held.Any(items => items.Failed)) MarkPickupMissed(stateDirectory, session);
             var parts = held.SelectMany(items => items.Parts).ToArray();
             var printed = false;
             try {
@@ -129,6 +130,7 @@ public static partial class LedgerInbox {
             OperationCanceledException or CoordinationCommandRejectedException or UnauthorizedAccessException or
             InvalidOperationException or ArgumentException) {
             // A failed store releases only the claims made against that store.
+            collected.Failed = true;
             foreach (var part in collected.Parts) budget.Release(part);
             collected.Parts.Clear();
             collected.Receipts.Clear();
@@ -169,6 +171,7 @@ public static partial class LedgerInbox {
     /// not-submitted receipts that release them if nothing is printed.</summary>
     private sealed class Collected {
         public LedgerReadClient? Client { get; set; }
+        public bool Failed { get; set; }
         public List<string> Parts { get; } = [];
         public List<Func<CancellationToken, Task>> Receipts { get; } = [];
         public List<Func<CancellationToken, Task>> Undo { get; } = [];
