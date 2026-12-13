@@ -138,10 +138,30 @@ public sealed class ClaudeAppJobsTests : IDisposable {
         await HookAsync(Chat, "UserPromptSubmit", "hello");
         File.WriteAllText(Path.Combine(folder, ClaudeAppJobs.AnswerFile), "{}");
         await Until(() => File.Exists(Path.Combine(folder, ClaudeAppJobs.StopFile)), limit.Token);
+        Assert.Equal(2, (await HookAsync(Chat, "FileChanged")).Exit);
+        Assert.Contains("Ledger job to stop", (await HookAsync(Chat, "UserPromptSubmit", ClaudeAppJobs.Trigger)).Text);
         Assert.False(turn.IsCompleted);
         File.WriteAllText(Path.Combine(folder, ClaudeAppJobs.AnswerFile), ClaudeAppJobs.Stopped);
         var outcome = await turn;
         Assert.Equal(("failed", "{}"), (outcome.Status, outcome.FinalText));
+    }
+
+    [Fact]
+    public async Task AJobEndedByAClosedChatIsNotStoppedAgainWhenTheChatReturns() {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await TurnOnAsync();
+        var folder = Path.Combine(ClaudeAppJobs.Root(_state), Job, "one");
+        var turn = Run("one", false, () => { }, limit.Token);
+        await Until(() => File.Exists(Path.Combine(folder, ClaudeAppJobs.JobFile)), limit.Token);
+        await HookAsync(Chat, "UserPromptSubmit", "hello");
+        await limit.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => turn);
+        var runner = new ClaudeAppRunner(_state);
+        var closed = DateTimeOffset.UtcNow + ClaudeAppJobs.AliveFor + TimeSpan.FromMinutes(1);
+        Assert.False(runner.Stop(Job, DateTimeOffset.UtcNow));
+        Assert.False(runner.Stop(Job, closed));
+        Assert.True(runner.Stop(Job, closed + ClaudeAppRunner.ClosedLimit + TimeSpan.FromMinutes(1)));
+        Assert.Equal(0, (await HookAsync(Chat, "FileChanged")).Exit);
     }
 
     [Fact]

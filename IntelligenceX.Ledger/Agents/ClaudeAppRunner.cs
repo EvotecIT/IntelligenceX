@@ -126,7 +126,10 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
         return true;
     }
 
-    private static void End(string folder) => LocalFiles.WriteAtomic(Path.Combine(folder, ClaudeAppJobs.AnswerFile), ClaudeAppJobs.Stopped);
+    private static void End(string folder) {
+        LocalFiles.WriteAtomic(Path.Combine(folder, ClaudeAppJobs.AnswerFile), ClaudeAppJobs.Stopped);
+        File.Delete(Path.Combine(folder, ClaudeAppJobs.StopFile));
+    }
 
     private static bool Ended(string folder) {
         var schema = LocalFiles.ReadShared(Path.Combine(folder, ClaudeAppJobs.SchemaFile));
