@@ -47,9 +47,17 @@ public static partial class LedgerInbox {
             using var hook = JsonDocument.Parse(payload.Length > 1024 * 1024 ? "{}" : payload);
             if (!hook.RootElement.TryGetProperty("session_id", out var id) || id.GetString() is not { Length: > 0 } session) return 0;
             var eventName = hook.RootElement.TryGetProperty("hook_event_name", out var name) ? name.GetString() ?? "SessionStart" : "SessionStart";
+            var runsJobs = ClaudeAppJobs.Seen(stateDirectory, session);
             if (eventName is "SessionStart" or "CwdChanged") {
                 await WatchWakesAsync(stateDirectory, session, eventName, output, timeout.Token).ConfigureAwait(false);
                 return 0;
+            }
+            if (eventName == "FileChanged" && runsJobs && IsWakeSignal(stateDirectory, session, hook.RootElement) &&
+                ClaudeAppJobs.Offer(stateDirectory, DateTimeOffset.UtcNow)) {
+                // The turn this starts also collects whatever else waits for the session.
+                await output.WriteLineAsync(ClaudeAppJobs.Trigger.AsMemory(), timeout.Token).ConfigureAwait(false);
+                await output.FlushAsync(timeout.Token).ConfigureAwait(false);
+                return 2;
             }
             if (eventName == "FileChanged")
                 return IsWakeSignal(stateDirectory, session, hook.RootElement)
@@ -61,6 +69,10 @@ public static partial class LedgerInbox {
             }
             if (eventName != "UserPromptSubmit" || BootId(stateDirectory) is not { } bootId) return 0;
             var prompt = StringProperty(hook.RootElement, "prompt") ?? "";
+            if (ClaudeAppJobs.Switch(stateDirectory, session, prompt, StringProperty(hook.RootElement, "permission_mode")) is { } switched) {
+                await output.WriteLineAsync(Format(eventName, switched)).ConfigureAwait(false);
+                return 0;
+            }
             var messageSignal = prompt.Contains(MessageTrigger, StringComparison.Ordinal);
             var wakeEvidence = messageSignal ? CoordinationWakeDeliveryCommand.ClaudeMessageQueued :
                 prompt.Contains(WakeTrigger, StringComparison.Ordinal) ? "claude-hook-rewake" : "claude-hook-prompt";
@@ -72,6 +84,7 @@ public static partial class LedgerInbox {
             using var wakes = CancellationTokenSource.CreateLinkedTokenSource(collect.Token);
             wakes.CancelAfter(CollectBudget - WakeReserve);
             var budget = new InboxBudget();
+            var jobs = runsJobs ? ClaudeAppJobs.Claim(stateDirectory, DateTimeOffset.UtcNow, budget.TryReserve, budget.Release) : [];
             var held = await Task.WhenAll(
                 CollectStoreAsync(() => CoordinationClientSettings.Load(coordinationConfig), bootId, machineId, session,
                     wakeEvidence, transcriptStart, budget, collect.Token, wakes.Token),
@@ -79,7 +92,7 @@ public static partial class LedgerInbox {
                     bootId, machineId, session, wakeEvidence, transcriptStart,
                     budget, collect.Token, wakes.Token)).ConfigureAwait(false);
             if (held.Any(items => items.Failed)) MarkPickupMissed(stateDirectory, session);
-            var parts = held.SelectMany(items => items.Parts).ToArray();
+            var parts = jobs.Select(job => job.Text).Concat(held.SelectMany(items => items.Parts)).ToArray();
             var printed = false;
             try {
                 // Once writing has started the session may have the text. A crash leaves those attempts sending.
@@ -89,6 +102,7 @@ public static partial class LedgerInbox {
                     printed = true;
                 }
             } finally {
+                if (!printed) foreach (var job in jobs) File.Delete(Path.Combine(job.Folder, ClaudeAppJobs.ClaimFile));
                 await Task.WhenAll(held.Select(items => items.RecordAsync(printed))).ConfigureAwait(false);
             }
             return 0;

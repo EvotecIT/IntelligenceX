@@ -335,7 +335,8 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
 
     private static string Reason(string reason) => reason switch {
         "ready" or "signed-in" => "ready", "signed-out" => "signed out", "expired" => "sign-in expired",
-        "usage-limit" => "at usage limit", "refresh-failed" => "sign-in refresh failed", _ => reason
+        "usage-limit" => "at usage limit", "refresh-failed" => "sign-in refresh failed",
+        "app-chat-closed" => "jobs chat closed", _ => reason
     };
 
     /// <summary>One change as a line: when, where, what and from what to what.</summary>

@@ -39,7 +39,7 @@ internal sealed partial class AgentService {
                     " could not start: " + outcome.Error + ".", session, ClaudeSource), succeeded: false, stop).ConfigureAwait(false);
             }
             if (!(outcome.UsageLimited && outcome.Tokens.Total == 0)) {
-                var turn = "claude-" + LocalFiles.Hash(session, record.Resumes, record.LimitWaits, record.QuestionNumber, record.Rejections)[..24];
+                var turn = "claude-" + TurnKey(record);
                 if (record.UsageTurn != turn)
                     record = (record with { UsageTurn = turn, UsageAtUtc = DateTimeOffset.UtcNow }).Save(_settings.StateDirectory);
                 await RecordUsageAsync(id, "worker", "claude", outcome.Model, outcome.Tokens, null, session, stop, record.UsageAtUtc).ConfigureAwait(false);
@@ -87,6 +87,10 @@ internal sealed partial class AgentService {
             return await PublishAsync(work, record with { LastTurn = null }, TextResult(work, failure, session, ClaudeSource), succeeded: false, stop).ConfigureAwait(false);
         }
     }
+
+    /// <summary>Names one turn of a helper: the same after a restart, different for a resume, a retry or an answer.</summary>
+    private static string TurnKey(RunRecord record) =>
+        LocalFiles.Hash(record.ThreadId, record.Resumes, record.LimitWaits, record.QuestionNumber, record.Rejections)[..24];
 
     /// <summary>Runs one turn and saves its outcome as <see cref="RunRecord.LastTurn"/>. Returns the record without an
     /// outcome when there was nothing to run (the question was settled another way, or the answer had already reached the
@@ -143,13 +147,18 @@ internal sealed partial class AgentService {
                 record = (record with { AnswerAttempt = null, AnswerPrompt = null, Phase = "turn" }).Save(_settings.StateDirectory);
             }
         }
-        var outcome = await _claudeHelper.RunTurnAsync(session, mayExist, record.Workspace, prompt, OutputSchema(work), work.Request.Helper?.Model, limit,
-            Launched, Accepted, stop, work.Request.Helper?.Effort).ConfigureAwait(false);
+        // In the app's chat when the user chose one, otherwise with the CLI and its own sign-in.
+        var turn = TurnKey(record);
+        var inApp = _claudeApp.Handles(session, turn);
+        var helper = work.Request.Helper;
+        Task<TurnOutcome> Run(bool resume, string text) => inApp
+            ? _claudeApp.RunTurnAsync(session, turn, resume, record.Workspace, text, OutputSchema(work), helper?.Model, helper?.Effort, limit, Accepted, stop)
+            : _claudeHelper.RunTurnAsync(session, resume, record.Workspace, text, OutputSchema(work), helper?.Model, limit, Launched, Accepted, stop, helper?.Effort);
+        var outcome = await Run(mayExist, prompt).ConfigureAwait(false);
         if (outcome is { Status: "rejected", Error: ClaudeRunner.NoSession }) {
             // No earlier launch got as far as creating the session: start it now, with the task (and any answer given).
-            outcome = await _claudeHelper.RunTurnAsync(session, false, record.Workspace,
-                answer is not null ? HelperPrompt(work, record.Workspace) + "\n\n" + answer : HelperPrompt(work, record.Workspace),
-                OutputSchema(work), work.Request.Helper?.Model, limit, Launched, Accepted, stop, work.Request.Helper?.Effort).ConfigureAwait(false);
+            outcome = await Run(false, answer is not null ? HelperPrompt(work, record.Workspace) + "\n\n" + answer : HelperPrompt(work, record.Workspace))
+                .ConfigureAwait(false);
         }
         if (record.AnswerAttempt is { } unsent) {
             // Claude never opened the session with the answer, so it didn't arrive: it goes back to pending, and the turn

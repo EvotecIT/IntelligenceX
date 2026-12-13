@@ -39,7 +39,7 @@ internal sealed class SignInPublisher : IDisposable {
             lock (_pending) facts = _pending.Values.ToArray();
             if (facts.Length == 0) return;
             // An older writer rejects the new reason. Keep that event separate so other providers still update.
-            foreach (var group in facts.GroupBy(fact => fact.Reason == "refresh-failed"))
+            foreach (var group in facts.GroupBy(fact => fact.Reason is "refresh-failed" or AgentService.AppChatClosed))
                 await SendAsync(group.ToArray(), token).ConfigureAwait(false);
         } catch (Exception error) when (error is HttpRequestException or TaskCanceledException or IOException) {
             AgentService.Log("sign-in-unpublished", error.Message);
