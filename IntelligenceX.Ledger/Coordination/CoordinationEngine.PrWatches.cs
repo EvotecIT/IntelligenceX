@@ -86,6 +86,25 @@ public sealed partial class CoordinationEngine {
             .Select(entry => (entry.View.Repo, entry.View.Number)).Distinct().ToArray();
     }
 
+    internal bool HasPullRequestWatch(string id) => state.PrWatches.ContainsKey(id);
+
+    /// <summary>Tells each session once that its watch sees nothing. The watch stays, and carries on when access is back.</summary>
+    internal int PullRequestNotReadable(string repo, int number, string outcome) {
+        var told = 0;
+        foreach (var entry in state.PrWatches.Values.Where(entry => entry.View.State == "watching" && entry.Request.Action != "observe" &&
+            entry.View.Number == number && entry.View.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase)).ToArray()) {
+            var id = "pr-unreadable-" + LedgerScope.Id(entry.View.Id)[..32];
+            var pr = entry.Request;
+            if (state.Wakes.ContainsKey(id) || !WithinWakeLimit(entry.Owner, pr.SessionProvider, pr.SessionId)) continue;
+            state.Wakes.Add(id, new(id, entry.Owner, entry.Machine, pr.SessionProvider, pr.SessionId, pr.SessionAddress,
+                "Pull request watch " + entry.View.Id + " reports nothing until the Ledger can read the repository again.",
+                null, null, now, now, now.AddHours(state.Policy.Ask.WakeExpiryHours), "due", outcome, Order: state.Sequence + 1));
+            Note(id, "wake-due", entry.Owner, 0);
+            told++;
+        }
+        return told;
+    }
+
     internal bool NeedsBaseOwner(PullRequestReadiness read) => read.State == "open" && read.BaseSha is { } next &&
         state.PrWatches.Values.Any(entry => entry.Request.NotifyOwnerOnBaseChange && entry.View.State == "watching" &&
             entry.View.Number == read.Pr && entry.View.Repo.Equals(read.Repo, StringComparison.OrdinalIgnoreCase) &&

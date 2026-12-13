@@ -724,7 +724,14 @@ query($login: String!, $cursor: String) {
                 .Select(static error => ReadString(error, "message"))
                 .Where(static message => !string.IsNullOrWhiteSpace(message))
                 .ToArray();
-            throw new InvalidOperationException("GitHub GraphQL returned errors: " + string.Join(" | ", messages));
+            var text = "GitHub GraphQL returned errors: " + string.Join(" | ", messages);
+            // A refusal can come at any depth: an App without Contents access sees a private pull request but not its commits.
+            // Not found counts only for the repository itself; a missing pull request in a readable one is a real answer.
+            if (errors.EnumerateArray().Any(static error => ReadString(error, "type") is var type && (type == "FORBIDDEN" ||
+                type == "NOT_FOUND" && TryGetProperty(error, "path", out var path) && path.ValueKind == JsonValueKind.Array &&
+                path.GetArrayLength() == 1 && path[0].ValueKind == JsonValueKind.String && path[0].GetString() == "repository")))
+                throw new GitHubRepositoryAccessException(text);
+            throw new InvalidOperationException(text);
         }
 
         return document;

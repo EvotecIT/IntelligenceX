@@ -941,6 +941,8 @@ internal sealed partial class AgentService {
             if (work.Provider == "claude" && record is { ProcessId: { } leftover, ProcessStartedUtc: { } started } &&
                 !ClaudeRunner.StopLeftover(leftover, started))
                 throw new InvalidOperationException("Claude process " + leftover + " did not stop; reconciliation waits for it.");
+            if (work.Provider == "claude" && !_claudeApp.Stop(threadId, DateTimeOffset.UtcNow))
+                throw new InvalidOperationException("The Claude chat hasn't confirmed that " + threadId + " stopped; reconciliation waits for it.");
             var workspace = record?.ThreadId == threadId ? record?.Workspace : null;
             var last = work.Provider == "claude" ? null : await _codex.CloseAsync(threadId, workspace, stop).ConfigureAwait(false);
             disposition = "execution-excluded";

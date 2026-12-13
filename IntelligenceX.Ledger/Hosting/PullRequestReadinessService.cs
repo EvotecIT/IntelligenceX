@@ -6,7 +6,7 @@ using IntelligenceX.Telemetry.GitHub;
 namespace IntelligenceX.Ledger.Hosting;
 
 /// <summary>Bounded 60-second GitHub cache, joined with the reporter's existing checkout evidence.</summary>
-internal sealed partial class PullRequestReadinessService(LedgerStore store, GitHubUsageMeter? usage = null) {
+internal sealed partial class PullRequestReadinessService(LedgerStore store, GitHubUsageMeter? usage = null, bool enabled = true) {
     private sealed class Flight {
         internal readonly SemaphoreSlim Gate = new(1, 1);
         internal int Users;
@@ -14,6 +14,10 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
     private readonly Dictionary<string, Flight> _flights = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Entry> _cache = new(StringComparer.Ordinal);
     private sealed record Entry(PullRequestReadiness Value);
+    private readonly GitHubReadRoute _route = new();
+
+    /// <summary>Neither the App nor the user's token can see the repository (or it doesn't exist).</summary>
+    internal const string RepositoryNotReadable = "github-repository-not-readable";
 
     internal async Task<PullRequestReadiness> ReadAsync(string repo, int pr, CancellationToken token, bool forceRefresh = false) {
         repo = RepositoryOverlapEvaluator.NormalizeRepo(repo);
@@ -39,8 +43,7 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
             try {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(12));
-                using var github = await OpenGitHubAsync(deadline.Token);
-                var report = await github.FetchPullRequestReadinessAsync(repo, pr, deadline.Token);
+                var report = await ReadGitHubAsync(repo, github => github.FetchPullRequestReadinessAsync(repo, pr, deadline.Token), deadline.Token);
                 var rechecked = report.HeadSha == report.ObservedHeadSha && !report.Reasons.Contains("head-changed-during-read");
                 var checkouts = await store.PullRequestCheckoutsAsync(repo, pr, report.HeadSha, report.HeadBranch, deadline.Token);
                 var reasons = report.Reasons.ToList();
@@ -83,6 +86,8 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
                         report.Checks.Count(check => check.State is GitHubReadinessCheckState.Pending or GitHubReadinessCheckState.Unknown) > 10 ||
                         report.PendingReviewers.Count > 5 || checkouts.Length > 5
                 };
+            } catch (GitHubRepositoryAccessException) {
+                value = Unavailable(repo, pr, now, RepositoryNotReadable);
             } catch (Exception error) when (error is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException) {
                 value = Unavailable(repo, pr, now, "github-read-unavailable");
             } catch (OperationCanceledException) when (!token.IsCancellationRequested) {
@@ -110,10 +115,23 @@ internal sealed partial class PullRequestReadinessService(LedgerStore store, Git
     private static PullRequestReadiness Unavailable(string repo, int pr, DateTimeOffset now, string reason) =>
         new() { Repo = repo, Pr = pr, CheckedAtUtc = now, Reasons = [reason], Coverage = ["github:unavailable"] };
 
-    private async Task<GitHubDashboardService> OpenGitHubAsync(CancellationToken token, string component = "ledger-readiness") {
+    /// <summary>Whether a wake or watch on this pull request could never fire because the repository can't be read. A slow
+    /// or failing read isn't that: the watcher keeps trying.</summary>
+    internal async Task<bool> CannotWatchAsync(string repo, int pr, CancellationToken token) {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        try { return (await ReadAsync(repo, pr, deadline.Token)).Reasons.Contains(RepositoryNotReadable); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
+    }
+
+    private async Task<T> ReadGitHubAsync<T>(string repo, Func<GitHubDashboardService, Task<T>> read, CancellationToken token) {
+        const string component = "ledger-readiness";
+        if (!enabled) throw new InvalidOperationException("GitHub reads are turned off.");
         var credentials = await GitHubCredentialResolver.ResolveRepositoryAccessAsync(token);
         if (!credentials.HasToken) throw new InvalidOperationException("GitHub credentials unavailable.");
-        return CreateGitHubClient(credentials, component);
+        return await _route.ReadAsync(repo, () => CreateGitHubClient(credentials, component),
+            credentials is { App: not null, AppFallbackToken: not null }
+                ? () => CreateGitHubClient(new(credentials.AppFallbackToken, credentials.Source), component) : null, read);
     }
 
     private GitHubDashboardService CreateGitHubClient(GitHubCredentialResolution credentials, string component) {

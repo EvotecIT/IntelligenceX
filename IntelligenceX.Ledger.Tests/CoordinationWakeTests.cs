@@ -259,6 +259,17 @@ public sealed class CoordinationWakeTests {
     }
 
     [Fact]
+    public void AWatchOfAnUnreadableRepositorySaysSoOnceAndStays() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.WatchPullRequest(new("watch", "sample", "EvotecIT/Sample", 7, "codex", "Thread-A"), Sessions);
+        Assert.Equal(1, engine.PullRequestNotReadable("evotecit/sample", 7, "Can't read it."));
+        Assert.Equal(0, engine.PullRequestNotReadable("evotecit/sample", 7, "Can't read it."));
+        Assert.Equal("Can't read it.", Assert.Single(engine.WakesToDeliver(PcHost, 0).Items).Outcome);
+        Assert.Equal("watching", engine.PullRequestWatchStatus("watch", Sessions).State);
+    }
+
+    [Fact]
     public void QuietMonitorBatchesInitialFailuresAndFeedbackAndSuppressesRoutineTransitions() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);
@@ -738,5 +749,13 @@ public sealed class CoordinationWakeTests {
             RecheckedAfterObservedHead = rechecked
         };
         Assert.Equal(expected, WakeWatcher.Outcome(read));
+    }
+
+    // Protects private repositories: a wake on one the Ledger can't read used to wait three days without a word.
+    [Fact]
+    public void AWakeOnAnUnreadableRepositorySaysSoInsteadOfWaiting() {
+        PullRequestReadiness Unread(string reason) => new() { Repo = "example/private", Pr = 7, State = "unknown", Reasons = [reason] };
+        Assert.Contains("can't read example/private", WakeWatcher.Outcome(Unread(PullRequestReadinessService.RepositoryNotReadable)));
+        Assert.Null(WakeWatcher.Outcome(Unread("github-read-unavailable")));
     }
 }

@@ -175,6 +175,7 @@ internal sealed partial class AgentService {
     private readonly LedgerReadClient _ledger;
     private readonly CodexRunner _codex;
     private readonly ClaudeRunner _claudeHelper;
+    private readonly ClaudeAppRunner _claudeApp;
     private readonly ConcurrentDictionary<string, Task> _active = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _runs = new(StringComparer.Ordinal);
     /// <summary>The grant of each helper run in <see cref="_runs"/>, reported with every heartbeat so the service renews it.</summary>
@@ -204,6 +205,7 @@ internal sealed partial class AgentService {
         Directory.CreateDirectory(settings.WorkspaceRoot);
         _codexRefresh = codexRefresh ?? new(settings.StateDirectory, _publishSignIn);
         _claudeHelper = new(settings.ClaudeExecutable, settings.ClaudeHelperPermissionMode);
+        _claudeApp = new(settings.HookState);
         _bootId = BootIdentity.Get(settings.HookState, machineId);
     }
 
@@ -236,10 +238,12 @@ internal sealed partial class AgentService {
                         await HeartbeatAsync(life.Token).ConfigureAwait(false);
                         nextHeartbeat = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(_grantSeconds / 3.0, 5, 10));
                     }
+                    CheckAppChat(DateTimeOffset.UtcNow);
                     Start("sign-in-check", () => CheckSignInAsync(life.Token));
                     await SweepAsync(life.Token).ConfigureAwait(false);
                     if (DateTimeOffset.UtcNow >= nextPrune) {
                         RunRecord.Prune(_settings.StateDirectory, TimeSpan.FromDays(14), key => _active.ContainsKey(key));
+                        ClaudeAppRunner.Prune(_settings.HookState, TimeSpan.FromDays(14));
                         nextPrune = DateTimeOffset.UtcNow.AddHours(1);
                     }
                 } catch (Exception error) when (!stop.IsCancellationRequested) {

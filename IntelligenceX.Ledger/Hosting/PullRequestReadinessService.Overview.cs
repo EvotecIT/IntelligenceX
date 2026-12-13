@@ -45,18 +45,22 @@ internal sealed partial class PullRequestReadinessService {
             try {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(12));
-                using var github = await OpenGitHubAsync(deadline.Token);
-                var rows = new Dictionary<int, GitHubPullRequestSummary>();
-                var cursor = after;
-                var total = 0;
-                for (var page = 0; page < OverviewPageLimit; page++) {
-                    var batch = await github.FetchOpenPullRequestOverviewAsync(repo, cursor, deadline.Token);
-                    foreach (var row in batch.Rows) rows[row.Number] = row;
-                    cursor = batch.NextCursor;
-                    total = batch.Total;
-                    if (cursor is null) break;
-                }
-                result = new(DateTimeOffset.UtcNow, new(rows.Values.ToArray(), total, cursor), null);
+                var overview = await ReadGitHubAsync(repo, async github => {
+                    var rows = new Dictionary<int, GitHubPullRequestSummary>();
+                    var cursor = after;
+                    var total = 0;
+                    for (var page = 0; page < OverviewPageLimit; page++) {
+                        var batch = await github.FetchOpenPullRequestOverviewAsync(repo, cursor, deadline.Token);
+                        foreach (var row in batch.Rows) rows[row.Number] = row;
+                        cursor = batch.NextCursor;
+                        total = batch.Total;
+                        if (cursor is null) break;
+                    }
+                    return new GitHubPullRequestOverviewPage(rows.Values.ToArray(), total, cursor);
+                }, deadline.Token);
+                result = new(DateTimeOffset.UtcNow, overview, null);
+            } catch (GitHubRepositoryAccessException) {
+                result = OverviewReadFailure(previous.Snapshot, RepositoryNotReadable);
             } catch (Exception error) when (error is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException) {
                 result = OverviewReadFailure(previous.Snapshot, "github-read-unavailable");
             } catch (OperationCanceledException) when (!token.IsCancellationRequested) {

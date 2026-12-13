@@ -38,6 +38,30 @@ internal sealed partial class AgentService {
         }
     }
 
+    /// <summary>The user chose a chat for Claude jobs, and it has been closed.</summary>
+    internal const string AppChatClosed = "app-chat-closed";
+    private DateTimeOffset _appChatPingAt = DateTimeOffset.MinValue;
+    private bool _appChatChosen;
+
+    /// <summary>While a chat runs the Claude jobs, Claude is ready when that chat is open; the CLI's sign-in doesn't matter.</summary>
+    internal void CheckAppChat(DateTimeOffset now) {
+        if (ClaudeAppJobs.Host(_settings.HookState) is not { } host) {
+            if (!_appChatChosen) return;
+            // The app's sign-in says nothing about the CLI, which runs the jobs again: not ready until its own check passes.
+            _appChatChosen = false;
+            Observe("claude", false, "signed-out");
+            _signInCheckedAt = DateTimeOffset.MinValue;
+            return;
+        }
+        _appChatChosen = true;
+        if (now - ClaudeAppJobs.LastSeen(_settings.HookState, host) > ClaudeAppJobs.PingAfter && now - _appChatPingAt > TimeSpan.FromMinutes(1)) {
+            _appChatPingAt = now;
+            ClaudeAppRunner.Ping(_settings.HookState, host);
+        }
+        var open = ClaudeAppJobs.Alive(_settings.HookState, host, now);
+        Observe("claude", open, open ? "app-chat" : AppChatClosed);
+    }
+
     /// <summary>Checks sign-in for Claude and Codex every five minutes, or every minute while one needs it or a
     /// signed-out result waits to be confirmed.</summary>
     private async Task CheckSignInAsync(CancellationToken stop) {
@@ -49,7 +73,7 @@ internal sealed partial class AgentService {
         }
         if (DateTimeOffset.UtcNow - _signInCheckedAt < TimeSpan.FromMinutes(waiting ? 1 : 5)) return;
         _signInCheckedAt = DateTimeOffset.UtcNow;
-        if (await ClaudeStatusAsync(stop).ConfigureAwait(false) is { } claude) ObserveCheck("claude", claude);
+        if (ClaudeAppJobs.Host(_settings.HookState) is null && await ClaudeStatusAsync(stop).ConfigureAwait(false) is { } claude) ObserveCheck("claude", claude);
         long revision;
         lock (_signInGate) revision = _codexRefresh.Revision;
         if (await CodexStatusAsync(stop).ConfigureAwait(false) is { } codex) ObserveCheck("codex", codex, revision);
@@ -147,7 +171,8 @@ internal sealed partial class AgentService {
         // refresh incident. Reserve sign-in dialogs for actual signed-out or expired states.
         bool runtimeIncident;
         lock (_signInGate) runtimeIncident = changed.Provider == "codex" && _codexRefresh.SinceUtc is not null;
-        if (!changed.Ready && !runtimeIncident && changed.Reason is "signed-out" or "expired" && OperatingSystem.IsMacOS()) {
+        // Claude's CLI sign-in is shown in the status only: the app is signed in separately, and its chat can run the jobs.
+        if (changed.Provider == "codex" && !changed.Ready && !runtimeIncident && changed.Reason is "signed-out" or "expired" && OperatingSystem.IsMacOS()) {
             var prompt = SignInPrompt ?? PromptSignInAsync;
             Start("prompt:" + changed.Provider, () => prompt(changed.Provider, _life));
         }
@@ -158,7 +183,8 @@ internal sealed partial class AgentService {
 
     private void Publish(ProviderSignIn state) {
         try {
-            _publishSignIn(new SignInFact(state.Provider, !state.Ready, state.Reason, SignInCommand(state.Provider), state.SinceUtc,
+            _publishSignIn(new SignInFact(state.Provider, !state.Ready, state.Reason,
+                state.Reason == AppChatClosed ? "Open the Claude chat that runs Ledger jobs" : SignInCommand(state.Provider), state.SinceUtc,
                 DateTimeOffset.UtcNow));
         } catch (Exception error) when (error is IOException or InvalidOperationException) {
             Log("sign-in-unpublished", state.Provider + " " + error.Message);
@@ -234,13 +260,11 @@ internal sealed partial class AgentService {
     /// Terminal running the provider's login command. AppleScript notifications can't carry an action of their own, so
     /// the dialog is the one-tap route. It gives up after an hour and isn't shown again until the state changes.</summary>
     private async Task PromptSignInAsync(string provider, CancellationToken stop) {
-        var name = provider == "claude" ? "Claude" : "Codex";
-        var executable = provider == "claude" ? _settings.ClaudeExecutable : CodexCli.Resolve(_settings.CodexExecutable);
+        var executable = CodexCli.Resolve(_settings.CodexExecutable);
         var script = Path.Combine(_settings.StateDirectory, "sign-in-" + provider + ".command");
-        var login = provider == "claude" ? "auth login" : "login";
-        LocalFiles.WriteAtomic(script, "#!/bin/zsh -l\n'" + executable.Replace("'", "'\\''") + "' " + login + "\n");
+        LocalFiles.WriteAtomic(script, "#!/bin/zsh -l\n'" + executable.Replace("'", "'\\''") + "' login\n");
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var message = name + " on " + _machineId + " needs sign-in before the agent service can use it.";
+        var message = "Codex on " + _machineId + " needs sign-in before the agent service can use it.";
         await RunAsync("/usr/bin/osascript", ["-e", "display notification \"" + message + "\" with title \"IntelligenceX Ledger\""], stop).ConfigureAwait(false);
         var (code, output) = await RunDialogAsync(message, stop).ConfigureAwait(false);
         if (code == 0 && output.Contains("Sign in", StringComparison.Ordinal))

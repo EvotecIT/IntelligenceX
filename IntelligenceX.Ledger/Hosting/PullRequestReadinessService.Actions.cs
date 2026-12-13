@@ -8,6 +8,7 @@ internal sealed partial class PullRequestReadinessService {
         repository = CoordinationProjects.GitHubProject(repository.Trim())?.ToLowerInvariant()
             ?? throw new ArgumentException("A GitHub repository in owner/name form is required.");
         if (jobId <= 0) throw new ArgumentException("A positive GitHub Actions job ID is required.");
+        if (!enabled) return new(repository, jobId, "github-job-access-unavailable", DateTimeOffset.UtcNow);
         try {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(10));

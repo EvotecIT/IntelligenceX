@@ -9,6 +9,8 @@ namespace IntelligenceX.Ledger.Hosting;
 /// <summary>Machine-local configuration, loaded explicitly rather than from a repository file.</summary>
 public sealed record LedgerSettings {
     public required string DataDirectory { get; init; }
+    /// <summary>Whether the service reads pull requests from GitHub. Turn it off for an isolated instance.</summary>
+    public bool GitHub { get; init; } = true;
     public required string ReadToken { get; init; }
     public required string WriteToken { get; init; }
     public string? OwnerToken { get; init; }

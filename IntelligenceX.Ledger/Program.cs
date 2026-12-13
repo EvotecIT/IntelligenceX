@@ -136,7 +136,7 @@ public static class Program {
         builder.Services.AddHostedService(_ => new GitHubUsageRecorder(githubUsage, store));
         var catalog = settings.WorkCatalog is null ? null : new Catalog.WorkCatalogService(settings.WorkCatalog, store, settings, usage: githubUsage);
         if (catalog is not null) builder.Services.AddHostedService(_ => catalog);
-        var readiness = new PullRequestReadinessService(store, githubUsage);
+        var readiness = new PullRequestReadinessService(store, githubUsage, settings.GitHub);
         var merges = new PrWatchMergeExecutor(settings.PullRequestMerges, Path.Combine(settings.DataDirectory, "coordination-results"));
         var runtime = new LedgerRuntime(store, settings, coordinationStore);
         if (coordinationStore is not null) builder.Services.AddHostedService(_ => new WakeWatcher(coordinationStore, readiness, merges, runtime));
@@ -224,7 +224,7 @@ public static class Program {
         Catalog.WorkCatalogEndpoints.Map(app, catalog, runtime);
         if (coordinationStore is not null) {
             CoordinationEndpoints.Map(app, coordinationStore, settings.DataDirectory, (link, ct) => store.RecordLinksAsync([link], ct),
-                (machine, ct) => LeaseEndpoints.HelperLoadHoldAsync(store, settings, machine, ct), merges, sessionReads: store);
+                (machine, ct) => LeaseEndpoints.HelperLoadHoldAsync(store, settings, machine, ct), merges, sessionReads: store, readiness: readiness);
         }
         app.MapGet(prefix + "/policy", async (CancellationToken ct) => Results.Ok(await ReadPolicy(ct)));
         app.MapPost(prefix + "/events", async (LedgerEvent[] events, CancellationToken ct) => {
