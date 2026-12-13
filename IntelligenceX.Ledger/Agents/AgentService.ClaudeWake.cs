@@ -63,6 +63,7 @@ internal sealed partial class AgentService {
                     Succeeded("signal:" + session.Key);
                 } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
                     // No signal went out, so it doesn't count as one; it is tried again less and less often.
+                    if (missed) LedgerInbox.MarkPickupMissed(_settings.HookState, session.Key);
                     foreach (var item in due) {
                         if (before.TryGetValue(item.Id, out var prior)) signals[item.Id] = prior;
                         else signals.Remove(item.Id);

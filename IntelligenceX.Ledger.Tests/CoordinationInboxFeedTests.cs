@@ -103,9 +103,16 @@ public sealed class CoordinationInboxFeedTests {
             await LedgerInbox.RunAsync(config, new StringReader(payload), repeated);
             Assert.True(File.Exists(missed));
             File.Delete(missed);
+            // The same goes for the check that decides whether to start a turn at all.
+            var probe = JsonSerializer.Serialize(new { session_id = desired, hook_event_name = "FileChanged",
+                file_path = LedgerInbox.WakeSignalPath(settings.StateDirectory, desired) });
+            Assert.Equal(0, await LedgerInbox.RunAsync(config, new StringReader(probe), repeated));
+            Assert.True(File.Exists(missed));
+            File.Delete(missed);
             File.WriteAllText(settings.CoordinationConfig, JsonSerializer.Serialize(
                 new CoordinationClientSettings(local.Endpoint, local.HostToken), LedgerJson.Options));
             await LedgerInbox.RunAsync(config, new StringReader(payload), repeated);
+            Assert.Equal(0, await LedgerInbox.RunAsync(config, new StringReader(probe), repeated));
             Assert.False(File.Exists(missed));
         } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(path); }
     }
