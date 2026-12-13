@@ -59,13 +59,23 @@ public sealed partial class CoordinationEngine {
         CoordinationPrincipal caller, bool idRetired) {
         Require(state.ThreadMessages.TryGetValue(id, out var original) && original.Message is { } &&
             !CoordinationThreadMessageOrigin.IsDiscussionNotice(id) &&
-            (original.State == "delivered" || reply.Mode == "queue" && ClaudeWakeAwaitingObservation(original)) &&
+            (original.State == "delivered" || reply.Mode == "queue" && (ClaudeWakeAwaitingObservation(original) || QueuedCodexWake(original))) &&
             original.MachineId == caller.MachineId &&
             original.Provider == reply.SenderProvider && Guid.TryParseExact(reply.SenderSessionId, "D", out var sender) &&
             original.SessionId == sender.ToString("D"), "message-reply-recipient-conflict");
         var from = original.Message!;
         return SendThreadMessage(new(reply.Id, from.Project, from.Machine, from.Provider, from.SessionId,
             reply.Text, reply.Mode, reply.SenderProvider, reply.SenderSessionId), caller, idRetired, id);
+    }
+
+    /// <summary>Withdraws a message whose delivery hasn't begun. One already handed to the session's client can't be recalled.</summary>
+    internal CoordinationThreadMessageStatus CancelThreadMessage(string id, CoordinationPrincipal caller) {
+        Require(state.ThreadMessages.TryGetValue(id, out var message) && message.Message is { } origin &&
+            !CoordinationThreadMessageOrigin.IsDiscussionNotice(id) &&
+            (caller.Role == "operator" || caller.Id == message.Owner && caller.AllowsProject(origin.Project)), "message-not-found");
+        if (message.State == "cancelled") return ThreadMessageView(message);
+        Require(message.State is "waiting" or "due" && message.Delivery is null or { Stage: "held" }, "message-delivery-started");
+        return ThreadMessageView(Close(message with { Delivery = null, Outcome = "cancelled-by-sender" }, "cancelled", caller.Id));
     }
 
     internal CoordinationThreadMessageStatus ThreadMessageStatus(string id, CoordinationPrincipal caller) {
@@ -100,7 +110,7 @@ public sealed partial class CoordinationEngine {
 
     private static CoordinationThreadMessageStatus ThreadMessageView(CoordinationWake message) => new(message.Id,
         message.MachineId, message.Provider, message.SessionId, message.Message!.Mode,
-        message.State == "waiting" ? "held" : QueuedClaudeWake(message) ? "queued" : message.State == "due" ? message.Delivery?.Stage switch {
+        message.State == "waiting" ? "held" : QueuedClaudeWake(message) || QueuedCodexWake(message) ? "queued" : message.State == "due" ? message.Delivery?.Stage switch {
             "sending" => "sending",
             "held" when message.Provider == "claude" => "held",
             "held" => "queued",

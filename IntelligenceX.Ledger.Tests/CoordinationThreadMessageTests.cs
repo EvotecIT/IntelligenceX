@@ -331,4 +331,61 @@ public sealed class CoordinationThreadMessageTests {
         var status = await client.ThreadMessageStatusAsync(id, token);
         return (status.State, status.Reason);
     }
+
+    // Protects messages to a chat the Codex app holds open: the app's queue takes the text once, the sender sees it as
+    // queued until a turn has it, and neither a second send nor a cancel can follow.
+    [Fact]
+    public void AMessageLeftInTheCodexQueueStaysQueuedUntilItsTurnIsObserved() {
+        var now = DateTimeOffset.UtcNow;
+        var state = new CoordinationState { Policy = new(1, [new("mac", 1, 1, 4, 4096, ["fixture"]), new("pc", 1, 1, 4, 4096, ["fixture"])]) };
+        var engine = new CoordinationEngine(state, now);
+        var sender = new CoordinationPrincipal("caller", "client", "unused", ["sample"], "pc");
+        var recipient = new CoordinationPrincipal("answerer", "client", "unused", ["sample"], "mac");
+        var host = new CoordinationPrincipal("host", "host", "unused", ["sample"], "mac");
+        var request = Send with { Mode = "queue" };
+        engine.SendThreadMessage(request, sender, false);
+        engine.RecordThreadMessageDelivery(request.Id, new("first", "sending"), host);
+        engine.RecordThreadMessageDelivery(request.Id, new("first", "queued", "codex-queued-for-holder") { QueueSendStartedAtUtc = now }, host);
+
+        Assert.Equal("queued", engine.ThreadMessageStatus(request.Id, sender).State);
+        Assert.Empty(engine.ThreadMessagesToDeliver(host, 0).Items);
+        var pending = Assert.Single(CoordinationEngine.WakesAwaitingCodexPickup(state, host, 0).Items);
+        Assert.Equal((request.Id, (DateTimeOffset?)now), (pending.Id, pending.Delivery!.AtUtc));
+        Assert.Empty(CoordinationEngine.WakesAwaitingCodexPickup(state, host with { Projects = ["other"] }, 0).Items);
+        Assert.Throws<CoordinationConflictException>(() => engine.RecordThreadMessageDelivery(request.Id, new("second", "sending"), host));
+        Assert.Equal("message-delivery-started",
+            Assert.Throws<CoordinationConflictException>(() => engine.CancelThreadMessage(request.Id, sender)).Message);
+
+        // The recipient can answer within its turn, before the host has read that turn.
+        Assert.Equal("held", engine.ReplyToThreadMessage(request.Id, new("early-reply", "Done", "queue", "codex", Recipient), recipient, false).State);
+        engine.RecordThreadMessageDelivery(request.Id, new("first", "observed", "codex-turn-7"), host);
+        Assert.Equal("delivered", engine.ThreadMessageStatus(request.Id, sender).State);
+        Assert.Equal("accepted", engine.ThreadMessageStatus("early-reply", recipient).State);
+        Assert.Empty(CoordinationEngine.WakesAwaitingCodexPickup(state, host, 0).Items);
+
+        // A message sent for now is never left in a queue.
+        engine.SendThreadMessage(Send with { Id = "immediate" }, sender, false);
+        // The machine has no heartbeat here, so the message is refused before a delivery could begin.
+        Assert.Equal("refused", engine.ThreadMessageStatus("immediate", sender).State);
+    }
+
+    // Protects against a stale instruction arriving hours later: its sender can withdraw it while it waits.
+    [Fact]
+    public void OnlyTheSenderCanWithdrawAMessageThatHasNotBeenSent() {
+        var state = new CoordinationState { Policy = new(1, [new("mac", 1, 1, 4, 4096, ["fixture"])]) };
+        var engine = new CoordinationEngine(state, DateTimeOffset.UtcNow);
+        var sender = new CoordinationPrincipal("caller", "client", "unused", ["sample"], "pc");
+        var host = new CoordinationPrincipal("host", "host", "unused", ["sample"], "mac");
+        var request = Send with { Mode = "queue" };
+        engine.SendThreadMessage(request, sender, false);
+        engine.RecordThreadMessageDelivery(request.Id, new("first", "sending"), host);
+        Assert.Throws<CoordinationConflictException>(() => engine.CancelThreadMessage(request.Id, sender));
+        engine.RecordThreadMessageDelivery(request.Id, new("first", "not-submitted", "codex-background-queue-busy"), host);
+        Assert.Equal("message-not-found",
+            Assert.Throws<CoordinationConflictException>(() => engine.CancelThreadMessage(request.Id, sender with { Id = "someone-else" })).Message);
+
+        Assert.Equal(("cancelled", "cancelled-by-sender"), (engine.CancelThreadMessage(request.Id, sender).State, engine.CancelThreadMessage(request.Id, sender).Reason));
+        Assert.Empty(engine.ThreadMessagesToDeliver(host, 0).Items);
+        Assert.Throws<CoordinationConflictException>(() => engine.RecordThreadMessageDelivery(request.Id, new("late", "sending"), host));
+    }
 }

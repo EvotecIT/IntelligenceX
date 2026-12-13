@@ -27,7 +27,11 @@ public sealed partial class CoordinationEngine {
     private static bool CodexQueueEvidence(string? evidence) =>
         evidence is "codex-queued-resumed" or "codex-queued-for-holder" or "codex-queued-not-resumed";
 
-    private static bool QueuedCodexWake(CoordinationWake wake) => wake.Message is null && wake.Provider == "codex" &&
+    // A message sent with mode now is settled by its own attempt and never left in a native queue.
+    private static bool CodexMayQueue(CoordinationWake wake) =>
+        wake.Provider == "codex" && wake.Message is null or { Mode: "queue" };
+
+    private static bool QueuedCodexWake(CoordinationWake wake) => CodexMayQueue(wake) &&
         wake.State == "uncertain" && wake.Delivery is { Stage: "uncertain" } delivery && CodexQueueEvidence(delivery.EvidenceRef);
 
     // The writer or the sending host can lose the response after Codex accepts an input.
@@ -35,7 +39,7 @@ public sealed partial class CoordinationEngine {
         evidence is "delivery-unconfirmed" or "delivery-interrupted" or "codex-delivery-unresolved";
 
     private static bool UnconfirmedCodexWake(CoordinationWake wake) =>
-        wake.Message is null && wake.Provider == "codex" && wake.State == "uncertain" &&
+        CodexMayQueue(wake) && wake.State == "uncertain" &&
             wake.Delivery is { Stage: "uncertain" } delivery && UnconfirmedCodexEvidence(delivery.EvidenceRef);
 
     private static bool CodexWakeAwaitingPickup(CoordinationWake wake) => QueuedCodexWake(wake) || UnconfirmedCodexWake(wake);
@@ -214,7 +218,8 @@ public sealed partial class CoordinationEngine {
     /// <summary>Reads queued Codex wakes this host may confirm by observing the recipient's history.</summary>
     internal static CoordinationWakePage WakesAwaitingCodexPickup(CoordinationState state, CoordinationPrincipal caller, long afterOrder) {
         Require(caller.Role == "host", "wakes-role-denied");
-        return WakePage(state.Wakes.Values.Where(w => w.Order > afterOrder && w.MachineId == caller.MachineId &&
+        return WakePage(state.Wakes.Values.Concat(state.ThreadMessages.Values).Where(w => w.Order > afterOrder &&
+            w.MachineId == caller.MachineId && (w.Message is null || caller.AllowsProject(w.Message.Project)) &&
             w.Delivery?.Host == caller.Id && CodexWakeAwaitingPickup(w)).Select(WakeDeliveryView));
     }
 
@@ -296,14 +301,14 @@ public sealed partial class CoordinationEngine {
             Require(current is not null && current.AttemptId == command.AttemptId && current.Host == caller.Id,
                 "delivery-attempt-conflict");
             var prefix = wake.Provider + "-turn-";
-            Require((wake.Message is null || claudeMessage) && wake.Provider is "codex" or "claude" &&
+            Require((CodexMayQueue(wake) || claudeWake) && wake.Provider is "codex" or "claude" &&
                 command.EvidenceRef is { } evidence && evidence.StartsWith(prefix, StringComparison.Ordinal) &&
                 evidence.Length > prefix.Length, "invalid-delivery-stage");
             if (current.Stage == "observed" && current.EvidenceRef == command.EvidenceRef) return wake;
             Require(CodexWakeAwaitingPickup(wake) || ClaudeWakeAwaitingObservation(wake), "delivery-needs-reconciliation");
             var delivered = Close(wake with { Delivery = new(command.AttemptId, "observed", caller.Id, command.EvidenceRef, now) },
                 "delivered", caller.Id);
-            if (claudeMessage) {
+            if (wake.Message is not null) {
                 foreach (var reply in state.ThreadMessages.Values.Where(r => r.State == "waiting" && r.Message?.ReplyTo == id &&
                     r.ExpiresAtUtc > now).ToArray()) {
                     state.ThreadMessages[reply.Id] = reply with { State = "due", DueAtUtc = now, Outcome = null, Order = state.Sequence + 1 };
@@ -334,7 +339,7 @@ public sealed partial class CoordinationEngine {
             wake = wake with { Delivery = new(command.AttemptId, "held", caller.Id, command.EvidenceRef) };
         } else {
             Require((command.Stage is "submitted" or "uncertain" or "not-submitted" ||
-                command.Stage == "queued" && (wake.Message is null && wake.Provider == "codex" && CodexQueueEvidence(command.EvidenceRef) ||
+                command.Stage == "queued" && (CodexMayQueue(wake) && CodexQueueEvidence(command.EvidenceRef) ||
                     wake.Provider == "claude" && command.EvidenceRef == ClaudeQueued(wake)) ||
                 wake.Message is not null && command.Stage == "refused") && command.EvidenceRef is not null, "invalid-delivery-stage");
             if (current is not null && current.AttemptId == command.AttemptId && current.Stage == command.Stage)
@@ -368,7 +373,7 @@ public sealed partial class CoordinationEngine {
             else {
                 var storedStage = command.Stage == "queued" ? "uncertain" : command.Stage;
                 var at = command.QueueSendStartedAtUtc;
-                if (command.Stage == "uncertain" && wake.Message is null && wake.Provider == "codex" &&
+                if (command.Stage == "uncertain" && CodexMayQueue(wake) &&
                     UnconfirmedCodexEvidence(command.EvidenceRef)) at = current.AtUtc;
                 return WakeDeliveryView(Close(wake with { Delivery = new(command.AttemptId, storedStage, caller.Id, command.EvidenceRef, at) {
                             QueueTranscriptStartByte = command.QueueTranscriptStartByte

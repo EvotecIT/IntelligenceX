@@ -67,9 +67,7 @@ internal sealed partial class AgentService {
             return;
         }
         SaveReceipt(pending);
-        var text = wake.Message is { } message
-            ? message.Envelope(wake.Id, wake.Prompt)
-            : WakeText(wake);
+        var text = DeliveryText(wake);
         var to = new CoordinationReturnBinding(wake.Provider + "-" + wake.SessionId, wake.MachineId, wake.Provider, wake.SessionId,
             new WorkCheckpoint("wake", "wake", new string('0', 40), null, "wake", "wake")) { Address = wake.Address };
         var mode = wake.Message?.Mode switch {
@@ -81,6 +79,9 @@ internal sealed partial class AgentService {
             QueueSendStartedAtUtc = stage == "queued" ? startedOnHost : null }, stop).ConfigureAwait(false);
         Log("wake-delivery-receipt", wake.Id + " " + stage + " " + evidence);
     }
+
+    private static string DeliveryText(CoordinationWake wake) =>
+        wake.Message is { } message ? message.Envelope(wake.Id, wake.Prompt) : WakeText(wake);
 
     private static string WakeText(CoordinationWake wake) =>
         "Wake " + wake.Id + ": " + wake.Outcome + "\n\n" + wake.Prompt +
@@ -99,17 +100,20 @@ internal sealed partial class AgentService {
             return;
         }
         foreach (var group in pending.Where(wake => wake.MachineId == _machineId && wake.Provider == "codex" &&
-            wake.Message is null && wake.Delivery is not null).GroupBy(wake => wake.SessionId)) {
+            wake.Delivery is not null).GroupBy(wake => wake.SessionId)) {
             stop.ThrowIfCancellationRequested();
             try {
-                var turns = await _codex.ReadTurnsAsync(group.Key, stop).ConfigureAwait(false);
+                static DateTimeOffset? Since(CoordinationWake wake) => wake.Delivery!.AtUtc ?? wake.DueAtUtc;
+                if (group.Min(Since) is not { } earliest) continue;
+                var turns = await _codex.ReadTurnsAsync(group.Key, earliest, stop).ConfigureAwait(false);
                 foreach (var wake in group) {
                     var receipt = wake.Delivery!;
-                    var since = receipt.AtUtc ?? wake.DueAtUtc;
-                    if (since is null || CodexRunner.WakePickupTurn(turns, WakeText(wake), since.Value,
+                    var since = Since(wake);
+                    if (since is null || CodexRunner.WakePickupTurn(turns, DeliveryText(wake), since.Value,
                         usingWriterClock: receipt.AtUtc is null || receipt.Stage != "queued") is not { } turn) continue;
-                    await _ledger.WakeDeliveryAsync(wake.Id, new(receipt.AttemptId, "observed", "codex-turn-" + turn), stop)
-                        .ConfigureAwait(false);
+                    var observed = new CoordinationWakeDeliveryCommand(receipt.AttemptId, "observed", "codex-turn-" + turn);
+                    await (wake.Message is null ? _ledger.WakeDeliveryAsync(wake.Id, observed, stop)
+                        : _ledger.ThreadMessageDeliveryAsync(wake.Id, observed, stop)).ConfigureAwait(false);
                     Log("wake-pickup-confirmed", wake.Id + " " + turn);
                 }
             } catch (Exception error) when (error is IOException or TimeoutException or HttpRequestException or
@@ -172,7 +176,9 @@ internal sealed partial class AgentService {
         "wake" => _ledger.WakeDeliveryAsync(r.RequestId, new(r.AttemptId, r.Stage, r.Evidence) {
             QueueSendStartedAtUtc = r.QueueSendStartedAtUtc
         }, stop),
-        "message" => _ledger.ThreadMessageDeliveryAsync(r.RequestId, new(r.AttemptId, r.Stage, r.Evidence), stop),
+        "message" => _ledger.ThreadMessageDeliveryAsync(r.RequestId, new(r.AttemptId, r.Stage, r.Evidence) {
+            QueueSendStartedAtUtc = r.QueueSendStartedAtUtc
+        }, stop),
         _ => _ledger.QuestionDeliveryAsync(r.RequestId, r.Number, new("question", r.AttemptId, r.Stage, r.Evidence) {
             SendStartedAtUtc = r.QuestionSendStartedAtUtc
         }, stop)
@@ -256,7 +262,7 @@ internal sealed partial class AgentService {
             Succeeded(retryKey);
             if (delivery.Route is "queue" or "queue-app" or "queue-held" or "queue-parked") {
                 if (usage) await RecordUsageAsync(requestId, "wake", "codex", delivery.Model, TurnTokens.None, null, to.SessionId, stop).ConfigureAwait(false);
-                if (mode == CodexDeliveryMode.WakeAfterTurn) {
+                if (mode is CodexDeliveryMode.WakeAfterTurn or CodexDeliveryMode.Queue) {
                     var queueEvidence = delivery.Route switch {
                         "queue" => "codex-queued-resumed",
                         "queue-app" or "queue-held" => "codex-queued-for-holder",
@@ -295,7 +301,7 @@ internal sealed partial class AgentService {
                 Backoff(retryKey);
                 return ("not-submitted", error.Message);
             }
-            if (mode == CodexDeliveryMode.Queue && error.Message is "codex-thread-busy" or "codex-thread-writer-held") {
+            if (mode == CodexDeliveryMode.Queue && CodexRunner.PassingHold(error.Message)) {
                 Defer(retryKey);
                 return ("not-submitted", error.Message);
             }
