@@ -4,7 +4,7 @@ namespace IntelligenceX.Ledger.Coordination;
 
 /// <summary>Keeps report text fit for a public issue: no credentials, private paths or long identifiers.</summary>
 internal static partial class LedgerProblemText {
-    [GeneratedRegex(@"(?i)\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|bearer\s+\S+)|[""']?\b(token|password|passwd|secret|api_?key|key|authorization)[""']?\s*[=:]\s*(""[^""]*""|'[^']*'|[^\s,;}]+)")]
+    [GeneratedRegex(@"(?i)\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(bearer|basic)\s+\S+)|[""']?\b(token|password|passwd|secret|api_?key|key|authorization)[""']?\s*[=:]\s*((bearer|basic|token)\s+)?(""[^""]*""|'[^']*'|[^\s,;}]+)")]
     private static partial Regex Secret();
 
     [GeneratedRegex(@"(?i)([a-z]:\\|\\\\|/(Users|home|Volumes|private|var|tmp)/)[^\s'""`,;)]*")]

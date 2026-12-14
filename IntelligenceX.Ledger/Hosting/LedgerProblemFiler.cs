@@ -40,27 +40,29 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
         if (github is null) return;
         foreach (var problem in due) {
             try {
-                var open = problem.Issue is { } known && await github.IssueOpenAsync(settings.Repository, known, stop).ConfigureAwait(false);
+                // An issue in another repository, from before the setting changed, counts as no issue here.
+                var current = problem.IssueIn(settings.Repository);
+                var open = current is { } known && await github.IssueOpenAsync(settings.Repository, known, stop).ConfigureAwait(false);
                 var filed = problem.FiledCount;
                 int issue;
                 if (open) {
-                    issue = problem.Issue!.Value;
+                    issue = current!.Value;
                     if (CoordinationEngine.CommentDue(problem)) {
                         await github.CommentOnIssueAsync(settings.Repository, issue, Comment(problem), stop).ConfigureAwait(false);
                         filed = problem.Count;
                     }
-                } else if (await github.FindIssueAsync(settings.Repository, settings.Label, Marker(problem), problem.Issue, stop).ConfigureAwait(false)
+                } else if (await github.FindIssueAsync(settings.Repository, settings.Label, Marker(problem), current, stop).ConfigureAwait(false)
                     is { } created) {
                     // An earlier pass created it, but its answer or record was lost.
                     issue = created;
                 } else {
-                    issue = await github.CreateIssueAsync(settings.Repository, Title(problem), Body(problem, problem.Issue), [settings.Label], stop)
+                    issue = await github.CreateIssueAsync(settings.Repository, Title(problem), Body(problem, current), [settings.Label], stop)
                         .ConfigureAwait(false);
                     filed = problem.Count;
                 }
                 // GitHub has the issue or comment now, so record it even when shutdown canceled the pass.
                 using var record = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                await store.ExecuteAsync((engine, _) => engine.ProblemFiled(problem.Id, issue, filed, problem.Count), DateTimeOffset.UtcNow,
+                await store.ExecuteAsync((engine, _) => engine.ProblemFiled(problem.Id, settings.Repository, issue, filed, problem.Count), DateTimeOffset.UtcNow,
                     record.Token).ConfigureAwait(false);
             } catch (Exception error) when (error is HttpRequestException or InvalidOperationException or JsonException or IOException or
                 KeyNotFoundException || error is OperationCanceledException && !stop.IsCancellationRequested) {

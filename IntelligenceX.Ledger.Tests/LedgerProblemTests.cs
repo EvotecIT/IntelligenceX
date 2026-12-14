@@ -30,9 +30,9 @@ public sealed class LedgerProblemTests {
         Assert.Equal((5, 2), (problem.Count, problem.Machines.Length));
         Assert.Equal([first.Id, other.Id], engine.ProblemsToFile().Select(item => item.Id));
 
-        Assert.True(engine.ProblemFiled(first.Id, 42, 1, 1));
+        Assert.True(engine.ProblemFiled(first.Id, "EvotecIT/IntelligenceX", 42, 1, 1));
         Assert.True(CoordinationEngine.CommentDue(state.Problems[first.Id]));
-        engine.ProblemFiled(first.Id, 42, 5, 5);
+        engine.ProblemFiled(first.Id, "EvotecIT/IntelligenceX", 42, 5, 5);
         Assert.DoesNotContain(engine.ProblemsToFile(), item => item.Id == first.Id);
         Assert.False(CoordinationEngine.CommentDue(state.Problems[first.Id]));
 
@@ -58,11 +58,28 @@ public sealed class LedgerProblemTests {
     public void AProblemQuietForAMonthStartsAgain() {
         var state = CreateState();
         var first = new CoordinationEngine(state, Now).ReportProblem(new("ask", "failure", "Broken"), Pc);
-        new CoordinationEngine(state, Now).ProblemFiled(first.Id, 9, 1, 1);
+        new CoordinationEngine(state, Now).ProblemFiled(first.Id, "EvotecIT/IntelligenceX", 9, 1, 1);
         var later = Now.AddDays(31);
         Assert.Empty(new CoordinationEngine(state, later).ProblemsToFile());
         var again = new CoordinationEngine(state, later).ReportProblem(new("ask", "failure", "Broken"), Pc);
         Assert.Equal((1, (int?)null), (again.Count, again.Issue));
+    }
+
+    // New problems go first, so problems that keep coming back can't hold them off; an issue in a repository no longer
+    // configured counts as none.
+    [Fact]
+    public void NewProblemsAreFiledBeforeRepeatsAndIssuesStayWithTheirRepository() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var old = Enumerable.Range(0, 5).Select(i => engine.ReportProblem(new("ask", "failure", "Old " + (char)('a' + i)), Pc)).ToArray();
+        foreach (var view in old) {
+            engine.ProblemFiled(view.Id, "EvotecIT/Old", 1, 1, 1);
+            engine.ReportProblem(new("ask", "failure", view.Id == old[0].Id ? "Old a" : "Old " + (char)('a' + Array.IndexOf(old, view))), Pc);
+        }
+        var fresh = engine.ReportProblem(new("ask", "failure", "New"), Pc);
+        Assert.Equal(fresh.Id, engine.ProblemsToFile()[0].Id);
+        Assert.Null(state.Problems[old[0].Id].IssueIn("EvotecIT/IntelligenceX"));
+        Assert.Equal(1, state.Problems[old[0].Id].IssueIn("evotecit/old"));
     }
 
     // One problem GitHub keeps refusing must not hold back the others.
@@ -93,6 +110,8 @@ public sealed class LedgerProblemTests {
         Assert.Equal("Session [id] at [path] and [credential]", problem.Detail);
         var json = engine.ReportProblem(new("ask", "failure", "Rejected", "{\"password\":\"example-private-value\", \"api_key\": 'x y'}"), Pc);
         Assert.Equal("{[credential], [credential]}", state.Problems[json.Id].Detail);
+        var header = engine.ReportProblem(new("ask", "failure", "Header", "Authorization: Bearer abc.def and Authorization: Basic dXNlcg=="), Pc);
+        Assert.Equal("[credential] and [credential]", state.Problems[header.Id].Detail);
 
         var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
         var body = filer.Body(problem, closed: 7);

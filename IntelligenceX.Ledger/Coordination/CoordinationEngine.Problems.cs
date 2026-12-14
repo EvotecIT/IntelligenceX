@@ -42,15 +42,17 @@ public sealed partial class CoordinationEngine {
         .Where(problem => problem.Issue is null
             ? !problem.Automatic || problem.Count >= 3 || problem.Machines.Length >= 2
             : problem.Count > problem.CheckedCount)
-        .OrderBy(problem => problem.FirstSeenUtc).Take(5).ToArray();
+        .OrderBy(problem => problem.Issue is null ? 0 : 1).ThenBy(problem => problem.FirstSeenUtc).Take(5).ToArray();
 
     /// <summary>Whether an open issue gets a comment: when the count reaches the next of 5, 25, 100 and 500.</summary>
     internal static bool CommentDue(LedgerProblem problem) => Milestone(problem.Count) > Milestone(problem.FiledCount);
 
     /// <summary>Records the issue a problem is in, the count its issue reports and the count the filer has looked at.</summary>
-    internal bool ProblemFiled(string id, int issue, int filedCount, int checkedCount) {
+    internal bool ProblemFiled(string id, string repository, int issue, int filedCount, int checkedCount) {
         if (!state.Problems.TryGetValue(id, out var problem)) return false;
-        state.Problems[id] = problem with { Issue = issue, FiledCount = Math.Max(problem.FiledCount, filedCount),
+        var same = problem.IssueIn(repository) == issue;
+        state.Problems[id] = problem with { Issue = issue, IssueRepository = repository,
+            FiledCount = same ? Math.Max(problem.FiledCount, filedCount) : filedCount,
             CheckedCount = Math.Max(problem.CheckedCount, checkedCount), FilingFailedUtc = null };
         Note(id, "problem-filed", "ledger", 0);
         return true;
