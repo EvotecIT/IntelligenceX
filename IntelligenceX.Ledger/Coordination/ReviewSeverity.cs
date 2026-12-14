@@ -39,7 +39,7 @@ internal static partial class ReviewSeverity {
 
     /// <summary>Whether the writer already replied to a thread but could not resolve it, so only the resolution is left.</summary>
     internal static bool RepliedByWriter(FeedbackItem item) =>
-        item.Comments == 2 && item.Latest.Trim().StartsWith(MinorReply[..40], StringComparison.Ordinal);
+        item.Comments == 2 && item.Latest.Trim() == MinorReply;
 
     /// <summary>Whether the writer may settle a thread itself: it is labelled minor and nobody else has replied to it, since a
     /// reply can raise its severity or ask for a fix.</summary>
