@@ -42,7 +42,8 @@ public sealed record CoordinationState {
     /// <summary>Provider, model and tokens spent on behalf of each request.</summary>
     public Dictionary<string, List<CoordinationUsage>> Usage { get; init; } = [];
     /// <summary>Problems reported with the Ledger itself, one entry per distinct problem.</summary>
-    public Dictionary<string, LedgerProblem> Problems { get; init; } = [];
+    /// <summary>Kept in its own table, so a writer rolled back to a version without problem reports can still open the state.</summary>
+    internal Dictionary<string, LedgerProblem> Problems { get; set; } = [];
 }
 
 /// <summary>All send identities reserved for one immutable result generation.</summary>

@@ -34,19 +34,32 @@ public sealed partial class CoordinationEngine {
     internal static LedgerProblemView ProblemView(LedgerProblem problem) => new(problem.Id, problem.Kind, problem.Tool, problem.Count,
         problem.Machines.Length, problem.Issue, problem.FirstSeenUtc, problem.LastSeenUtc);
 
-    /// <summary>Problems to file or to add to their issue: a reported one at once, an automatic one once it repeats or
-    /// shows up on a second machine, and a filed one when its count reaches the next of 5, 25, 100 and 500.</summary>
+    /// <summary>Problems for the filer: an unfiled one when it is due (a reported one at once, an automatic one once it
+    /// repeats or shows up on a second machine), and a filed one at each new report, so a closed issue is noticed. A problem
+    /// whose filing failed waits an hour, so it never holds back the others.</summary>
     internal LedgerProblem[] ProblemsToFile() => state.Problems.Values
+        .Where(problem => problem.FilingFailedUtc is not { } failed || now - failed >= TimeSpan.FromHours(1))
         .Where(problem => problem.Issue is null
             ? !problem.Automatic || problem.Count >= 3 || problem.Machines.Length >= 2
-            : Milestone(problem.Count) > Milestone(problem.FiledCount))
+            : problem.Count > problem.CheckedCount)
         .OrderBy(problem => problem.FirstSeenUtc).Take(5).ToArray();
 
-    /// <summary>Records the issue a problem was filed or updated in, and the count it now reports.</summary>
-    internal bool ProblemFiled(string id, int issue, int count) {
+    /// <summary>Whether an open issue gets a comment: when the count reaches the next of 5, 25, 100 and 500.</summary>
+    internal static bool CommentDue(LedgerProblem problem) => Milestone(problem.Count) > Milestone(problem.FiledCount);
+
+    /// <summary>Records the issue a problem is in, the count its issue reports and the count the filer has looked at.</summary>
+    internal bool ProblemFiled(string id, int issue, int filedCount, int checkedCount) {
         if (!state.Problems.TryGetValue(id, out var problem)) return false;
-        state.Problems[id] = problem with { Issue = issue, FiledCount = Math.Max(problem.FiledCount, count) };
+        state.Problems[id] = problem with { Issue = issue, FiledCount = Math.Max(problem.FiledCount, filedCount),
+            CheckedCount = Math.Max(problem.CheckedCount, checkedCount), FilingFailedUtc = null };
         Note(id, "problem-filed", "ledger", 0);
+        return true;
+    }
+
+    /// <summary>Sets a problem aside for an hour after its filing failed.</summary>
+    internal bool ProblemFilingFailed(string id) {
+        if (!state.Problems.TryGetValue(id, out var problem)) return false;
+        state.Problems[id] = problem with { FilingFailedUtc = now };
         return true;
     }
 

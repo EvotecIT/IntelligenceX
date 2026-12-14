@@ -57,6 +57,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
               id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_branch_repository_identities(
               id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_problems(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             """, cancellationToken: token);
         await db.RunInTransactionAsync(async (tx, ct) => {
             var inserted = await tx.ExecuteNonQueryAsync("INSERT OR IGNORE INTO coordination_state(id,json) VALUES(1,@json)",
@@ -145,6 +146,9 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 var branchIdentitiesJson = await tx.ExecuteScalarAsync("SELECT json FROM coordination_branch_repository_identities WHERE id=1",
                     cancellationToken: ct) as string ?? "{}";
                 state.BranchRepositoryIdentities = JsonSerializer.Deserialize<Dictionary<string, string>>(branchIdentitiesJson, Json)!;
+                var problemsJson = await tx.ExecuteScalarAsync("SELECT json FROM coordination_problems WHERE id=1",
+                    cancellationToken: ct) as string ?? "{}";
+                state.Problems = JsonSerializer.Deserialize<Dictionary<string, LedgerProblem>>(problemsJson, Json)!;
                 await LoadQuestionPickupsAsync(tx, state, ct);
                 var messageState = await tx.ExecuteScalarAsync("SELECT json FROM coordination_thread_messages WHERE id=1",
                     cancellationToken: ct) as string ?? "{}";
@@ -260,6 +264,12 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                         INSERT INTO coordination_branch_repository_identities(id,json) VALUES(1,@json)
                         ON CONFLICT(id) DO UPDATE SET json=excluded.json
                         """, new Dictionary<string, object?> { ["json"] = branchIdentities }, ct);
+                var problems = JsonSerializer.Serialize(state.Problems, Json);
+                if (problems != problemsJson)
+                    await tx.ExecuteNonQueryAsync("""
+                        INSERT INTO coordination_problems(id,json) VALUES(1,@json)
+                        ON CONFLICT(id) DO UPDATE SET json=excluded.json
+                        """, new Dictionary<string, object?> { ["json"] = problems }, ct);
                 var updatedMessages = JsonSerializer.Serialize(state.ThreadMessages, Json);
                 if (updatedMessages != messageState) await tx.ExecuteNonQueryAsync(
                     "INSERT OR REPLACE INTO coordination_thread_messages(id,json) VALUES(1,@json)",

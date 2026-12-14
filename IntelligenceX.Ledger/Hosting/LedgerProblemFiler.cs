@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Telemetry.GitHub;
 using Microsoft.Extensions.Hosting;
@@ -38,16 +39,31 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
         using var github = await GitHubAsync(stop).ConfigureAwait(false);
         if (github is null) return;
         foreach (var problem in due) {
-            var issue = problem.Issue is { } open && await github.IssueOpenAsync(settings.Repository, open, stop).ConfigureAwait(false) ? open : (int?)null;
-            if (issue is { } number)
-                await github.CommentOnIssueAsync(settings.Repository, number, Comment(problem), stop).ConfigureAwait(false);
-            else
-                issue = await github.CreateIssueAsync(settings.Repository, Title(problem), Body(problem, problem.Issue), [settings.Label], stop)
-                    .ConfigureAwait(false);
-            // The issue exists on GitHub now, so record it even when shutdown canceled the pass.
+            // GitHub has the issue or comment once a call returns, so record it even when shutdown canceled the pass.
             using var record = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await store.ExecuteAsync((engine, _) => engine.ProblemFiled(problem.Id, issue.Value, problem.Count), DateTimeOffset.UtcNow,
-                record.Token).ConfigureAwait(false);
+            try {
+                var open = problem.Issue is { } known && await github.IssueOpenAsync(settings.Repository, known, stop).ConfigureAwait(false);
+                var filed = problem.FiledCount;
+                int issue;
+                if (open) {
+                    issue = problem.Issue!.Value;
+                    if (CoordinationEngine.CommentDue(problem)) {
+                        await github.CommentOnIssueAsync(settings.Repository, issue, Comment(problem), stop).ConfigureAwait(false);
+                        filed = problem.Count;
+                    }
+                } else {
+                    issue = await github.CreateIssueAsync(settings.Repository, Title(problem), Body(problem, problem.Issue), [settings.Label], stop)
+                        .ConfigureAwait(false);
+                    filed = problem.Count;
+                }
+                await store.ExecuteAsync((engine, _) => engine.ProblemFiled(problem.Id, issue, filed, problem.Count), DateTimeOffset.UtcNow,
+                    record.Token).ConfigureAwait(false);
+            } catch (Exception error) when (error is HttpRequestException or InvalidOperationException or JsonException or IOException or
+                KeyNotFoundException || error is OperationCanceledException && !stop.IsCancellationRequested) {
+                Console.Error.WriteLine("ledger-problem-filing-failed " + error.GetType().Name);
+                await store.ExecuteAsync((engine, _) => engine.ProblemFilingFailed(problem.Id), DateTimeOffset.UtcNow, record.Token)
+                    .ConfigureAwait(false);
+            }
         }
     }
 

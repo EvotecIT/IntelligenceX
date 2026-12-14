@@ -30,10 +30,16 @@ public sealed class LedgerProblemTests {
         Assert.Equal((5, 2), (problem.Count, problem.Machines.Length));
         Assert.Equal([first.Id, other.Id], engine.ProblemsToFile().Select(item => item.Id));
 
-        Assert.True(engine.ProblemFiled(first.Id, 42, 1));
-        Assert.Contains(engine.ProblemsToFile(), item => item.Id == first.Id);
-        engine.ProblemFiled(first.Id, 42, 5);
+        Assert.True(engine.ProblemFiled(first.Id, 42, 1, 1));
+        Assert.True(CoordinationEngine.CommentDue(state.Problems[first.Id]));
+        engine.ProblemFiled(first.Id, 42, 5, 5);
         Assert.DoesNotContain(engine.ProblemsToFile(), item => item.Id == first.Id);
+        Assert.False(CoordinationEngine.CommentDue(state.Problems[first.Id]));
+
+        // A new report is looked at even between milestones, so an issue closed meanwhile is replaced at once.
+        engine.ReportProblem(new("pr_ready", "failure", "Timed out after 17 s reading checks"), Pc);
+        Assert.Contains(engine.ProblemsToFile(), item => item.Id == first.Id);
+        Assert.False(CoordinationEngine.CommentDue(state.Problems[first.Id]));
     }
 
     // One failed call can be a passing network blip; it becomes an issue once it repeats or shows up on another machine.
@@ -45,6 +51,18 @@ public sealed class LedgerProblemTests {
         Assert.Empty(engine.ProblemsToFile());
         engine.ReportProblem(report, Mac);
         Assert.Single(engine.ProblemsToFile());
+    }
+
+    // One problem GitHub keeps refusing must not hold back the others.
+    [Fact]
+    public void AProblemWhoseFilingFailedWaitsWhileTheOthersGoAhead() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var first = engine.ReportProblem(new("ask", "failure", "First"), Pc);
+        engine.ReportProblem(new("ask", "failure", "Second"), Pc);
+        Assert.True(engine.ProblemFilingFailed(first.Id));
+        Assert.Equal("Second", Assert.Single(engine.ProblemsToFile()).Summary);
+        Assert.Equal(2, new CoordinationEngine(state, Now.AddHours(1)).ProblemsToFile().Length);
     }
 
     [Fact]
@@ -61,6 +79,8 @@ public sealed class LedgerProblemTests {
         var problem = state.Problems[view.Id];
         Assert.Equal("Failed reading [path] with [credential]", problem.Summary);
         Assert.Equal("Session [id] at [path] and [credential]", problem.Detail);
+        var json = engine.ReportProblem(new("ask", "failure", "Rejected", "{\"password\":\"example-private-value\", \"api_key\": 'x y'}"), Pc);
+        Assert.Equal("{[credential], [credential]}", state.Problems[json.Id].Detail);
 
         var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
         var body = filer.Body(problem, closed: 7);
