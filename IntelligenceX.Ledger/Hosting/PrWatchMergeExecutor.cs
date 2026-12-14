@@ -55,7 +55,9 @@ internal sealed class PrWatchMergeExecutor(PrWatchMergeSettings? settings, strin
         var settled = new List<string>();
         foreach (var item in read.Feedback.Where(ReviewSeverity.Settleable)) {
             try {
-                if (await github.ResolveReviewThreadAsync(item.Id, MinorReply, deadline.Token).ConfigureAwait(false))
+                var replied = ReviewSeverity.RepliedByWriter(item);
+                if (await github.ResolveReviewThreadAsync(item.Id, replied ? null : ReviewSeverity.MinorReply,
+                        replied ? item.Comments : item.Comments + 1, deadline.Token).ConfigureAwait(false))
                     settled.Add(ReviewSeverity.Summary(item));
             } catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidOperationException or OperationCanceledException) {
                 Console.Error.WriteLine("pr-merge-follow-up-failed " + error.GetType().Name);
@@ -68,7 +70,6 @@ internal sealed class PrWatchMergeExecutor(PrWatchMergeSettings? settings, strin
     private static bool Retryable(Exception error) => error is HttpRequestException or IOException or JsonException or
         InvalidOperationException or OperationCanceledException or System.Security.Cryptography.CryptographicException;
 
-    private const string MinorReply = "Marked minor, so this doesn't hold the merge. It stays on the list of follow-ups for this pull request.";
 
     internal async Task<(string State, string? Commit)> MergeAsync(PrWatchMergeCommand command, CancellationToken stop) {
         if (!EnabledFor(command.Repo)) return ("rejected", null);

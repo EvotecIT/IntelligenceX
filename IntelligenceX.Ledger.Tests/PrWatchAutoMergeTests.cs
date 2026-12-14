@@ -130,6 +130,32 @@ public sealed class PrWatchAutoMergeTests {
     public void OnlyAnExplicitLowLabelMakesACommentMinor(string body, bool minor) =>
         Assert.Equal(minor, ReviewSeverity.IsMinor(body));
 
+    [Theory]
+    [InlineData("nit: use TryGetValue", "src/a.cs: use TryGetValue")]
+    [InlineData("P3 Badge  Rename the helper\nMore text", "src/a.cs: Rename the helper")]
+    [InlineData("🧹 Nitpick\nSpacing", "src/a.cs: Spacing")]
+    public void AFollowUpKeepsTheCommentsOwnText(string body, string summary) =>
+        Assert.Equal(summary, ReviewSeverity.Summary(Thread("t", body)));
+
+    // The writer's own reply, left when resolving failed, doesn't count as a reviewer answering.
+    [Fact]
+    public void OnlyAReplyFromSomeoneElseStopsTheWriterSettlingAThread() {
+        Assert.True(ReviewSeverity.Settleable(Thread("t", "🟡 Minor\nRename") with { Comments = 2, Latest = ReviewSeverity.MinorReply }));
+        Assert.False(ReviewSeverity.Settleable(Thread("t", "🟡 Minor\nRename") with { Comments = 2, Latest = "Please fix before merging." }));
+    }
+
+    // Without a reported check the readiness reader still says green; the quiet period must not start there.
+    [Fact]
+    public void TheQuietPeriodStartsOnlyOnceAChecksReported() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now, [Sessions]);
+        engine.WatchPullRequest(Merge, Sessions);
+        engine.ObservePullRequest(Ready(Now) with { CheckCount = 0 }, Now);
+        var later = Now + Settle;
+        engine.ObservePullRequest(Ready(later), later);
+        Assert.Null(new CoordinationEngine(state, later, [Sessions]).ClaimPullRequestMerge(Ready(later), later, settle: Settle));
+    }
+
     [Fact]
     public void ALabelFarDownTheCommentIsProseNotASeverity() =>
         Assert.False(ReviewSeverity.IsMinor(new string('x', 400) + " Minor"));

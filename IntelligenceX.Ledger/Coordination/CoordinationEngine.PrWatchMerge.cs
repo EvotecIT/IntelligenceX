@@ -20,10 +20,10 @@ public sealed partial class CoordinationEngine {
         if (merge.State == "preflight-unavailable" && read.BaseSha != merge.BaseCommit)
             return merge with { State = "base-changed" };
         if (merge.State == "preflight-unavailable")
-            return merge with { ReadySince = read.HeadSha == merge.HeadCommit && WatchReady(read) ? merge.ReadySince ?? read.CheckedAtUtc : null };
+            return merge with { ReadySince = read.HeadSha == merge.HeadCommit && QuietReady(read) ? merge.ReadySince ?? read.CheckedAtUtc : null };
         if (merge.State is "waiting" or "head-changed")
             return read.HeadSha == merge.HeadCommit
-                ? merge with { State = "waiting", ReadySince = WatchReady(read) ? merge.ReadySince ?? read.CheckedAtUtc : null }
+                ? merge with { State = "waiting", ReadySince = QuietReady(read) ? merge.ReadySince ?? read.CheckedAtUtc : null }
                 : merge with { State = "head-changed", ReadySince = null };
         return merge;
     }
@@ -34,10 +34,18 @@ public sealed partial class CoordinationEngine {
         entry.View.Number == number && entry.View.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase) &&
         MayMerge(entry.Owner, entry.Machine, entry.Request.Project));
 
-    /// <summary>Whether the watch's owner may still have the writer merge for its project.</summary>
+    /// <summary>The quiet period counts only from a read with at least one reported check.</summary>
+    private static bool QuietReady(PullRequestReadiness read) => WatchReady(read) && read.CheckCount > 0;
+
+    /// <summary>Whether the watch's owner may still have the writer merge for its project, with the project grants it has now:
+    /// live policy projects and repository mappings, as when it signs in.</summary>
     private bool MayMerge(string owner, string machine, string project) => state.Policy.Enabled &&
         configuredPrincipals?.Any(principal => principal.Id == owner && principal.MachineId == machine &&
-            (principal.Role == "operator" || principal.Role == "client" && principal.AllowsProject(project))) == true;
+            (principal.Role == "operator" || principal.Role == "client" && (principal.WithProjectPolicy(state.Policy) with {
+                RepositoryAliases = RepositoryAliases ?? principal.RepositoryAliases,
+                ExplicitRepositoryProjects = ExplicitRepositoryProjects ?? principal.ExplicitRepositoryProjects,
+                RepositoryCatalogAvailable = RepositoryCatalogAvailable
+            }).AllowsProject(project))) == true;
 
     /// <summary>Records minor review comments the writer settled for a merge watch, so its owner can follow them up.</summary>
     internal bool NoteFollowUps(string repo, int number, string head, string[] items) {

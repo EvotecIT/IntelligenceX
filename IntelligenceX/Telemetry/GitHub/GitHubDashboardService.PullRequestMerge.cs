@@ -20,19 +20,38 @@ public sealed partial class GitHubDashboardService {
         }
         """;
 
-    private const string ResolveThreadMutation = """
+    private const string ReplyThreadMutation = """
         mutation($thread: ID!, $body: String!) {
           addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } }
-          resolveReviewThread(input: { threadId: $thread }) { thread { isResolved } }
         }
         """;
 
-    /// <summary>Replies to a review thread and resolves it. True once GitHub reports it resolved.</summary>
-    internal async Task<bool> ResolveReviewThreadAsync(string threadId, string reply, CancellationToken token) {
+    private const string ResolveThreadMutation = """
+        mutation($thread: ID!) {
+          resolveReviewThread(input: { threadId: $thread }) { thread { isResolved comments(first: 1) { totalCount } } }
+        }
+        """;
+
+    private const string UnresolveThreadMutation = """
+        mutation($thread: ID!) { unresolveReviewThread(input: { threadId: $thread }) { thread { isResolved } } }
+        """;
+
+    /// <summary>Replies to a review thread, unless <paramref name="reply"/> is null, and resolves it. When the thread then has
+    /// a different number of comments than <paramref name="expectedComments"/>, someone replied meanwhile, so the thread is
+    /// opened again and false returned. True once GitHub reports it resolved as expected.</summary>
+    internal async Task<bool> ResolveReviewThreadAsync(string threadId, string? reply, int expectedComments, CancellationToken token) {
+        if (reply is not null)
+            (await QueryGraphQlAsync(ReplyThreadMutation, new Dictionary<string, object?> { ["thread"] = threadId, ["body"] = reply }, token)
+                .ConfigureAwait(false)).Dispose();
         using var document = await QueryGraphQlAsync(ResolveThreadMutation,
-            new Dictionary<string, object?> { ["thread"] = threadId, ["body"] = reply }, token).ConfigureAwait(false);
+            new Dictionary<string, object?> { ["thread"] = threadId }, token).ConfigureAwait(false);
         var thread = ReadinessObject(ReadinessObject(ReadinessObject(document.RootElement, "data"), "resolveReviewThread"), "thread");
-        return TryGetProperty(thread, "isResolved", out var resolved) && resolved.ValueKind == JsonValueKind.True;
+        if (!TryGetProperty(thread, "isResolved", out var resolved) || resolved.ValueKind != JsonValueKind.True) return false;
+        if (TryGetProperty(ReadinessObject(thread, "comments"), "totalCount", out var count) && count.TryGetInt32(out var total) &&
+            total == expectedComments) return true;
+        (await QueryGraphQlAsync(UnresolveThreadMutation, new Dictionary<string, object?> { ["thread"] = threadId }, token)
+            .ConfigureAwait(false)).Dispose();
+        return false;
     }
 
     internal async Task<(string State, string? Commit)> MergePullRequestAtHeadAsync(string repository, int number, string expectedHead,
