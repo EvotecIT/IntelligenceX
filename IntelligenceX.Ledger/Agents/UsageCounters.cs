@@ -1,0 +1,83 @@
+using System.Globalization;
+using System.Text.Json;
+
+namespace IntelligenceX.Ledger.Agents;
+
+/// <summary>Project only native billing metadata. Provider totals are not interchangeable with subscription quota.</summary>
+internal sealed class UsageCounters(string provider, string file) {
+    private readonly string _file = file;
+    internal readonly record struct Counts(long Input, long Output, long? Cached, long? Written, long? Reasoning) {
+        internal long Total => Input + Output;
+    }
+    internal sealed record Sample(string Key, string Session, DateTimeOffset At, string Provider, string Model, string? Effort, Counts Tokens);
+    internal readonly Dictionary<string, Sample> Samples = new(StringComparer.Ordinal);
+    internal int Missing;
+    private string _session = file;
+    private string _model = "unknown";
+    private string? _effort;
+    private DateTimeOffset? _started;
+    private Counts _previous;
+
+    private static JsonElement Get(JsonElement item, string key) =>
+        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(key, out var value) ? value : default;
+    private static string? Text(JsonElement item, string key) => Get(item, key) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+    private static long? Number(JsonElement item, string key) => Get(item, key) is { ValueKind: JsonValueKind.Number } value &&
+        value.TryGetInt64(out var n) && n is >= 0 and <= 1_000_000_000_000 ? n : null;
+    internal static bool Model(string? value) => value is { Length: > 0 and <= 80 } &&
+        (value == "unknown" || value.StartsWith("gpt-", StringComparison.Ordinal) || value.StartsWith("claude-", StringComparison.Ordinal)
+        || value.StartsWith("codex-", StringComparison.Ordinal) || value.StartsWith("o", StringComparison.Ordinal) && value.Length > 1 && char.IsAsciiDigit(value[1]))
+        && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
+    internal static string? Effort(string? value) => value is "none" or "minimal" or "low" or "medium" or "high" or "xhigh" or "max" or "ultrahigh" ? value : null;
+
+    internal void Read(JsonElement root) {
+        var type = Text(root, "type");
+        if (!DateTimeOffset.TryParse(Text(root, "timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)) return;
+        var body = Get(root, "payload");
+        if (provider == "codex") {
+            if (type == "session_meta" && _started is null) {
+                _started = at;
+                _session = Text(body, "id") ?? _file;
+            }
+            if (type == "turn_context") {
+                _model = Model(Text(body, "model")) ? Text(body, "model")! : "unknown";
+                _effort = Effort(Text(body, "effort") ?? Text(body, "reasoning_effort"));
+            }
+            if (type != "event_msg" || Text(body, "type") != "token_count") return;
+            var usage = Get(Get(body, "info"), "total_token_usage");
+            if (usage.ValueKind == JsonValueKind.Undefined) return; // A rate-limit update can carry no usage.
+            if (Number(usage, "input_tokens") is not long input || Number(usage, "output_tokens") is not long output) { Missing++; return; }
+            var current = new Counts(input, output, Number(usage, "cached_input_tokens"), Number(usage, "cache_write_input_tokens"),
+                Number(usage, "reasoning_output_tokens"));
+            var old = _previous;
+            _previous = current;
+            if (at < _started || current.Total == old.Total) return; // Fork replay or repeated cumulative report.
+            if (input < old.Input || output < old.Output) { Missing++; return; }
+            static long? Delta(long? n, long? before, bool first) => first ? n : n >= before ? n - before : null;
+            var delta = new Counts(input - old.Input, output - old.Output, Delta(current.Cached, old.Cached, old.Total == 0),
+                Delta(current.Written, old.Written, old.Total == 0), Delta(current.Reasoning, old.Reasoning, old.Total == 0));
+            Add($"codex/{_session}/{input}/{output}", at, delta);
+        } else if (type == "assistant") {
+            var message = Get(root, "message");
+            var usage = Get(message, "usage");
+            var id = Text(message, "id") ?? Text(root, "requestId");
+            if (id is null || Number(usage, "input_tokens") is not long input || Number(usage, "output_tokens") is not long output) { Missing++; return; }
+            _session = Text(root, "sessionId") ?? _file;
+            _model = Model(Text(message, "model")) ? Text(message, "model")! : "unknown";
+            _effort = Effort(Text(root, "perTurnEffort")) ?? Effort(Text(root, "effort"));
+            var read = Number(usage, "cache_read_input_tokens");
+            var write = Number(usage, "cache_creation_input_tokens");
+            Add("claude/" + id, at, new(input + (read ?? 0) + (write ?? 0), output, read, write,
+                Number(usage, "reasoning_tokens") ?? Number(Get(usage, "output_tokens_details"), "reasoning_tokens")));
+        }
+    }
+
+    private void Add(string key, DateTimeOffset at, Counts tokens) {
+        if (tokens.Total == 0 || tokens.Cached > tokens.Input || tokens.Written > tokens.Input || tokens.Reasoning > tokens.Output) {
+            Missing++;
+            return;
+        }
+        // Claude can repeat a message across content blocks. Keep its most complete observation.
+        if (!Samples.TryGetValue(key, out var existing) || tokens.Total >= existing.Tokens.Total)
+            Samples[key] = new(key, _session, at, provider, _model, _effort, tokens);
+    }
+}

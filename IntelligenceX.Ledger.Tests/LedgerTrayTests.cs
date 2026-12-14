@@ -34,6 +34,21 @@ public sealed class LedgerTrayTests {
         Assert.Equal(TrayView.Ok, view.ThisMachine.Providers.Single(provider => provider.Provider == "github").Mark);
     }
 
+    [Theory]
+    [InlineData("ready", "app ready", 0)]
+    [InlineData("waiting", "waiting for chat", 1)]
+    [InlineData("closed", "chat closed", 1)]
+    public void AppRouteSupersedesCliSignIn(string route, string label, int issues) {
+        var host = Machine("desktop", Fact("github", "signed-in"), Fact("codex", "signed-in"), Fact("claude", "signed-out"));
+        var view = TrayView.Build(Overview([host with { ClaudeApp = route }]), "desktop", Now);
+        var line = view.ThisMachine!.Providers.Single(p => p.Provider == "claude");
+        Assert.Equal(label, line.Short);
+        Assert.False(line.NeedsSignIn);
+        Assert.Equal(issues, view.Issues.Length);
+        Assert.DoesNotContain("claude auth login", view.Text());
+        Assert.True(TrayView.Build(Overview([host]), "desktop", Now).ThisMachine!.Providers.Single(p => p.Provider == "claude").NeedsSignIn);
+    }
+
     [Fact]
     public void ScratchReviewAppearsOnTheOwningMachineWithoutTicketDetails() {
         var host = Machine("builder", Fact("github", "signed-in"), Fact("claude", "signed-in"), Fact("codex", "signed-in"))

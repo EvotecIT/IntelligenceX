@@ -43,6 +43,11 @@ public sealed class LedgerTools(LedgerReadClient client) {
     public Task<object> MachineStatus(string id, CancellationToken cancellationToken = default) =>
         ReadLookup.ReadAsync(client.MachineStatusAsync(id, cancellationToken), nameof(id), id);
 
+    [McpServerTool(Name = "model_usage", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Read passive native Codex and Claude observations per machine, model and effort over 1, 7 or 30 UTC days including today. Input includes cache, output includes reasoning. Median and p90 count tokens per session per UTC day within each group. Missing counters are unknown. This does not measure quota or task quality.")]
+    public Task<ModelUsageReport> ModelUsage(int days = 7, CancellationToken cancellationToken = default) =>
+        client.ModelUsageAsync(days, cancellationToken);
+
     [McpServerTool(Name = "budget_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read observed usage-limit groups, the next policy provider suggested for limited sessions, and the Ledger host's accounts: Codex window use, reset, credits and free resets from its app server; Claude 5-hour and weekly use from the last status line. Unmapped accounts are session-scoped evidence. Routing is advice and any session can do any kind of work.")]
     public Task<BudgetStatus> BudgetStatus(CancellationToken cancellationToken = default) => client.BudgetStatusAsync(cancellationToken);

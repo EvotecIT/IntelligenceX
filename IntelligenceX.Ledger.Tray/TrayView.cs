@@ -138,14 +138,16 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
     private static string Breaks(string provider) => provider switch {
         "github" => "gh, git over HTTPS and the Ledger's GitHub reads fail there",
         "codex" => "Codex sessions and the agent's Codex work can't run there",
-        _ => "Claude sessions and deliveries to Claude wait there"
+        _ => "Claude CLI jobs wait there. Desktop chats use their own sign-in"
     };
 
     internal static string SignInCommand(string provider) => provider switch { "github" => "gh auth login", "claude" => "claude auth login", _ => "codex login" };
 
     private static ProviderLine Provider(string provider, AuthFact? fact, AuthMachine machine, Overview overview, DateTimeOffset now) {
-        var name = Name(provider);
+        var name = provider == "claude" && machine.ClaudeApp is null ? "Claude CLI" : Name(provider);
         var where = machine.Machine;
+        var app = provider == "claude" ? machine.ClaudeApp : null;
+        if (app is not null && fact is null) fact = new("claude", "unknown", now);
         var signIn = machine.SignIn.FirstOrDefault(s => s.Provider == provider);
         Issue SignedOut() => new("bad", where, provider, name + " is signed out on " + where, "Until it is signed in again, " + Breaks(provider) + ".",
             "Sign in on " + where + ".", SignInCommand(provider));
@@ -177,7 +179,16 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
         string? warning = null;
         var found = new List<Issue>();
         if (refreshFailed) found.Add(RefreshIssue());
-        else if (fact.State == "signed-out") found.Add(SignedOut());
+        else if (app is not null) {
+            var ready = app == "ready";
+            label = ready ? "app ready" : app == "waiting" ? "waiting for chat" : "chat closed";
+            parts[0] = ready ? "app chat ready" : app == "waiting" ? "waiting for an eligible app chat" : "jobs chat unavailable";
+            mark = ready ? Ok : Warn;
+            if (!ready) found.Add(new("warn", where, provider,
+                app == "waiting" ? $"Waiting for a Claude app chat on {where}" : $"Claude jobs chat unavailable on {where}",
+                "Ledger has no active Claude app chat for jobs on this machine.",
+                app == "waiting" ? "Open an eligible Claude Code chat in the desktop app." : "Reopen the Claude chat that runs Ledger jobs."));
+        } else if (fact.State == "signed-out") found.Add(SignedOut());
         switch (provider) {
             case "github":
                 if (f.GetValueOrDefault("account") is { } login) parts.Add(login);
@@ -218,7 +229,7 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
         if (warning is not null) {
             parts.Add(warning);
             if (mark == Ok) mark = Warn;
-            if (fact.State != "signed-out") label = warning.EndsWith(" installed", StringComparison.Ordinal) ? warning[..^" installed".Length] : "overridden";
+            if (app is null && fact.State != "signed-out") label = warning.EndsWith(" installed", StringComparison.Ordinal) ? warning[..^" installed".Length] : "overridden";
         }
         if (refreshFailed) {
             if (mark is Ok or Unknown) mark = Warn;
@@ -227,8 +238,12 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
         }
         var details = f.Where(pair => pair.Key != "config-written").OrderBy(pair => Order(pair.Key))
             .Select(pair => (Label(pair.Key), pair.Key is "binaries" or "env-override" ? pair.Value.Replace("; ", Environment.NewLine) : pair.Value)).ToList();
+        if (app is not null) {
+            details.RemoveAll(pair => pair.Item1 == Label("agent-sign-in"));
+            details.Insert(0, ("Claude app", parts[0]));
+        }
         details.Add(("Checked", Ago(now - fact.CheckedAtUtc)));
-        return new(provider, name, mark, string.Join(" · ", parts), details.ToArray(), fact.State == "signed-out", warning) { Short = label, Issues = found.ToArray() };
+        return new(provider, name, mark, string.Join(" · ", parts), details.ToArray(), app is null && fact.State == "signed-out", warning) { Short = label, Issues = found.ToArray() };
     }
 
     /// <summary>
@@ -288,7 +303,7 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
     /// <summary>One change worded for the timeline, or null for a detail the history keeps but the timeline doesn't
     /// need (a file time that comes with a content change, the agent's own field next to the state).</summary>
     internal static TimelineEntry? Describe(AuthChange change, DateTimeOffset now) {
-        var name = Name(change.Provider);
+        var name = change.Provider == "claude" && change.Field == "state" ? "Claude CLI" : Name(change.Provider);
         var (text, tone) = change.Field switch {
             "state" => (name + " " + change.After switch {
                 "signed-in" => change.Before == "signed-out" ? "signed in again" : "signed in",

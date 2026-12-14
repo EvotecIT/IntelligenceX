@@ -36,6 +36,8 @@ namespace IntelligenceX.Ledger.Contracts;
 [JsonSerializable(typeof(MachineStatus))]
 [JsonSerializable(typeof(BudgetStatus))]
 [JsonSerializable(typeof(GitHubBudgetView))]
+[JsonSerializable(typeof(ModelUsageReport))]
+[JsonSerializable(typeof(ModelUsageSnapshot))]
 [JsonSerializable(typeof(GitHubUsageReport))]
 [JsonSerializable(typeof(AuthStateView))]
 [JsonSerializable(typeof(LedgerHealth))]

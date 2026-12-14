@@ -37,7 +37,13 @@ public static class ClaudeAppJobs {
     private static string OffFile(string stateDirectory, string session) => Path.Combine(Root(stateDirectory), "off-" + FileName(session));
     /// <summary>Present while a chat runs jobs without having been chosen, so it has to keep qualifying.</summary>
     private static string AdoptedFile(string stateDirectory, string session) => Path.Combine(Root(stateDirectory), "adopted-" + FileName(session));
-    /// <summary>Whether this machine lets any open chat of the app run its jobs: the file "any" exists.</summary>
+    /// <summary>App readiness is independent of CLI authentication. A null result means no app route is configured.</summary>
+    public static string? Route(string stateDirectory, DateTimeOffset now) {
+        var host = Host(stateDirectory);
+        if (host is null) return AnyChat(stateDirectory) ? "waiting" : null;
+        return Alive(stateDirectory, host, now) ? "ready" : "closed";
+    }
+
     private static bool AnyChat(string stateDirectory) => File.Exists(Path.Combine(Root(stateDirectory), "any"));
     private static string FileName(string session) => string.Concat(session.Where(c => char.IsAsciiLetterOrDigit(c) || c == '-')).ToLowerInvariant();
 

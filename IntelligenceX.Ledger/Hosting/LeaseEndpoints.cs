@@ -68,13 +68,21 @@ internal static class LeaseEndpoints {
                 Coverage = status.Coverage.Replace("credits-and-reset-unknown", "accounts:ledger-host-only", StringComparison.Ordinal)
             });
         });
+        app.MapGet(api + "/model-usage", async (int? days, CancellationToken ct) => {
+            if (days is not (null or 1 or 7 or 30)) return Results.BadRequest();
+            if (coordination is null) return Results.NotFound();
+            return Results.Ok(await coordination.UsageAsync(days ?? 7, DateTimeOffset.UtcNow, ct));
+        });
         app.MapGet(api + "/auth-state", async (string? machine, int? changes, CancellationToken ct) => {
             var now = DateTimeOffset.UtcNow;
             var view = await store.AuthStateAsync(now, settings.ExpectedReporters, settings.Rules.ReporterTimeout, machine,
                 Math.Clamp(changes ?? 50, 0, 500), ct);
             if (coordination is not null) {
-                var samples = await coordination.ReadScratchAsync(now, ct);
-                view = view with { Machines = view.Machines.Select(m => m with { Scratch = samples.GetValueOrDefault(m.Machine) }).ToArray() };
+                var samples = await coordination.ReadObservationsAsync(now, ct);
+                view = view with { Machines = view.Machines.Select(m => {
+                    var sample = samples.GetValueOrDefault(m.Machine);
+                    return m with { Scratch = sample.Scratch, ClaudeApp = sample.ClaudeApp };
+                }).ToArray() };
             }
             return Results.Ok(view);
         });

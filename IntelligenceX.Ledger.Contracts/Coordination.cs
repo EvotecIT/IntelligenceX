@@ -129,6 +129,8 @@ public sealed record CoordinationHost(string MachineId, string BootId, DateTimeO
     string[] Capabilities, int[]? Processors = null, string[]? CreatableProviders = null) {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ScratchSummary? Scratch { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ClaudeApp { get; init; }
     /// <summary>Every grant this host holds local state for. Each observation renews the grants marked running, so a
     /// helper keeps its grant for as long as it works. A grant the host doesn't list was never taken up there, which is
     /// what lets lapsed admitted work return to the queue. Null from hosts that predate the field: their grants renew
