@@ -17,7 +17,6 @@ struct IXCodexSSEParser {
         var result = Result()
         var pendingItems: [String: [String: IXJSONValue]] = [:]
         var argumentBuffers: [String: String] = [:]
-        var finalizedItemIDs = Set<String>()
         let normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
         for block in normalized.components(separatedBy: "\n\n") {
             let payload = block.split(separator: "\n")
@@ -32,6 +31,9 @@ struct IXCodexSSEParser {
                   let object = event.objectValue,
                   let type = object["type"]?.stringValue else {
                 continue
+            }
+            guard result.completedResponse == nil else {
+                throw IXCodexError.invalidResponse("ChatGPT sent events after completion.")
             }
             result.eventTypes.append(type)
             result.eventKeys[type] = Array(
@@ -82,17 +84,23 @@ struct IXCodexSSEParser {
                         item["arguments"] = .string(arguments)
                     }
                     result.streamedItems.append(.object(item))
-                    if let itemID { finalizedItemIDs.insert(itemID) }
                 } else if let itemID = object["item_id"]?.stringValue ?? object["call_id"]?.stringValue,
                           var item = pendingItems[itemID] {
                     if let arguments = argumentBuffers[itemID], item["arguments"] == nil {
                         item["arguments"] = .string(arguments)
                     }
+                    if item["status"]?.stringValue == "in_progress" { item["status"] = .string("completed") }
                     result.streamedItems.append(.object(item))
-                    finalizedItemIDs.insert(itemID)
                 }
             case "response.completed", "response.done":
-                result.completedResponse = object["response"]
+                guard let response = object["response"], response.objectValue != nil,
+                      response["status"] == nil && type == "response.completed" ||
+                        response["status"]?.stringValue == "completed" else {
+                    throw IXCodexError.invalidResponse("ChatGPT did not complete its response.")
+                }
+                result.completedResponse = response
+            case "response.incomplete", "response.cancelled", "response.canceled":
+                throw IXCodexError.invalidResponse("ChatGPT interrupted its response.")
             case "response.failed":
                 result.errorMessage = object["response"]?["error"]?["message"]?.stringValue
                     ?? "ChatGPT response failed."
@@ -103,12 +111,6 @@ struct IXCodexSSEParser {
             default:
                 break
             }
-        }
-        for (itemID, var item) in pendingItems where !finalizedItemIDs.contains(itemID) {
-            if let arguments = argumentBuffers[itemID], item["arguments"] == nil {
-                item["arguments"] = .string(arguments)
-            }
-            result.streamedItems.append(.object(item))
         }
         if let errorMessage = result.errorMessage {
             throw IXCodexError.invalidResponse(errorMessage)

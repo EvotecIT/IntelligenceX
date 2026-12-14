@@ -237,6 +237,75 @@ final class IXCodexConversationTests: XCTestCase {
         XCTAssertTrue(requests.isEmpty)
     }
 
+    func testIncompleteSiblingRejectsWholeCompletedBatch() async throws {
+        let call = ["type": "function_call", "name": "read", "arguments": "{}", "call_id": "valid"]
+        var unfinished = call
+        unfinished["call_id"] = "unfinished"
+        unfinished["status"] = "incomplete"
+        let queue = ResponseQueue(responses: [.init(statusCode: 200, body: sse(response: [
+            "status": "completed", "output": [call, unfinished]
+        ]))])
+        let executor = BatchRecordingToolExecutor()
+        do {
+            _ = try await IXCodexConversation(client: makeClient(queue)).run(
+                input: [.text("Check")], instructions: "Help.",
+                tools: [.init(name: "read", description: "Read", parameters: .object(["type": .string("object")]))],
+                executor: executor)
+            XCTFail("Accepted an incomplete batch")
+        } catch IXCodexError.malformedToolCall { }
+        let batches = await executor.batches
+        XCTAssertTrue(batches.isEmpty)
+    }
+
+    func testInterruptedStreamsNeverCompleteOrDispatchPendingCalls() async throws {
+        for end in ["", "response.incomplete", "response.done", "response.completed"] {
+            let body = """
+            data: {"type":"response.output_text.delta","delta":"Partial"}
+
+            data: {"type":"response.output_item.added","item":{"type":"function_call","id":"i","call_id":"c","name":"read","arguments":"{}"}}
+
+            data: {"type":"\(end)","response":{"status":"incomplete"}}
+
+            """
+            let queue = ResponseQueue(responses: [.init(statusCode: 200, body: Data(body.utf8))])
+            let executor = BatchRecordingToolExecutor()
+            do {
+                _ = try await IXCodexConversation(client: makeClient(queue)).run(
+                    input: [.text("Check")], instructions: "Help.",
+                    tools: [.init(name: "read", description: "Read", parameters: .object(["type": .string("object")]))],
+                    executor: executor)
+                XCTFail("Accepted an interrupted stream")
+            } catch IXCodexError.invalidResponse { }
+            let batches = await executor.batches
+            XCTAssertTrue(batches.isEmpty)
+        }
+    }
+
+    func testInterruptedDraftIsPresentInNextRequestWithoutPendingCalls() async throws {
+        let partial = Data("""
+        data: {"type":"response.output_text.delta","delta":"Partial"}
+
+        data: {"type":"response.output_item.added","item":{"type":"function_call","id":"i","call_id":"c","name":"read","arguments":"{}"}}
+
+        """.utf8)
+        let http = StreamingHTTPClient(chunks: [partial])
+        let auth = IXCodexAuthSession(credentialStore: IXMemoryCodexCredentialStore(bundle: .init(
+            accessToken: "access", refreshToken: "refresh", expiresAt: .distantFuture, accountID: "account"
+        )), httpClient: http)
+        let conversation = IXCodexConversation(client: IXCodexClient(authSession: auth, httpClient: http))
+        for prompt in ["Question", "Continue"] {
+            do {
+                _ = try await conversation.run(input: [.text(prompt)], instructions: "Help.", onTextDelta: { _ in })
+                XCTFail("Expected interruption")
+            } catch IXCodexError.invalidResponse { }
+        }
+        let body = try IXJSONValue.decode(try XCTUnwrap(http.lastBody))
+        let input = try XCTUnwrap(body["input"]?.arrayValue)
+        XCTAssertEqual(input.count, 3)
+        XCTAssertEqual(input.compactMap { $0["content"]?.arrayValue?.first?["text"]?.stringValue },
+                       ["Question", "Partial\n[Interrupted response]", "Continue"])
+    }
+
     func testStreamingTransportDeliversTextDeltasInOrder() async throws {
         let body = Data("""
         data: {"type":"response.output_text.delta","delta":"Hello "}
@@ -1398,6 +1467,20 @@ final class IXCodexConversationTests: XCTestCase {
         XCTAssertNotNil(reused["tools"]?.arrayValue?.first?["function"]?["input_schema"])
     }
 
+    func testFallbackUsesAccountCatalogBeforeStaticDefaults() async throws {
+        let queue = ResponseQueue(responses: [
+            .json(400, ["error": ["message": "The model is not supported for this ChatGPT account"]]),
+            .json(200, ["models": [["slug": "hidden", "visibility": "hide"], ["slug": "available"]]]),
+            .init(statusCode: 200, body: sse(response: [
+                "status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": "OK"]]]]
+            ]))
+        ])
+        _ = try await IXCodexConversation(client: makeClient(queue)).run(input: [.text("Hi")], instructions: "Help.")
+        let requests = await queue.requests
+        let body = try IXJSONValue.decode(try XCTUnwrap(requests.last?.httpBody))
+        XCTAssertEqual(body["model"]?.stringValue, "available")
+    }
+
     func testUnsupportedDefaultModelFallsBackWithoutLosingInput() async throws {
         let state = ResponseQueue(responses: [
             .json(400, ["error": ["message": "The model is not supported for this ChatGPT account"]]),
@@ -1541,6 +1624,10 @@ final class IXCodexConversationTests: XCTestCase {
                     ["effort": "high", "description": "Deep"],
                 ],
             ], [
+                "slug": " gpt-home ",
+            ], [
+                "slug": "  ",
+            ], [
                 "slug": "codex-auto-review",
                 "display_name": "Codex Auto Review",
                 "visibility": "hide",
@@ -1563,7 +1650,7 @@ final class IXCodexConversationTests: XCTestCase {
         ))
         XCTAssertEqual(
             components.queryItems?.first(where: { $0.name == "client_version" })?.value,
-            "0.170.0"
+            "0.177.4"
         )
     }
 
@@ -2460,6 +2547,9 @@ actor TextDeltaRecorder {
 
 final class StreamingHTTPClient: IXHTTPStreamingClient, @unchecked Sendable {
     private let chunks: [Data]
+    private let lock = NSLock()
+    private var body: Data?
+    var lastBody: Data? { lock.withLock { body } }
 
     init(chunks: [Data]) {
         self.chunks = chunks
@@ -2472,6 +2562,7 @@ final class StreamingHTTPClient: IXHTTPStreamingClient, @unchecked Sendable {
     }
 
     func stream(_ request: URLRequest) async throws -> IXHTTPStreamingResponse {
+        lock.withLock { body = request.httpBody }
         let chunks = chunks
         return IXHTTPStreamingResponse(
             statusCode: 200,

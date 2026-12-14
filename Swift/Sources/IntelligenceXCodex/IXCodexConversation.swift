@@ -5,6 +5,7 @@ public actor IXCodexConversation {
     private let sessionID: String
     private let maximumHistoryItemsBeforeCompaction: Int
     private var history: [IXJSONValue] = []
+    private var streamedText = ""
     private var generation: UInt64 = 0
     private var activeRunID: UUID?
     private var activeRunTask: (
@@ -30,6 +31,7 @@ public actor IXCodexConversation {
         activeRunTask?.task.cancel()
         activeRunTask = nil
         activeRunID = nil
+        streamedText = ""
         history.removeAll(keepingCapacity: true)
     }
 
@@ -40,6 +42,7 @@ public actor IXCodexConversation {
         activeRunTask?.task.cancel()
         activeRunTask = nil
         activeRunID = nil
+        streamedText = ""
         history = messages.compactMap { message in
             let text = message.text.trimmingCharacters(
                 in: .whitespacesAndNewlines
@@ -152,8 +155,12 @@ public actor IXCodexConversation {
         let runID = UUID()
         let expectedGeneration = generation
         activeRunID = runID
+        streamedText = ""
         defer {
-            if activeRunID == runID { activeRunID = nil }
+            if activeRunID == runID {
+                activeRunID = nil
+                streamedText = ""
+            }
         }
         let userMessage = try makeUserMessage(input)
         var pendingHistory = history
@@ -166,8 +173,7 @@ public actor IXCodexConversation {
         if let onTextDelta {
             guardedTextDelta = { delta in
                 guard !Task<Never, Never>.isCancelled else { return }
-                guard await self.isActiveRun(
-                    runID,
+                guard await self.recordDelta(delta, runID: runID,
                     expectedGeneration: expectedGeneration
                 ) else { return }
                 await onTextDelta(delta)
@@ -195,6 +201,7 @@ public actor IXCodexConversation {
                 }
             }
             try validateActiveRun(runID, expectedGeneration: expectedGeneration)
+            streamedText = ""
             let turn: IXCodexTurn
             do {
                 turn = try await client.response(
@@ -214,6 +221,10 @@ public actor IXCodexConversation {
                     runID,
                     expectedGeneration: expectedGeneration
                 )
+                if !streamedText.isEmpty {
+                    retainInterruptedText(after: pendingHistory)
+                    throw error
+                }
                 guard let codexError = error as? IXCodexError,
                       !compactedThisRound,
                       Self.isContextLimitError(codexError) else {
@@ -257,6 +268,7 @@ public actor IXCodexConversation {
                         runID,
                         expectedGeneration: expectedGeneration
                     )
+                    retainInterruptedText(after: pendingHistory)
                     throw error
                 }
             }
@@ -436,6 +448,18 @@ public actor IXCodexConversation {
         #"{"ok":false,"error":"Tool executor returned no result; the outcome is unknown. Do not retry automatically."}"#
     private static let unencodableToolResultOutput =
         #"{"ok":false,"error":"Tool result could not be encoded; the outcome is unknown. Do not retry automatically."}"#
+
+    private func recordDelta(_ delta: String, runID: UUID, expectedGeneration: UInt64) -> Bool {
+        guard isActiveRun(runID, expectedGeneration: expectedGeneration) else { return false }
+        streamedText += delta
+        return true
+    }
+
+    /// Keep the visible draft and preceding tool checkpoints, never the unfinished calls.
+    private func retainInterruptedText(after input: [IXJSONValue]) {
+        guard !streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        history = input + [Self.assistantMessage(text: streamedText + "\n[Interrupted response]")]
+    }
 
     private func isActiveRun(
         _ runID: UUID,

@@ -64,10 +64,11 @@ public actor IXCodexClient {
                     throw responseError(response)
                 }
                 let value = try IXJSONValue.decode(response.body)
-                let items = value.arrayValue
+                guard let items = value.arrayValue
                     ?? value["models"]?.arrayValue
                     ?? value["data"]?.arrayValue
-                    ?? []
+                else { throw IXCodexError.invalidResponse("Invalid model catalog.") }
+                var seen = Set<String>()
                 let models = items.compactMap { item -> IXCodexModel? in
                     guard let object = item.objectValue else { return nil }
                     if let visibility = object["visibility"]?.stringValue,
@@ -79,7 +80,9 @@ public actor IXCodexClient {
                           // a request-ready slug. The Responses route accepts
                           // the slug, while the internal ID may be rejected for
                           // ChatGPT-backed accounts.
-                          let id = object["slug"]?.stringValue ?? object["id"]?.stringValue else { return nil }
+                          let id = (object["slug"]?.stringValue ?? object["id"]?.stringValue)?
+                            .trimmingCharacters(in: .whitespacesAndNewlines),
+                          !id.isEmpty, seen.insert(id).inserted else { return nil }
                     let reasoningItems = object["supported_reasoning_levels"]?.arrayValue
                         ?? object["supported_reasoning_efforts"]?.arrayValue
                         ?? object["supportedReasoningEfforts"]?.arrayValue
@@ -154,7 +157,9 @@ public actor IXCodexClient {
             throw lastError
         }
         try Task.checkCancellation()
-        return [IXCodexModel(id: configuration.defaultModel)]
+        modelCapabilitiesAccountID = accountID
+        modelCapabilities = [:]
+        return []
     }
 
     public func accountUsage(
@@ -571,10 +576,12 @@ public actor IXCodexClient {
             guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { return }
             result.append(trimmed)
         }
-        configuration.fallbackModels.forEach(append)
         do {
             let discovered = try await models(retryUnauthorized: true, recoveredBundle: authorization)
-            discovered.map(\.id).forEach(append)
+            if !discovered.isEmpty {
+                discovered.map(\.id).forEach(append)
+                return result
+            }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -582,6 +589,7 @@ public actor IXCodexClient {
             // the original conversation still belongs to this authorization.
             try await authSession.validateRequestGeneration(authorization)
         }
+        configuration.fallbackModels.forEach(append)
         return result
     }
 
@@ -687,6 +695,9 @@ public actor IXCodexClient {
                     ? "ChatGPT returned no usable assistant output."
                     : "ChatGPT returned no usable assistant output (\(diagnostics))."
             )
+        }
+        guard response != nil else {
+            throw IXCodexError.invalidResponse("ChatGPT stopped streaming before completing its response.")
         }
         return IXCodexTurn(
             responseID: response?["id"]?.stringValue,
@@ -803,17 +814,20 @@ public actor IXCodexClient {
     private func parseToolCall(_ item: IXJSONValue) throws -> IXCodexToolCall? {
         guard let object = item.objectValue else { return nil }
         let function = object["function"]?.objectValue
-        guard let id = object["call_id"]?.stringValue
+        guard object["status"] == nil || object["status"]?.stringValue == "completed",
+              let id = object["call_id"]?.stringValue
                 ?? object["tool_call_id"]?.stringValue
                 ?? object["id"]?.stringValue,
-              let name = object["name"]?.stringValue ?? function?["name"]?.stringValue else {
-            return nil
+              !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let name = object["name"]?.stringValue ?? function?["name"]?.stringValue,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let raw = object["input"] ?? object["arguments"] ?? function?["arguments"] else {
+            throw IXCodexError.malformedToolCall("ChatGPT returned an unfinished tool call.")
         }
         let kind: IXCodexToolCallKind =
             object["type"]?.stringValue == "custom_tool_call"
                 ? .custom
                 : .function
-        let raw = object["input"] ?? object["arguments"] ?? function?["arguments"] ?? .object([:])
         let arguments: IXJSONValue
         if let value = raw.stringValue, let data = value.data(using: .utf8) {
             if kind == .custom {
@@ -831,6 +845,9 @@ public actor IXCodexClient {
             }
         } else {
             arguments = raw
+        }
+        guard kind == .custom || arguments.objectValue != nil else {
+            throw IXCodexError.malformedToolCall("ChatGPT returned invalid function arguments.")
         }
         return IXCodexToolCall(
             id: id,
