@@ -315,20 +315,20 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     }
 
     /// <summary>Read recent inventory counts for enrolled hosts in one query.</summary>
-    internal async Task<Dictionary<string, ScratchSummary>> ReadScratchAsync(DateTimeOffset now, CancellationToken token) {
+    internal async Task<Dictionary<string, (ScratchSummary? Scratch, string? ClaudeApp)>> ReadObservationsAsync(DateTimeOffset now, CancellationToken token) {
         await using var db = await _database.OpenSessionAsync(path, token);
         var rows = await db.QueryAsListAsync("""
             SELECT host.value, json_extract(state.json, '$.policy.grantSeconds')
             FROM coordination_state state
             JOIN json_each(state.json, '$.hosts') host
             JOIN json_each(state.json, '$.policy.machines') enrolled ON json_extract(enrolled.value, '$.id') = host.key
-            WHERE state.id=1 AND json_type(host.value, '$.scratch') = 'object'
+            WHERE state.id=1
             """, row => (Host: JsonSerializer.Deserialize<CoordinationHost>(row.GetString(0), Json)!,
                 GrantSeconds: row.GetInt32(1)), cancellationToken: token);
-        var samples = new Dictionary<string, ScratchSummary>(StringComparer.Ordinal);
+        var samples = new Dictionary<string, (ScratchSummary?, string?)>(StringComparer.Ordinal);
         foreach (var row in rows)
-            if (CoordinationEngine.AgentStatus(row.Host, row.GrantSeconds, now).Scratch is { } summary)
-                samples[row.Host.MachineId] = summary;
+            if (CoordinationEngine.AgentStatus(row.Host, row.GrantSeconds, now) is { State: "healthy" } status)
+                samples[row.Host.MachineId] = (status.Scratch, row.Host.ClaudeApp);
         return samples;
     }
 

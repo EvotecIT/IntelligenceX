@@ -77,6 +77,8 @@ public sealed partial class LedgerReadClient {
     public Task<CoordinationAcknowledgement> ImportAsync(CoordinationImport import, CancellationToken token = default) =>
         PostAsync("imports", import, LedgerReadJson.Default.CoordinationImport, LedgerReadJson.Default.CoordinationAcknowledgement, token,
             CoordinationImport.MaximumRequestBytes);
+    public Task<CoordinationAcknowledgement> PublishModelUsageAsync(ModelUsageSnapshot snapshot, CancellationToken token = default) =>
+        PostAsync("hosts/model-usage", snapshot, LedgerReadJson.Default.ModelUsageSnapshot, LedgerReadJson.Default.CoordinationAcknowledgement, token);
     public Task<CoordinationAcknowledgement> HostAsync(CoordinationHost host, CancellationToken token = default) =>
         PostAsync("hosts", host, LedgerReadJson.Default.CoordinationHost, LedgerReadJson.Default.CoordinationAcknowledgement, token);
     public Task<CoordinationAcknowledgement> WorkerAsync(CoordinationWorker worker, CancellationToken token = default) =>
@@ -146,6 +148,8 @@ public sealed record CoordinationAcknowledgement(bool Acknowledged, int? GrantSe
     /// <summary>Send scratch totals only after the writer advertises support for the heartbeat field.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AcceptsScratch { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AcceptsObservations { get; init; }
     /// <summary>The policy revision, so a host can keep a current copy for its local store (read with
     /// <see cref="LedgerReadClient.HostPolicyAsync"/>). Older services don't send it.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

@@ -143,7 +143,7 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
     public void ObserveHost(CoordinationHost host, CoordinationPrincipal caller) {
         Require(caller.Role == "host" && caller.MachineId == host.MachineId && Id(host.BootId) &&
             state.Policy.Machines.Any(m => m.Id == host.MachineId) && host.Capabilities is { Length: <= 64 } && host.Capabilities.All(Id) &&
-            Providers(host.CreatableProviders) &&
+            Providers(host.CreatableProviders) && host.ClaudeApp is null or "waiting" or "ready" or "closed" &&
             host.ObservedAtUtc <= now.AddSeconds(10) && now - host.ObservedAtUtc <= TimeSpan.FromSeconds(30) &&
             (host.Processors is null || host.Processors.Length <= 4096 && host.Processors.All(p => p >= 0)) &&
             (host.ActiveGrants is null || host.ActiveGrants.Length <= MaximumActiveGrants && host.ActiveGrants.All(g =>

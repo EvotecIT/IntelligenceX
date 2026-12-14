@@ -144,7 +144,29 @@ MCP exposes `auth_state(machine?, changes?)` and HTTP `GET /api/ledger/v1/auth-s
 `auth-check` prints what this machine's reporter would send. `GET /api/ledger/v1/health` also names the commit the service was built
 from. The tray app reads these; see `InternalDocs/ledger-tray.md`.
 
+### Compare native model usage
+
+Use `ix_ledger.model_usage(days=7)` or the authenticated read endpoint
+`GET /api/ledger/v1/model-usage?days=7`. Choose 1, 7 or 30 UTC calendar days including today.
+Each machine groups observations by provider, reported model and effort. Missing effort stays unknown.
+The report is separate from per-request `ask_usage`. Adding the two can count the same work twice.
+
+The agent reads local Codex sessions, archives and Claude project logs at startup, then checks for appended
+records every ten minutes. It calls no models, starts no assessment jobs and changes no routing settings.
+Only aggregate snapshots go to the writer. Restarting the writer clears the snapshots until agents refresh.
+A null machine observation means no recent upload. The report depends on retained logs and can change when
+files are removed. Check incomplete files, missing counters and truncation before comparing rows.
+
+Codex samples use changes in cumulative usage. Claude samples use the largest observation per message ID.
+Input includes cached reads and cache writes. Reasoning is part of output. Optional counts sum known values only.
+The median and 90th percentile measure input plus output per session per UTC day within each group. A session
+using two efforts contributes separately to each. Neither the sample count nor a session-day measures completed
+tasks, subscription quota, or quality. Avoid comparing different workloads as if they were identical.
+
 ### Run Claude jobs in the Claude app
+
+The tray shows an active jobs chat, a wait for an eligible chat, or a closed jobs chat when the agent reports
+an app route. CLI credentials are separate. A waiting app chat needs no CLI login.
 
 Claude helpers normally run with the `claude` command line, which on macOS has a sign-in of its own. To use the app's sign-in instead, keep one Claude Code chat open in the app and type this in it, as the whole message:
 

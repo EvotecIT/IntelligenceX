@@ -131,6 +131,12 @@ internal static partial class CoordinationEndpoints {
             }, DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/{id}/accept", async (string id, CoordinationAcceptance acceptance, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((e, _) => e.Accept(id, acceptance.ResultRef, Caller(http)), DateTimeOffset.UtcNow, ct)));
+        app.MapPost(Prefix + "/hosts/model-usage", async (ModelUsageSnapshot snapshot, HttpContext http, CancellationToken ct) => {
+            if (Caller(http) is not { Role: "host", MachineId: { } machine }) return Results.StatusCode(403);
+            if (!CoordinationStore.ValidUsage(snapshot, DateTimeOffset.UtcNow)) return Results.BadRequest();
+            return await store.PublishUsageAsync(machine, snapshot, ct)
+                ? Results.Ok(new CoordinationAcknowledgement(true)) : Results.StatusCode(403);
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(65536));
         app.MapPost(Prefix + "/hosts", async (CoordinationHost host, HttpContext http, CancellationToken ct) => {
             // The load hold comes from the machine's own reporter, never from the host's observation.
             var hold = loadHold is null || !CoordinationValidation.Id(host?.MachineId) ? null : await loadHold(host!.MachineId, ct);
@@ -138,7 +144,7 @@ internal static partial class CoordinationEndpoints {
                 var caller = Caller(http);
                 e.ObserveHost(host! with { LoadHold = hold }, caller);
                 return new CoordinationAcknowledgement(true, state.Policy.GrantSeconds) {
-                    Ask = state.Policy.Ask, RenewsActiveGrants = true, AcceptsScratch = true, PolicyRevision = state.Policy.Revision, Projects = caller.Projects,
+                    Ask = state.Policy.Ask, RenewsActiveGrants = true, AcceptsScratch = true, AcceptsObservations = true, PolicyRevision = state.Policy.Revision, Projects = caller.Projects,
                     RepositoryAliases = caller.RepositoryCatalogAvailable
                         ? caller.RepositoryAliases?.Where(pair => caller.AllowsProject(pair.Key))
                             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal) : null,

@@ -16,6 +16,9 @@ public sealed partial class LedgerReadClient {
         GetAsync("api/ledger/v1/leases?key=" + Uri.EscapeDataString(key) + "&prefix=" + prefix.ToString().ToLowerInvariant(), LedgerReadJson.Default.LeaseQuery, token);
     public Task<MachineStatus> MachineStatusAsync(string id, CancellationToken token = default) =>
         GetAsync("api/ledger/v1/machine-status/" + Uri.EscapeDataString(id), LedgerReadJson.Default.MachineStatus, token);
+    public Task<ModelUsageReport> ModelUsageAsync(int days = 7, CancellationToken token = default) =>
+        GetAsync("api/ledger/v1/model-usage?days=" + days, LedgerReadJson.Default.ModelUsageReport, token,
+            maximumBytes: MaximumCoordinationRecordBytes); // Up to 128 machines with 40 rows each.
     public Task<BudgetStatus> BudgetStatusAsync(CancellationToken token = default) =>
         GetAsync("api/ledger/v1/budget-status", LedgerReadJson.Default.BudgetStatus, token);
     /// <summary>Reads who is spending the GitHub REST budget: per component and machine, and per rate-limit window.</summary>

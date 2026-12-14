@@ -18,6 +18,8 @@ public sealed record AuthMachine(string Machine, string Reporter, DateTimeOffset
     AuthFact[] Providers, SignInFact[] SignIn) {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ScratchSummary? Scratch { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ClaudeApp { get; init; }
 }
 
 /// <summary>Every enrolled machine's sign-in facts and the latest changes, newest first.</summary>

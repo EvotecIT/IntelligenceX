@@ -16,6 +16,34 @@ public sealed class CoordinationHttpTests {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task ModelUsageIsHostScopedAndReplacesSnapshots() {
+        var tokenValue = new string('p', 32);
+        var clientValue = new string('q', 32);
+        await WithService(new() {
+            InitialPolicy = new(1, [new("machine", 1, 1, 4, 4096, ["test"])]),
+            Principals = [new("host", "host", tokenValue, ["sample"], "machine"), new("guest", "client", clientValue, ["sample"])]
+        }, async (endpoint, settings, token) => {
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var host = Client(endpoint, tokenValue);
+            using var guest = Client(endpoint, clientValue);
+            Assert.Null(Assert.Single((await reader.ModelUsageAsync(7, token)).Machines).Usage);
+            var row = new ModelUsageRow(7, "codex", "gpt-test", "high", 1, 1, 10, 4, null, 2, null, 0, 12, 12);
+            var report = new ModelUsageSnapshot(DateTimeOffset.UtcNow, 1, 0, 0, false, [row]);
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => guest.PublishModelUsageAsync(report, token));
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => host.PublishModelUsageAsync(report with { Rows = [row with { Model = "private text" }] }, token));
+            var excessive = report with { Rows = Enumerable.Range(1, 41).Select(i => row with { Model = "gpt-" + i }).ToArray() };
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => host.PublishModelUsageAsync(excessive, token));
+            await host.PublishModelUsageAsync(report, token);
+            await host.PublishModelUsageAsync(report, token);
+            var machine = Assert.Single((await reader.ModelUsageAsync(7, token)).Machines);
+            Assert.Equal("machine", machine.Machine);
+            Assert.Equal(row, Assert.Single(machine.Usage!.Rows));
+            Assert.Empty(Assert.Single((await reader.ModelUsageAsync(1, token)).Machines).Usage!.Rows);
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => reader.ModelUsageAsync(2, token));
+        });
+    }
+
+    [Fact]
     public async Task TrayReceivesOnlyFreshScratchTotals() {
         const string machine = "synthetic-machine";
         var hostToken = new string('h', 32);
@@ -31,7 +59,9 @@ public sealed class CoordinationHttpTests {
                 Scratch = summary with { ObservedAtUtc = now.AddHours(-1) }
             }, token);
             Assert.Null(Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Scratch);
-            var ack = await host.HostAsync(new(machine, "boot", now, ["test"]) { Scratch = summary }, token);
+            var ack = await host.HostAsync(new(machine, "boot", now, ["test"]) { Scratch = summary, ClaudeApp = "waiting" }, token);
+            Assert.True(ack.AcceptsObservations);
+            Assert.Equal("waiting", Assert.Single((await reader.AuthStateAsync(token: token)).Machines).ClaudeApp);
             Assert.True(ack.AcceptsScratch);
             Assert.Equal(summary, Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Scratch);
         });
