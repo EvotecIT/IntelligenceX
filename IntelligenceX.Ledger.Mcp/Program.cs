@@ -46,10 +46,14 @@ public static class Program {
                     } catch (McpException error) when (error.InnerException is LedgerUnreachableException) {
                         // The same bare JSON as the read tools, without the SDK's "An error occurred invoking" prefix.
                         return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = error.Message }] };
+                    } catch (Exception error) when (commands && ProblemTools.Describe(error.InnerException ?? error) is not null &&
+                        context.Services?.GetService(typeof(LedgerReadClient)) is LedgerReadClient ledger) {
+                        ProblemTools.ReportFailure(ledger, context.Params?.Name ?? "unknown", error.InnerException ?? error);
+                        throw;
                     }
                 }));
             mcp.WithTools<LocalArchiveTools>();
-            if (commands) mcp.WithTools<CoordinationTools>().WithTools<AskTools>().WithTools<ThreadMessageTools>().WithTools<DiscussionTools>(); else mcp.WithTools<LedgerTools>();
+            if (commands) mcp.WithTools<CoordinationTools>().WithTools<AskTools>().WithTools<ProblemTools>().WithTools<ThreadMessageTools>().WithTools<DiscussionTools>(); else mcp.WithTools<LedgerTools>();
             if (leases) mcp.WithTools<LeaseTools>();
             if (contextClient is not null) mcp.WithTools<SessionContextTools>();
             using var host = builder.Build();

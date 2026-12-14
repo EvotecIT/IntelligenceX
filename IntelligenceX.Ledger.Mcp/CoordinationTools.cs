@@ -169,7 +169,7 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
             throw new McpException(JsonSerializer.Serialize(new { outcome = "rejected", error = error.ErrorCode }));
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
             JsonException or ArgumentException or HttpRequestException or TaskCanceledException) {
-            throw new McpException("{\"outcome\":\"uncertain\"}");
+            throw new McpException("{\"outcome\":\"uncertain\"}", error);
         }
     }
 }

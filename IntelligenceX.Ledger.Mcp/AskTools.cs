@@ -347,7 +347,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
             JsonException or ArgumentException or HttpRequestException or TaskCanceledException) {
             throw new McpException(retryId is null ? "{\"outcome\":\"uncertain\"}"
-                : JsonSerializer.Serialize(new { outcome = "uncertain", id = retryId, retry = "Call " + tool + " again with this id." }));
+                : JsonSerializer.Serialize(new { outcome = "uncertain", id = retryId, retry = "Call " + tool + " again with this id." }), error);
         }
     }
 }

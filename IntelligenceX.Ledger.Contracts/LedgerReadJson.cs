@@ -110,6 +110,8 @@ namespace IntelligenceX.Ledger.Contracts;
 [JsonSerializable(typeof(CoordinationQuestionPage))]
 [JsonSerializable(typeof(CoordinationQuestionItem))]
 [JsonSerializable(typeof(CoordinationUsage))]
+[JsonSerializable(typeof(LedgerProblemReport))]
+[JsonSerializable(typeof(LedgerProblemView))]
 [JsonSerializable(typeof(CoordinationUsageView))]
 [JsonSerializable(typeof(CoordinationUsageReport))]
 public partial class LedgerReadJson : JsonSerializerContext;

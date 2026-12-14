@@ -35,6 +35,8 @@ public sealed record LedgerSettings {
     public Catalog.WorkCatalogSettings? WorkCatalog { get; init; }
     /// <summary>Explicit allowlist for automated direct PR merges. The service also needs a separate merge token.</summary>
     public PrWatchMergeSettings? PullRequestMerges { get; init; }
+    /// <summary>Where reported Ledger problems are filed as issues. Without it they are only counted.</summary>
+    public LedgerProblemSettings? ProblemReports { get; init; }
 
     public static LedgerSettings Load(string file) {
         var settings = JsonSerializer.Deserialize<LedgerSettings>(File.ReadAllText(file), LedgerJson.Options)
@@ -55,6 +57,7 @@ public sealed record LedgerSettings {
             throw new InvalidDataException("Ledger credentials must be distinct.");
         settings.WorkCatalog?.Validate();
         settings.PullRequestMerges?.Validate();
+        settings.ProblemReports?.Validate();
         _ = ProjectContextService.NormalizeRepositoryProjects(settings.CoordinationRepositoryProjects);
         var reporters = settings.ExpectedReporters.Values.SelectMany(x => x).ToArray();
         if (settings.ExpectedReporters.Values.Any(x => x.Length == 0) || reporters.Distinct(StringComparer.Ordinal).Count() != reporters.Length)

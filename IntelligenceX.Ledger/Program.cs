@@ -140,6 +140,8 @@ public static class Program {
         var merges = new PrWatchMergeExecutor(settings.PullRequestMerges, Path.Combine(settings.DataDirectory, "coordination-results"));
         var runtime = new LedgerRuntime(store, settings, coordinationStore);
         if (coordinationStore is not null) builder.Services.AddHostedService(_ => new WakeWatcher(coordinationStore, readiness, merges, runtime));
+        if (coordinationStore is not null && settings.ProblemReports is { } problems)
+            builder.Services.AddHostedService(_ => new LedgerProblemFiler(coordinationStore, problems, BuildCommit));
         var owner = new Catalog.OwnerService(catalog, runtime, store, settings.WorkCatalog, coordinationStore, contextService);
         builder.Services.AddHostedService(_ => owner);
         var app = builder.Build();
