@@ -263,6 +263,7 @@ public actor IXCodexClient {
         webSearch: IXCodexWebSearchOptions?,
         imageGeneration: IXCodexImageGenerationOptions?,
         onTextDelta: IXCodexTextDeltaHandler? = nil,
+        onBufferedInterruption: IXCodexTextDeltaHandler? = nil,
         retryUnauthorized: Bool = true
     ) async throws -> IXCodexTurn {
         try IXCodexToolSchemaValidator.validate(tools)
@@ -280,6 +281,7 @@ public actor IXCodexClient {
                 webSearch: webSearch,
                 imageGeneration: imageGeneration,
                 onTextDelta: onTextDelta,
+                onBufferedInterruption: onBufferedInterruption,
                 retryUnauthorized: retryUnauthorized,
                 recoveredBundle: authorization
             )
@@ -298,6 +300,7 @@ public actor IXCodexClient {
                         webSearch: webSearch,
                         imageGeneration: imageGeneration,
                         onTextDelta: onTextDelta,
+                        onBufferedInterruption: onBufferedInterruption,
                         retryUnauthorized: retryUnauthorized,
                         recoveredBundle: authorization
                     )
@@ -415,6 +418,7 @@ public actor IXCodexClient {
         webSearch: IXCodexWebSearchOptions?,
         imageGeneration: IXCodexImageGenerationOptions?,
         onTextDelta: IXCodexTextDeltaHandler?,
+        onBufferedInterruption: IXCodexTextDeltaHandler? = nil,
         retryUnauthorized: Bool,
         recoveredBundle: IXCodexAuthSession.RequestAuthorization? = nil
     ) async throws -> IXCodexTurn {
@@ -482,6 +486,7 @@ public actor IXCodexClient {
                     webSearch: webSearch,
                     imageGeneration: imageGeneration,
                     onTextDelta: onTextDelta,
+                    onBufferedInterruption: onBufferedInterruption,
                     retryUnauthorized: false,
                     recoveredBundle: recovered
                 )
@@ -496,7 +501,18 @@ public actor IXCodexClient {
                 throw error
             }
             if !tools.isEmpty { preferredToolWireFormat = format }
-            return try parseTurn(response.body, imageGeneration: imageGeneration)
+            do {
+                return try parseTurn(response.body, imageGeneration: imageGeneration)
+            } catch {
+                // A send-only transport has no incremental callback. Recover
+                // the partial draft once, without replaying streamed deltas.
+                if let onBufferedInterruption, onTextDelta == nil || !(httpClient is any IXHTTPStreamingClient) {
+                    for line in response.body.split(separator: 0x0A) {
+                        await emitTextDelta(fromSSELine: Data(line), handler: onBufferedInterruption)
+                    }
+                }
+                throw error
+            }
         }
         throw lastError ?? IXCodexError.invalidResponse("Tool schema fallback exhausted")
     }

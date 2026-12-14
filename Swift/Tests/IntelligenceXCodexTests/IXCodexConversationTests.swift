@@ -257,6 +257,34 @@ final class IXCodexConversationTests: XCTestCase {
         XCTAssertTrue(batches.isEmpty)
     }
 
+    func testCompletedStreamCannotDropAnUnfinishedSibling() throws {
+        let data = Data("""
+        data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"a","name":"read","arguments":"{}"}}
+
+        data: {"type":"response.output_item.added","item":{"type":"function_call","id":"i","call_id":"b","name":"read","arguments":"{}"}}
+
+        data: {"type":"response.completed","response":{"status":"completed","output":[]}}
+
+        """.utf8)
+        XCTAssertThrowsError(try IXCodexSSEParser().parse(data))
+    }
+
+    func testBufferedInterruptionRetainsDraftWithoutObserver() async throws {
+        let partial = Data(#"data: {"type":"response.output_text.delta","delta":"Draft"}"#.utf8)
+        let queue = ResponseQueue(responses: Array(repeating: .init(statusCode: 200, body: partial), count: 2))
+        let conversation = IXCodexConversation(client: makeClient(queue))
+        for prompt in ["Question", "Continue"] {
+            do {
+                _ = try await conversation.run(input: [.text(prompt)], instructions: "Help.")
+                XCTFail("Expected interruption")
+            } catch IXCodexError.invalidResponse { }
+        }
+        let requests = await queue.requests
+        let body = try IXJSONValue.decode(try XCTUnwrap(requests.last?.httpBody))
+        XCTAssertEqual(body["input"]?.arrayValue?.compactMap { $0["content"]?.arrayValue?.first?["text"]?.stringValue },
+                       ["Question", "Draft\n[Interrupted response]", "Continue"])
+    }
+
     func testInterruptedStreamsNeverCompleteOrDispatchPendingCalls() async throws {
         for end in ["", "response.incomplete", "response.done", "response.completed"] {
             let body = """
@@ -393,6 +421,28 @@ final class IXCodexConversationTests: XCTestCase {
         }
         let recordedDeltas = await deltas.values
         XCTAssertEqual(recordedDeltas, ["First"])
+    }
+
+    func testCancellationPreservesOnlyTheActiveDraft() async throws {
+        let http = StreamingHTTPClient(chunks: [Data("data: {\"type\":\"response.output_text.delta\",\"delta\":\"First\"}\n\n".utf8)])
+        let auth = IXCodexAuthSession(credentialStore: IXMemoryCodexCredentialStore(bundle: .init(
+            accessToken: "access", refreshToken: "refresh", expiresAt: .distantFuture, accountID: "account"
+        )), httpClient: http)
+        let gate = CancellationIgnoringVoidGate()
+        let conversation = IXCodexConversation(client: IXCodexClient(authSession: auth, httpClient: http))
+        let run = Task {
+            try await conversation.run(input: [.text("Hello")], instructions: "Help.", onTextDelta: { _ in
+                await gate.wait()
+            })
+        }
+        await gate.waitUntilStarted()
+        run.cancel()
+        await gate.release()
+        do { _ = try await run.value; XCTFail("Expected cancellation") } catch is CancellationError {}
+        _ = try? await conversation.run(input: [.text("Continue")], instructions: "Help.")
+        let body = try IXJSONValue.decode(try XCTUnwrap(http.lastBody))
+        XCTAssertEqual(body["input"]?.arrayValue?.compactMap { $0["content"]?.arrayValue?.first?["text"]?.stringValue },
+                       ["Hello", "First\n[Interrupted response]", "Continue"])
     }
 
     func testCallerCancellationWinsOverCancellationIgnoringResponseError()
@@ -2556,7 +2606,8 @@ final class StreamingHTTPClient: IXHTTPStreamingClient, @unchecked Sendable {
     }
 
     func send(_ request: URLRequest) async throws -> IXHTTPResponse {
-        IXHTTPResponse(statusCode: 200, body: chunks.reduce(into: Data()) {
+        lock.withLock { body = request.httpBody }
+        return IXHTTPResponse(statusCode: 200, body: chunks.reduce(into: Data()) {
             $0.append($1)
         })
     }

@@ -169,17 +169,11 @@ public actor IXCodexConversation {
         var aggregateUsage: IXCodexUsage?
         var serviceTiers: [String] = []
         var availableTools = tools
-        let guardedTextDelta: IXCodexTextDeltaHandler?
-        if let onTextDelta {
-            guardedTextDelta = { delta in
-                guard !Task<Never, Never>.isCancelled else { return }
-                guard await self.recordDelta(delta, runID: runID,
-                    expectedGeneration: expectedGeneration
-                ) else { return }
-                await onTextDelta(delta)
-            }
-        } else {
-            guardedTextDelta = nil
+        let guardedTextDelta: IXCodexTextDeltaHandler = { delta in
+            guard !Task<Never, Never>.isCancelled,
+                  await self.recordDelta(delta, runID: runID, expectedGeneration: expectedGeneration)
+            else { return }
+            await onTextDelta?(delta)
         }
 
         for round in 0...maximumToolRounds {
@@ -214,17 +208,15 @@ public actor IXCodexConversation {
                     responseOptions: responseOptions,
                     webSearch: webSearch,
                     imageGeneration: imageGeneration,
-                    onTextDelta: guardedTextDelta
+                    onTextDelta: onTextDelta == nil ? nil : guardedTextDelta,
+                    onBufferedInterruption: guardedTextDelta
                 )
             } catch {
-                try validateActiveRun(
-                    runID,
-                    expectedGeneration: expectedGeneration
-                )
-                if !streamedText.isEmpty {
+                if isActiveRun(runID, expectedGeneration: expectedGeneration) {
                     retainInterruptedText(after: pendingHistory)
-                    throw error
                 }
+                try validateActiveRun(runID, expectedGeneration: expectedGeneration)
+                if !streamedText.isEmpty { throw error }
                 guard let codexError = error as? IXCodexError,
                       !compactedThisRound,
                       Self.isContextLimitError(codexError) else {
@@ -261,14 +253,14 @@ public actor IXCodexConversation {
                         responseOptions: responseOptions,
                         webSearch: webSearch,
                         imageGeneration: imageGeneration,
-                        onTextDelta: guardedTextDelta
+                        onTextDelta: onTextDelta == nil ? nil : guardedTextDelta,
+                        onBufferedInterruption: guardedTextDelta
                     )
                 } catch {
-                    try validateActiveRun(
-                        runID,
-                        expectedGeneration: expectedGeneration
-                    )
-                    retainInterruptedText(after: pendingHistory)
+                    if isActiveRun(runID, expectedGeneration: expectedGeneration) {
+                        retainInterruptedText(after: pendingHistory)
+                    }
+                    try validateActiveRun(runID, expectedGeneration: expectedGeneration)
                     throw error
                 }
             }
@@ -399,7 +391,7 @@ public actor IXCodexConversation {
                 pendingHistory.append(
                     Self.assistantMessage(text: completionText)
                 )
-                if let guardedTextDelta {
+                if onTextDelta != nil {
                     await guardedTextDelta(completionText)
                     try validateActiveRun(
                         runID,

@@ -12,6 +12,7 @@ extension IXCodexClient {
         webSearch: IXCodexWebSearchOptions?,
         imageGeneration: IXCodexImageGenerationOptions?,
         onTextDelta: IXCodexTextDeltaHandler? = nil,
+        onBufferedInterruption: IXCodexTextDeltaHandler? = nil,
         retryUnauthorized: Bool = true
     ) async throws -> IXCodexTurn {
         try await IXElapsedDeadline.run(timeoutInterval: requestTimeoutInterval) {
@@ -20,6 +21,7 @@ extension IXCodexClient {
                 tools: tools, model: model, reasoningEffort: reasoningEffort,
                 responseOptions: responseOptions, webSearch: webSearch,
                 imageGeneration: imageGeneration, onTextDelta: onTextDelta,
+                onBufferedInterruption: onBufferedInterruption,
                 retryUnauthorized: retryUnauthorized
             )
         }

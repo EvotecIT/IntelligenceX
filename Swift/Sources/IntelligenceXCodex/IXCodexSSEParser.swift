@@ -115,6 +115,30 @@ struct IXCodexSSEParser {
         if let errorMessage = result.errorMessage {
             throw IXCodexError.invalidResponse(errorMessage)
         }
+        // An empty terminal output may rely on streamed items. Every observed
+        // tool must be represented in the batch we are about to expose.
+        if let terminal = result.completedResponse {
+            let output = terminal["output"]?.arrayValue ?? []
+            let finalItems = output.isEmpty ? result.streamedItems : output
+            let toolTypes: Set<String> = ["function_call", "custom_tool_call", "tool_call"]
+            var finalIDs = Set<String>()
+            for item in finalItems where toolTypes.contains(item["type"]?.stringValue ?? "") {
+                for key in ["id", "call_id", "tool_call_id"] {
+                    if let id = item[key]?.stringValue { finalIDs.insert(id) }
+                }
+            }
+            for (id, item) in pendingItems where toolTypes.contains(item["type"]?.stringValue ?? "") ||
+                item["call_id"] != nil || item["name"] != nil {
+                guard finalIDs.contains(id) || item["call_id"]?.stringValue.map(finalIDs.contains) == true else {
+                    throw IXCodexError.malformedToolCall("ChatGPT did not finish every tool call.")
+                }
+            }
+            for id in argumentBuffers.keys where !finalIDs.contains(id) {
+                guard pendingItems[id]?["call_id"]?.stringValue.map(finalIDs.contains) == true else {
+                    throw IXCodexError.malformedToolCall("ChatGPT did not finish streaming tool arguments.")
+                }
+            }
+        }
         return result
     }
 }
