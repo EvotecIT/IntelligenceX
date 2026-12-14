@@ -1,0 +1,32 @@
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace IntelligenceX.Telemetry.GitHub;
+
+public sealed partial class GitHubDashboardService {
+    /// <summary>Opens an issue and returns its number.</summary>
+    internal async Task<int> CreateIssueAsync(string repository, string title, string body, string[] labels, CancellationToken token) {
+        using var request = JsonRequest(HttpMethod.Post, "/repos/" + repository + "/issues", new { title, body, labels });
+        using var document = await GetJsonAsync(request, token).ConfigureAwait(false);
+        return document.RootElement.GetProperty("number").GetInt32();
+    }
+
+    /// <summary>Adds a comment to an issue.</summary>
+    internal async Task CommentOnIssueAsync(string repository, int number, string body, CancellationToken token) {
+        using var request = JsonRequest(HttpMethod.Post, "/repos/" + repository + "/issues/" + number + "/comments", new { body });
+        (await GetJsonAsync(request, token).ConfigureAwait(false)).Dispose();
+    }
+
+    /// <summary>Whether an issue is still open.</summary>
+    internal async Task<bool> IssueOpenAsync(string repository, int number, CancellationToken token) {
+        using var document = await GetJsonAsync("/repos/" + repository + "/issues/" + number, token).ConfigureAwait(false);
+        return document.RootElement.TryGetProperty("state", out var state) && state.GetString() == "open";
+    }
+
+    private static HttpRequestMessage JsonRequest(HttpMethod method, string path, object value) => new(method, path) {
+        Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json")
+    };
+}

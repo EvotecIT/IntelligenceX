@@ -114,6 +114,10 @@ public sealed partial class LedgerReadClient {
         PostAsync("requests/" + Uri.EscapeDataString(id) + "/usage", usage,
             LedgerReadJson.Default.CoordinationUsage, LedgerReadJson.Default.CoordinationUsageView, token);
 
+    /// <summary>Reports a problem with the Ledger itself; repeated reports of one problem count toward a single issue.</summary>
+    public Task<LedgerProblemView> ReportProblemAsync(LedgerProblemReport report, CancellationToken token = default) =>
+        PostAsync("problems", report, LedgerReadJson.Default.LedgerProblemReport, LedgerReadJson.Default.LedgerProblemView, token, 8192);
+
     /// <summary>Reads the tokens recorded for one request.</summary>
     public Task<CoordinationUsageView> UsageAsync(string id, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/requests/" + Uri.EscapeDataString(id) + "/usage", LedgerReadJson.Default.CoordinationUsageView, token);

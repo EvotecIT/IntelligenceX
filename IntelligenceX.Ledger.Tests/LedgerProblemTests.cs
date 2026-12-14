@@ -1,0 +1,104 @@
+using System.Net;
+using System.Text.Json;
+using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Coordination;
+using IntelligenceX.Ledger.Hosting;
+using IntelligenceX.Ledger.Mcp;
+using Xunit;
+
+namespace IntelligenceX.Ledger.Tests;
+
+/// <summary>Problems with the Ledger reach one public issue each, without anything private in it.</summary>
+public sealed class LedgerProblemTests {
+    private static readonly DateTimeOffset Now = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly CoordinationPrincipal Pc = new("pc-sessions", "client", "unused", ["sample"], "win-pc");
+    private static readonly CoordinationPrincipal Mac = new("mac-sessions", "client", "unused", ["sample"], "mac");
+
+    private static CoordinationState CreateState() => new() { Policy = new(1, [
+        new("win-pc", 1, 1, 4, 4096, ["windows-shell"], AllowedCreateProviders: ["codex"]) ]) };
+
+    [Fact]
+    public void RepeatsOfOneProblemCountTowardOneEntryAndItsMilestones() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var first = engine.ReportProblem(new("pr_ready", "failure", "Timed out after 15 s reading checks"), Pc);
+        for (var i = 0; i < 4; i++) engine.ReportProblem(new("pr_ready", "failure", "Timed out after 16 s reading checks"), Mac);
+        var other = engine.ReportProblem(new("pr_ready", "wrong-answer", "Timed out after 15 s reading checks"), Pc);
+
+        Assert.NotEqual(first.Id, other.Id);
+        var problem = state.Problems[first.Id];
+        Assert.Equal((5, 2), (problem.Count, problem.Machines.Length));
+        Assert.Equal([first.Id, other.Id], engine.ProblemsToFile().Select(item => item.Id));
+
+        Assert.True(engine.ProblemFiled(first.Id, 42, 1));
+        Assert.Contains(engine.ProblemsToFile(), item => item.Id == first.Id);
+        engine.ProblemFiled(first.Id, 42, 5);
+        Assert.DoesNotContain(engine.ProblemsToFile(), item => item.Id == first.Id);
+    }
+
+    // One failed call can be a passing network blip; it becomes an issue once it repeats or shows up on another machine.
+    [Fact]
+    public void AnAutomaticReportIsFiledOnlyOnceTheFailureRepeats() {
+        var engine = new CoordinationEngine(CreateState(), Now);
+        var report = new LedgerProblemReport("wake", "failure", "The Ledger answered HTTP 500.", Automatic: true);
+        engine.ReportProblem(report, Pc);
+        Assert.Empty(engine.ProblemsToFile());
+        engine.ReportProblem(report, Mac);
+        Assert.Single(engine.ProblemsToFile());
+    }
+
+    [Fact]
+    public void ReportsAreCheckedAndCleanedBeforeTheyCanReachAPublicIssue() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        Assert.Equal("invalid-problem", Assert.Throws<CoordinationConflictException>(() =>
+            engine.ReportProblem(new("pr_ready", "complaint", "Something"), Pc)).Message);
+        Assert.Equal("problem-role-denied", Assert.Throws<CoordinationConflictException>(() =>
+            engine.ReportProblem(new("pr_ready", "failure", "Something"), Pc with { Role = "reader" })).Message);
+
+        var view = engine.ReportProblem(new("ask", "failure", "Failed reading C:\\Users\\someone\\repo\\file.json with token=abc123",
+            "Session 2db33419-31f8-4ca3-93fa-a4840d692a40 at /Users/someone/x and ghp_" + new string('a', 36)), Pc);
+        var problem = state.Problems[view.Id];
+        Assert.Equal("Failed reading [path] with [credential]", problem.Summary);
+        Assert.Equal("Session [id] at [path] and [credential]", problem.Detail);
+
+        var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
+        var body = filer.Body(problem, closed: 7);
+        Assert.DoesNotContain("win-pc", body);
+        Assert.Contains("Seen 1 time on 1 machine", body);
+        Assert.Contains("`cccccccccccc`", body);
+        Assert.Contains("This came back after #7 was closed.", body);
+        Assert.Equal("Ledger ask: Failed reading [path] with [credential]", LedgerProblemFiler.Title(problem));
+    }
+
+    // Rejections and timeouts are the caller's or the network's; only a server error or an unreadable answer is the Ledger's.
+    [Fact]
+    public void OnlyFailuresThatPointAtTheLedgerAreReportedAutomatically() {
+        Assert.Equal("The Ledger answered HTTP 500.", ProblemTools.Describe(new HttpRequestException("x", null, HttpStatusCode.InternalServerError)));
+        Assert.NotNull(ProblemTools.Describe(new JsonException("bad")));
+        Assert.Null(ProblemTools.Describe(new HttpRequestException("x", null, HttpStatusCode.Conflict)));
+        Assert.Null(ProblemTools.Describe(new HttpRequestException("refused")));
+        Assert.Null(ProblemTools.Describe(new CoordinationCommandRejectedException("invalid-wake")));
+        Assert.Null(ProblemTools.Describe(new TaskCanceledException()));
+    }
+
+    [Fact]
+    public async Task AReportReachesTheWriterAndComesBackCounted() {
+        var directory = LedgerTestPaths.NewDirectory("problems");
+        try {
+            using (var store = new CoordinationStore(Path.Combine(directory, "coordination.sqlite"), CreateState().Policy)) {
+                await store.InitializeAsync();
+                await store.ExecuteAsync((engine, _) => engine.ReportProblem(new("pr_ready", "missing", "No way to read a single check"), Pc), Now,
+                    CancellationToken.None);
+                var view = await store.ExecuteAsync((engine, _) => engine.ReportProblem(new("pr_ready", "missing", "No way to read a single check"), Mac),
+                    Now.AddMinutes(1), CancellationToken.None);
+                Assert.Equal((2, 2), (view.Count, view.Machines));
+            }
+            using var reopened = new CoordinationStore(Path.Combine(directory, "coordination.sqlite"), CreateState().Policy);
+            await reopened.InitializeAsync();
+            Assert.Single(await reopened.ExecuteAsync((engine, _) => engine.ProblemsToFile(), Now.AddMinutes(2), CancellationToken.None));
+        } finally {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+}

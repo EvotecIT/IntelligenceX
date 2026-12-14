@@ -36,6 +36,8 @@ internal static partial class CoordinationEndpoints {
         app.MapPost(Prefix + "/requests/{id}/questions/{number:int}/pickup", async (string id, int number,
             CoordinationQuestionPickupCommand command, HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
                 engine.RecordQuestionPickup(id, number, command, Caller(http)), DateTimeOffset.UtcNow, ct)));
+        app.MapPost(Prefix + "/problems", async (LedgerProblemReport report, HttpContext http, CancellationToken ct) =>
+            Results.Ok(await store.ExecuteAsync((engine, _) => engine.ReportProblem(report, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/{id}/usage", async (string id, CoordinationUsage usage, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((engine, _) => engine.RecordUsage(id, usage, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapGet(Prefix + "/requests/{id}/usage", async (string id, HttpContext http, CancellationToken ct) =>

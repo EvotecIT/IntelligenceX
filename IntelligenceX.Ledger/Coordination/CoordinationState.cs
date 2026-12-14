@@ -41,6 +41,8 @@ public sealed record CoordinationState {
     internal Dictionary<string, string> BranchRepositoryIdentities { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Provider, model and tokens spent on behalf of each request.</summary>
     public Dictionary<string, List<CoordinationUsage>> Usage { get; init; } = [];
+    /// <summary>Problems reported with the Ledger itself, one entry per distinct problem.</summary>
+    public Dictionary<string, LedgerProblem> Problems { get; init; } = [];
 }
 
 /// <summary>All send identities reserved for one immutable result generation.</summary>
