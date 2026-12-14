@@ -64,6 +64,7 @@ public static partial class LedgerInbox {
                     ? await RequestWakeTurnAsync(machineId, coordinationConfig, stateDirectory, session, output, timeout.Token).ConfigureAwait(false)
                     : 0;
             if (eventName == "Stop") {
+                ClaudeAppJobs.Working(stateDirectory, session, false);
                 await ConfirmWakeTurnAsync(machineId, coordinationConfig, stateDirectory, session, hook.RootElement, timeout.Token).ConfigureAwait(false);
                 return 0;
             }
@@ -73,6 +74,9 @@ public static partial class LedgerInbox {
                 await output.WriteLineAsync(Format(eventName, switched)).ConfigureAwait(false);
                 return 0;
             }
+            runsJobs |= ClaudeAppJobs.Adopt(stateDirectory, session, prompt, StringProperty(hook.RootElement, "permission_mode"),
+                Environment.GetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT"), DateTimeOffset.UtcNow);
+            if (runsJobs) ClaudeAppJobs.Working(stateDirectory, session, true);
             var messageSignal = prompt.Contains(MessageTrigger, StringComparison.Ordinal);
             var wakeEvidence = messageSignal ? CoordinationWakeDeliveryCommand.ClaudeMessageQueued :
                 prompt.Contains(WakeTrigger, StringComparison.Ordinal) ? "claude-hook-rewake" : "claude-hook-prompt";

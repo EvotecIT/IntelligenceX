@@ -18,10 +18,10 @@ public sealed class ClaudeAppJobsTests : IDisposable {
         File.WriteAllText(Path.Combine(_state, "boot.json"), """{"BootId":"boot"}""");
     }
 
-    private async Task<(int Exit, string Text)> HookAsync(string session, string name, string? prompt = null) {
+    private async Task<(int Exit, string Text)> HookAsync(string session, string name, string? prompt = null, string? mode = null) {
         using var output = new StringWriter();
         var exit = await LedgerInbox.RunAsync(_config, new StringReader(JsonSerializer.Serialize(new {
-            session_id = session, hook_event_name = name, prompt, file_path = LedgerInbox.WakeSignalPath(_state, session)
+            session_id = session, hook_event_name = name, prompt, permission_mode = mode, file_path = LedgerInbox.WakeSignalPath(_state, session)
         })), output);
         return (exit, output.ToString());
     }
@@ -174,20 +174,56 @@ public sealed class ClaudeAppJobsTests : IDisposable {
         Assert.Equal(Chat, ClaudeAppJobs.Host(_state));
     }
 
-    // The app's format for a scheduled run. A run while the chosen chat is open must not move the jobs away from it.
+    // Protects the user's other sessions: only an open app chat that can work without approvals takes jobs by itself,
+    // and it never takes them from a chat that is still open or after the user said no.
     [Fact]
-    public async Task AScheduledTaskTurnsJobsOnOnlyWhenNoOpenChatRunsThem() {
-        const string scheduled = "<system-reminder>\nNo folder was chosen.\n</system-reminder>\n\n<scheduled-task name=\"ledger-jobs\" file=\"/x/SKILL.md\">\n" +
-            "This is an automated run of a scheduled task.\n\n" + ClaudeAppJobs.On + "\n</scheduled-task>";
-        await HookAsync(Chat, "SessionStart");
-        await HookAsync(Other, "SessionStart");
-        await HookAsync(Chat, "UserPromptSubmit", scheduled);
-        Assert.Equal(Chat, ClaudeAppJobs.Host(_state));
-        Assert.Contains("already on", (await HookAsync(Other, "UserPromptSubmit", scheduled)).Text);
-        Assert.Equal(Chat, ClaudeAppJobs.Host(_state));
-        File.SetLastWriteTimeUtc(Path.Combine(ClaudeAppJobs.Root(_state), "seen-" + Chat), DateTime.UtcNow - ClaudeAppJobs.AliveFor);
-        await HookAsync(Other, "UserPromptSubmit", scheduled);
-        Assert.Equal(Other, ClaudeAppJobs.Host(_state));
+    public async Task AnyOpenChatTakesTheJobsOnlyWhenTheMachineAllowsItAndNoOtherChatDoes() {
+        const string bypass = "bypassPermissions";
+        var entryPoint = Environment.GetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT");
+        try {
+            Environment.SetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT", "claude-desktop");
+            await HookAsync(Chat, "SessionStart");
+            await HookAsync(Other, "SessionStart");
+            await HookAsync(Chat, "UserPromptSubmit", "Fix the parser.", bypass);
+            Assert.Null(ClaudeAppJobs.Host(_state));
+
+            Directory.CreateDirectory(ClaudeAppJobs.Root(_state));
+            File.WriteAllText(Path.Combine(ClaudeAppJobs.Root(_state), "any"), "");
+            await HookAsync(Chat, "UserPromptSubmit", "Fix the parser.", "default");
+            await HookAsync(Chat, "UserPromptSubmit", "<scheduled-task name=\"news\">\nRead the news.\n</scheduled-task>", bypass);
+            Environment.SetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT", "sdk-cli");
+            await HookAsync(Chat, "UserPromptSubmit", "Fix the parser.", bypass);
+            Assert.Null(ClaudeAppJobs.Host(_state));
+
+            Environment.SetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT", "claude-desktop");
+            await HookAsync(Chat, "UserPromptSubmit", "Fix the parser.", bypass);
+            await HookAsync(Other, "UserPromptSubmit", "Write the docs.", bypass);
+            Assert.Equal(Chat, ClaudeAppJobs.Host(_state));
+            File.SetLastWriteTimeUtc(Path.Combine(ClaudeAppJobs.Root(_state), "seen-" + Chat), DateTime.UtcNow - ClaudeAppJobs.AliveFor);
+            await HookAsync(Other, "UserPromptSubmit", "Write the docs.", bypass);
+            Assert.Equal(Other, ClaudeAppJobs.Host(_state));
+
+            await HookAsync(Other, "UserPromptSubmit", ClaudeAppJobs.Off, bypass);
+            await HookAsync(Other, "UserPromptSubmit", "Write the docs.", bypass);
+            Assert.Null(ClaudeAppJobs.Host(_state));
+            await HookAsync(Other, "UserPromptSubmit", ClaudeAppJobs.On, bypass);
+            Assert.Equal(Other, ClaudeAppJobs.Host(_state));
+        } finally { Environment.SetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT", entryPoint); }
+    }
+
+    // A working chat can be busy for longer than an idle one gets to pick a job up.
+    [Fact]
+    public async Task AJobWaitsForAChatThatIsStillWorking() {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await TurnOnAsync();
+        await HookAsync(Chat, "UserPromptSubmit", "Fix the parser.");
+        var runner = new ClaudeAppRunner(_state, TimeSpan.FromMilliseconds(20)) { PickupLimit = TimeSpan.FromMilliseconds(100) };
+        var turn = runner.RunTurnAsync(Job, "one", false, _state, "Fix the parser.", AgentService.HelperOutputSchema, null, null,
+            TimeSpan.FromHours(3), () => Task.CompletedTask, limit.Token);
+        await Task.Delay(TimeSpan.FromSeconds(1), limit.Token);
+        Assert.False(turn.IsCompleted);
+        await HookAsync(Chat, "Stop");
+        Assert.Equal("rejected", (await turn).Status);
     }
 
     [Fact]
