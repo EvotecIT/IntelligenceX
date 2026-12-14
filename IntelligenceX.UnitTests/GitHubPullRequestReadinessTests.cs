@@ -437,6 +437,55 @@ public sealed class GitHubPullRequestReadinessTests {
         await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.FetchPullRequestReadinessAsync("Sample/Project", 42));
     }
 
+    [Theory]
+    [InlineData("SUCCESS", GitHubReadinessCheckState.Green, GitHubReadinessVerdict.Ready)]
+    [InlineData("FAILURE", GitHubReadinessCheckState.Failing, GitHubReadinessVerdict.Blocked)]
+    [InlineData(null, GitHubReadinessCheckState.Pending, GitHubReadinessVerdict.Waiting)]
+    public async Task Readiness_ChecksOnlyRulePreservesCheckEvidence(string? conclusion,
+        GitHubReadinessCheckState expectedChecks, GitHubReadinessVerdict expectedVerdict) {
+        using var fixture = new Fixture();
+        var rule = Protection();
+        rule["requiresApprovingReviews"] = false;
+        rule["requiredApprovingReviewCount"] = null;
+        rule["requiresCodeOwnerReviews"] = false;
+        rule["requireLastPushApproval"] = false;
+        rule["requiredStatusCheckContexts"] = new JsonArray("build");
+        fixture.Metadata["baseRef"]!["branchProtectionRule"] = rule;
+        fixture.Page("contexts", null, null, Check("build", conclusion, conclusion is null ? "IN_PROGRESS" : "COMPLETED"));
+
+        var report = await fixture.Service.FetchPullRequestReadinessAsync("Sample/Project", 42);
+
+        Assert.Equal(Head, report.ObservedHeadSha);
+        Assert.Equal(expectedChecks, report.ChecksState);
+        Assert.Equal(expectedVerdict, report.Verdict);
+        Assert.Equal(0, report.BranchProtection!.RequiredApprovingReviewCount);
+        Assert.Equal("build", Assert.Single(report.BranchProtection.RequiredStatusCheckContexts));
+    }
+
+    [Theory]
+    [InlineData(false, false, GitHubReadinessVerdict.Ready)]
+    [InlineData(true, false, GitHubReadinessVerdict.Waiting)]
+    [InlineData(false, true, GitHubReadinessVerdict.Waiting)]
+    public async Task Readiness_NullRuleDetailsDoNotBypassEnabledRequirements(bool reviews, bool checks, GitHubReadinessVerdict expected) {
+        using var fixture = new Fixture();
+        var rule = Protection();
+        rule["requiresApprovingReviews"] = reviews;
+        rule["requiredApprovingReviewCount"] = null;
+        rule["requiresCodeOwnerReviews"] = false;
+        rule["requireLastPushApproval"] = false;
+        rule["requiresStatusChecks"] = checks;
+        rule["requiredStatusCheckContexts"] = null;
+        fixture.Metadata["baseRef"]!["branchProtectionRule"] = rule;
+        fixture.Page("contexts", null, null, Check("ci", "SUCCESS"));
+
+        var report = await fixture.Service.FetchPullRequestReadinessAsync("Sample/Project", 42);
+
+        Assert.Equal(expected, report.Verdict);
+        Assert.Empty(report.BranchProtection!.RequiredStatusCheckContexts);
+        if (reviews) Assert.Contains("required-approval-unknown", report.Reasons);
+        if (checks) Assert.Equal(GitHubReadinessCheckState.Unknown, report.ChecksState);
+    }
+
     private static JsonNode Check(string name, string? conclusion, string status = "COMPLETED") => new JsonObject {
         ["__typename"] = "CheckRun", ["name"] = name, ["status"] = status, ["conclusion"] = conclusion, ["isRequired"] = true
     };
