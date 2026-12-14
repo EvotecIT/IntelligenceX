@@ -146,7 +146,7 @@ local store can play the Ledger's part in that exchange without engine changes:
 
 That needs a listener on the LAN with TLS and a pinned certificate (as the Ledger has), a host and a sessions principal
 for each peer in each store, created and copied while everything is up, the peers' endpoints and pins in the cached
-configuration, and macOS Local Network permission for the agent. Asks to win-pc still fail fast while the PC is off.
+configuration, and macOS Local Network permission for the agent. Requests to an offline peer still fail immediately.
 
 ## Tests
 

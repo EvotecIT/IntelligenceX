@@ -135,24 +135,24 @@ public sealed class AgentSetupTests : IDisposable {
         Directory.CreateDirectory(_root);
         var configuration = Path.Combine(_root, "configuration.json");
         File.WriteAllText(configuration, """
-            {"principals":[{"id":"pc-host","role":"host","token":"t1","projects":["IntelligenceX"],"machineId":"win-pc"}],
-             "initialPolicy":{"machines":[{"id":"win-pc"},{"id":"mac-studio"}]}}
+            {"principals":[{"id":"pc-host","role":"host","token":"t1","projects":["IntelligenceX"],"machineId":"workstation"}],
+             "initialPolicy":{"machines":[{"id":"workstation"},{"id":"builder"}]}}
             """);
         var service = Path.Combine(_root, "service.json");
         File.WriteAllText(service, new JsonObject { ["coordinationConfigPath"] = configuration, ["port"] = 7348 }.ToJsonString());
         var output = Path.Combine(_root, "out");
 
-        var preview = AgentEnrollment.Enroll(service, "mac-studio", output, local: true, apply: false);
+        var preview = AgentEnrollment.Enroll(service, "builder", output, local: true, apply: false);
         Assert.True(preview.ConfigurationChanged);
         Assert.False(Directory.Exists(output));
-        var applied = AgentEnrollment.Enroll(service, "mac-studio", output, local: true, apply: true);
-        Assert.Equal(("mac-studio-host", "mac-studio-sessions"), (applied.HostPrincipal, applied.SessionsPrincipal));
+        var applied = AgentEnrollment.Enroll(service, "builder", output, local: true, apply: true);
+        Assert.Equal(("builder-host", "builder-sessions"), (applied.HostPrincipal, applied.SessionsPrincipal));
         var principals = JsonNode.Parse(File.ReadAllText(configuration))!["principals"]!.AsArray();
         Assert.Equal(3, principals.Count);
         Assert.Equal("http://127.0.0.1:7348/", JsonNode.Parse(File.ReadAllText(Path.Combine(output, "sessions-client.json")))!["endpoint"]!.GetValue<string>());
 
-        Assert.False(AgentEnrollment.Enroll(service, "mac-studio", output, local: true, apply: true).ConfigurationChanged);
-        Assert.Equal("pc-host", AgentEnrollment.Enroll(service, "win-pc", output, local: true, apply: false).HostPrincipal);
+        Assert.False(AgentEnrollment.Enroll(service, "builder", output, local: true, apply: true).ConfigurationChanged);
+        Assert.Equal("pc-host", AgentEnrollment.Enroll(service, "workstation", output, local: true, apply: false).HostPrincipal);
         Assert.Throws<InvalidOperationException>(() => AgentEnrollment.Enroll(service, "not a machine", output, local: true, apply: false));
     }
 
@@ -168,7 +168,7 @@ public sealed class AgentSetupTests : IDisposable {
 
         var configuration = Path.Combine(_root, "configuration.json");
         File.WriteAllText(configuration, """
-            {"principals":[{"id":"pc-host","role":"host","token":"t1","projects":["IntelligenceX"],"machineId":"win-pc"}]}
+            {"principals":[{"id":"pc-host","role":"host","token":"t1","projects":["IntelligenceX"],"machineId":"workstation"}]}
             """);
         var service = Path.Combine(_root, "service.json");
         File.WriteAllText(service, new JsonObject {
@@ -180,7 +180,7 @@ public sealed class AgentSetupTests : IDisposable {
         }.ToJsonString());
         var output = Path.Combine(_root, "out");
 
-        AgentEnrollment.Enroll(service, "mac-studio", output, local: false, apply: true);
+        AgentEnrollment.Enroll(service, "builder", output, local: false, apply: true);
 
         foreach (var file in new[] { "host-client.json", "sessions-client.json" }) {
             var client = JsonNode.Parse(File.ReadAllText(Path.Combine(output, file)))!;

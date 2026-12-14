@@ -58,7 +58,7 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
     private static readonly Dictionary<string, string> Hints = new(StringComparer.Ordinal) {
         ["invalid-message-id"] = "id is a stable identifier of letters, digits, '.', '-', '_' or ':', at most 120 characters. IDs matching peer- plus 64 lowercase hex characters are reserved.",
         ["invalid-message-project"] = "project is a repository name such as CanopyX, owner/name, or a clone URL.",
-        ["invalid-message-machine"] = "machine is one of the machines in the Ledger policy, such as win-pc.",
+        ["invalid-message-machine"] = "Use a machine ID listed in the Ledger policy.",
         ["invalid-message-provider"] = "provider is codex or claude.",
         ["invalid-message-session"] = "sessionId is the target session's full UUID (session_status gives it).",
         ["invalid-message-sender"] = "Pass senderSessionId (this session's full UUID) and senderProvider (codex or claude).",

@@ -82,7 +82,7 @@ public sealed class AgentServiceTests {
         var candidate = new WorkCheckpoint("OfficeIMO", "feature/sample", new('a', 40), "https://github.com/EvotecIT/OfficeIMO/pull/42",
             "ask", "ask");
         var result = new CoordinationResultOutbox("sample-ask", 1, "reference", candidate,
-            new("owner", "win-pc", "codex", "session", candidate));
+            new("owner", "workstation", "codex", "session", candidate));
         var detail = "A required check failed.\n" + string.Concat(Enumerable.Repeat("| detailed output |\n", 750)) + new string('ę', 500);
         var notice = CoordinationResultNotice.Format(result, new("reference", detail) { WorkState = "failed" });
 
@@ -313,11 +313,12 @@ public sealed class AgentServiceTests {
     }
 
     [Theory]
-    [InlineData("01a236fc-d0b6-7210-b2d4-4540943ca185", "Wake test: checks passed.", "running")]
-    [InlineData("01a236f4-4fd8-7210-b2d4-4540943ca185", "Wake test: checks passed.", null)]
-    [InlineData("01a236fc-d0b6-4210-b2d4-4540943ca185", "Wake test: checks passed.", null)]
-    [InlineData("01a236fc-d0b6-7210-72d4-4540943ca185", "Wake test: checks passed.", null)]
-    [InlineData("01a236fc-d0b6-7210-b2d4-4540943ca185", "Another message.", null)]
+    // The UUIDv7 timestamp distinguishes the fresh input from an earlier message. The suffix is synthetic.
+    [InlineData("01a236fc-0000-7000-8000-000000000003", "Wake test: checks passed.", "running")]
+    [InlineData("01a236f4-0000-7000-8000-000000000003", "Wake test: checks passed.", null)]
+    [InlineData("01a236fc-0000-4000-8000-000000000003", "Wake test: checks passed.", null)]
+    [InlineData("01a236fc-0000-7000-7000-000000000003", "Wake test: checks passed.", null)]
+    [InlineData("01a236fc-0000-7000-8000-000000000003", "Another message.", null)]
     public void SteeredWakePickupRequiresTheExactInputAndANewEnoughNativeItem(string itemId, string input, string? expectedTurn) {
         const string notice = "Wake test: checks passed.";
         var started = new DateTimeOffset(2026, 12, 2, 12, 18, 39, TimeSpan.Zero);
@@ -334,15 +335,15 @@ public sealed class AgentServiceTests {
 
     [Fact]
     public void AQueuedMessageCountsAsDeliveredOnlyWhenTheDaemonResumedTheThread() {
-        // The exact output of codex 0.169 (app) and 0.162 (npm) on a machine without the local app-server daemon.
-        const string parked = "Warning: message was queued, but could not resume thread 01a1f04c-2799-7f33-b8ee-8e45e5fc36f1: " +
+        // Codex 0.169 (app) and 0.162 (npm) diagnostics with synthetic thread IDs.
+        const string parked = "Warning: message was queued, but could not resume thread 018cc251-f400-7000-8000-000000000001: " +
             "start a local daemon or specify a server with --remote\n";
         const string old = "error: unexpected argument '--resume' found\n\n  tip: a similar argument exists: '--remote'\n";
         Assert.Equal(CodexRunner.QueueOutcome.Resumed, CodexRunner.ClassifyQueue(0, "", askedToResume: true));
         Assert.Equal(CodexRunner.QueueOutcome.Parked, CodexRunner.ClassifyQueue(0, parked, askedToResume: true));
-        // With the Codex app holding the thread, the queued message is the app's next turn (seen live on win-pc).
+        // With the Codex app holding the thread, the queued message is the app's next turn.
         Assert.Equal(CodexRunner.QueueOutcome.HolderOwned, CodexRunner.ClassifyQueue(0, "Warning: message was queued, but could not " +
-            "resume thread 01a1f068-824a-7fb1-9112-782fffce7e77: thread 01a1f068-824a-7fb1-9112-782fffce7e77 already has an active writer\n",
+            "resume thread 018cc251-f400-7000-8000-000000000002: thread 018cc251-f400-7000-8000-000000000002 already has an active writer\n",
             askedToResume: true));
         Assert.Equal(CodexRunner.QueueOutcome.ResumeUnsupported, CodexRunner.ClassifyQueue(2, old, askedToResume: true));
         // Without --resume nothing asks the daemon, so the message is only parked.

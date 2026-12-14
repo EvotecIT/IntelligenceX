@@ -78,16 +78,16 @@ public sealed class GitHubUsageTests : IDisposable {
         var minute = new DateTimeOffset(2026, 11, 18, 15, 29, 0, TimeSpan.Zero);
         var first = Guid.NewGuid();
         GitHubRateLimitReading Reading(int used) => new("core", 5000, used, 5000 - used, Reset, Now);
-        await store.RecordGitHubUsageAsync("win-pc", [new("marquee", first, [new(minute, "core", 5)], [Reading(900)])], Now);
-        await store.RecordGitHubUsageAsync("win-pc", [new("marquee", first, [new(minute, "core", 40, 7)], [Reading(950)])], Now);
+        await store.RecordGitHubUsageAsync("workstation", [new("marquee", first, [new(minute, "core", 5)], [Reading(900)])], Now);
+        await store.RecordGitHubUsageAsync("workstation", [new("marquee", first, [new(minute, "core", 40, 7)], [Reading(950)])], Now);
         // An older snapshot arriving late (two reporters forwarding one folder) doesn't lower the running total.
-        await store.RecordGitHubUsageAsync("win-pc", [new("marquee", first, [new(minute, "core", 20, 3)])], Now);
-        await store.RecordGitHubUsageAsync("win-pc", [new("marquee", Guid.NewGuid(), [new(minute, "core", 10)])], Now);
+        await store.RecordGitHubUsageAsync("workstation", [new("marquee", first, [new(minute, "core", 20, 3)])], Now);
+        await store.RecordGitHubUsageAsync("workstation", [new("marquee", Guid.NewGuid(), [new(minute, "core", 10)])], Now);
         await store.RecordGitHubUsageAsync("mac", [new("ledger-reporter", Guid.NewGuid(), [new(minute, "core", 25)],
             [Reading(960) with { ObservedAtUtc = Now.AddSeconds(5) }])], Now);
 
         var view = await store.GitHubBudgetAsync(Now);
-        Assert.Equal(["win-pc/marquee", "mac/ledger-reporter"], view.Spenders.Select(s => s.Machine + "/" + s.Component));
+        Assert.Equal(["workstation/marquee", "mac/ledger-reporter"], view.Spenders.Select(s => s.Machine + "/" + s.Component));
         Assert.Equal((50, 50, 7, Reset), (view.Spenders[0].ChargedLastHour, view.Spenders[0].ChargedLast5Minutes,
             view.Spenders[0].NotModifiedLastHour, view.Spenders[0].WindowResetAtUtc!.Value));
         var window = Assert.Single(view.Windows);
@@ -100,11 +100,11 @@ public sealed class GitHubUsageTests : IDisposable {
     public void ViewSeparatesWindowsOfDifferentIdentitiesAndCountsOnlyTheLastHour() {
         var other = Reset.AddMinutes(-17);
         LedgerStore.GitHubUsageRow Row(string component, int minutesAgo, int charged) =>
-            new("win-pc", component, component, new DateTimeOffset(2026, 11, 18, 15, 30, 0, TimeSpan.Zero).AddMinutes(-minutesAgo), "core", charged, 0);
+            new("workstation", component, component, new DateTimeOffset(2026, 11, 18, 15, 30, 0, TimeSpan.Zero).AddMinutes(-minutesAgo), "core", charged, 0);
         var view = LedgerStore.GitHubBudget(Now, [Row("marquee", 2, 30), Row("marquee", 20, 100), Row("marquee", 70, 999), Row("bridge", 1, 4)], [
-            new("win-pc", "marquee", "marquee", new GitHubRateLimitReading("core", 5000, 2000, 3000, Reset, Now)),
-            new("win-pc", "bridge", "bridge", new GitHubRateLimitReading("core", 5000, 40, 4960, other, Now)),
-            new("win-pc", "old", "old", new GitHubRateLimitReading("core", 5000, 4000, 1000, Now.AddMinutes(-10), Now.AddMinutes(-40)))]);
+            new("workstation", "marquee", "marquee", new GitHubRateLimitReading("core", 5000, 2000, 3000, Reset, Now)),
+            new("workstation", "bridge", "bridge", new GitHubRateLimitReading("core", 5000, 40, 4960, other, Now)),
+            new("workstation", "old", "old", new GitHubRateLimitReading("core", 5000, 4000, 1000, Now.AddMinutes(-10), Now.AddMinutes(-40)))]);
         Assert.Equal(130, view.Spenders.Single(s => s.Component == "marquee").ChargedLastHour);
         Assert.Equal(134, view.ChargedLastHour);
         Assert.Equal(30, view.Spenders.Single(s => s.Component == "marquee").ChargedLast5Minutes);
@@ -131,7 +131,7 @@ public sealed class GitHubUsageTests : IDisposable {
     // Protects the fleet total: listing only the top spenders never understates what was reported, and says so.
     [Fact]
     public void TheHourlyTotalCountsSpendersBeyondTheListedOnes() {
-        var rows = Enumerable.Range(0, 40).Select(index => new LedgerStore.GitHubUsageRow("win-pc", "tool" + index, "i" + index,
+        var rows = Enumerable.Range(0, 40).Select(index => new LedgerStore.GitHubUsageRow("workstation", "tool" + index, "i" + index,
             new DateTimeOffset(2026, 11, 18, 15, 20, 0, TimeSpan.Zero), "core", 1, 0)).ToArray();
         var view = LedgerStore.GitHubBudget(Now, rows, []);
         Assert.Equal((32, 40), (view.Spenders.Length, view.ChargedLastHour));
@@ -142,19 +142,19 @@ public sealed class GitHubUsageTests : IDisposable {
     public void WindowsFollowEachRunsAccountAndEachResourcesLength() {
         var at = new DateTimeOffset(2026, 11, 18, 15, 30, 0, TimeSpan.Zero);
         LedgerStore.GitHubUsageRow Row(string instance, string resource, int minutesAgo, int charged) =>
-            new("win-pc", "ledger-reporter", instance, at.AddMinutes(-minutesAgo), resource, charged, 0);
+            new("workstation", "ledger-reporter", instance, at.AddMinutes(-minutesAgo), resource, charged, 0);
         var otherAccount = Reset.AddMinutes(-20);
         var view = LedgerStore.GitHubBudget(Now, [Row("old", "core", 10, 100), Row("new", "core", 1, 1),
             Row("new", "search", 20, 10), Row("new", "search", 0, 1), Row("new", "graphql", 1, 1)], [
-            new("win-pc", "ledger-reporter", "old", new GitHubRateLimitReading("core", 5000, 300, 4700, otherAccount, Now.AddMinutes(-9))),
-            new("win-pc", "ledger-reporter", "new", new GitHubRateLimitReading("core", 5000, 7, 4993, Reset, Now)),
-            new("win-pc", "ledger-reporter", "new", new GitHubRateLimitReading("search", 30, 3, 27, Now.AddSeconds(30), Now)),
-            new("win-pc", "ledger-reporter", "new", new GitHubRateLimitReading("graphql", 5000, 5, 4995, Reset, Now))]);
+            new("workstation", "ledger-reporter", "old", new GitHubRateLimitReading("core", 5000, 300, 4700, otherAccount, Now.AddMinutes(-9))),
+            new("workstation", "ledger-reporter", "new", new GitHubRateLimitReading("core", 5000, 7, 4993, Reset, Now)),
+            new("workstation", "ledger-reporter", "new", new GitHubRateLimitReading("search", 30, 3, 27, Now.AddSeconds(30), Now)),
+            new("workstation", "ledger-reporter", "new", new GitHubRateLimitReading("graphql", 5000, 5, 4995, Reset, Now))]);
         Assert.Equal([(otherAccount, 100, 200), (Reset, 1, 6)],
             view.Windows.Where(w => w.Resource == "core").Select(w => (w.ResetAtUtc, w.Reported, w.Unattributed)));
         // A search in the minute just before the window belongs to the window before it.
         var adjacent = LedgerStore.GitHubBudget(Now, [Row("new", "search", 1, 20), Row("new", "search", 0, 1)], [
-            new("win-pc", "ledger-reporter", "new", new GitHubRateLimitReading("search", 30, 5, 25, at.AddMinutes(1), Now))]);
+            new("workstation", "ledger-reporter", "new", new GitHubRateLimitReading("search", 30, 5, 25, at.AddMinutes(1), Now))]);
         Assert.Equal((1, 4), adjacent.Windows.Select(w => (w.Reported, w.Unattributed)).Single());
         // Search resets every minute, so the search from twenty minutes ago belongs to an earlier window.
         Assert.Equal((1, 2), view.Windows.Where(w => w.Resource == "search").Select(w => (w.Reported, w.Unattributed)).Single());
@@ -166,9 +166,9 @@ public sealed class GitHubUsageTests : IDisposable {
     public async Task AnEmptyReportStillRemovesOldTallies() {
         using var store = new LedgerStore(Path.Combine(_directory, "ledger.sqlite"), new(new()));
         await store.InitializeAsync();
-        await store.RecordGitHubUsageAsync("win-pc", [new("marquee", Guid.NewGuid(), [new(Now.AddMinutes(-30), "core", 5)],
+        await store.RecordGitHubUsageAsync("workstation", [new("marquee", Guid.NewGuid(), [new(Now.AddMinutes(-30), "core", 5)],
             [new("core", 5000, 5, 4995, Reset, Now.AddMinutes(-30))])], Now.AddMinutes(-30));
-        await store.RecordGitHubUsageAsync("win-pc", [], Now.AddHours(3));
+        await store.RecordGitHubUsageAsync("workstation", [], Now.AddHours(3));
         var view = await store.GitHubBudgetAsync(Now.AddHours(-1));
         Assert.Empty(view.Spenders);
         Assert.Empty(view.Windows);

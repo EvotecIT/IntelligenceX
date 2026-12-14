@@ -11,11 +11,11 @@ namespace IntelligenceX.Ledger.Tests;
 /// <summary>Problems with the Ledger reach one public issue each, without anything private in it.</summary>
 public sealed class LedgerProblemTests {
     private static readonly DateTimeOffset Now = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
-    private static readonly CoordinationPrincipal Pc = new("pc-sessions", "client", "unused", ["sample"], "win-pc");
+    private static readonly CoordinationPrincipal Pc = new("pc-sessions", "client", "unused", ["sample"], "workstation");
     private static readonly CoordinationPrincipal Mac = new("mac-sessions", "client", "unused", ["sample"], "mac");
 
     private static CoordinationState CreateState() => new() { Policy = new(1, [
-        new("win-pc", 1, 1, 4, 4096, ["windows-shell"], AllowedCreateProviders: ["codex"]) ]) };
+        new("workstation", 1, 1, 4, 4096, ["windows-shell"], AllowedCreateProviders: ["codex"]) ]) };
 
     [Fact]
     public void RepeatsOfOneProblemCountTowardOneEntryAndItsMilestones() {
@@ -133,7 +133,7 @@ public sealed class LedgerProblemTests {
 
         var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
         var body = filer.Body(problem, closed: 7);
-        Assert.DoesNotContain("win-pc", body);
+        Assert.DoesNotContain("workstation", body);
         Assert.DoesNotContain(problem.Detail!, body);
         Assert.Contains("Seen 1 time on 1 machine", body);
         Assert.Contains("- Kind: failure", body);

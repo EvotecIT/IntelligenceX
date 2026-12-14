@@ -91,21 +91,21 @@ public sealed class CheckoutCensusTests : IDisposable {
         await store.InitializeAsync();
         var work = new CheckoutObservation(Repo, "C:\\repos\\repository", "observed", true, "main", ChangedFiles: 0,
             UnpushedBranches: ["feature/local"], Stashes: 1);
-        await store.UpdateReporterHealthAsync(Health("win-pc", Now, new(Now, ["C:\\repos"], [work, work with {
+        await store.UpdateReporterHealthAsync(Health("workstation", Now, new(Now, ["C:\\repos"], [work, work with {
             Path = "D:\\worktrees\\feature", Primary = false, Branch = "feature/local", ChangedFiles = 2, UnpushedBranches = null, Stashes = null }])), now: Now);
         await store.UpdateReporterHealthAsync(Health("mac", Now, new(Now, ["/repos"],
             [new("synthetic/other", "/repos/other", "observed", true, "main")])), now: Now);
         // A scan taken before the stored one arrives late and must not bring back what the newer scan replaced.
-        await store.UpdateReporterHealthAsync(Health("win-pc", Now.AddMinutes(1), new(Now.AddMinutes(-15), ["C:\\repos"], [])), now: Now);
+        await store.UpdateReporterHealthAsync(Health("workstation", Now.AddMinutes(1), new(Now.AddMinutes(-15), ["C:\\repos"], [])), now: Now);
 
         var activity = await store.RepositoryActivityAsync(Repo, Now.AddMinutes(1));
 
-        Assert.Equal(["mac", "win-pc"], activity.CheckoutScans!.Select(scan => scan.Machine));
+        Assert.Equal(["mac", "workstation"], activity.CheckoutScans!.Select(scan => scan.Machine));
         Assert.Equal(2, activity.Checkouts!.Length);
-        Assert.All(activity.Checkouts, row => Assert.Equal("win-pc", row.Machine));
-        Assert.Contains("Checkouts: mac 0, win-pc 2.", activity.Summary);
-        Assert.Contains("win-pc repository (unpushed feature/local, 1 stash)", activity.Summary);
-        Assert.Contains("win-pc feature (2 changed)", activity.Summary);
+        Assert.All(activity.Checkouts, row => Assert.Equal("workstation", row.Machine));
+        Assert.Contains("Checkouts: mac 0, workstation 2.", activity.Summary);
+        Assert.Contains("workstation repository (unpushed feature/local, 1 stash)", activity.Summary);
+        Assert.Contains("workstation feature (2 changed)", activity.Summary);
         // The compact answer leaves out zero counts.
         Assert.Null(activity.Checkouts[0].Checkout.ChangedFiles);
     }

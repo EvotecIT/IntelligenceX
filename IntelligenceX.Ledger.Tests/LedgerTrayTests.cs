@@ -36,16 +36,16 @@ public sealed class LedgerTrayTests {
 
     [Fact]
     public void AllSignedInIsHealthyAndTheIconsStatesFollowWhatNeedsALook() {
-        var good = Machine("win-pc", Fact("github", "signed-in", new() { ["account"] = "someone", ["scopes"] = "repo, workflow" }),
+        var good = Machine("workstation", Fact("github", "signed-in", new() { ["account"] = "someone", ["scopes"] = "repo, workflow" }),
             Fact("codex", "signed-in"), Fact("claude", "signed-in"));
-        var view = TrayView.Build(Overview([good]), "win-pc", Now);
+        var view = TrayView.Build(Overview([good]), "workstation", Now);
         Assert.Equal(TrayState.Healthy, view.State);
         Assert.Equal("Ledger up 3 h · build 71b01fd", view.Footer);
         Assert.Equal("someone · 2 scopes", string.Join(" · ", view.ThisMachine!.Providers[0].Summary.Split(" · ").Skip(1)));
 
         // Signed out anywhere, or a token variable overriding gh's stored sign-in, needs a look.
         var mac = Machine("mac", Fact("github", "signed-in", new() { ["env-override"] = "GH_TOKEN (user)" }), Fact("codex", "signed-out"), Fact("claude", "unknown"));
-        view = TrayView.Build(Overview([good, mac]), "win-pc", Now);
+        view = TrayView.Build(Overview([good, mac]), "workstation", Now);
         Assert.Equal(TrayState.Degraded, view.State);
         Assert.Equal("2 things need you", view.Headline);
         var signedOut = view.Issues.Single(issue => issue.Provider == "codex");
@@ -54,12 +54,12 @@ public sealed class LedgerTrayTests {
         Assert.Equal("bad", view.Issues[0].Severity); // Broken things come before things worth a look.
         // A usage limit from the agent is no sign-out: no card and no sign-in command.
         var limited = new AuthMachine("studio", "healthy", Now, "v1", [], [new("claude", true, "usage-limit", "claude auth login", Now, Now)]);
-        var limitedView = TrayView.Build(Overview([limited]), "win-pc", Now);
+        var limitedView = TrayView.Build(Overview([limited]), "workstation", Now);
         Assert.Empty(limitedView.Issues);
         Assert.Equal("at usage limit", limitedView.Others[0].Providers.Single(p => p.Provider == "claude").Short);
         // A sign-out and an overriding token are two separate things to do, and both count.
         var both = Machine("mac", Fact("github", "signed-out", new() { ["env-override"] = "GH_TOKEN (user)" }));
-        Assert.Equal(["GitHub is signed out on mac", "GH_TOKEN overrides gh on mac"], TrayView.Build(Overview([both]), "win-pc", Now).Problems);
+        Assert.Equal(["GitHub is signed out on mac", "GH_TOKEN overrides gh on mac"], TrayView.Build(Overview([both]), "workstation", Now).Problems);
         Assert.Equal([TrayView.Warn, TrayView.Bad, TrayView.Unknown], Assert.Single(view.Others).Providers.Select(p => p.Mark));
         Assert.True(view.Others[0].Providers[1].NeedsSignIn);
         // The menu line keeps the state and the warning; the rest stays in the submenu.
@@ -67,25 +67,25 @@ public sealed class LedgerTrayTests {
         Assert.Equal("signed in · someone", view.ThisMachine!.Providers[0].MenuSummary);
 
         // Two versions are worth a look even when the sign-in state is unconfirmed.
-        var unconfirmed = Machine("win-pc", Fact("codex", "unknown", new() { ["versions"] = "0.130.0, 0.170.0" }));
-        view = TrayView.Build(Overview([unconfirmed]), "win-pc", Now);
+        var unconfirmed = Machine("workstation", Fact("codex", "unknown", new() { ["versions"] = "0.130.0, 0.170.0" }));
+        view = TrayView.Build(Overview([unconfirmed]), "workstation", Now);
         Assert.Equal(TrayState.Degraded, view.State);
-        Assert.Contains("win-pc has 2 Codex versions: 0.130.0 and 0.170.0", view.Problems);
+        Assert.Contains("workstation has 2 Codex versions: 0.130.0 and 0.170.0", view.Problems);
         Assert.Equal("2 versions", view.ThisMachine!.Providers.Single(p => p.Provider == "codex").Short);
 
-        var stalled = TrayView.Build(Overview([good]) with { Health = new("stalled", "write-gate-busy", Now.AddHours(-3)) }, "win-pc", Now);
+        var stalled = TrayView.Build(Overview([good]) with { Health = new("stalled", "write-gate-busy", Now.AddHours(-3)) }, "workstation", Now);
         Assert.Equal((TrayState.Down, "The Ledger is stalled"), (stalled.State, stalled.Headline));
         Assert.Contains("write-gate-busy", stalled.Issues[0].Title);
 
-        var down = TrayView.Build(new(Now, null, "Ledger isn't answering", null, null, null, null), "win-pc", Now);
+        var down = TrayView.Build(new(Now, null, "Ledger isn't answering", null, null, null, null), "workstation", Now);
         Assert.Equal((TrayState.Down, "The Ledger isn't answering"), (down.State, down.Headline));
-        Assert.Equal("All good", TrayView.Build(Overview([good]), "win-pc", Now).Headline);
+        Assert.Equal("All good", TrayView.Build(Overview([good]), "workstation", Now).Headline);
     }
 
     // The card for two versions names the copy to remove, and never offers to remove the one an app ships itself.
     [Fact]
     public void OlderCopiesToRemoveLeaveAppBundledOnesAlone() {
-        var issue = TrayView.Versions("win-pc", "codex", "Codex", "0.130.0-alpha.5, 0.170.0",
+        var issue = TrayView.Versions("workstation", "codex", "Codex", "0.130.0-alpha.5, 0.170.0",
             @"C:\npm\codex.cmd 0.170.0; C:\Local\OpenAI\Codex\bin\codex.exe 0.130.0-alpha.5")!;
         Assert.Equal(@"C:\Local\OpenAI\Codex\bin\codex.exe (0.130.0-alpha.5)", issue.Command);
         Assert.Null(TrayView.Versions("mac", "codex", "Codex", "0.171.0, 0.171.0-alpha.13",
@@ -144,10 +144,10 @@ public sealed class LedgerTrayTests {
         // Each agent install re-registers its MCP server in config.toml; the timeline shows it, nothing announces it.
         var rewritten = new AuthChange("mac", "codex", Now, "config-fingerprint", "a", "b");
         Assert.Equal("neutral", TrayView.Describe(rewritten, Now)!.Tone);
-        var scopes = new AuthChange("win-pc", "github", Now, "scopes", "repo, workflow", "repo");
+        var scopes = new AuthChange("workstation", "github", Now, "scopes", "repo, workflow", "repo");
         var notes = notifier.Next(Overview([], [scopes, written, rewritten, old]), Now);
         var note = Assert.Single(notes);
-        Assert.Equal("GitHub changed on win-pc", note.Title);
+        Assert.Equal("GitHub changed on workstation", note.Title);
         Assert.Contains("GitHub lost workflow", note.Body);
         Assert.Empty(notifier.Next(Overview([], [scopes, written, old]), Now));
 

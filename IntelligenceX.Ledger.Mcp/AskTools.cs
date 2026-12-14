@@ -21,7 +21,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         "with the capability) does the task. Use this rather than SSH or opening a chat there; no connection between the machines is needed. " +
         "One call creates the goal and the request. " +
         "The answer, any question from the helper and any service notice arrive in this session as a new message; do not poll. " +
-        "machine: win-pc, mac, mac-studio (policy machines). provider: codex or claude; omit to use policy routing for kind. " +
+        "machine: use a machine ID from the Ledger policy. provider: codex or claude; omit to use policy routing for kind. " +
         "project: the repository the work is in, by name or owner/name; omit it for this session's Git checkout. For another repository, " +
         "branch defaults to its default branch and commit to its latest (pass commit to pin it; a review needs one). " +
         "Rejections name the field and carry a hint. Reuse the same id when retrying after an error. " +

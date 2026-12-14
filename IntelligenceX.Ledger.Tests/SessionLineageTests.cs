@@ -55,10 +55,10 @@ public sealed class SessionLineageTests : IDisposable {
         var store = new LedgerStore(Path.Combine(_directory, "ledger.sqlite"), new(new()));
         await store.InitializeAsync();
         await store.IngestAsync([
-            Session("win-pc", "claude", Root, Working(origin: "human")),
-            Session("win-pc", "claude", Side, Finished(Now.AddHours(-2), "side", Root, "claude", "desktop-side-session")),
-            Done("win-pc", "claude", Side),
-            Session("win-pc", "claude", Nested, Working(Side, "desktop-side-session")),
+            Session("workstation", "claude", Root, Working(origin: "human")),
+            Session("workstation", "claude", Side, Finished(Now.AddHours(-2), "side", Root, "claude", "desktop-side-session")),
+            Done("workstation", "claude", Side),
+            Session("workstation", "claude", Nested, Working(Side, "desktop-side-session")),
             Session("mac", "codex", Stuck, new() { Origin = "agent", TurnOpen = false, Outcome = "interrupted", TurnStartedAtUtc = Now.AddHours(-2),
                 TurnEndedAtUtc = Now.AddHours(-1), LastActivityAtUtc = Now.AddHours(-1), CreatedAtUtc = Now.AddHours(-2),
                 Repository = Clean("feature/stuck") }),
@@ -106,7 +106,7 @@ public sealed class SessionLineageTests : IDisposable {
     [Fact]
     public async Task FirstParentStaysWhenALaterObservationNamesAnother() {
         using var store = await SeedAsync();
-        await store.IngestAsync([Session("win-pc", "claude", Nested, Working(Root, "claude-parent-session") with { LastActivityAtUtc = Now.AddSeconds(5) })], Now.AddSeconds(5));
+        await store.IngestAsync([Session("workstation", "claude", Nested, Working(Root, "claude-parent-session") with { LastActivityAtUtc = Now.AddSeconds(5) })], Now.AddSeconds(5));
         // An existing child keeps its parent; a non-session id and a self-link are dropped.
         Assert.Equal(0, await store.RecordLinksAsync([new("codex", Helper.ToString(), "codex", Stuck.ToString(), "ix-ask", Now, "ask-3"),
             new("claude", "not-a-session", "codex", Helper.ToString(), "ix-ask", Now), new("claude", Root.ToString(), "claude", Root.ToString(), "ix-ask", Now)]));
@@ -163,7 +163,7 @@ public sealed class SessionLineageTests : IDisposable {
         Assert.Equal(resource.Lease!.ExpiresAtUtc, Assert.Single((await store.WhoAsync("resource:fixture", false, Now)).Leases).ExpiresAtUtc);
 
         // A repeat returns the reservations this takeover moved, not one the new holder took afterwards.
-        Assert.True((await store.AcquireLeaseAsync(new("resource:unrelated", "claude:" + Nested, "win-pc", "other", 600), Now)).Ok);
+        Assert.True((await store.AcquireLeaseAsync(new("resource:unrelated", "claude:" + Nested, "workstation", "other", 600), Now)).Ok);
         var again = await store.TakeOverSessionAsync(new(Stuck.ToString(), Nested.ToString()), Now.AddMinutes(1));
         Assert.Equal(("already-taken-over", 2), (again.State, again.Leases!.Length));
         Assert.DoesNotContain(again.Leases, lease => lease.Key == "resource:unrelated");
@@ -178,7 +178,7 @@ public sealed class SessionLineageTests : IDisposable {
         Assert.Null(nodes[Stuck.ToString()].Leases);
 
         // A reservation held under the session's item id is part of its history too.
-        Assert.True((await store.AcquireLeaseAsync(new("resource:root", LedgerScope.SessionItemId("win-pc", "claude", Root.ToString()), "win-pc", "root", 600), Now)).Ok);
+        Assert.True((await store.AcquireLeaseAsync(new("resource:root", LedgerScope.SessionItemId("workstation", "claude", Root.ToString()), "workstation", "root", 600), Now)).Ok);
         var trail = await store.SessionTrailAsync(Helper.ToString(), Now, Live, asks.Append(
             new("ask-2", "claude", Nested.ToString(), "codex", Helper.ToString(), "completed", Now.AddMinutes(-100),
                 new() { ["bound"] = Now.AddMinutes(-99), ["terminal"] = Now.AddMinutes(-90), ["accepted"] = Now.AddMinutes(-85) }, "result-2")));
@@ -196,7 +196,7 @@ public sealed class SessionLineageTests : IDisposable {
         using var store = await SeedAsync();
         Assert.True((await store.TakeOverSessionAsync(new(Stuck.ToString(), Nested.ToString()), Now)).Ok);
         var later = Now.AddHours(2);
-        await store.IngestAsync([Session("win-pc", "claude", Root, Working(origin: "human") with { LastActivityAtUtc = later, TurnStartedAtUtc = later })], later);
+        await store.IngestAsync([Session("workstation", "claude", Root, Working(origin: "human") with { LastActivityAtUtc = later, TurnStartedAtUtc = later })], later);
         var redirect = await store.TakeOverSessionAsync(new(Stuck.ToString(), Root.ToString()), later);
         Assert.Equal((false, "take-over-successor", Nested.ToString()), (redirect.Ok, redirect.State, redirect.By));
         Assert.Equal("taken-over", (await store.TakeOverSessionAsync(new(Nested.ToString(), Root.ToString()), later)).State);
@@ -212,7 +212,7 @@ public sealed class SessionLineageTests : IDisposable {
         // The tree agrees: Stuck holds its work again, so it is no longer shown as taken over.
         Assert.Null((await store.SessionTreeAsync(Stuck.ToString(), back)).Nodes.Single(node => node.Id == Stuck.ToString()).TakenOverBy);
         var later = Now.AddHours(4);
-        await store.IngestAsync([Session("win-pc", "claude", Root, Working(origin: "human") with { TurnStartedAtUtc = later, LastActivityAtUtc = later })], later);
+        await store.IngestAsync([Session("workstation", "claude", Root, Working(origin: "human") with { TurnStartedAtUtc = later, LastActivityAtUtc = later })], later);
         // The original session holds its work again, so the old record no longer points elsewhere.
         Assert.Equal("taken-over", (await store.TakeOverSessionAsync(new(Stuck.ToString(), Root.ToString()), later)).State);
     }
@@ -226,7 +226,7 @@ public sealed class SessionLineageTests : IDisposable {
         await store.IngestAsync([Session("mac", "codex", Stuck, Working() with { TurnStartedAtUtc = back, LastActivityAtUtc = back })], back);
         Assert.Equal("taken-over", (await store.TakeOverSessionAsync(new(Side.ToString(), Stuck.ToString()), back)).State);
         var later = back.AddHours(2);
-        await store.IngestAsync([Session("win-pc", "claude", Root, Working(origin: "human") with { TurnStartedAtUtc = later, LastActivityAtUtc = later })], later);
+        await store.IngestAsync([Session("workstation", "claude", Root, Working(origin: "human") with { TurnStartedAtUtc = later, LastActivityAtUtc = later })], later);
         var reply = await store.TakeOverSessionAsync(new(Stuck.ToString(), Root.ToString()), later);
         Assert.Equal(("take-over-successor", Nested.ToString()), (reply.State, reply.By));
     }
@@ -234,7 +234,7 @@ public sealed class SessionLineageTests : IDisposable {
     [Fact]
     public async Task ASessionLiveOnAnotherMachineIsNotTakenOver() {
         using var store = await SeedAsync();
-        await store.IngestAsync([Session("win-pc", "codex", Stuck, Working())], Now);
+        await store.IngestAsync([Session("workstation", "codex", Stuck, Working())], Now);
         var reply = await store.TakeOverSessionAsync(new(LedgerScope.SessionItemId("mac", "codex", Stuck.ToString()), Nested.ToString()), Now);
         Assert.Equal("from-live-elsewhere", reply.State);
     }
@@ -328,8 +328,8 @@ public sealed class SessionLineageTests : IDisposable {
     public void AnAskLinksItsReturnSessionToTheBoundHelper() {
         var candidate = CoordinationLifecycleTests.Candidate;
         var request = new CoordinationRequest("ask-7", "goal", "help", "engine", "mac", null, new(), candidate, [], 1, "authorization",
-            ReturnTo: new("requester", "win-pc", "claude", Nested.ToString(), candidate));
-        var work = new CoordinationWork(request, "win-pc-sessions", 1, "completed", Now.AddMinutes(-30), ResultRef: "result-7",
+            ReturnTo: new("requester", "workstation", "claude", Nested.ToString(), candidate));
+        var work = new CoordinationWork(request, "workstation-sessions", 1, "completed", Now.AddMinutes(-30), ResultRef: "result-7",
             Stages: new() { ["session-bound"] = Now.AddMinutes(-29), ["terminal"] = Now.AddMinutes(-5) });
         var binding = new CoordinationSessionBinding("ask-7", 1, "grant", "helper", "mac", "codex", Helper.ToString(), "workspace", candidate);
 
