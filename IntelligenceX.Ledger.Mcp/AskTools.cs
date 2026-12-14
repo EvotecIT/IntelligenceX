@@ -228,7 +228,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
 
     [McpServerTool(Name = "pr_watch_merge", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true)]
     [Description("Merge a pull request once it's ready, on a repository the writer is configured to merge. Use it only when the user asked for the merge. " +
-        "expectedHead must be the full head you tested; the watch never retargets another commit, so a new push needs a new watch. The Ledger merges once " +
+        "expectedHead must be the full head you tested; the watch never retargets another commit, so a new push needs a new watch, which replaces this session's older ones for that pull request. The Ledger merges once " +
         "the checks pass, no review comment holds it and it has stayed so for the writer's quiet period. It replies to and resolves review comments " +
         "labelled P3, Minor, Trivial or Nitpick, and lists them in pr_watch_status as follow-ups; any other open comment holds the merge. Unless you " +
         "choose events, it wakes this session when a check fails, a conflict or a comment that holds the merge appears, or the pull request is merged or closed.")]

@@ -48,6 +48,16 @@ public sealed partial class CoordinationEngine {
                 Same(existing.Request with { Project = request.Project }, request), "pr-watch-id-conflict");
             return existing.View;
         }
+        // A session's new merge request for a pull request replaces its older ones. Those wait for a head that is gone, so
+        // all they could still do is wake the session. One already sending its merge is left to finish.
+        if (request.Action == "merge")
+            foreach (var older in state.PrWatches.Values.Where(entry => entry.Owner == caller.Id && entry.View.State == "watching" &&
+                entry.Request.Action == "merge" && entry.View.Merge?.State is not ("sending" or "uncertain") &&
+                entry.View.Number == request.Number && entry.View.Repo.Equals(request.Repo, StringComparison.OrdinalIgnoreCase) &&
+                entry.Request.SessionProvider == request.SessionProvider &&
+                CoordinationWake.SameSession(request.SessionProvider, entry.Request.SessionId, request.SessionId) &&
+                (caller.Role == "operator" || caller.AllowsProject(entry.Request.Project))).ToArray())
+                PullRequestWatchStatus(older.View.Id, caller, cancel: true);
         var watching = state.PrWatches.Values.Where(entry => entry.Owner == caller.Id && entry.View.State == "watching").ToArray();
         Require(watching.Length < MaximumClientWakes && watching.Count(entry =>
             entry.Request.SessionProvider == request.SessionProvider &&
@@ -165,6 +175,13 @@ public sealed partial class CoordinationEngine {
             if (entry.Request.Action == "review") view = view with { Review = review, ReviewHold = reviewHold };
             if (view.Merge is { } merge) view = view with { Merge = ObservedMerge(merge, read) };
             var pending = entry.Pending ?? [];
+            // A merge watch whose head is gone can't merge, so it reports only that the pull request closed, including from
+            // notices it queued before the push.
+            if (entry.Request.Action == "merge" && entry.Request.ExpectedHead != head) {
+                events = events.Where(name => name == "closed").ToArray();
+                pending = pending.Where(notice => notice.Events.Contains("closed"))
+                    .Select(notice => notice with { Events = ["closed"] }).ToArray();
+            }
             PrWatchObservation? pendingBaseline = null;
             // Merge notices still waiting behind an in-flight delivery. Never replay a cleared blocker.
             if (entry.Request.Action == "attention") {

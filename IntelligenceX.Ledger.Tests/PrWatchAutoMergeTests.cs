@@ -73,6 +73,39 @@ public sealed class PrWatchAutoMergeTests {
         Assert.NotNull(new CoordinationEngine(state, later, [Sessions]).ClaimPullRequestMerge(Ready(later), later, settle: Settle));
     }
 
+    // After a push, the session asks for a merge of the new head; the request for the old one must not keep waking it.
+    [Fact]
+    public void ASessionsNewMergeRequestReplacesItsOlderOneForThatPullRequest() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now, [Sessions]);
+        engine.WatchPullRequest(Merge, Sessions);
+        engine.WatchPullRequest(Merge with { Id = "other-session", SessionId = "Thread-B" }, Sessions);
+        engine.WatchPullRequest(Merge with { Id = "merge-2", ExpectedHead = new('c', 40) }, Sessions);
+        Assert.Equal("cancelled", engine.PullRequestWatchStatus("merge", Sessions).State);
+        Assert.Equal("watching", engine.PullRequestWatchStatus("merge-2", Sessions).State);
+        Assert.Equal("watching", engine.PullRequestWatchStatus("other-session", Sessions).State);
+    }
+
+    // A request whose head was pushed over can't merge, so new comments on the newer head are not its business.
+    [Fact]
+    public void AMergeRequestWhoseHeadMovedOnWakesItsSessionOnlyWhenThePullRequestCloses() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now, [Sessions]);
+        engine.WatchPullRequest(Merge, Sessions);
+        // The first comment wakes the session; the second waits behind that notice when the push lands.
+        Assert.Equal(1, engine.ObservePullRequest(WithThreads(Ready(Now), Thread("t1", "Data is lost here.")), Now));
+        Assert.Equal(0, engine.ObservePullRequest(WithThreads(Ready(Now.AddMinutes(1)), Thread("t1", "Data is lost here."),
+            Thread("t2", "This crashes.")), Now));
+        var pushed = Ready(Now.AddMinutes(2)) with { HeadSha = new('c', 40) };
+        Assert.Equal(0, engine.ObservePullRequest(WithThreads(pushed, Thread("t3", "Data is lost here too.")), Now));
+        var notified = engine.PullRequestWatchStatus("merge", Sessions).NotificationId!;
+        Assert.Empty(state.PrWatches["merge"].Pending!);
+
+        // Once the first notice is gone, the only thing left to report is the close.
+        state.Wakes.Remove(notified);
+        Assert.Equal(1, engine.ObservePullRequest(pushed with { CheckedAtUtc = Now.AddMinutes(3), State = "merged" }, Now));
+    }
+
     // Reviewers often post a minute or two after the checks; a merge must not beat them.
     [Fact]
     public void AnAgentsMergeWaitsUntilThePullRequestHasStayedReadyForTheQuietPeriod() {
