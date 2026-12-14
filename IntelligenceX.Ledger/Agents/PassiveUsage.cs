@@ -7,8 +7,8 @@ using IntelligenceX.Telemetry.Usage;
 namespace IntelligenceX.Ledger.Agents;
 
 /// <summary>One read-only tailer per machine. Rebuild from native logs on restart, then read only appended bytes.</summary>
-internal sealed class PassiveUsage {
-    private const int MaxFiles = 20000, MaxSamples = 500000, MaxLine = 1024 * 1024;
+internal sealed class PassiveUsage(int maxFiles = 20000, int maxSamples = 500000) {
+    private const int MaxLine = 1024 * 1024;
     private readonly Dictionary<string, Tail> _files = new(StringComparer.Ordinal);
     private sealed class Tail(string provider, string file) {
         internal readonly UsageCounters Counters = new(provider, file);
@@ -19,9 +19,9 @@ internal sealed class PassiveUsage {
 
     internal static async Task RunAsync(AgentSettings settings, CancellationToken stop) {
         var monitor = new PassiveUsage();
-        using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(settings.CoordinationConfig));
         while (!stop.IsCancellationRequested) {
             try {
+                using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(settings.CoordinationConfig));
                 var snapshot = monitor.Scan(Roots(), DateTimeOffset.UtcNow, stop);
                 await client.PublishModelUsageAsync(snapshot, stop).ConfigureAwait(false);
             } catch (Exception error) when (!stop.IsCancellationRequested && error is not OutOfMemoryException) {
@@ -59,16 +59,20 @@ internal sealed class PassiveUsage {
                     if (!folder.Exists || folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
                     foreach (var info in folder.EnumerateFiles("*.jsonl", options)) {
                         stop.ThrowIfCancellationRequested();
-                        if (info.LastWriteTimeUtc < cutoff || !seen.Add(info.FullName)) continue;
-                        if (seen.Count > MaxFiles || samples >= MaxSamples) { capped = true; break; }
+                        if (info.LastWriteTimeUtc < cutoff || seen.Contains(info.FullName)) continue;
+                        if (seen.Count >= maxFiles || samples >= maxSamples) { capped = true; break; }
+                        seen.Add(info.FullName);
                         try {
                             if (!_files.TryGetValue(info.FullName, out var tail) || info.Length < tail.Offset ||
                                 info.Length == tail.Offset && info.LastWriteTimeUtc != tail.Write)
                                 _files[info.FullName] = tail = new(provider, info.FullName);
-                            if (info.Length > tail.Offset) Read(info, tail, buffer, MaxSamples - samples, stop);
+                            tail.Counters.AdvanceWindow(cutoff, now);
+                            var remaining = maxSamples - samples;
+                            if (info.Length > tail.Offset) Read(info, tail, buffer, remaining, stop);
                             tail.Write = info.LastWriteTimeUtc;
                             samples += tail.Counters.Samples.Count;
-                            if (tail.Incomplete) failed++;
+                            if (tail.Incomplete || tail.Offset < info.Length && samples < maxSamples) failed++;
+                            if (samples > maxSamples) capped = true;
                         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                             _files.Remove(info.FullName);
                             failed++;
@@ -80,6 +84,12 @@ internal sealed class PassiveUsage {
         foreach (var key in _files.Keys.Where(k => !seen.Contains(k)).ToArray()) _files.Remove(key);
         var events = _files.Values.SelectMany(t => t.Counters.Samples.Values)
             .Where(s => s.At >= cutoff && s.At <= now).GroupBy(s => s.Key).Select(g => g.MaxBy(s => s.Tokens.Total)!).ToArray();
+        // A later file can already have cached samples when an earlier file grows. Keep the tail's
+        // counter baseline and offset, but never send a report above the receiver's sample limit.
+        if (events.Length > maxSamples) {
+            capped = true;
+            events = events.OrderByDescending(s => s.At).Take(maxSamples).ToArray();
+        }
         var rows = new List<ModelUsageRow>();
         foreach (int days in new[] { 1, 7, 30 }) {
             var groups = events.Where(s => s.At >= now.UtcDateTime.Date.AddDays(1 - days))
@@ -96,7 +106,21 @@ internal sealed class PassiveUsage {
                     Sum(t => t.Reasoning), group.Count(s => s.Tokens.Reasoning.HasValue), Percentile(.5), Percentile(.9)));
             }
         }
-        return new(now, _files.Count, failed, _files.Values.Sum(t => t.Counters.Missing), capped || samples >= MaxSamples, rows.ToArray());
+        return new(now, _files.Count, failed, _files.Values.Sum(t => t.Counters.Missing), capped || samples >= maxSamples, rows.ToArray());
+    }
+
+    // Skip only records whose top-level type is already known to carry no usage or model context.
+    private static bool MayContainUsage(ReadOnlySpan<byte> prefix) {
+        try {
+            var json = new Utf8JsonReader(prefix, isFinalBlock: false, state: default);
+            while (json.Read()) {
+                if (json.CurrentDepth != 1 || json.TokenType != JsonTokenType.PropertyName || !json.ValueTextEquals("type"u8)) continue;
+                if (!json.Read() || json.TokenType != JsonTokenType.String) return true;
+                return json.ValueTextEquals("event_msg"u8) || json.ValueTextEquals("turn_context"u8) ||
+                    json.ValueTextEquals("session_meta"u8) || json.ValueTextEquals("assistant"u8);
+            }
+        } catch (JsonException) { }
+        return true;
     }
 
     // Consume complete JSONL records only. Oversize lines are drained without allocating a string or retaining content.
@@ -127,7 +151,11 @@ internal sealed class PassiveUsage {
                 tail.Offset = stream.Position - length + start;
             }
             used = length - start;
-            if (used == MaxLine) { skipping = true; used = 0; tail.Incomplete = true; }
+            if (used == MaxLine) {
+                if (!skipping && MayContainUsage(buffer.AsSpan(0, used))) tail.Incomplete = true;
+                skipping = true;
+                used = 0;
+            }
             else if (used > 0) Buffer.BlockCopy(buffer, start, buffer, 0, used);
         }
     }

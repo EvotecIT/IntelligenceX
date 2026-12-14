@@ -18,6 +18,7 @@ public sealed partial class CoordinationStore {
             !(r.Cached > r.Input || r.Written > r.Input || r.Reasoning > r.Output) &&
             r.ReasoningSamples >= 0 && r.ReasoningSamples <= r.Samples && r.Reasoning.HasValue == (r.ReasoningSamples > 0) &&
             r.MedianSessionDay >= 0 && r.P90SessionDay >= r.MedianSessionDay) &&
+        value.Rows.GroupBy(r => r.Days).All(g => g.Count() <= 40) &&
         value.Rows.DistinctBy(r => (r.Days, r.Provider, r.Model, r.Effort)).Count() == value.Rows.Length;
 
     internal async Task<bool> PublishUsageAsync(string machine, ModelUsageSnapshot snapshot, CancellationToken token) {

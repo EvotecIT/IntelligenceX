@@ -297,7 +297,9 @@ internal sealed partial class AgentService {
             if (_cachesPolicy) await LocalCoordination.CachePolicyAsync(_settings, _ledger, ack, stop).ConfigureAwait(false);
         } catch (Exception error) when (error is HttpRequestException or IOException or TaskCanceledException or
             CoordinationCommandRejectedException or JsonException && !stop.IsCancellationRequested) {
-            _acceptsScratch = _acceptsObservations = false;
+            // A transport outage says nothing about feature support. Renegotiate if the writer rejects the payload.
+            if (error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.UnprocessableEntity })
+                _acceptsScratch = _acceptsObservations = false;
             Log("heartbeat-unavailable", error.GetType().Name + ": " + error.Message);
             // The Ledger answered and refused this host (not enrolled, removed, or its token revoked): the bootstrap policy
             // must not keep serving it, so the store waits for a policy the Ledger gives.

@@ -21,11 +21,15 @@ public sealed class PassiveUsageTests : IDisposable {
         File.WriteAllText(path, string.Join("\n", Context("medium"), Tokens(1), Tokens(1), Context("high"), Tokens(3)));
         var reader = new PassiveUsage();
         ModelUsageSnapshot Scan() => reader.Scan([("codex", _root)], now, default);
-        var first = Assert.Single(Scan().Rows, r => r.Days == 7);
+        var partial = Scan();
+        Assert.Equal(1, partial.IncompleteFiles);
+        var first = Assert.Single(partial.Rows, r => r.Days == 7);
         Assert.Equal(10, first.Input);
         Assert.Equal(1, first.Samples);
         File.AppendAllText(path, "\n");
-        var second = Assert.Single(Scan().Rows, r => r.Days == 7 && r.Effort == "high");
+        var complete = Scan();
+        Assert.Equal(0, complete.IncompleteFiles);
+        var second = Assert.Single(complete.Rows, r => r.Days == 7 && r.Effort == "high");
         Assert.Equal(20, second.Input);
         Assert.Equal(10, second.Cached);
         Assert.Equal(4, second.Reasoning);
@@ -60,6 +64,60 @@ public sealed class PassiveUsageTests : IDisposable {
         Assert.Equal(42, week.P90SessionDay);
         Assert.Equal(3, Assert.Single(report.Rows, r => r.Days == 30).Samples);
         Assert.DoesNotContain("private", JsonSerializer.Serialize(report));
+    }
+
+    [Theory]
+    [InlineData("ultra")]
+    [InlineData("persistent")]
+    public void CodexEffortSurvivesLargeUnrelatedRecords(string effort) {
+        var now = DateTimeOffset.UtcNow;
+        var path = Path.Combine(_root, "sample.jsonl");
+        File.WriteAllLines(path, [
+            JsonSerializer.Serialize(new { type = "response_item", data = new string('a', 2500000) }),
+            JsonSerializer.Serialize(new { type = "turn_context", timestamp = now, payload = new { effort } }),
+            JsonSerializer.Serialize(new { type = "event_msg", timestamp = now, payload = new { type = "token_count",
+                info = new { total_token_usage = new { input_tokens = 1, output_tokens = 2 } } } })
+        ]);
+        var report = new PassiveUsage().Scan([("codex", _root)], now, default);
+        Assert.Equal(0, report.IncompleteFiles);
+        Assert.Equal(effort, Assert.Single(report.Rows, r => r.Days == 7).Effort);
+    }
+
+    [Fact]
+    public void ExpiredSamplesReleaseBudgetAndPreserveCodexBaseline() {
+        var path = Path.Combine(_root, "sample.jsonl");
+        var now = DateTimeOffset.UtcNow;
+        string Line(int n, DateTimeOffset at) => JsonSerializer.Serialize(new { timestamp = at, type = "event_msg",
+            payload = new { type = "token_count", info = new { total_token_usage = new { input_tokens = n * 10, output_tokens = n } } } });
+        var monitor = new PassiveUsage(maxSamples: 1);
+        File.WriteAllLines(path, [Line(1, now.AddDays(-29)), Line(2, now)]);
+        var full = monitor.Scan([("codex", _root)], now, default);
+        Assert.True(full.Truncated);
+        Assert.Equal(0, full.IncompleteFiles);
+        var next = monitor.Scan([("codex", _root)], now.AddDays(1), default);
+        Assert.Equal(10, Assert.Single(next.Rows, r => r.Days == 7).Input);
+    }
+
+    [Fact]
+    public void CachedTailsStayWithinUploadBoundsAfterNewFilesAndAppends() {
+        var now = DateTimeOffset.UtcNow;
+        string Line(string id) => JsonSerializer.Serialize(new { timestamp = now, type = "assistant",
+            message = new { id, model = "claude-test", usage = new { input_tokens = 20, output_tokens = 10 } } });
+        var roots = new[] { "one", "two", "three" }.Select(name => ("claude", Directory.CreateDirectory(Path.Combine(_root, name)).FullName)).ToArray();
+        foreach (var (_, folder) in roots)
+            File.WriteAllLines(Path.Combine(folder, "log.jsonl"), [Line(folder + "-a"), Line(folder + "-b")]);
+        var monitor = new PassiveUsage(maxFiles: 2, maxSamples: 4);
+        monitor.Scan(roots.Take(2), now, default);
+        File.AppendAllLines(Path.Combine(roots[0].Item2, "log.jsonl"), [Line("extra")]);
+        var next = monitor.Scan(roots, now, default);
+        Assert.True(next.Truncated);
+        Assert.Equal(4, Assert.Single(next.Rows, r => r.Days == 7).Samples);
+        var limited = new PassiveUsage(maxFiles: 2);
+        limited.Scan(roots.Take(2), now, default);
+        var changed = limited.Scan(roots.Reverse(), now, default);
+        Assert.True(changed.Truncated);
+        Assert.Equal(2, changed.Files);
+        Assert.Equal(4, Assert.Single(changed.Rows, r => r.Days == 7).Samples);
     }
 
     [Fact]

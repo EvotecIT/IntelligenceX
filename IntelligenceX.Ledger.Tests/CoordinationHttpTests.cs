@@ -31,6 +31,8 @@ public sealed class CoordinationHttpTests {
             var report = new ModelUsageSnapshot(DateTimeOffset.UtcNow, 1, 0, 0, false, [row]);
             await Assert.ThrowsAnyAsync<HttpRequestException>(() => guest.PublishModelUsageAsync(report, token));
             await Assert.ThrowsAnyAsync<HttpRequestException>(() => host.PublishModelUsageAsync(report with { Rows = [row with { Model = "private text" }] }, token));
+            var excessive = report with { Rows = Enumerable.Range(1, 41).Select(i => row with { Model = "gpt-" + i }).ToArray() };
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => host.PublishModelUsageAsync(excessive, token));
             await host.PublishModelUsageAsync(report, token);
             await host.PublishModelUsageAsync(report, token);
             var machine = Assert.Single((await reader.ModelUsageAsync(7, token)).Machines);

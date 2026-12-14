@@ -12,6 +12,16 @@ internal sealed class UsageCounters(string provider, string file) {
     internal sealed record Sample(string Key, string Session, DateTimeOffset At, string Provider, string Model, string? Effort, Counts Tokens);
     internal readonly Dictionary<string, Sample> Samples = new(StringComparer.Ordinal);
     internal int Missing;
+    private DateTimeOffset _cutoff;
+    private DateTimeOffset _until = DateTimeOffset.MaxValue;
+
+    internal void AdvanceWindow(DateTimeOffset cutoff, DateTimeOffset now) {
+        _until = now.AddSeconds(10);
+        if (_cutoff == cutoff) return;
+        _cutoff = cutoff;
+        foreach (var key in Samples.Where(pair => pair.Value.At < cutoff).Select(pair => pair.Key).ToArray())
+            Samples.Remove(key);
+    }
     private string _session = file;
     private string _model = "unknown";
     private string? _effort;
@@ -27,7 +37,8 @@ internal sealed class UsageCounters(string provider, string file) {
         (value == "unknown" || value.StartsWith("gpt-", StringComparison.Ordinal) || value.StartsWith("claude-", StringComparison.Ordinal)
         || value.StartsWith("codex-", StringComparison.Ordinal) || value.StartsWith("o", StringComparison.Ordinal) && value.Length > 1 && char.IsAsciiDigit(value[1]))
         && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
-    internal static string? Effort(string? value) => value is "none" or "minimal" or "low" or "medium" or "high" or "xhigh" or "max" or "ultrahigh" ? value : null;
+    internal static string? Effort(string? value) => value is "none" or "minimal" or "ultrahigh" ||
+        Coordination.CoordinationValidation.Effort(value) ? value : null;
 
     internal void Read(JsonElement root) {
         var type = Text(root, "type");
@@ -72,6 +83,7 @@ internal sealed class UsageCounters(string provider, string file) {
     }
 
     private void Add(string key, DateTimeOffset at, Counts tokens) {
+        if (at < _cutoff || at > _until) return;
         if (tokens.Total == 0 || tokens.Cached > tokens.Input || tokens.Written > tokens.Input || tokens.Reasoning > tokens.Output) {
             Missing++;
             return;
