@@ -206,7 +206,11 @@ public sealed class ClaudeAppJobsTests : IDisposable {
             await HookAsync(Other, "UserPromptSubmit", ClaudeAppJobs.Off, bypass);
             await HookAsync(Other, "UserPromptSubmit", "Write the docs.", bypass);
             Assert.Null(ClaudeAppJobs.Host(_state));
+            await HookAsync(Chat, "UserPromptSubmit", "Fix the parser.", bypass);
+            await HookAsync(Chat, "UserPromptSubmit", "Fix the parser.", "default");
+            Assert.Null(ClaudeAppJobs.Host(_state));
             await HookAsync(Other, "UserPromptSubmit", ClaudeAppJobs.On, bypass);
+            await HookAsync(Other, "UserPromptSubmit", "Write the docs.", "default");
             Assert.Equal(Other, ClaudeAppJobs.Host(_state));
         } finally { Environment.SetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT", entryPoint); }
     }
@@ -222,6 +226,9 @@ public sealed class ClaudeAppJobsTests : IDisposable {
             TimeSpan.FromHours(3), () => Task.CompletedTask, limit.Token);
         await Task.Delay(TimeSpan.FromSeconds(1), limit.Token);
         Assert.False(turn.IsCompleted);
+        // The end of an earlier turn, reported late, says nothing about this one.
+        ClaudeAppJobs.TurnEnded(_state, Chat, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(1));
+        Assert.True(ClaudeAppJobs.Busy(_state, Chat));
         await HookAsync(Chat, "Stop");
         Assert.Equal("rejected", (await turn).Status);
     }
