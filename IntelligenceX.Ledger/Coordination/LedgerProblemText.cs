@@ -4,17 +4,17 @@ namespace IntelligenceX.Ledger.Coordination;
 
 /// <summary>Keeps report text fit for a public issue: no credentials, private paths or long identifiers.</summary>
 internal static partial class LedgerProblemText {
-    [GeneratedRegex(@"(?i)\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(bearer|basic)\s+\S+)|[""']?[\w-]*(token|password|passwd|secret|api_?key|key|authorization)[\w-]*[""']?\s*[=:]\s*((bearer|basic|token)\s+)?(""(\\.|[^""\\])*""|'(\\.|[^'\\])*'|[^\s,;}]+)")]
+    [GeneratedRegex(@"(?i)\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(bearer|basic)\s+\S+)|[""']?[\w-]*(token|password|passwd|passphrase|pwd|secret|api_?key|key|authorization)[\w-]*[""']?\s*[=:]\s*((bearer|basic|token)\s+)?(""(\\.|[^""\\])*""|'(\\.|[^'\\])*'|[^\s,;}]+)")]
     private static partial Regex Secret();
 
     // A following word that holds a separator belongs to the path too, so "C:\Users\Jane Doe\x" goes whole.
-    [GeneratedRegex(@"(?i)([a-z]:\\|\\\\|/(Users|home|Volumes|private|var|tmp)/)[^\s'""`,;)]*(\s+[^\s'""`,;)\\/]*[\\/][^\s'""`,;)]*)*")]
+    [GeneratedRegex(@"(?i)([a-z]:\\|\\\\|/(Users|home|root|Volumes|private|var|tmp|opt|srv|mnt)/)[^\s'""`,;)]*(\s+[^\s'""`,;)\\/]*[\\/][^\s'""`,;)]*)*")]
     private static partial Regex PrivatePath();
 
     [GeneratedRegex(@"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b|\b[A-Za-z0-9+/=_-]{41,}\b")]
     private static partial Regex LongIdentifier();
 
-    [GeneratedRegex(@"(?i)(?<=\b[a-z][a-z0-9+.-]*://)[^\s/?#@""'<>,;{}]+@")]
+    [GeneratedRegex(@"(?i)(?<=\b[a-z][a-z0-9+.-]*://)[^\s/?#@""'<>{}]+@")]
     private static partial Regex UrlUser();
 
     [GeneratedRegex(@"\d+")]

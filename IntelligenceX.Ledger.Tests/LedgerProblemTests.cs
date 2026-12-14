@@ -123,6 +123,9 @@ public sealed class LedgerProblemTests {
         var nearUrl = engine.ReportProblem(new("ask", "failure", "Near a link",
             "{\"url\":\"https://example.com\",\"password\":\"front@private-suffix\"}"), Pc);
         Assert.Equal("{\"url\":\"https://example.com\",[credential]}", state.Problems[nearUrl.Id].Detail);
+        var aliases = engine.ReportProblem(new("ask", "failure", "Aliases",
+            "{\"pwd\":\"one\"} https://user:a;b,c@example.com/x /root/private/finance.json"), Pc);
+        Assert.Equal("{[credential]} https://[credential]@example.com/x [path]", state.Problems[aliases.Id].Detail);
 
         var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
         var body = filer.Body(problem, closed: 7);
