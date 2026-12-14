@@ -237,6 +237,143 @@ final class IXCodexConversationTests: XCTestCase {
         XCTAssertTrue(requests.isEmpty)
     }
 
+    func testIncompleteSiblingRejectsWholeCompletedBatch() async throws {
+        let call = ["type": "function_call", "name": "read", "arguments": "{}", "call_id": "valid"]
+        var unfinished = call
+        unfinished["call_id"] = "unfinished"
+        unfinished["status"] = "incomplete"
+        let queue = ResponseQueue(responses: [.init(statusCode: 200, body: sse(response: [
+            "status": "completed", "output": [call, unfinished]
+        ]))])
+        let executor = BatchRecordingToolExecutor()
+        do {
+            _ = try await IXCodexConversation(client: makeClient(queue)).run(
+                input: [.text("Check")], instructions: "Help.",
+                tools: [.init(name: "read", description: "Read", parameters: .object(["type": .string("object")]))],
+                executor: executor)
+            XCTFail("Accepted an incomplete batch")
+        } catch IXCodexError.malformedToolCall { }
+        let batches = await executor.batches
+        XCTAssertTrue(batches.isEmpty)
+    }
+
+    func testCompletedStreamCannotDropAnUnfinishedSibling() throws {
+        let data = Data("""
+        data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"a","name":"read","arguments":"{}"}}
+
+        data: {"type":"response.output_item.added","item":{"type":"function_call","id":"i","call_id":"b","name":"read","arguments":"{}"}}
+
+        data: {"type":"response.completed","response":{"status":"completed","output":[]}}
+
+        """.utf8)
+        XCTAssertThrowsError(try IXCodexSSEParser().parse(data))
+    }
+
+    func testTerminalToolCallIDMatchesStreamedArguments() throws {
+        let data = Data("""
+        data: {"type":"response.output_item.added","item":{"type":"function_call","id":"i","tool_call_id":"b","name":"read"}}
+
+        data: {"type":"response.function_call_arguments.delta","item_id":"i","delta":"{}"}
+
+        data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","tool_call_id":"b","name":"read","arguments":"{}"}]}}
+
+        """.utf8)
+        XCTAssertNotNil(try IXCodexSSEParser().parse(data).completedResponse)
+    }
+
+    func testBufferedInterruptionRetainsDraftWithoutObserver() async throws {
+        let partial = Data("""
+        data: {"type":"response.output_text.delta","delta":"Dr"}
+
+        data: {"type":"response.output_text.delta",
+        data: "delta":"aft"}
+
+        """.utf8)
+        try await assertBufferedDraftRetained(partial)
+    }
+
+    func testBufferedInterruptionRetainsCompleteEventsBeforeTruncatedUTF8() async throws {
+        for separator in ["\n\n", "\r\n\r\n"] {
+            var partial = Data(#"data: {"type":"response.output_text.delta","delta":"Draft"}"#.utf8)
+            partial.append(contentsOf: separator.utf8)
+            partial.append(contentsOf: #"data: {"type":"response.output_text.delta","delta":""#.utf8)
+            partial.append(contentsOf: "🟠".utf8.dropLast())
+            XCTAssertThrowsError(try IXCodexSSEParser().parse(partial))
+            try await assertBufferedDraftRetained(partial)
+        }
+    }
+
+    private func assertBufferedDraftRetained(_ partial: Data) async throws {
+        let queue = ResponseQueue(responses: Array(repeating: .init(statusCode: 200, body: partial), count: 2))
+        let conversation = IXCodexConversation(client: makeClient(queue))
+        for prompt in ["Question", "Continue"] {
+            do {
+                _ = try await conversation.run(input: [.text(prompt)], instructions: "Help.")
+                XCTFail("Expected interruption")
+            } catch IXCodexError.invalidResponse { }
+        }
+        let requests = await queue.requests
+        let body = try IXJSONValue.decode(try XCTUnwrap(requests.last?.httpBody))
+        XCTAssertEqual(body["input"]?.arrayValue?.compactMap { $0["content"]?.arrayValue?.first?["text"]?.stringValue },
+                       ["Question", "Draft\n[Interrupted response]", "Continue"])
+    }
+
+    func testInterruptedStreamsNeverCompleteOrDispatchPendingCalls() async throws {
+        for end in ["", "response.incomplete", "response.done", "response.completed"] {
+            let body = """
+            data: {"type":"response.output_text.delta","delta":"Partial"}
+
+            data: {"type":"response.output_item.added","item":{"type":"function_call","id":"i","call_id":"c","name":"read","arguments":"{}"}}
+
+            data: {"type":"\(end)","response":{"status":"incomplete"}}
+
+            """
+            let queue = ResponseQueue(responses: [.init(statusCode: 200, body: Data(body.utf8))])
+            let executor = BatchRecordingToolExecutor()
+            do {
+                _ = try await IXCodexConversation(client: makeClient(queue)).run(
+                    input: [.text("Check")], instructions: "Help.",
+                    tools: [.init(name: "read", description: "Read", parameters: .object(["type": .string("object")]))],
+                    executor: executor)
+                XCTFail("Accepted an interrupted stream")
+            } catch IXCodexError.invalidResponse { }
+            let batches = await executor.batches
+            XCTAssertTrue(batches.isEmpty)
+        }
+    }
+
+    func testInterruptedDraftIsPresentInNextRequestWithoutPendingCalls() async throws {
+        let partial = Data("""
+        data: {"type":"response.output_text.delta","delta":"Par"}
+
+        data: {"type":"response.output_text.delta",
+        data: "delta":"tial"}
+
+        data: {"type":"response.output_item.added","item":{"type":"function_call","id":"i","call_id":"c","name":"read","arguments":"{}"}}
+
+        """.replacingOccurrences(of: "\n", with: "\r\n").utf8)
+        let http = StreamingHTTPClient(chunks: partial.map { Data([$0]) })
+        let auth = IXCodexAuthSession(credentialStore: IXMemoryCodexCredentialStore(bundle: .init(
+            accessToken: "access", refreshToken: "refresh", expiresAt: .distantFuture, accountID: "account"
+        )), httpClient: http)
+        let conversation = IXCodexConversation(client: IXCodexClient(authSession: auth, httpClient: http))
+        for prompt in ["Question", "Continue"] {
+            let deltas = TextDeltaRecorder()
+            do {
+                _ = try await conversation.run(input: [.text(prompt)], instructions: "Help.",
+                    onTextDelta: { await deltas.append($0) })
+                XCTFail("Expected interruption")
+            } catch IXCodexError.invalidResponse { }
+            let observed = await deltas.values
+            XCTAssertEqual(observed, ["Par", "tial"])
+        }
+        let body = try IXJSONValue.decode(try XCTUnwrap(http.lastBody))
+        let input = try XCTUnwrap(body["input"]?.arrayValue)
+        XCTAssertEqual(input.count, 3)
+        XCTAssertEqual(input.compactMap { $0["content"]?.arrayValue?.first?["text"]?.stringValue },
+                       ["Question", "Partial\n[Interrupted response]", "Continue"])
+    }
+
     func testStreamingTransportDeliversTextDeltasInOrder() async throws {
         let body = Data("""
         data: {"type":"response.output_text.delta","delta":"Hello "}
@@ -282,8 +419,11 @@ final class IXCodexConversationTests: XCTestCase {
     func testResetSuppressesLaterHostedDeltasFromTheSameChunk() async throws {
         let body = Data("""
         data: {"type":"response.output_text.delta","delta":"First"}
+
         data: {"type":"response.output_text.delta","delta":"Stale"}
+
         data: {"type":"response.completed","response":{"id":"streamed","status":"completed","output":[]}}
+
         data: [DONE]
 
         """.utf8)
@@ -324,6 +464,28 @@ final class IXCodexConversationTests: XCTestCase {
         }
         let recordedDeltas = await deltas.values
         XCTAssertEqual(recordedDeltas, ["First"])
+    }
+
+    func testCancellationPreservesOnlyTheActiveDraft() async throws {
+        let http = StreamingHTTPClient(chunks: [Data("data: {\"type\":\"response.output_text.delta\",\"delta\":\"First\"}\n\n".utf8)])
+        let auth = IXCodexAuthSession(credentialStore: IXMemoryCodexCredentialStore(bundle: .init(
+            accessToken: "access", refreshToken: "refresh", expiresAt: .distantFuture, accountID: "account"
+        )), httpClient: http)
+        let gate = CancellationIgnoringVoidGate()
+        let conversation = IXCodexConversation(client: IXCodexClient(authSession: auth, httpClient: http))
+        let run = Task {
+            try await conversation.run(input: [.text("Hello")], instructions: "Help.", onTextDelta: { _ in
+                await gate.wait()
+            })
+        }
+        await gate.waitUntilStarted()
+        run.cancel()
+        await gate.release()
+        do { _ = try await run.value; XCTFail("Expected cancellation") } catch is CancellationError {}
+        _ = try? await conversation.run(input: [.text("Continue")], instructions: "Help.")
+        let body = try IXJSONValue.decode(try XCTUnwrap(http.lastBody))
+        XCTAssertEqual(body["input"]?.arrayValue?.compactMap { $0["content"]?.arrayValue?.first?["text"]?.stringValue },
+                       ["Hello", "First\n[Interrupted response]", "Continue"])
     }
 
     func testCallerCancellationWinsOverCancellationIgnoringResponseError()
@@ -1398,6 +1560,20 @@ final class IXCodexConversationTests: XCTestCase {
         XCTAssertNotNil(reused["tools"]?.arrayValue?.first?["function"]?["input_schema"])
     }
 
+    func testFallbackUsesAccountCatalogBeforeStaticDefaults() async throws {
+        let queue = ResponseQueue(responses: [
+            .json(400, ["error": ["message": "The model is not supported for this ChatGPT account"]]),
+            .json(200, ["models": [["slug": "hidden", "visibility": "hide"], ["slug": "available"]]]),
+            .init(statusCode: 200, body: sse(response: [
+                "status": "completed", "output": [["type": "message", "content": [["type": "output_text", "text": "OK"]]]]
+            ]))
+        ])
+        _ = try await IXCodexConversation(client: makeClient(queue)).run(input: [.text("Hi")], instructions: "Help.")
+        let requests = await queue.requests
+        let body = try IXJSONValue.decode(try XCTUnwrap(requests.last?.httpBody))
+        XCTAssertEqual(body["model"]?.stringValue, "available")
+    }
+
     func testUnsupportedDefaultModelFallsBackWithoutLosingInput() async throws {
         let state = ResponseQueue(responses: [
             .json(400, ["error": ["message": "The model is not supported for this ChatGPT account"]]),
@@ -1541,6 +1717,10 @@ final class IXCodexConversationTests: XCTestCase {
                     ["effort": "high", "description": "Deep"],
                 ],
             ], [
+                "slug": " gpt-home ",
+            ], [
+                "slug": "  ",
+            ], [
                 "slug": "codex-auto-review",
                 "display_name": "Codex Auto Review",
                 "visibility": "hide",
@@ -1563,7 +1743,7 @@ final class IXCodexConversationTests: XCTestCase {
         ))
         XCTAssertEqual(
             components.queryItems?.first(where: { $0.name == "client_version" })?.value,
-            "0.170.0"
+            "0.177.4"
         )
     }
 
@@ -2460,18 +2640,23 @@ actor TextDeltaRecorder {
 
 final class StreamingHTTPClient: IXHTTPStreamingClient, @unchecked Sendable {
     private let chunks: [Data]
+    private let lock = NSLock()
+    private var body: Data?
+    var lastBody: Data? { lock.withLock { body } }
 
     init(chunks: [Data]) {
         self.chunks = chunks
     }
 
     func send(_ request: URLRequest) async throws -> IXHTTPResponse {
-        IXHTTPResponse(statusCode: 200, body: chunks.reduce(into: Data()) {
+        lock.withLock { body = request.httpBody }
+        return IXHTTPResponse(statusCode: 200, body: chunks.reduce(into: Data()) {
             $0.append($1)
         })
     }
 
     func stream(_ request: URLRequest) async throws -> IXHTTPStreamingResponse {
+        lock.withLock { body = request.httpBody }
         let chunks = chunks
         return IXHTTPStreamingResponse(
             statusCode: 200,

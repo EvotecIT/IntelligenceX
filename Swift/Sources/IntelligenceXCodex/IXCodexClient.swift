@@ -64,10 +64,11 @@ public actor IXCodexClient {
                     throw responseError(response)
                 }
                 let value = try IXJSONValue.decode(response.body)
-                let items = value.arrayValue
+                guard let items = value.arrayValue
                     ?? value["models"]?.arrayValue
                     ?? value["data"]?.arrayValue
-                    ?? []
+                else { throw IXCodexError.invalidResponse("Invalid model catalog.") }
+                var seen = Set<String>()
                 let models = items.compactMap { item -> IXCodexModel? in
                     guard let object = item.objectValue else { return nil }
                     if let visibility = object["visibility"]?.stringValue,
@@ -79,7 +80,9 @@ public actor IXCodexClient {
                           // a request-ready slug. The Responses route accepts
                           // the slug, while the internal ID may be rejected for
                           // ChatGPT-backed accounts.
-                          let id = object["slug"]?.stringValue ?? object["id"]?.stringValue else { return nil }
+                          let id = (object["slug"]?.stringValue ?? object["id"]?.stringValue)?
+                            .trimmingCharacters(in: .whitespacesAndNewlines),
+                          !id.isEmpty, seen.insert(id).inserted else { return nil }
                     let reasoningItems = object["supported_reasoning_levels"]?.arrayValue
                         ?? object["supported_reasoning_efforts"]?.arrayValue
                         ?? object["supportedReasoningEfforts"]?.arrayValue
@@ -154,7 +157,9 @@ public actor IXCodexClient {
             throw lastError
         }
         try Task.checkCancellation()
-        return [IXCodexModel(id: configuration.defaultModel)]
+        modelCapabilitiesAccountID = accountID
+        modelCapabilities = [:]
+        return []
     }
 
     public func accountUsage(
@@ -258,6 +263,7 @@ public actor IXCodexClient {
         webSearch: IXCodexWebSearchOptions?,
         imageGeneration: IXCodexImageGenerationOptions?,
         onTextDelta: IXCodexTextDeltaHandler? = nil,
+        onBufferedInterruption: IXCodexTextDeltaHandler? = nil,
         retryUnauthorized: Bool = true
     ) async throws -> IXCodexTurn {
         try IXCodexToolSchemaValidator.validate(tools)
@@ -275,6 +281,7 @@ public actor IXCodexClient {
                 webSearch: webSearch,
                 imageGeneration: imageGeneration,
                 onTextDelta: onTextDelta,
+                onBufferedInterruption: onBufferedInterruption,
                 retryUnauthorized: retryUnauthorized,
                 recoveredBundle: authorization
             )
@@ -293,6 +300,7 @@ public actor IXCodexClient {
                         webSearch: webSearch,
                         imageGeneration: imageGeneration,
                         onTextDelta: onTextDelta,
+                        onBufferedInterruption: onBufferedInterruption,
                         retryUnauthorized: retryUnauthorized,
                         recoveredBundle: authorization
                     )
@@ -410,6 +418,7 @@ public actor IXCodexClient {
         webSearch: IXCodexWebSearchOptions?,
         imageGeneration: IXCodexImageGenerationOptions?,
         onTextDelta: IXCodexTextDeltaHandler?,
+        onBufferedInterruption: IXCodexTextDeltaHandler? = nil,
         retryUnauthorized: Bool,
         recoveredBundle: IXCodexAuthSession.RequestAuthorization? = nil
     ) async throws -> IXCodexTurn {
@@ -477,6 +486,7 @@ public actor IXCodexClient {
                     webSearch: webSearch,
                     imageGeneration: imageGeneration,
                     onTextDelta: onTextDelta,
+                    onBufferedInterruption: onBufferedInterruption,
                     retryUnauthorized: false,
                     recoveredBundle: recovered
                 )
@@ -491,7 +501,17 @@ public actor IXCodexClient {
                 throw error
             }
             if !tools.isEmpty { preferredToolWireFormat = format }
-            return try parseTurn(response.body, imageGeneration: imageGeneration)
+            do {
+                return try parseTurn(response.body, imageGeneration: imageGeneration)
+            } catch {
+                // A send-only transport has no incremental callback. Recover
+                // the partial draft once, without replaying streamed deltas.
+                if let onBufferedInterruption, onTextDelta == nil || !(httpClient is any IXHTTPStreamingClient) {
+                    let draft = IXCodexSSEParser().interruptedDraft(response.body)
+                    if !draft.isEmpty { await onBufferedInterruption(draft) }
+                }
+                throw error
+            }
         }
         throw lastError ?? IXCodexError.invalidResponse("Tool schema fallback exhausted")
     }
@@ -503,7 +523,8 @@ public actor IXCodexClient {
     ) async throws -> IXHTTPResponse {
         let response = try await client.stream(request)
         var body = Data()
-        var lineBuffer = Data()
+        var eventStart = 0
+        var lineStart = 0
         for try await chunk in response.body {
             try Task.checkCancellation()
             guard body.count <= Self.maximumBufferedStreamingResponseBytes - chunk.count else {
@@ -511,22 +532,20 @@ public actor IXCodexClient {
                     "The streaming response exceeded the local safety limit"
                 )
             }
+            let chunkStart = body.count
             body.append(chunk)
-            lineBuffer.append(chunk)
-            while let newline = lineBuffer.firstIndex(of: 0x0A) {
-                let lineData = Data(lineBuffer[..<newline])
-                lineBuffer.removeSubrange(...newline)
-                await emitTextDelta(
-                    fromSSELine: lineData,
-                    handler: onTextDelta
-                )
+            // Blank lines frame events. Scan each byte once, even when a
+            // chunk boundary falls inside CRLF or a multibyte character.
+            for index in chunkStart..<body.count where body[index] == 0x0A {
+                if index == lineStart || (index == lineStart + 1 && body[lineStart] == 0x0D) {
+                    await emitTextDelta(fromEvent: body[eventStart..<lineStart], handler: onTextDelta)
+                    eventStart = index + 1
+                }
+                lineStart = index + 1
             }
         }
-        if !lineBuffer.isEmpty {
-            await emitTextDelta(
-                fromSSELine: lineBuffer,
-                handler: onTextDelta
-            )
+        if eventStart < body.count {
+            await emitTextDelta(fromEvent: body[eventStart...], handler: onTextDelta)
         }
         return IXHTTPResponse(
             statusCode: response.statusCode,
@@ -536,20 +555,11 @@ public actor IXCodexClient {
     }
 
     private func emitTextDelta(
-        fromSSELine lineData: Data,
+        fromEvent data: Data,
         handler: IXCodexTextDeltaHandler
     ) async {
-        guard var line = String(data: lineData, encoding: .utf8) else {
-            return
-        }
-        line = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard line.hasPrefix("data:") else { return }
-        let payload = line.dropFirst(5).trimmingCharacters(
-            in: .whitespaces
-        )
-        guard payload != "[DONE]",
-              let data = payload.data(using: .utf8),
-              let event = try? IXJSONValue.decode(data),
+        guard !data.isEmpty, let block = String(data: data, encoding: .utf8),
+              let event = IXCodexSSEParser.decodeEvent(block.replacingOccurrences(of: "\r\n", with: "\n")),
               let eventType = event["type"]?.stringValue,
               eventType == "response.output_text.delta" ||
                   eventType == "response.refusal.delta",
@@ -571,10 +581,12 @@ public actor IXCodexClient {
             guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { return }
             result.append(trimmed)
         }
-        configuration.fallbackModels.forEach(append)
         do {
             let discovered = try await models(retryUnauthorized: true, recoveredBundle: authorization)
-            discovered.map(\.id).forEach(append)
+            if !discovered.isEmpty {
+                discovered.map(\.id).forEach(append)
+                return result
+            }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -582,6 +594,7 @@ public actor IXCodexClient {
             // the original conversation still belongs to this authorization.
             try await authSession.validateRequestGeneration(authorization)
         }
+        configuration.fallbackModels.forEach(append)
         return result
     }
 
@@ -687,6 +700,9 @@ public actor IXCodexClient {
                     ? "ChatGPT returned no usable assistant output."
                     : "ChatGPT returned no usable assistant output (\(diagnostics))."
             )
+        }
+        guard response != nil else {
+            throw IXCodexError.invalidResponse("ChatGPT stopped streaming before completing its response.")
         }
         return IXCodexTurn(
             responseID: response?["id"]?.stringValue,
@@ -803,17 +819,20 @@ public actor IXCodexClient {
     private func parseToolCall(_ item: IXJSONValue) throws -> IXCodexToolCall? {
         guard let object = item.objectValue else { return nil }
         let function = object["function"]?.objectValue
-        guard let id = object["call_id"]?.stringValue
+        guard object["status"] == nil || object["status"]?.stringValue == "completed",
+              let id = object["call_id"]?.stringValue
                 ?? object["tool_call_id"]?.stringValue
                 ?? object["id"]?.stringValue,
-              let name = object["name"]?.stringValue ?? function?["name"]?.stringValue else {
-            return nil
+              !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let name = object["name"]?.stringValue ?? function?["name"]?.stringValue,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let raw = object["input"] ?? object["arguments"] ?? function?["arguments"] else {
+            throw IXCodexError.malformedToolCall("ChatGPT returned an unfinished tool call.")
         }
         let kind: IXCodexToolCallKind =
             object["type"]?.stringValue == "custom_tool_call"
                 ? .custom
                 : .function
-        let raw = object["input"] ?? object["arguments"] ?? function?["arguments"] ?? .object([:])
         let arguments: IXJSONValue
         if let value = raw.stringValue, let data = value.data(using: .utf8) {
             if kind == .custom {
@@ -831,6 +850,9 @@ public actor IXCodexClient {
             }
         } else {
             arguments = raw
+        }
+        guard kind == .custom || arguments.objectValue != nil else {
+            throw IXCodexError.malformedToolCall("ChatGPT returned invalid function arguments.")
         }
         return IXCodexToolCall(
             id: id,
