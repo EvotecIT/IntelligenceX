@@ -39,8 +39,6 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
         using var github = await GitHubAsync(stop).ConfigureAwait(false);
         if (github is null) return;
         foreach (var problem in due) {
-            // GitHub has the issue or comment once a call returns, so record it even when shutdown canceled the pass.
-            using var record = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             try {
                 var open = problem.Issue is { } known && await github.IssueOpenAsync(settings.Repository, known, stop).ConfigureAwait(false);
                 var filed = problem.FiledCount;
@@ -60,11 +58,14 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
                         .ConfigureAwait(false);
                     filed = problem.Count;
                 }
+                // GitHub has the issue or comment now, so record it even when shutdown canceled the pass.
+                using var record = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 await store.ExecuteAsync((engine, _) => engine.ProblemFiled(problem.Id, issue, filed, problem.Count), DateTimeOffset.UtcNow,
                     record.Token).ConfigureAwait(false);
             } catch (Exception error) when (error is HttpRequestException or InvalidOperationException or JsonException or IOException or
                 KeyNotFoundException || error is OperationCanceledException && !stop.IsCancellationRequested) {
                 Console.Error.WriteLine("ledger-problem-filing-failed " + error.GetType().Name);
+                using var record = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 await store.ExecuteAsync((engine, _) => engine.ProblemFilingFailed(problem.Id), DateTimeOffset.UtcNow, record.Token)
                     .ConfigureAwait(false);
             }

@@ -20,16 +20,22 @@ public sealed partial class GitHubDashboardService {
         (await GetJsonAsync(request, token).ConfigureAwait(false)).Dispose();
     }
 
-    /// <summary>The open issue with this label whose body contains the marker, other than the excluded one.</summary>
+    /// <summary>The open issue with this label whose body contains the marker, other than the excluded one. Reads up to
+    /// ten pages of 100; a lookup past that throws rather than reporting the marker absent.</summary>
     internal async Task<int?> FindIssueAsync(string repository, string label, string marker, int? excluded, CancellationToken token) {
-        using var document = await GetJsonAsync("/repos/" + repository + "/issues?state=open&per_page=100&labels=" +
-            System.Uri.EscapeDataString(label), token).ConfigureAwait(false);
-        foreach (var item in document.RootElement.EnumerateArray()) {
-            var number = item.GetProperty("number").GetInt32();
-            if (number != excluded && item.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String &&
-                body.GetString()!.Contains(marker, System.StringComparison.Ordinal)) return number;
+        for (var page = 1; page <= 10; page++) {
+            using var document = await GetJsonAsync("/repos/" + repository + "/issues?state=open&per_page=100&page=" + page + "&labels=" +
+                System.Uri.EscapeDataString(label), token).ConfigureAwait(false);
+            var count = 0;
+            foreach (var item in document.RootElement.EnumerateArray()) {
+                count++;
+                var number = item.GetProperty("number").GetInt32();
+                if (number != excluded && item.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String &&
+                    body.GetString()!.Contains(marker, System.StringComparison.Ordinal)) return number;
+            }
+            if (count < 100) return null;
         }
-        return null;
+        throw new System.InvalidOperationException("Too many open issues to check for an existing one.");
     }
 
     /// <summary>Whether an issue is still open.</summary>
