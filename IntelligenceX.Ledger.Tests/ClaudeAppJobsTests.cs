@@ -174,6 +174,22 @@ public sealed class ClaudeAppJobsTests : IDisposable {
         Assert.Equal(Chat, ClaudeAppJobs.Host(_state));
     }
 
+    // The app's format for a scheduled run. A run while the chosen chat is open must not move the jobs away from it.
+    [Fact]
+    public async Task AScheduledTaskTurnsJobsOnOnlyWhenNoOpenChatRunsThem() {
+        const string scheduled = "<system-reminder>\nNo folder was chosen.\n</system-reminder>\n\n<scheduled-task name=\"ledger-jobs\" file=\"/x/SKILL.md\">\n" +
+            "This is an automated run of a scheduled task.\n\n" + ClaudeAppJobs.On + "\n</scheduled-task>";
+        await HookAsync(Chat, "SessionStart");
+        await HookAsync(Other, "SessionStart");
+        await HookAsync(Chat, "UserPromptSubmit", scheduled);
+        Assert.Equal(Chat, ClaudeAppJobs.Host(_state));
+        Assert.Contains("already on", (await HookAsync(Other, "UserPromptSubmit", scheduled)).Text);
+        Assert.Equal(Chat, ClaudeAppJobs.Host(_state));
+        File.SetLastWriteTimeUtc(Path.Combine(ClaudeAppJobs.Root(_state), "seen-" + Chat), DateTime.UtcNow - ClaudeAppJobs.AliveFor);
+        await HookAsync(Other, "UserPromptSubmit", scheduled);
+        Assert.Equal(Other, ClaudeAppJobs.Host(_state));
+    }
+
     [Fact]
     public async Task ClaudeTakesJobsOnlyWhileTheChosenChatIsOpen() {
         var published = new List<SignInFact>();
