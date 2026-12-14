@@ -112,6 +112,9 @@ public sealed class LedgerProblemTests {
         Assert.Equal("{[credential], [credential]}", state.Problems[json.Id].Detail);
         var header = engine.ReportProblem(new("ask", "failure", "Header", "Authorization: Bearer abc.def and Authorization: Basic dXNlcg=="), Pc);
         Assert.Equal("[credential] and [credential]", state.Problems[header.Id].Detail);
+        var compound = engine.ReportProblem(new("ask", "failure", "Compound",
+            "{\"client_secret\":\"example-private-value\",\"access_token\":\"short\"} refresh-token=abc"), Pc);
+        Assert.Equal("{[credential],[credential]} [credential]", state.Problems[compound.Id].Detail);
 
         var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
         var body = filer.Body(problem, closed: 7);
