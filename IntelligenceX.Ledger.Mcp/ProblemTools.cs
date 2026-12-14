@@ -15,8 +15,8 @@ public sealed class ProblemTools(LedgerReadClient client) {
         "errored or crashed), wrong-answer (a result that contradicts GitHub or the machine), or missing (the task needed something no " +
         "Ledger tool offers). tool: the Ledger tool involved, or the closest one for missing. summary: one line saying what went wrong or " +
         "what is missing; detail: what you called with which arguments, what you expected and what came back. The writer files each " +
-        "distinct problem as a public GitHub issue and counts repeats, so leave out credentials, private paths, machine names, session ids " +
-        "and customer names. Failures of these tools are already reported automatically; use this for wrong answers, missing " +
+        "distinct problem as a public GitHub issue and counts repeats. The summary goes into that issue, so leave credentials, private " +
+        "paths, machine names, session ids and customer names out of it; the detail stays in the Ledger. Failures of these tools are already reported automatically; use this for wrong answers, missing " +
         "capabilities and failures of the other Ledger tools.")]
     public Task<LedgerProblemView> LedgerReport(string tool, string kind, string summary, string? detail = null, CancellationToken token = default) =>
         client.ReportProblemAsync(new LedgerProblemReport(tool, kind, summary, detail), token);

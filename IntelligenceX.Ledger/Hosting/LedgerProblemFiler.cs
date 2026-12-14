@@ -92,9 +92,10 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
         return title.Length > 120 ? title[..119] + "…" : title;
     }
 
+    /// <summary>The public issue text. The detail stays in the Ledger: it is free text, and no cleaning catches every way a
+    /// credential or private path can be written.</summary>
     internal string Body(LedgerProblem problem, int? closed) => string.Join("\n", new[] {
         problem.Summary,
-        problem.Detail is null ? null : "\n" + problem.Detail,
         "",
         "- Tool: `" + problem.Tool + "`",
         "- Kind: " + KindText(problem.Kind),

@@ -130,6 +130,7 @@ public sealed class LedgerProblemTests {
         var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
         var body = filer.Body(problem, closed: 7);
         Assert.DoesNotContain("win-pc", body);
+        Assert.DoesNotContain(problem.Detail!, body);
         Assert.Contains("Seen 1 time on 1 machine", body);
         Assert.Contains("- Kind: failure", body);
         Assert.Contains(LedgerProblemFiler.Marker(problem), body);
