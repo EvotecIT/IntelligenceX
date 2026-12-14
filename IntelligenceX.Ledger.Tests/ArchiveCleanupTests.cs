@@ -683,11 +683,29 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Directory.Move(ticket.Path, ticket.Path + ".allocating");
         Assert.Equal(ticket, new ScratchCleanupStore(settings).Allocate(owner, operation));
         Interrupt();
+        var staging = ticket.Path + ".allocating";
+        Directory.Move(ticket.Path, staging);
+        File.WriteAllBytes(Path.Combine(staging, ".ix-ledger-scratch"), []);
+        File.WriteAllText(Path.Combine(staging, "other"), "keep");
+        Assert.Throws<InvalidDataException>(() => store.Allocate(owner, operation));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(staging, "other")));
+        File.Delete(Path.Combine(staging, "other"));
+        Assert.Equal(ticket, store.Allocate(owner, operation));
+        Interrupt();
         Assert.Equal(ticket, store.Allocate(owner, operation));
         Interrupt();
         File.Delete(Path.Combine(ticket.Path, ".ix-ledger-scratch"));
         Assert.Throws<InvalidDataException>(() => store.Allocate(owner, operation));
         Assert.False(File.Exists(Path.Combine(ticket.Path, ".ix-ledger-scratch")));
+    }
+
+    [Fact]
+    public void EmptyNativeSessionDoesNotMaskTheOtherProvider() {
+        var id = Guid.NewGuid();
+        Assert.Equal(new ScratchOwner("codex", id), ScratchCleanupStore.NativeOwner(id.ToString(), ""));
+        Assert.Equal(new ScratchOwner("claude", id), ScratchCleanupStore.NativeOwner("", id.ToString()));
+        Assert.Null(ScratchCleanupStore.NativeOwner(id.ToString(), id.ToString()));
+        Assert.Null(ScratchCleanupStore.NativeOwner("", ""));
     }
 
     [Fact]
@@ -698,6 +716,9 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var tickets = Enumerable.Range(0, 26).Select(_ => store.Allocate(owner)).OrderBy(t => t.Id).ToArray();
         store.Allocate(new("claude", Guid.NewGuid()));
         settings.Scratch.Latest = store.Inventory(DateTimeOffset.UtcNow, default);
+        var cached = settings.Scratch.Latest.Items;
+        var index = Array.FindIndex(cached, t => t.Id == tickets[1].Id);
+        cached[index] = cached[index] with { Reason = "old reason" };
         File.WriteAllText(Path.Combine(tickets[0].Path, "new-file"), "new content");
         store.Apply(tickets[0].Id, "delete", owner);
         var first = store.Page(owner, null, default);
@@ -706,6 +727,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("queued", first.Items[0].State);
         Assert.Null(first.Items[0].Bytes);
         Assert.Equal(0, first.Items[1].Bytes);
+        Assert.Null(first.Items[1].Reason);
         Assert.Equal(tickets[^1].Id, Assert.Single(store.Page(owner, first.Next, default).Items).Id);
     }
 
@@ -985,6 +1007,6 @@ public sealed class ArchiveCleanupTests : IDisposable {
         if (OperatingSystem.IsWindows() && Directory.Exists(objects))
             foreach (var file in Directory.EnumerateFiles(objects, "*", SearchOption.AllDirectories))
                 File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
-        Directory.Delete(_root, recursive: true);
+        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 }

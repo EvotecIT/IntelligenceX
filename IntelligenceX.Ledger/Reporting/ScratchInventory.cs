@@ -11,9 +11,12 @@ internal sealed partial class ScratchCleanupStore {
     private const int PageSize = 25;
     private const int MaximumEntries = 100_000;
 
-    internal static ScratchOwner? NativeOwner() {
-        var codex = Environment.GetEnvironmentVariable("CODEX_THREAD_ID");
-        var claude = Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID");
+    internal static ScratchOwner? NativeOwner() => NativeOwner(Environment.GetEnvironmentVariable("CODEX_THREAD_ID"),
+        Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID"));
+
+    internal static ScratchOwner? NativeOwner(string? codex, string? claude) {
+        if (codex == "") codex = null;
+        if (claude == "") claude = null;
         return (codex is null) != (claude is null) && Guid.TryParseExact(codex ?? claude, "D", out var id) && id != Guid.Empty
             ? new(codex is null ? "claude" : "codex", id) : null;
     }
@@ -70,7 +73,9 @@ internal sealed partial class ScratchCleanupStore {
             if (ticket.Owner != owner || ticket.State == "deleted") continue;
             if (items.Count == PageSize) return new(items.ToArray(), snapshot?.Summary, items[^1].Id);
             var prior = snapshot?.Items.FirstOrDefault(t => t.Id == id && t.State == ticket.State && t.Owner == owner);
-            items.Add(prior ?? TicketView(ticket));
+            items.Add(TicketView(ticket) with {
+                Bytes = prior?.Bytes, LastWriteUtc = prior?.LastWriteUtc, Review = prior?.Review ?? false
+            });
         }
         return new(items.ToArray(), snapshot?.Summary);
     }

@@ -14,7 +14,7 @@ internal sealed class ScratchMonitor {
             try {
                 Latest = store.Inventory(DateTimeOffset.UtcNow, stop);
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or OverflowException) {
-                Latest = null;
+                Latest = new([], new(DateTimeOffset.UtcNow, 0, 0, 0, 0, 0, 0, 0, Unavailable: true));
                 AgentService.Log("scratch-inventory-unavailable", error.GetType().Name);
             }
         } while (await timer.WaitForNextTickAsync(stop).ConfigureAwait(false));

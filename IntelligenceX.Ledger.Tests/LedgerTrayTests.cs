@@ -41,6 +41,9 @@ public sealed class LedgerTrayTests {
         var view = TrayView.Build(Overview([host]), "builder", Now);
         Assert.Equal("Review scratch on builder", Assert.Single(view.Issues).Title);
         Assert.Contains("2 allocated", view.ThisMachine!.Note);
+        var unavailable = host with { Scratch = new(Now, 0, 0, 0, 0, 0, 0, 0, Unavailable: true) };
+        var failed = TrayView.Build(Overview([unavailable]), "builder", Now);
+        Assert.Equal("Scratch inventory unavailable on builder", Assert.Single(failed.Issues).Title);
     }
 
     [Fact]

@@ -95,10 +95,13 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
         foreach (var host in auth?.Machines ?? []) {
             if (host.Scratch is not { } sample) continue;
 
-            if (sample.Review > 0 || sample.Held > 0 || sample.Incomplete > 0)
+            if (sample.Unavailable)
+                issues.Add(new("warn", host.Machine, null, $"Scratch inventory unavailable on {host.Machine}",
+                    "Ledger could not read the local inventory.", "Run IntelligenceX.Ledger cleanup list on that machine."));
+            else if (sample.Review > 0 || sample.Held > 0 || sample.Incomplete > 0)
                 issues.Add(new("warn", host.Machine, null, $"Review scratch on {host.Machine}",
                     $"{sample.Review} idle for at least seven days ({sample.ReviewBytes:N0} bytes), {sample.Held} held, {sample.Incomplete} incomplete.",
-                    "Run Ledger cleanup list on that machine. Check with the owner before removing anything."));
+                    "Run IntelligenceX.Ledger cleanup list on that machine. Check with the owner before removing anything."));
         }
         var history = auth?.Changes ?? [];
         var changes = history.Take(15).Select(change => Change(change, now)).ToArray();

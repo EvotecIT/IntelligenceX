@@ -86,6 +86,12 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
                 else Directory.CreateDirectory(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
             CheckDirectory(staging, 0);
+            // A crash between CreateNew and Write can leave an empty marker. Never write through an existing file.
+            var entries = Directory.EnumerateFileSystemEntries(staging).Take(2).ToArray();
+            var markerPath = Path.Combine(staging, Marker);
+            if (entries.Length == 1 && entries[0] == markerPath &&
+                new FileInfo(markerPath) is { Exists: true } file && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) && file.Length == 0)
+                File.Delete(markerPath);
             if (!Directory.EnumerateFileSystemEntries(staging).Any()) {
                 using var marker = new FileStream(Path.Combine(staging, Marker), FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 marker.Write(id.ToByteArray());

@@ -11,6 +11,6 @@ public sealed record ScratchTicket(Guid Id, string Machine, string Path, string 
 
 /// <summary>Only these aggregates leave the host. Review counts are advisory, never permission to delete.</summary>
 public sealed record ScratchSummary(DateTimeOffset ObservedAtUtc, int Allocated, int Pending, int Held, int Retained,
-    int Review, long ReviewBytes, int Incomplete);
+    int Review, long ReviewBytes, int Incomplete, bool Unavailable = false);
 
 public sealed record ScratchResult(ScratchTicket[] Items, ScratchSummary? Summary = null, Guid? Next = null);

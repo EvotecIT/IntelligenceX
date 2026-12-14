@@ -55,7 +55,7 @@ public static class AgentHost {
             try { await publishing.ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await closeouts.ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await deliveries.ConfigureAwait(false); } catch (OperationCanceledException) { }
-            try { await inventory.ConfigureAwait(false); } catch (OperationCanceledException) { }
+            try { await inventory.WaitAsync(stop.Token).ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await cleaning.ConfigureAwait(false); } catch (OperationCanceledException) { }
             return 0;
         }
