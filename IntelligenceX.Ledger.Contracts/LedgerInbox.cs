@@ -40,6 +40,7 @@ public static partial class LedgerInbox {
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", parts)))).ToLowerInvariant();
 
     private static async Task<int> RunAsync(string machineId, string coordinationConfig, string stateDirectory, TextReader input, TextWriter output) {
+        var hookStarted = DateTimeOffset.UtcNow;
         try {
             // Claude stops the hook after 15 s (agent-install registers that); collecting gets 8 s and recording 4 s.
             using var timeout = new CancellationTokenSource(CollectBudget);
@@ -64,6 +65,7 @@ public static partial class LedgerInbox {
                     ? await RequestWakeTurnAsync(machineId, coordinationConfig, stateDirectory, session, output, timeout.Token).ConfigureAwait(false)
                     : 0;
             if (eventName == "Stop") {
+                ClaudeAppJobs.TurnEnded(stateDirectory, session, hookStarted);
                 await ConfirmWakeTurnAsync(machineId, coordinationConfig, stateDirectory, session, hook.RootElement, timeout.Token).ConfigureAwait(false);
                 return 0;
             }
@@ -73,6 +75,9 @@ public static partial class LedgerInbox {
                 await output.WriteLineAsync(Format(eventName, switched)).ConfigureAwait(false);
                 return 0;
             }
+            runsJobs |= ClaudeAppJobs.Adopt(stateDirectory, session, prompt, StringProperty(hook.RootElement, "permission_mode"),
+                Environment.GetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT"), DateTimeOffset.UtcNow);
+            if (runsJobs) ClaudeAppJobs.TurnStarted(stateDirectory, session);
             var messageSignal = prompt.Contains(MessageTrigger, StringComparison.Ordinal);
             var wakeEvidence = messageSignal ? CoordinationWakeDeliveryCommand.ClaudeMessageQueued :
                 prompt.Contains(WakeTrigger, StringComparison.Ordinal) ? "claude-hook-rewake" : "claude-hook-prompt";

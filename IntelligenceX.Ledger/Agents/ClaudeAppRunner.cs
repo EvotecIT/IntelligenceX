@@ -8,7 +8,7 @@ namespace IntelligenceX.Ledger.Agents;
 /// the CLI. One turn is one folder, found again after a restart of this service, so a running turn is never started twice.</summary>
 internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = null) {
     /// <summary>How long an open chat may leave a job unclaimed.</summary>
-    internal static readonly TimeSpan PickupLimit = TimeSpan.FromMinutes(10);
+    internal TimeSpan PickupLimit { get; init; } = TimeSpan.FromMinutes(10);
     /// <summary>How long the chat must look closed before its running turn counts as lost; covers a Mac waking from sleep.</summary>
     internal static readonly TimeSpan ClosedLimit = TimeSpan.FromMinutes(3);
     /// <summary>How long an answer may stay incomplete before the job is stopped.</summary>
@@ -74,11 +74,12 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
                     var alive = ClaudeAppJobs.Alive(stateDirectory, host, now);
                     waiting += _poll;
                     if (alive) {
-                        if (unclaimed >= nextSignal) {
-                            nextSignal = unclaimed + TimeSpan.FromMinutes(1);
+                        if (waiting >= nextSignal) {
+                            nextSignal = waiting + TimeSpan.FromMinutes(1);
                             Ping(stateDirectory, host);
                         }
-                        unclaimed += _poll;
+                        // A chat in the middle of the user's own work takes the job after that.
+                        if (!ClaudeAppJobs.Busy(stateDirectory, host)) unclaimed += _poll;
                     }
                     if ((unclaimed > PickupLimit || waiting > limit) && Withdraw(folder))
                         return Outcome("rejected", null, alive ? "the Claude chat for Ledger jobs is open but didn't start it (it may be at its usage limit)"
