@@ -289,6 +289,21 @@ final class IXCodexConversationTests: XCTestCase {
         data: "delta":"aft"}
 
         """.utf8)
+        try await assertBufferedDraftRetained(partial)
+    }
+
+    func testBufferedInterruptionRetainsCompleteEventsBeforeTruncatedUTF8() async throws {
+        for separator in ["\n\n", "\r\n\r\n"] {
+            var partial = Data(#"data: {"type":"response.output_text.delta","delta":"Draft"}"#.utf8)
+            partial.append(contentsOf: separator.utf8)
+            partial.append(contentsOf: #"data: {"type":"response.output_text.delta","delta":""#.utf8)
+            partial.append(contentsOf: "🟠".utf8.dropLast())
+            XCTAssertThrowsError(try IXCodexSSEParser().parse(partial))
+            try await assertBufferedDraftRetained(partial)
+        }
+    }
+
+    private func assertBufferedDraftRetained(_ partial: Data) async throws {
         let queue = ResponseQueue(responses: Array(repeating: .init(statusCode: 200, body: partial), count: 2))
         let conversation = IXCodexConversation(client: makeClient(queue))
         for prompt in ["Question", "Continue"] {

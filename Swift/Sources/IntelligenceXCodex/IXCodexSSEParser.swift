@@ -10,10 +10,33 @@ struct IXCodexSSEParser {
         var eventKeys: [String: [String]] = [:]
     }
 
-    func parse(_ data: Data, onDelta: ((String) -> Void)? = nil) throws -> Result {
+    /// Recovery only. A transport may stop mid-scalar in the last event.
+    /// Never feed a repaired response back into tool dispatch.
+    func interruptedDraft(_ data: Data) -> String {
+        let source: String
+        if let valid = String(data: data, encoding: .utf8) {
+            source = valid
+        } else {
+            let boundaries = ["\n\n", "\n\r\n"].compactMap {
+                data.range(of: Data($0.utf8), options: .backwards)?.upperBound
+            }
+            guard let end = boundaries.max(),
+                  let prefix = String(data: data[..<end], encoding: .utf8) else { return "" }
+            source = prefix
+        }
+        var draft = ""
+        _ = try? parseEvents(source) { draft += $0 }
+        return draft
+    }
+
+    func parse(_ data: Data) throws -> Result {
         guard let source = String(data: data, encoding: .utf8) else {
             throw IXCodexError.invalidResponse("SSE stream is not UTF-8")
         }
+        return try parseEvents(source)
+    }
+
+    private func parseEvents(_ source: String, onDelta: ((String) -> Void)? = nil) throws -> Result {
         var result = Result()
         var pendingItems: [String: [String: IXJSONValue]] = [:]
         var argumentBuffers: [String: String] = [:]
