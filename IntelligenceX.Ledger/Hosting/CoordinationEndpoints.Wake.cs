@@ -142,13 +142,16 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
         if (!await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return;
         var started = DateTimeOffset.UtcNow;
         var fresh = await readiness.ReadAsync(repo, pr, stop, forceRefresh: true).ConfigureAwait(false);
+        await store.PrWatchAsync(engine => engine.ObservePullRequest(fresh, started), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
         if (ReviewSeverity.OnlyMinorThreadsHold(fresh)) {
             // Only for the head a merge was asked for; the merge itself waits for a later pass and the quiet period.
             if (fresh.HeadSha is not { } head ||
                 !await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr, head), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return;
             var settled = await merges!.SettleMinorThreadsAsync(fresh, stop).ConfigureAwait(false);
-            if (settled.Length > 0)
-                await store.PrWatchAsync(engine => engine.NoteFollowUps(repo, pr, head, settled), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
+            if (settled.Length == 0) return;
+            // The threads are resolved on GitHub now, so record them even when shutdown canceled the run.
+            using var record = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await store.PrWatchAsync(engine => engine.NoteFollowUps(repo, pr, head, settled), DateTimeOffset.UtcNow, record.Token).ConfigureAwait(false);
             return;
         }
         var review = await store.PrWatchAsync(engine => engine.ReviewForMerge(fresh), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
@@ -182,7 +185,7 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
             "failing" when read.PendingCheckCount == 0 => "The checks on " + name + head + " finished with " +
                 (read.FailingCheckCount > 0 ? read.FailingCheckCount + " failing" : "a failure") + "; read the failures on GitHub.",
             "failing" => "A check on " + name + head + " failed while " + read.PendingCheckCount + " still run. Read the failure on GitHub " +
-                "and start on the fix now. Just before pushing, read the checks again and fix any other failure in the same push; a push " +
+                "and start on the fix now. Just before pushing, read the checks again on GitHub itself, since the Ledger's copy can be a minute old, and fix any other failure in the same push; a push " +
                 "cancels the rest of the run where the workflow allows that.",
             _ => null
         };

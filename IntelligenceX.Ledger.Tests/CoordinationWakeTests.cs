@@ -733,7 +733,7 @@ public sealed class CoordinationWakeTests {
     [InlineData("open", "green", 0, true, null, "The checks on EvotecIT/Sample#7 on abcdef1 passed.")]
     [InlineData("open", "failing", 0, true, null, "The checks on EvotecIT/Sample#7 on abcdef1 finished with 1 failing; read the failures on GitHub.")]
     [InlineData("open", "failing", 2, true, null, "A check on EvotecIT/Sample#7 on abcdef1 failed while 2 still run. Read the failure on GitHub " +
-        "and start on the fix now. Just before pushing, read the checks again and fix any other failure in the same push; a push " +
+        "and start on the fix now. Just before pushing, read the checks again on GitHub itself, since the Ledger's copy can be a minute old, and fix any other failure in the same push; a push " +
         "cancels the rest of the run where the workflow allows that.")]
     [InlineData("open", "pending", 2, true, null, null)]
     [InlineData("open", "green", 0, false, null, null)]

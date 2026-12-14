@@ -8,7 +8,8 @@ internal sealed record PrWatchEntry(CoordinationPrWatchRequest Request, string O
     string? OwnerNotificationId = null, string? MergeReviewRef = null, PrWatchObservation? PendingBaseline = null);
 
 internal sealed record PrWatchObservation(DateTimeOffset CheckedAtUtc, string Head, string Base, bool Ready, bool Conflicting,
-    string[] UnresolvedThreads, string State, string[]? Versions = null, string? Failure = null, bool ChangesRequested = false);
+    string[] UnresolvedThreads, string State, string[]? Versions = null, string? Failure = null, bool ChangesRequested = false,
+    string[]? Holding = null);
 
 internal sealed record PrWatchNotice(PrWatchObservation Observation, string[] Events, PullRequestOwner? BaseOwner);
 
@@ -30,14 +31,15 @@ public sealed partial class CoordinationEngine {
             (!request.NotifyOwnerOnBaseChange || request.Action != "review") &&
             request.SessionProvider is "codex" or "claude" && Id(request.SessionId) &&
             (request.SessionAddress is null || request.SessionAddress.Length is > 0 and <= 300 && !request.SessionAddress.Any(char.IsControl)) &&
-            (request.Events is null || request.Events is { Length: > 0 and <= 5 } && request.Events.All(PrWatchEvents.Contains)), "invalid-pr-watch");
+            (request.Events is null || request.Events is { Length: > 0 } && request.Events.Length <= PrWatchEvents.Length && request.Events.All(PrWatchEvents.Contains)), "invalid-pr-watch");
         Require(caller.Role == "operator" || caller.AllowsProject(request.Project), "project-not-authorized");
         request = request with {
             Repo = request.Repo.ToLowerInvariant(),
             ExpectedHead = request.ExpectedHead?.ToLowerInvariant(),
             SessionId = request.SessionProvider == "codex" ? request.SessionId.ToLowerInvariant() : request.SessionId,
             Events = request.Action == "observe" ? [] : request.Action == "attention" ?
-                ["checks-failing", "conflicting", "review-thread", "changes-requested"] : (request.Events ?? (request.Action == "merge" ? MergeEvents : NotifyEvents)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
+                ["checks-failing", "conflicting", "review-thread", "changes-requested"] : (request.Events ?? (state.PrWatches.TryGetValue(request.Id, out var stored) ? stored.Request.Events : null) ??
+                    (request.Action == "merge" ? MergeEvents : NotifyEvents)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
         };
         if (state.PrWatches.TryGetValue(request.Id, out var existing)) {
             var sameProject = caller.ProjectKey(existing.Request.Project) == caller.ProjectKey(request.Project) ||
@@ -130,7 +132,9 @@ public sealed partial class CoordinationEngine {
         var next = new PrWatchObservation(read.CheckedAtUtc, head, @base, ready, conflicting, read.UnresolvedThreadIds, read.State,
             read.Feedback.Select(item => item.Version).ToArray(),
             read.Checks == "failing" ? read.FailureVersion ?? LedgerScope.Id(read.FailingChecks.Order(StringComparer.Ordinal).ToArray()) : null,
-            read.Reasons.Contains("changes-requested"));
+            read.Reasons.Contains("changes-requested"),
+            read.UnresolvedThreadIds.Where(id => read.Feedback.FirstOrDefault(item => item.Id == id) is not { } item ||
+                !ReviewSeverity.Settleable(item)).ToArray());
         var identities = state.PrWatches.Values.Where(entry => entry.View.State == "watching" &&
             entry.View.Repo.Equals(read.Repo, StringComparison.OrdinalIgnoreCase) && entry.View.Number == read.Pr &&
             entry.View.CreatedAtUtc <= (startedAtUtc < read.CheckedAtUtc ? startedAtUtc : read.CheckedAtUtc)).ToArray();
@@ -141,11 +145,12 @@ public sealed partial class CoordinationEngine {
             var monitor = entry.Request.Action is "observe" or "attention";
             var changes = (monitor ? AttentionChanges(previous, next) : ChangesFor(previous, next)).ToArray();
             var events = changes.Intersect(entry.View.Events, StringComparer.Ordinal).ToArray();
-            // A merge watch settles minor comments itself, so only a comment that holds the merge wakes its owner.
-            if (entry.Request.Action == "merge" && events.Contains("review-thread") &&
-                next.UnresolvedThreads.Except(previous?.UnresolvedThreads ?? [], StringComparer.Ordinal).All(id =>
-                    read.Feedback.FirstOrDefault(item => item.Id == id) is { Clipped: false } item && ReviewSeverity.IsMinor(item.Body)))
-                events = events.Where(name => name != "review-thread").ToArray();
+            // A merge watch settles minor comments itself, so only a comment that holds the merge wakes its owner, including
+            // a minor one that was edited or answered since.
+            if (entry.Request.Action == "merge" && entry.View.Events.Contains("review-thread")) {
+                var holds = next.Holding!.Except(previous?.Holding ?? previous?.UnresolvedThreads ?? [], StringComparer.Ordinal).Any();
+                events = events.Where(name => name != "review-thread").Concat(holds ? ["review-thread"] : []).ToArray();
+            }
             var view = entry.View with { ObservedAtUtc = next.CheckedAtUtc, HeadCommit = head, BaseCommit = @base,
                 State = next.State == "open" ? "watching" : "finished" };
             if (monitor) {

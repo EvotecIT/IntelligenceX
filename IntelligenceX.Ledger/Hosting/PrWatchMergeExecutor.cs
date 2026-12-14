@@ -31,8 +31,13 @@ internal sealed class PrWatchMergeExecutor(PrWatchMergeSettings? settings, strin
     private static async Task<GitHubDashboardService?> GitHubAsync(CancellationToken token) {
         var network = new HttpClientHandler { AllowAutoRedirect = false };
         if (Environment.GetEnvironmentVariable(TokenName) is { Length: > 0 } credential) return new(credential, network);
-        var access = await GitHubCredentialResolver.ResolveRepositoryAccessAsync(token).ConfigureAwait(false);
-        if (access.HasToken) return new(access.Token!, access.WrapHandler(network));
+        try {
+            var access = await GitHubCredentialResolver.ResolveRepositoryAccessAsync(token).ConfigureAwait(false);
+            if (access.HasToken) return new(access.Token!, access.WrapHandler(network));
+        } catch {
+            network.Dispose();
+            throw;
+        }
         network.Dispose();
         return null;
     }
@@ -42,10 +47,13 @@ internal sealed class PrWatchMergeExecutor(PrWatchMergeSettings? settings, strin
         if (!EnabledFor(read.Repo)) return [];
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
-        using var github = await GitHubAsync(deadline.Token).ConfigureAwait(false);
+        GitHubDashboardService? github;
+        try { github = await GitHubAsync(deadline.Token).ConfigureAwait(false); }
+        catch (Exception error) when (Retryable(error)) { return []; }
+        using var client = github;
         if (github is null) return [];
         var settled = new List<string>();
-        foreach (var item in read.Feedback.Where(item => !item.Clipped && ReviewSeverity.IsMinor(item.Body))) {
+        foreach (var item in read.Feedback.Where(ReviewSeverity.Settleable)) {
             try {
                 if (await github.ResolveReviewThreadAsync(item.Id, MinorReply, deadline.Token).ConfigureAwait(false))
                     settled.Add(ReviewSeverity.Summary(item));
@@ -57,13 +65,20 @@ internal sealed class PrWatchMergeExecutor(PrWatchMergeSettings? settings, strin
         return settled.ToArray();
     }
 
+    private static bool Retryable(Exception error) => error is HttpRequestException or IOException or JsonException or
+        InvalidOperationException or OperationCanceledException or System.Security.Cryptography.CryptographicException;
+
     private const string MinorReply = "Marked minor, so this doesn't hold the merge. It stays on the list of follow-ups for this pull request.";
 
     internal async Task<(string State, string? Commit)> MergeAsync(PrWatchMergeCommand command, CancellationToken stop) {
         if (!EnabledFor(command.Repo)) return ("rejected", null);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
-        using var github = await GitHubAsync(deadline.Token).ConfigureAwait(false);
+        GitHubDashboardService? github;
+        // Nothing was sent to GitHub yet, so a failed sign-in leaves the merge to be tried again.
+        try { github = await GitHubAsync(deadline.Token).ConfigureAwait(false); }
+        catch (Exception error) when (Retryable(error)) { return ("preflight-unavailable", null); }
+        using var client = github;
         if (github is null) return ("rejected", null);
         try {
             return await github.MergePullRequestAtHeadAsync(command.Repo, command.Number, command.HeadCommit, command.BaseCommit,

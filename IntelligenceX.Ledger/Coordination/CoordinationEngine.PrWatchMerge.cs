@@ -19,6 +19,8 @@ public sealed partial class CoordinationEngine {
             return merge with { State = "uncertain" };
         if (merge.State == "preflight-unavailable" && read.BaseSha != merge.BaseCommit)
             return merge with { State = "base-changed" };
+        if (merge.State == "preflight-unavailable")
+            return merge with { ReadySince = read.HeadSha == merge.HeadCommit && WatchReady(read) ? merge.ReadySince ?? read.CheckedAtUtc : null };
         if (merge.State is "waiting" or "head-changed")
             return read.HeadSha == merge.HeadCommit
                 ? merge with { State = "waiting", ReadySince = WatchReady(read) ? merge.ReadySince ?? read.CheckedAtUtc : null }
@@ -29,7 +31,13 @@ public sealed partial class CoordinationEngine {
     internal bool HasMergeWatch(string repo, int number, string? head = null) => state.PrWatches.Values.Any(entry =>
         entry.View.State == "watching" && entry.Request.Action == "merge" &&
         entry.View.Merge?.State is "waiting" or "head-changed" or "preflight-unavailable" && (head is null || entry.Request.ExpectedHead == head) &&
-        entry.View.Number == number && entry.View.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase));
+        entry.View.Number == number && entry.View.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase) &&
+        MayMerge(entry.Owner, entry.Machine, entry.Request.Project));
+
+    /// <summary>Whether the watch's owner may still have the writer merge for its project.</summary>
+    private bool MayMerge(string owner, string machine, string project) => state.Policy.Enabled &&
+        configuredPrincipals?.Any(principal => principal.Id == owner && principal.MachineId == machine &&
+            (principal.Role == "operator" || principal.Role == "client" && principal.AllowsProject(project))) == true;
 
     /// <summary>Records minor review comments the writer settled for a merge watch, so its owner can follow them up.</summary>
     internal bool NoteFollowUps(string repo, int number, string head, string[] items) {
@@ -39,7 +47,7 @@ public sealed partial class CoordinationEngine {
             entry.View.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase) && entry.View.Merge is not null).ToArray()) {
             var merge = entry.View.Merge!;
             state.PrWatches[entry.View.Id] = entry with { View = entry.View with {
-                Merge = merge with { FollowUps = (merge.FollowUps ?? []).Concat(items).Distinct(StringComparer.Ordinal).Take(50).ToArray() } } };
+                Merge = merge with { FollowUps = (merge.FollowUps ?? []).Concat(items).Distinct(StringComparer.Ordinal).ToArray() } } };
             Note(entry.View.Id, "pr-merge-follow-ups", entry.Owner, 0);
             noted = true;
         }
@@ -65,11 +73,9 @@ public sealed partial class CoordinationEngine {
             entry.View.Number == read.Pr && entry.Request.ExpectedHead == read.HeadSha).ToArray();
         if (matching.Any(entry => entry.View.Merge?.State is "sending" or "uncertain" or "merged")) return null;
         var entry = matching.FirstOrDefault(watch => watch.View.State == "watching" && watch.View.CreatedAtUtc <= startedAtUtc &&
-            (watch.View.Merge is { State: "waiting" } waiting && (settle <= TimeSpan.Zero ||
-                    waiting.ReadySince is { } since && read.CheckedAtUtc - since >= settle) ||
-                watch.View.Merge is { State: "preflight-unavailable" } retry && retry.BaseCommit == read.BaseSha) &&
-            configuredPrincipals?.Any(principal => principal.Id == watch.Owner && principal.MachineId == watch.Machine &&
-                (principal.Role == "operator" || principal.Role == "client" && principal.AllowsProject(watch.Request.Project))) == true);
+            (watch.View.Merge is { State: "waiting" } || watch.View.Merge is { State: "preflight-unavailable" } retry && retry.BaseCommit == read.BaseSha) &&
+            (settle <= TimeSpan.Zero || watch.View.Merge.ReadySince is { } since && read.CheckedAtUtc - since >= settle) &&
+            MayMerge(watch.Owner, watch.Machine, watch.Request.Project));
         if (entry is null || !state.Policy.Enabled) return null;
         var reviews = FindReviews(entry.Request.Project, read.Repo, read.Pr, read.HeadSha!, read.BaseSha!);
         if (reviews.Length > 1 || state.PrReviews.Values.Any(possible =>
