@@ -126,6 +126,8 @@ public sealed class LedgerProblemTests {
         var aliases = engine.ReportProblem(new("ask", "failure", "Aliases",
             "{\"pwd\":\"one\"} https://user:a;b,c@example.com/x /root/private/finance.json"), Pc);
         Assert.Equal("{[credential]} https://[credential]@example.com/x [path]", state.Problems[aliases.Id].Detail);
+        var at = engine.ReportProblem(new("ask", "failure", "Request to https://someone:front@tail@example.com/api failed"), Pc);
+        Assert.Equal("Request to https://[credential]@example.com/api failed", state.Problems[at.Id].Summary);
 
         var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
         var body = filer.Body(problem, closed: 7);

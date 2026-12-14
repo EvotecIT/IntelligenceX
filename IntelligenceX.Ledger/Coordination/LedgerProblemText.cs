@@ -14,7 +14,7 @@ internal static partial class LedgerProblemText {
     [GeneratedRegex(@"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b|\b[A-Za-z0-9+/=_-]{41,}\b")]
     private static partial Regex LongIdentifier();
 
-    [GeneratedRegex(@"(?i)(?<=\b[a-z][a-z0-9+.-]*://)[^\s/?#@""'<>{}]+@")]
+    [GeneratedRegex(@"(?i)(?<=\b[a-z][a-z0-9+.-]*://)([^\s/?#@""'<>{}]*@)+")]
     private static partial Regex UrlUser();
 
     [GeneratedRegex(@"\d+")]
