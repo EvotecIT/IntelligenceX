@@ -118,6 +118,8 @@ public sealed class LedgerProblemTests {
         var more = engine.ReportProblem(new("ask", "failure", "More",
             "Request to https://someone:example-value@example.com/api failed reading C:\\Users\\Jane Doe\\private\\config.json today"), Pc);
         Assert.Equal("Request to https://[credential]@example.com/api failed reading [path] today", state.Problems[more.Id].Detail);
+        var escaped = engine.ReportProblem(new("ask", "failure", "Escaped", "{\"password\":\"prefix\\\"private-suffix\"}"), Pc);
+        Assert.Equal("{[credential]}", state.Problems[escaped.Id].Detail);
 
         var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
         var body = filer.Body(problem, closed: 7);
