@@ -10,14 +10,14 @@ public sealed class AuthStateTests : IDisposable {
     private static readonly DateTimeOffset Now = new(2026, 11, 20, 9, 0, 0, TimeSpan.Zero);
 
     private static ReporterHealth Health(DateTimeOffset at, params AuthFact[] facts) =>
-        new("win-pc", "win-pc-watcher", "v1", at, []) { Auth = facts };
+        new("workstation", "workstation-watcher", "v1", at, []) { Auth = facts };
 
     private static AuthFact GitHub(DateTimeOffset at, string scopes, string state = "signed-in") =>
         new("github", state, at) { Facts = new() { ["account"] = "someone", ["scopes"] = scopes, ["token-source"] = "keyring" } };
 
     private static LedgerEvent SignIn(bool required, string reason, DateTimeOffset at, long sequence) => new() {
-        EventId = Guid.NewGuid(), Epoch = new Guid("00000000-0000-0000-0000-000000000002"), Sequence = sequence, MachineId = "win-pc",
-        ReporterId = "win-pc-watcher", ItemId = "win-pc:sign-in:codex", ItemKind = "sign-in", Provider = "codex", Source = "watcher",
+        EventId = Guid.NewGuid(), Epoch = new Guid("00000000-0000-0000-0000-000000000002"), Sequence = sequence, MachineId = "workstation",
+        ReporterId = "workstation-watcher", ItemId = "workstation:sign-in:codex", ItemKind = "sign-in", Provider = "codex", Source = "watcher",
         ObservedAtUtc = at, SignIn = new("codex", required, reason, "codex login", at, at)
     };
 
@@ -30,17 +30,17 @@ public sealed class AuthStateTests : IDisposable {
         var codex = new AuthFact("codex", "unknown", Now) { Facts = new() { ["version"] = "0.70.0" } };
         await store.IngestAsync([SignIn(false, "signed-in", Now, 1)], Now);
         await store.UpdateReporterHealthAsync(Health(Now, GitHub(Now, "repo, workflow"), codex), now: Now);
-        var expected = new Dictionary<string, string[]> { ["win-pc"] = ["win-pc-watcher"], ["mac"] = ["mac-watcher"] };
+        var expected = new Dictionary<string, string[]> { ["workstation"] = ["workstation-watcher"], ["mac"] = ["mac-watcher"] };
         var first = await store.AuthStateAsync(Now, expected, TimeSpan.FromMinutes(10), null, 50);
         Assert.Empty(first.Changes);
-        Assert.Equal("signed-in", first.Machines.Single(m => m.Machine == "win-pc").Providers.Single(p => p.Provider == "codex").State);
+        Assert.Equal("signed-in", first.Machines.Single(m => m.Machine == "workstation").Providers.Single(p => p.Provider == "codex").State);
         Assert.Contains("no-auth-facts:mac", first.Coverage);
 
         var later = Now.AddMinutes(5);
         await store.IngestAsync([SignIn(true, "signed-out", later, 2)], later);
         await store.UpdateReporterHealthAsync(Health(later, GitHub(later, "repo"),
             codex with { CheckedAtUtc = later, Facts = new() { ["version"] = "0.70.0", ["versions"] = "0.64.0, 0.70.0" } }), now: later);
-        var view = await store.AuthStateAsync(later, expected, TimeSpan.FromMinutes(10), "win-pc", 50);
+        var view = await store.AuthStateAsync(later, expected, TimeSpan.FromMinutes(10), "workstation", 50);
         var changes = view.Changes.Select(c => (c.Provider, c.Field, c.Before, c.After)).ToArray();
         Assert.Contains(("github", "scopes", "repo, workflow", "repo"), changes);
         Assert.Contains(("codex", "state", "signed-in", "signed-out"), changes);
@@ -74,7 +74,7 @@ public sealed class AuthStateTests : IDisposable {
         await store.UpdateReporterHealthAsync(Health(Now, codex), now: Now);
         await store.IngestAsync([SignIn(true, "signed-out", Now.AddMinutes(2), 2)], Now.AddMinutes(2));
         await store.IngestAsync([SignIn(false, "signed-in", Now.AddMinutes(4), 3)], Now.AddMinutes(4));
-        var expected = new Dictionary<string, string[]> { ["win-pc"] = ["win-pc-watcher"] };
+        var expected = new Dictionary<string, string[]> { ["workstation"] = ["workstation-watcher"] };
         var view = await store.AuthStateAsync(Now.AddMinutes(5), expected, TimeSpan.FromMinutes(10), null, 50);
         Assert.Equal([("agent-sign-in", "signed-out", "ready", Now.AddMinutes(4)), ("state", "signed-out", "signed-in", Now.AddMinutes(4)),
                 ("agent-sign-in", "ready", "signed-out", Now.AddMinutes(2)), ("state", "signed-in", "signed-out", Now.AddMinutes(2))],
@@ -91,7 +91,7 @@ public sealed class AuthStateTests : IDisposable {
     public async Task DelayedAgentEventsFoldIntoTheReportersOwnReading() {
         using var store = new LedgerStore(Path.Combine(_directory, "delayed.sqlite"), new(new()));
         await store.InitializeAsync();
-        var expected = new Dictionary<string, string[]> { ["win-pc"] = ["win-pc-watcher"] };
+        var expected = new Dictionary<string, string[]> { ["workstation"] = ["workstation-watcher"] };
         await store.UpdateReporterHealthAsync(Health(Now.AddMinutes(5), new AuthFact("codex", "unknown", Now.AddMinutes(5))), now: Now.AddMinutes(5));
         await store.IngestAsync([SignIn(true, "signed-out", Now.AddMinutes(3), 1)], Now.AddMinutes(6));
         await store.IngestAsync([SignIn(false, "signed-in", Now.AddMinutes(4), 2)], Now.AddMinutes(7));
@@ -112,7 +112,7 @@ public sealed class AuthStateTests : IDisposable {
         var claude = SignIn(true, "signed-out", Now, 1) with { Provider = "claude", SignIn = new("claude", true, "signed-out", "claude auth login", Now, Now) };
         await store.IngestAsync([claude], Now);
         await store.UpdateReporterHealthAsync(Health(Now.AddMinutes(1), new AuthFact("claude", "unknown", Now.AddMinutes(1)), new AuthFact("codex", "unknown", Now.AddMinutes(1))), now: Now.AddMinutes(1));
-        var view = await store.AuthStateAsync(Now.AddMinutes(1), new() { ["win-pc"] = ["win-pc-watcher"] }, TimeSpan.FromMinutes(10), null, 50);
+        var view = await store.AuthStateAsync(Now.AddMinutes(1), new() { ["workstation"] = ["workstation-watcher"] }, TimeSpan.FromMinutes(10), null, 50);
         Assert.All(Assert.Single(view.Machines).Providers, provider => Assert.Equal("unknown", provider.State));
         Assert.Empty(view.Machines[0].SignIn);
     }

@@ -14,7 +14,7 @@ public sealed class ClaudeAppJobsTests : IDisposable {
     public ClaudeAppJobsTests() {
         Directory.CreateDirectory(_state);
         _config = Path.Combine(_state, "agent.json");
-        File.WriteAllText(_config, JsonSerializer.Serialize(new { machineId = "mac-studio", coordinationConfig = Path.Combine(_state, "none.json"), stateDirectory = _state }));
+        File.WriteAllText(_config, JsonSerializer.Serialize(new { machineId = "builder", coordinationConfig = Path.Combine(_state, "none.json"), stateDirectory = _state }));
         File.WriteAllText(Path.Combine(_state, "boot.json"), """{"BootId":"boot"}""");
     }
 
@@ -243,8 +243,8 @@ public sealed class ClaudeAppJobsTests : IDisposable {
         var published = new List<SignInFact>();
         var prompted = false;
         var service = new AgentService(new AgentSettings {
-            MachineId = "mac-studio", ReporterConfig = "", CoordinationConfig = "", StateDirectory = _state, WorkspaceRoot = Path.Combine(_state, "work"), Capabilities = []
-        }, "mac-studio", new LedgerReadClient(new LedgerClientSettings { Endpoint = "http://127.0.0.1:9/", ReadToken = new string('r', 32) }), published.Add) {
+            MachineId = "builder", ReporterConfig = "", CoordinationConfig = "", StateDirectory = _state, WorkspaceRoot = Path.Combine(_state, "work"), Capabilities = []
+        }, "builder", new LedgerReadClient(new LedgerClientSettings { Endpoint = "http://127.0.0.1:9/", ReadToken = new string('r', 32) }), published.Add) {
             SignInPrompt = (_, _) => { prompted = true; return Task.CompletedTask; }
         };
         service.ObserveCheck("claude", "signed-out");

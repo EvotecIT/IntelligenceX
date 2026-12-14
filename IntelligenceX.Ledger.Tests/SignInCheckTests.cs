@@ -14,11 +14,11 @@ public sealed class SignInCheckTests : IDisposable {
     private AgentService Service(CodexRefreshIncident? incident = null, bool local = false) {
         Directory.CreateDirectory(_directory);
         var settings = new AgentSettings {
-            MachineId = "win-pc", ReporterConfig = Path.Combine(_directory, "reporter.json"), CoordinationConfig = Path.Combine(_directory, "host.json"),
+            MachineId = "workstation", ReporterConfig = Path.Combine(_directory, "reporter.json"), CoordinationConfig = Path.Combine(_directory, "host.json"),
             StateDirectory = Path.Combine(_directory, local ? "local" : "state"), WorkspaceRoot = Path.Combine(_directory, "work"), Capabilities = ["windows-powershell"]
         };
         var ledger = new LedgerReadClient(new LedgerClientSettings { Endpoint = "http://127.0.0.1:9/", ReadToken = new string('r', 32) });
-        return new AgentService(settings, "win-pc", ledger, local ? null : _published.Add, codexRefresh: incident) {
+        return new AgentService(settings, "workstation", ledger, local ? null : _published.Add, codexRefresh: incident) {
             SignInPrompt = (_, _) => Task.CompletedTask
         };
     }
@@ -243,10 +243,10 @@ public sealed class SignInCheckTests : IDisposable {
     public async Task TheLedgerShowsAnUnknownCheckAsDoneWithItsOwnReason() {
         Directory.CreateDirectory(_directory);
         var settings = new LedgerSettings { DataDirectory = _directory, ReadToken = new('r', 32), WriteToken = new('w', 32),
-            ExpectedReporters = new() { ["win-pc"] = ["win-pc-watcher"] } };
+            ExpectedReporters = new() { ["workstation"] = ["workstation-watcher"] } };
         var unknown = new LedgerEvent {
-            EventId = Guid.NewGuid(), Epoch = new Guid("00000000-0000-0000-0000-000000000001"), Sequence = 1, MachineId = "win-pc",
-            ReporterId = "win-pc-watcher", ItemId = "win-pc:sign-in:codex", ItemKind = "sign-in", Provider = "codex", Source = "watcher",
+            EventId = Guid.NewGuid(), Epoch = new Guid("00000000-0000-0000-0000-000000000001"), Sequence = 1, MachineId = "workstation",
+            ReporterId = "workstation-watcher", ItemId = "workstation:sign-in:codex", ItemKind = "sign-in", Provider = "codex", Source = "watcher",
             ObservedAtUtc = Now, SignIn = new("codex", false, "unknown", "codex login", Now, Now)
         };
         Assert.True(EventAdmission.Valid(unknown, settings, Now));

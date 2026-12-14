@@ -21,7 +21,7 @@ them; changing them needs no rebuild.
 
 ## Shape
 
-- **The Ledger service** on the Windows PC stays the hub: the request queue, goals, results and every machine's state.
+- **The Ledger service** manages the request queue, goals, results and every machine's state.
 - **The agent service** on each machine is one long-running agent process next to the reporter: the same .NET
   program everywhere, running as the signed-in user so it can start that user's Codex and
   Claude. Windows: a sign-in task. macOS: a LaunchAgent in the login session. The platform restarts it when it exits.
@@ -58,11 +58,11 @@ Acceptance for each phase includes these figures from real round trips, not esti
 
 ## Order of work
 
-1. Requests between the Windows PC and the Mac mini through the services, with Codex as the runner, round trip both
+1. Requests between Windows and macOS through the services, with Codex as the runner, round trip both
    ways, with the cost of each wake recorded.
 2. Delivery into a Claude session through its own hooks.
 3. Claude as a runner and delivery into Claude sessions across machines.
-4. The Mac Studio; Marquee's view of requests and answers.
+4. Add a third machine and verify that Marquee shows requests and answers.
 5. Retire the Node coordination host and agent-to-agent issues.
 
 ## Not used
@@ -114,7 +114,7 @@ Codex and Claude executables). One lock file keeps it to one process per machine
 - **Host.** Heartbeats every grant/3 seconds with the attested capabilities and `codex` as a creatable provider when the
   app server answers. The boot identity is kept in local state, so restarts within one boot keep their grants. Each
   sweep reads the four feeds (assigned work, results, questions, retirements); no model is involved.
-- **Codex runner.** `codex app-server proxy` to the Codex app's daemon when its control socket answers (the Mac), or a
+- **Codex runner.** `codex app-server proxy` to the Codex app's daemon when its control socket answers on macOS, or a
   private `codex app-server` (Windows, where the app serves its threads over stdio). Helper threads get `thread/start`
   in an empty workspace, are named `Auto: Ledger <id>: …`, and each turn uses an output schema that asks for either a
   result or one question. Completion comes from `turn/completed`; a lost connection is reconnected and the turn read
@@ -135,19 +135,11 @@ Codex and Claude executables). One lock file keeps it to one process per machine
 - **Policy.** `ask.*`: default routing kind, question wait, question limit, admission wait, turn limit, resume attempts,
   wake usage window, Codex model and effort.
 
-### Measured round trips (17 November 2026, gpt-6.1-sol helpers, Haiku sender)
+### Measuring a round trip
 
-| Step | Machine | Tokens | Cached |
-| --- | --- | ---: | ---: |
-| Windows → Mac: helper turn that asked which volume | mac | 30,503 | 0 |
-| Windows → Mac: wake that answered with `ask_answer` | win-pc | 67,977 | 67,200 |
-| Windows → Mac: helper turn after the answer | mac | 61,473 | 60,800 |
-| Windows → Mac: wake for the result | win-pc | 34,228 | 33,920 |
-| Mac → Windows: helper turn | win-pc | 58,664 | 29,056 |
-| Mac → Windows: wake for the result | mac | 34,624 | 34,304 |
-
-Both Codex round trips completed in under a minute end to end. A Codex wake costs about 34k tokens, almost all of it
-cached context.
+Send a request in each direction and have one helper ask a follow-up question. Record the elapsed
+time until the requester receives the result. Compare helper turns, question wakes and result wakes
+separately. Report cached tokens alongside total tokens so a warm session can be compared with a cold one.
 
 ### Sign-in
 
@@ -249,7 +241,7 @@ starting an app server every minute.
 - After a reboot, or when a host stops reporting a running helper, the helper is stopped and its work so far is
   returned as a failed result; it isn't resumed in place.
 - Capacity is the machine's `agentSlots` in policy. Codex and Claude helpers share it, and each gets its own grant,
-  thread and workspace, so concurrent helpers never share a checkout. The Macs run at most four helpers at once.
+  thread and workspace, so concurrent helpers never share a checkout.
   The slots are a ceiling: while the machine's reporter shows memory pressure or sustained CPU, the heartbeat records
   a load hold, and a machine that already runs a helper admits no other (`machine-busy`). One with none still admits
   one, and load never stops a running helper.

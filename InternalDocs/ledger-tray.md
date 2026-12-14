@@ -12,8 +12,7 @@ provider's own sign-in command for you to complete.
 **Show details…** (or a click on the icon) opens the full picture. It answers first ("All good" or how many things
 need you), then lists each problem as a card: what is wrong and where, what it means, and the one thing to do, with
 the exact command or path. Below are the machines, each with GitHub, Codex and Claude at a glance and their facts on
-hover, the recent changes as a timeline, and the Ledger's own health in the footer. The example comes from a test
-instance:
+hover, the recent changes as a timeline, and the Ledger's own health in the footer. The screenshots use fictional machines and synthetic sign-in events.
 
 | Light | Dark |
 | --- | --- |

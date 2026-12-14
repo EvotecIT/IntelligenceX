@@ -10,7 +10,7 @@ each can be repeated safely.
 
 ```powershell
 dotnet "$env:LOCALAPPDATA\IntelligenceX\Ledger\app\IntelligenceX.Ledger.dll" agent-enroll `
-    --service "$env:LOCALAPPDATA\IntelligenceX\Ledger\service.json" --machine mac-studio --out <private folder> --apply
+    --service "$env:LOCALAPPDATA\IntelligenceX\Ledger\service.json" --machine builder --out <private folder> --apply
 ```
 
 This adds a host principal for the machine's agent service and a client principal for its sessions' ask tools, both
