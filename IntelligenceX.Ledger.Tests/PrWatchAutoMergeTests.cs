@@ -92,10 +92,18 @@ public sealed class PrWatchAutoMergeTests {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now, [Sessions]);
         engine.WatchPullRequest(Merge, Sessions);
-        engine.ObservePullRequest(Ready(Now), Now);
-        var pushed = Ready(Now.AddMinutes(1)) with { HeadSha = new('c', 40) };
-        Assert.Equal(0, engine.ObservePullRequest(WithThreads(pushed, Thread("t1", "Data is lost here.")), Now));
-        Assert.Equal(1, engine.ObservePullRequest(pushed with { CheckedAtUtc = Now.AddMinutes(2), State = "merged" }, Now));
+        // The first comment wakes the session; the second waits behind that notice when the push lands.
+        Assert.Equal(1, engine.ObservePullRequest(WithThreads(Ready(Now), Thread("t1", "Data is lost here.")), Now));
+        Assert.Equal(0, engine.ObservePullRequest(WithThreads(Ready(Now.AddMinutes(1)), Thread("t1", "Data is lost here."),
+            Thread("t2", "This crashes.")), Now));
+        var pushed = Ready(Now.AddMinutes(2)) with { HeadSha = new('c', 40) };
+        Assert.Equal(0, engine.ObservePullRequest(WithThreads(pushed, Thread("t3", "Data is lost here too.")), Now));
+        var notified = engine.PullRequestWatchStatus("merge", Sessions).NotificationId!;
+        Assert.Empty(state.PrWatches["merge"].Pending!);
+
+        // Once the first notice is gone, the only thing left to report is the close.
+        state.Wakes.Remove(notified);
+        Assert.Equal(1, engine.ObservePullRequest(pushed with { CheckedAtUtc = Now.AddMinutes(3), State = "merged" }, Now));
     }
 
     // Reviewers often post a minute or two after the checks; a merge must not beat them.

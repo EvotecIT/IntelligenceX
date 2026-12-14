@@ -174,9 +174,14 @@ public sealed partial class CoordinationEngine {
             var (review, reviewHold) = ObserveReview(entry, read, ready, head, @base);
             if (entry.Request.Action == "review") view = view with { Review = review, ReviewHold = reviewHold };
             if (view.Merge is { } merge) view = view with { Merge = ObservedMerge(merge, read) };
-            // A merge watch whose head is gone can't merge, so it reports only that the pull request closed.
-            if (view.Merge?.State == "head-changed") events = events.Where(name => name == "closed").ToArray();
             var pending = entry.Pending ?? [];
+            // A merge watch whose head is gone can't merge, so it reports only that the pull request closed, including from
+            // notices it queued before the push.
+            if (entry.Request.Action == "merge" && entry.Request.ExpectedHead != head) {
+                events = events.Where(name => name == "closed").ToArray();
+                pending = pending.Where(notice => notice.Events.Contains("closed"))
+                    .Select(notice => notice with { Events = ["closed"] }).ToArray();
+            }
             PrWatchObservation? pendingBaseline = null;
             // Merge notices still waiting behind an in-flight delivery. Never replay a cleared blocker.
             if (entry.Request.Action == "attention") {
