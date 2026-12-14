@@ -344,21 +344,28 @@ final class IXCodexConversationTests: XCTestCase {
 
     func testInterruptedDraftIsPresentInNextRequestWithoutPendingCalls() async throws {
         let partial = Data("""
-        data: {"type":"response.output_text.delta","delta":"Partial"}
+        data: {"type":"response.output_text.delta","delta":"Par"}
+
+        data: {"type":"response.output_text.delta",
+        data: "delta":"tial"}
 
         data: {"type":"response.output_item.added","item":{"type":"function_call","id":"i","call_id":"c","name":"read","arguments":"{}"}}
 
-        """.utf8)
-        let http = StreamingHTTPClient(chunks: [partial])
+        """.replacingOccurrences(of: "\n", with: "\r\n").utf8)
+        let http = StreamingHTTPClient(chunks: partial.map { Data([$0]) })
         let auth = IXCodexAuthSession(credentialStore: IXMemoryCodexCredentialStore(bundle: .init(
             accessToken: "access", refreshToken: "refresh", expiresAt: .distantFuture, accountID: "account"
         )), httpClient: http)
         let conversation = IXCodexConversation(client: IXCodexClient(authSession: auth, httpClient: http))
         for prompt in ["Question", "Continue"] {
+            let deltas = TextDeltaRecorder()
             do {
-                _ = try await conversation.run(input: [.text(prompt)], instructions: "Help.", onTextDelta: { _ in })
+                _ = try await conversation.run(input: [.text(prompt)], instructions: "Help.",
+                    onTextDelta: { await deltas.append($0) })
                 XCTFail("Expected interruption")
             } catch IXCodexError.invalidResponse { }
+            let observed = await deltas.values
+            XCTAssertEqual(observed, ["Par", "tial"])
         }
         let body = try IXJSONValue.decode(try XCTUnwrap(http.lastBody))
         let input = try XCTUnwrap(body["input"]?.arrayValue)
@@ -412,8 +419,11 @@ final class IXCodexConversationTests: XCTestCase {
     func testResetSuppressesLaterHostedDeltasFromTheSameChunk() async throws {
         let body = Data("""
         data: {"type":"response.output_text.delta","delta":"First"}
+
         data: {"type":"response.output_text.delta","delta":"Stale"}
+
         data: {"type":"response.completed","response":{"id":"streamed","status":"completed","output":[]}}
+
         data: [DONE]
 
         """.utf8)

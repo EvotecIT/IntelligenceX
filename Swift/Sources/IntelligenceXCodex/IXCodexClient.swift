@@ -523,7 +523,8 @@ public actor IXCodexClient {
     ) async throws -> IXHTTPResponse {
         let response = try await client.stream(request)
         var body = Data()
-        var lineBuffer = Data()
+        var eventStart = 0
+        var lineStart = 0
         for try await chunk in response.body {
             try Task.checkCancellation()
             guard body.count <= Self.maximumBufferedStreamingResponseBytes - chunk.count else {
@@ -531,22 +532,20 @@ public actor IXCodexClient {
                     "The streaming response exceeded the local safety limit"
                 )
             }
+            let chunkStart = body.count
             body.append(chunk)
-            lineBuffer.append(chunk)
-            while let newline = lineBuffer.firstIndex(of: 0x0A) {
-                let lineData = Data(lineBuffer[..<newline])
-                lineBuffer.removeSubrange(...newline)
-                await emitTextDelta(
-                    fromSSELine: lineData,
-                    handler: onTextDelta
-                )
+            // Blank lines frame events. Scan each byte once, even when a
+            // chunk boundary falls inside CRLF or a multibyte character.
+            for index in chunkStart..<body.count where body[index] == 0x0A {
+                if index == lineStart || (index == lineStart + 1 && body[lineStart] == 0x0D) {
+                    await emitTextDelta(fromEvent: body[eventStart..<lineStart], handler: onTextDelta)
+                    eventStart = index + 1
+                }
+                lineStart = index + 1
             }
         }
-        if !lineBuffer.isEmpty {
-            await emitTextDelta(
-                fromSSELine: lineBuffer,
-                handler: onTextDelta
-            )
+        if eventStart < body.count {
+            await emitTextDelta(fromEvent: body[eventStart...], handler: onTextDelta)
         }
         return IXHTTPResponse(
             statusCode: response.statusCode,
@@ -556,20 +555,11 @@ public actor IXCodexClient {
     }
 
     private func emitTextDelta(
-        fromSSELine lineData: Data,
+        fromEvent data: Data,
         handler: IXCodexTextDeltaHandler
     ) async {
-        guard var line = String(data: lineData, encoding: .utf8) else {
-            return
-        }
-        line = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard line.hasPrefix("data:") else { return }
-        let payload = line.dropFirst(5).trimmingCharacters(
-            in: .whitespaces
-        )
-        guard payload != "[DONE]",
-              let data = payload.data(using: .utf8),
-              let event = try? IXJSONValue.decode(data),
+        guard !data.isEmpty, let block = String(data: data, encoding: .utf8),
+              let event = IXCodexSSEParser.decodeEvent(block.replacingOccurrences(of: "\r\n", with: "\n")),
               let eventType = event["type"]?.stringValue,
               eventType == "response.output_text.delta" ||
                   eventType == "response.refusal.delta",

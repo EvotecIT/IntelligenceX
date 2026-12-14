@@ -36,22 +36,26 @@ struct IXCodexSSEParser {
         return try parseEvents(source)
     }
 
+    static func decodeEvent(_ block: String) -> [String: IXJSONValue]? {
+        let payload = block.split(separator: "\n")
+            .compactMap { line -> String? in
+                guard line.hasPrefix("data:") else { return nil }
+                return String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+            }
+            .joined(separator: "\n")
+        guard !payload.isEmpty, payload != "[DONE]",
+              let eventData = payload.data(using: .utf8),
+              let event = try? IXJSONValue.decode(eventData) else { return nil }
+        return event.objectValue
+    }
+
     private func parseEvents(_ source: String, onDelta: ((String) -> Void)? = nil) throws -> Result {
         var result = Result()
         var pendingItems: [String: [String: IXJSONValue]] = [:]
         var argumentBuffers: [String: String] = [:]
         let normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
         for block in normalized.components(separatedBy: "\n\n") {
-            let payload = block.split(separator: "\n")
-                .compactMap { line -> String? in
-                    guard line.hasPrefix("data:") else { return nil }
-                    return String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                }
-                .joined(separator: "\n")
-            guard !payload.isEmpty, payload != "[DONE]",
-                  let eventData = payload.data(using: .utf8),
-                  let event = try? IXJSONValue.decode(eventData),
-                  let object = event.objectValue,
+            guard let object = Self.decodeEvent(block),
                   let type = object["type"]?.stringValue else {
                 continue
             }
