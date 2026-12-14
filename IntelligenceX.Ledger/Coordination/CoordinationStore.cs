@@ -314,7 +314,24 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         } finally { _gate.Release(); }
     }
 
-    /// <summary>Reads one host and its heartbeat window from the same committed projection.</summary>
+    /// <summary>Read recent inventory counts for enrolled hosts in one query.</summary>
+    internal async Task<Dictionary<string, ScratchSummary>> ReadScratchAsync(DateTimeOffset now, CancellationToken token) {
+        await using var db = await _database.OpenSessionAsync(path, token);
+        var rows = await db.QueryAsListAsync("""
+            SELECT host.value, json_extract(state.json, '$.policy.grantSeconds')
+            FROM coordination_state state
+            JOIN json_each(state.json, '$.hosts') host
+            JOIN json_each(state.json, '$.policy.machines') enrolled ON json_extract(enrolled.value, '$.id') = host.key
+            WHERE state.id=1 AND json_type(host.value, '$.scratch') = 'object'
+            """, row => (Host: JsonSerializer.Deserialize<CoordinationHost>(row.GetString(0), Json)!,
+                GrantSeconds: row.GetInt32(1)), cancellationToken: token);
+        var samples = new Dictionary<string, ScratchSummary>(StringComparer.Ordinal);
+        foreach (var row in rows)
+            if (CoordinationEngine.AgentStatus(row.Host, row.GrantSeconds, now).Scratch is { } summary)
+                samples[row.Host.MachineId] = summary;
+        return samples;
+    }
+
     internal async Task<MachineAgentStatus> ReadAgentStatusAsync(string machine, DateTimeOffset now, CancellationToken token) {
         await using var db = await _database.OpenSessionAsync(path, token);
         var rows = await db.QueryAsListAsync("""

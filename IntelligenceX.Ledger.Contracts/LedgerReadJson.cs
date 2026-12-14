@@ -64,6 +64,8 @@ namespace IntelligenceX.Ledger.Contracts;
 [JsonSerializable(typeof(CoordinationAcceptance))]
 [JsonSerializable(typeof(CoordinationChanges))]
 [JsonSerializable(typeof(ExecutionReceipt))]
+[JsonSerializable(typeof(ScratchCommand))]
+[JsonSerializable(typeof(ScratchResult))]
 [JsonSerializable(typeof(CoordinationHost))]
 [JsonSerializable(typeof(CoordinationWorker))]
 [JsonSerializable(typeof(RequesterEnrollment))]

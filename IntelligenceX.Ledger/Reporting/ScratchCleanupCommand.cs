@@ -5,10 +5,10 @@ using IntelligenceX.Ledger.Contracts;
 namespace IntelligenceX.Ledger.Reporting;
 
 internal static class ScratchCleanupCommand {
-    internal const string Usage = "IntelligenceX.Ledger cleanup allocate|status|delete|cancel [--config <agent.json>] [--id <ticket-uuid>]";
+    internal const string Usage = "IntelligenceX.Ledger cleanup allocate|list|status|delete|cancel [--config <agent.json>] [--id <ticket-uuid>]";
 
     internal static int Run(string[] args) {
-        if (args.Length < 2 || args[1] is not ("allocate" or "status" or "delete" or "cancel") || args.Length % 2 != 0)
+        if (args.Length < 2 || args[1] is not ("allocate" or "list" or "status" or "delete" or "cancel") || args.Length % 2 != 0)
             return Invalid();
         string? config = null;
         Guid? id = null;
@@ -19,11 +19,15 @@ internal static class ScratchCleanupCommand {
             else return Invalid();
         }
         var action = args[1];
-        if ((action == "allocate") == id.HasValue) return Invalid();
+        if ((action is "allocate" or "list") == id.HasValue) return Invalid();
 
         try {
             var store = new ScratchCleanupStore(AgentHost.Load(config ?? AgentHost.DefaultConfigPath()));
-            var receipt = action == "allocate" ? store.Allocate() : store.Apply(id!.Value, action);
+            if (action == "list") {
+                Console.WriteLine(JsonSerializer.Serialize(store.Inventory(DateTimeOffset.UtcNow, CancellationToken.None), LedgerJson.Options));
+                return 0;
+            }
+            var receipt = action == "allocate" ? store.Allocate(ScratchCleanupStore.NativeOwner()) : store.Apply(id!.Value, action);
             Console.WriteLine(JsonSerializer.Serialize(receipt, LedgerJson.Options));
             return 0;
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException) {

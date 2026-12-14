@@ -45,6 +45,7 @@ public static class AgentHost {
             var closeouts = Catalog.TopicCloseoutQueue.RunAsync(settings.StateDirectory, Path.GetFullPath(configPath), stop.Token);
             var deliveries = PrDeliveryQueue.RunAsync(settings.StateDirectory, Path.GetFullPath(configPath), stop.Token);
             var cleaning = Task.Run(() => new ScratchCleanupStore(settings).RunAsync(stop.Token), stop.Token);
+            var inventory = Task.Run(() => settings.Scratch.ObserveAsync(settings, stop.Token), stop.Token);
             using var publisher = new SignInPublisher(settings.ReporterConfig);
             var publishing = publisher.RunAsync(stop.Token);
             var codexRefresh = new CodexRefreshIncident(settings.StateDirectory, publisher.Publish);
@@ -54,6 +55,7 @@ public static class AgentHost {
             try { await publishing.ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await closeouts.ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await deliveries.ConfigureAwait(false); } catch (OperationCanceledException) { }
+            try { await inventory.ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await cleaning.ConfigureAwait(false); } catch (OperationCanceledException) { }
             return 0;
         }
@@ -280,7 +282,7 @@ internal sealed partial class AgentService {
             if (creatable.Contains("codex") && await ReviewGitAvailableAsync(stop).ConfigureAwait(false))
                 capabilities = capabilities.Append(WatchedReviewSource.Capability);
             var ack = await _ledger.HostAsync(new CoordinationHost(_machineId, _bootId, DateTimeOffset.UtcNow, capabilities.Distinct(StringComparer.Ordinal).Take(64).ToArray(),
-                CreatableProviders: creatable) { ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null }, stop).ConfigureAwait(false);
+                CreatableProviders: creatable) { Scratch = _settings.Scratch.Latest, ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null }, stop).ConfigureAwait(false);
             _renewsActiveGrants = ack.RenewsActiveGrants;
             if (ack.GrantSeconds is > 0) _grantSeconds = ack.GrantSeconds.Value;
             if (ack.Ask is not null) _policy = ack.Ask;

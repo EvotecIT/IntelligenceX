@@ -670,6 +670,49 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("cancelled", store.Apply(ticket.Id, "cancel").State);
     }
 
+    [Fact]
+    public void ScratchReviewIsAdvisoryAndOwnerSurvivesCancellationAndRestart() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("claude", Guid.NewGuid());
+        var operation = Guid.NewGuid();
+        var ticket = store.Allocate(owner, operation);
+        Assert.Equal(ticket, store.Allocate(owner, operation));
+        var folder = Directory.CreateDirectory(Path.Combine(ticket.Path, "test"));
+        File.WriteAllBytes(Path.Combine(folder.FullName, "payload"), [1, 2, 3]);
+        Assert.Throws<InvalidDataException>(() => store.Apply(ticket.Id, "delete", new("codex", owner.SessionId)));
+        var now = DateTimeOffset.UtcNow;
+        Assert.False(Assert.Single(store.Inventory(now, default).Items).Review);
+        var later = now.AddDays(8);
+        var idle = store.Inventory(later, default);
+        Assert.Equal(3, idle.Summary!.ReviewBytes);
+        Assert.Equal(1, idle.Summary.Review);
+        Assert.Equal(owner, Assert.Single(idle.Items).Owner);
+        store.Sweep(default);
+        Assert.True(Directory.Exists(ticket.Path));
+        store.Apply(ticket.Id, "delete", owner);
+        Assert.Equal("cancelled", store.Apply(ticket.Id, "cancel", owner).State);
+        var restarted = new ScratchCleanupStore(settings);
+        Assert.Equal(1, restarted.Inventory(later, default).Summary!.Retained);
+        Assert.Equal(0, restarted.Inventory(later, default).Summary!.Review);
+        restarted.Apply(ticket.Id, "delete", owner);
+        restarted.Sweep(default);
+        Assert.Equal("deleted", restarted.Allocate(owner, operation).State);
+        Assert.False(Directory.Exists(ticket.Path));
+        Assert.Empty(restarted.Inventory(later, default).Items);
+    }
+
+    [Fact]
+    public void ScratchInventoryMarksUnverifiedContentIncomplete() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate();
+        Directory.CreateDirectory(Path.Combine(ticket.Path, ".git"));
+        var result = store.Inventory(DateTimeOffset.UtcNow.AddDays(10), default);
+        Assert.Equal(1, result.Summary!.Incomplete);
+        Assert.Equal(0, result.Summary.Review);
+        Assert.Null(Assert.Single(result.Items).Bytes);
+    }
+
     private AgentSettings ScratchSettings() => new() {
         MachineId = "fixture", ReporterConfig = Path.Combine(_root, "reporter.json"),
         CoordinationConfig = Path.Combine(_root, "coordination.json"), StateDirectory = Path.Combine(_root, "state"),

@@ -35,6 +35,15 @@ public sealed class LedgerTrayTests {
     }
 
     [Fact]
+    public void ScratchReviewAppearsOnTheOwningMachineWithoutTicketDetails() {
+        var host = Machine("builder", Fact("github", "signed-in"), Fact("claude", "signed-in"), Fact("codex", "signed-in"))
+            with { Scratch = new(Now, 2, 1, 1, 0, 1, 4096, 0) };
+        var view = TrayView.Build(Overview([host]), "builder", Now);
+        Assert.Equal("Review scratch on builder", Assert.Single(view.Issues).Title);
+        Assert.Contains("2 allocated", view.ThisMachine!.Note);
+    }
+
+    [Fact]
     public void AllSignedInIsHealthyAndTheIconsStatesFollowWhatNeedsALook() {
         var good = Machine("workstation", Fact("github", "signed-in", new() { ["account"] = "someone", ["scopes"] = "repo, workflow" }),
             Fact("codex", "signed-in"), Fact("claude", "signed-in"));

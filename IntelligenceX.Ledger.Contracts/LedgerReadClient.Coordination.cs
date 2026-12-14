@@ -10,6 +10,9 @@ public sealed partial class LedgerReadClient {
     private const int MaximumCoordinationRecordBytes = 8 * 1024 * 1024;
     /// <summary>Uses the same bounded transport with a separately enrolled coordination principal.</summary>
     public static LedgerReadClient ForCoordination(CoordinationClientSettings settings) => new(settings.TransportSettings());
+    internal Task<ScratchResult> ScratchAsync(ScratchCommand command, CancellationToken token) =>
+        PostAsync("scratch", command, LedgerReadJson.Default.ScratchCommand, LedgerReadJson.Default.ScratchResult, token);
+
     public Task<CoordinationSummary> CoordinationStatusAsync(string project, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/summary?project=" + Uri.EscapeDataString(project), LedgerReadJson.Default.CoordinationSummary, token);
     /// <summary>Confirms that a permitted catalog project identifies the caller's exact GitHub checkout.</summary>

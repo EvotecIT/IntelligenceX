@@ -16,6 +16,27 @@ public sealed class CoordinationHttpTests {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task TrayReceivesOnlyFreshScratchTotals() {
+        const string machine = "synthetic-machine";
+        var hostToken = new string('h', 32);
+        await WithService(new() {
+            InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["test"])]),
+            Principals = [new("host", "host", hostToken, ["sample"], machine)]
+        }, async (endpoint, settings, token) => {
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var host = Client(endpoint, hostToken);
+            var now = DateTimeOffset.UtcNow;
+            var summary = new ScratchSummary(now, 2, 1, 1, 0, 1, 4096, 0);
+            await host.HostAsync(new(machine, "boot", now.AddSeconds(-1), ["test"]) {
+                Scratch = summary with { ObservedAtUtc = now.AddHours(-1) }
+            }, token);
+            Assert.Null(Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Scratch);
+            await host.HostAsync(new(machine, "boot", now, ["test"]) { Scratch = summary }, token);
+            Assert.Equal(summary, Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Scratch);
+        });
+    }
+
+    [Fact]
     public async Task MachineStatusReportsAgentHeartbeatIndependentlyOfReporter() {
         var machine = new string('m', 128);
         var hostToken = new string('h', 32);
@@ -32,12 +53,14 @@ public sealed class CoordinationHttpTests {
 
             var observed = DateTimeOffset.UtcNow;
             string[] providers = ["codex", "claude", .. Enumerable.Range(0, 62).Select(i => new string('p', 110) + i)];
-            await host.HostAsync(new(machine, "current-boot", observed, ["test"], CreatableProviders: providers), token);
+            var scratch = new ScratchSummary(observed, 3, 0, 0, 0, 1, 123, 0);
+            await host.HostAsync(new(machine, "current-boot", observed, ["test"], CreatableProviders: providers) { Scratch = scratch }, token);
 
             var current = await reader.MachineStatusAsync(machine, token);
             Assert.Equal("not-configured", current.Reporter);
             Assert.Equal("healthy", current.Agent!.State);
             Assert.Equal(observed, current.Agent.ObservedAtUtc);
+            Assert.Equal(scratch, current.Agent.Scratch);
             Assert.Contains("codex", current.Agent.CreatableProviders!);
             Assert.True(current.Agent.CreatableProviders!.Length < providers.Length);
             Assert.Equal(providers.Length, current.Agent.CreatableProviderCount);

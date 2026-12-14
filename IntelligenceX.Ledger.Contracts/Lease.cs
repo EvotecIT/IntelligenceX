@@ -54,6 +54,7 @@ public sealed record MachineStatus(string Machine, string Reporter, int LiveSess
 public sealed record MachineAgentStatus(string State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ObservedAtUtc = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? CreatableProviders = null) {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ScratchSummary? Scratch { get; init; }
     /// <summary>Total advertised routes, including any omitted by the response budget.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? CreatableProviderCount { get; init; }
 }
