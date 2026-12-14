@@ -63,6 +63,8 @@ public sealed partial class CoordinationEngine {
         if (entry.View.NotificationId is { } notificationId && state.Wakes.TryGetValue(notificationId, out var notification) &&
             notification.State == "due" && notification.Delivery is null or { Stage: "held" })
             Close(notification, "cancelled", caller.Id);
+        if (state.Wakes.TryGetValue(UnreadableNotice(id), out var unreadable) && unreadable.State == "due" && unreadable.Delivery is null or { Stage: "held" })
+            Close(unreadable!, "cancelled", caller.Id);
         if (entry.OwnerNotificationId is { } copyId && state.ThreadMessages.TryGetValue(copyId, out var copy) &&
             copy.State == "due" && copy.Delivery is null or { Stage: "held" })
             Close(copy, "cancelled", caller.Id);
@@ -86,6 +88,8 @@ public sealed partial class CoordinationEngine {
             .Select(entry => (entry.View.Repo, entry.View.Number)).Distinct().ToArray();
     }
 
+    private static string UnreadableNotice(string watch) => "pr-unreadable-" + LedgerScope.Id(watch)[..32];
+
     internal bool HasPullRequestWatch(string id) => state.PrWatches.ContainsKey(id);
 
     /// <summary>Tells each session once that its watch sees nothing. The watch stays, and carries on when access is back.</summary>
@@ -93,7 +97,7 @@ public sealed partial class CoordinationEngine {
         var told = 0;
         foreach (var entry in state.PrWatches.Values.Where(entry => entry.View.State == "watching" && entry.Request.Action != "observe" &&
             entry.View.Number == number && entry.View.Repo.Equals(repo, StringComparison.OrdinalIgnoreCase)).ToArray()) {
-            var id = "pr-unreadable-" + LedgerScope.Id(entry.View.Id)[..32];
+            var id = UnreadableNotice(entry.View.Id);
             var pr = entry.Request;
             if (state.Wakes.ContainsKey(id) || !WithinWakeLimit(entry.Owner, pr.SessionProvider, pr.SessionId)) continue;
             state.Wakes.Add(id, new(id, entry.Owner, entry.Machine, pr.SessionProvider, pr.SessionId, pr.SessionAddress,
