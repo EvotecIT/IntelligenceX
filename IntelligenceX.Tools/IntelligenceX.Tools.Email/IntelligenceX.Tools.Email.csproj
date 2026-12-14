@@ -18,7 +18,7 @@
     <ProjectReference Include="$(MailozaurrRoot)$(IxToolsMailozaurrProjectMarker)"
                       Condition="Exists('$(MailozaurrRoot)$(IxToolsMailozaurrProjectMarker)')" />
     <!-- Mailozaurr 3.1.1 is the last package with .NET 8 assets. -->
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" Condition="'$(TargetFramework)' == 'net8.0'" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" Condition="'$(TargetFramework)' == 'net8.0'" />
     <PackageReference Include="Mailozaurr" Version="$(MailozaurrNuGetVersion)"
                       Condition="!Exists('$(MailozaurrRoot)$(IxToolsMailozaurrProjectMarker)')" />
   </ItemGroup>
