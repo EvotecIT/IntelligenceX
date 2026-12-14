@@ -115,7 +115,7 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
                     ? await readiness.ReadExactOwnerAsync(read.PullRequestUrl, runtime, store, stop).ConfigureAwait(false)
                     : null;
                 await store.PrWatchAsync(engine => engine.ObservePullRequest(read, started, copyToOwner), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
-                if (merges?.EnabledFor(repo) == true && read.Verdict == "ready")
+                if (merges?.EnabledFor(repo) == true && (read.Verdict == "ready" || ReviewSeverity.OnlyMinorThreadsHold(read)))
                     await MergeIfAuthorizedAsync(repo, pr, stop).ConfigureAwait(false);
             }
             if (Outcome(read) is not { } outcome) return;
@@ -142,9 +142,18 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
         if (!await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return;
         var started = DateTimeOffset.UtcNow;
         var fresh = await readiness.ReadAsync(repo, pr, stop, forceRefresh: true).ConfigureAwait(false);
+        if (ReviewSeverity.OnlyMinorThreadsHold(fresh)) {
+            // Only for the head a merge was asked for; the merge itself waits for a later pass and the quiet period.
+            if (fresh.HeadSha is not { } head ||
+                !await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr, head), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return;
+            var settled = await merges!.SettleMinorThreadsAsync(fresh, stop).ConfigureAwait(false);
+            if (settled.Length > 0)
+                await store.PrWatchAsync(engine => engine.NoteFollowUps(repo, pr, head, settled), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
+            return;
+        }
         var review = await store.PrWatchAsync(engine => engine.ReviewForMerge(fresh), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
         var approvedReview = await merges!.ApprovedReviewAsync(store, review, stop).ConfigureAwait(false);
-        var claim = await store.PrWatchAsync(engine => engine.ClaimPullRequestMerge(fresh, started, approvedReview), DateTimeOffset.UtcNow, stop)
+        var claim = await store.PrWatchAsync(engine => engine.ClaimPullRequestMerge(fresh, started, approvedReview, merges.Settle), DateTimeOffset.UtcNow, stop)
             .ConfigureAwait(false);
         if (claim is null) return;
         var outcome = await merges.MergeAsync(claim, stop).ConfigureAwait(false);

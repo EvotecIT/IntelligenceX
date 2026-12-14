@@ -20,6 +20,21 @@ public sealed partial class GitHubDashboardService {
         }
         """;
 
+    private const string ResolveThreadMutation = """
+        mutation($thread: ID!, $body: String!) {
+          addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } }
+          resolveReviewThread(input: { threadId: $thread }) { thread { isResolved } }
+        }
+        """;
+
+    /// <summary>Replies to a review thread and resolves it. True once GitHub reports it resolved.</summary>
+    internal async Task<bool> ResolveReviewThreadAsync(string threadId, string reply, CancellationToken token) {
+        using var document = await QueryGraphQlAsync(ResolveThreadMutation,
+            new Dictionary<string, object?> { ["thread"] = threadId, ["body"] = reply }, token).ConfigureAwait(false);
+        var thread = ReadinessObject(ReadinessObject(ReadinessObject(document.RootElement, "data"), "resolveReviewThread"), "thread");
+        return TryGetProperty(thread, "isResolved", out var resolved) && resolved.ValueKind == JsonValueKind.True;
+    }
+
     internal async Task<(string State, string? Commit)> MergePullRequestAtHeadAsync(string repository, int number, string expectedHead,
         string expectedBase, string method, CancellationToken token) {
         var (owner, name) = SplitRepositoryNameWithOwner(repository);

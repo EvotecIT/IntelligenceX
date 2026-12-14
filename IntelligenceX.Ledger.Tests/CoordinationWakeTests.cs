@@ -422,7 +422,6 @@ public sealed class CoordinationWakeTests {
         var engine = new CoordinationEngine(state, Now, [op]);
         var request = new CoordinationPrWatchRequest("merge-one", "sample", "EvotecIT/Sample", 7, "codex", "Thread-A",
             Action: "merge", ExpectedHead: new('a', 40));
-        Assert.Equal("pr-watch-role-denied", Assert.Throws<CoordinationConflictException>(() => engine.WatchPullRequest(request, Sessions)).Message);
         engine.WatchPullRequest(request, op);
 
         var current = ReadyPull();

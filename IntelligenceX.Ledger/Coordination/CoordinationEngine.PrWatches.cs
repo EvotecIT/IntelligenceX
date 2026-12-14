@@ -13,10 +13,15 @@ internal sealed record PrWatchObservation(DateTimeOffset CheckedAtUtc, string He
 internal sealed record PrWatchNotice(PrWatchObservation Observation, string[] Events, PullRequestOwner? BaseOwner);
 
 public sealed partial class CoordinationEngine {
-    private static readonly string[] PrWatchEvents = ["ready", "conflicting", "review-thread", "base-changed", "closed"];
+    private static readonly string[] PrWatchEvents = ["ready", "conflicting", "review-thread", "base-changed", "closed", "checks-failing"];
+    private static readonly string[] NotifyEvents = ["ready", "conflicting", "review-thread", "base-changed", "closed"];
+    /// <summary>A merge watch merges by itself, so it wakes its owner only for what needs the owner.</summary>
+    private static readonly string[] MergeEvents = ["checks-failing", "conflicting", "review-thread", "closed"];
 
     internal CoordinationPrWatch WatchPullRequest(CoordinationPrWatchRequest request, CoordinationPrincipal caller) {
-        Require((request?.Action == "merge" || request?.NotifyOwnerOnBaseChange == true ? caller.Role == "operator" : caller.Role == "client") &&
+        // A client may ask for a merge only where the writer is configured to merge; the endpoint checks that.
+        Require((request?.NotifyOwnerOnBaseChange == true ? caller.Role == "operator" :
+                request?.Action == "merge" ? caller.Role is "operator" or "client" : caller.Role == "client") &&
             Id(caller.MachineId) && caller.RequesterId is null, "pr-watch-role-denied");
         Require(request is not null && Id(request.Id) && request.Id.Length <= 100 && request.Id is not ("." or ".." or "review") &&
             ProjectId(request.Project) && request.Repo is not null && RepoName.IsMatch(request.Repo) && request.Number > 0 &&
@@ -32,7 +37,7 @@ public sealed partial class CoordinationEngine {
             ExpectedHead = request.ExpectedHead?.ToLowerInvariant(),
             SessionId = request.SessionProvider == "codex" ? request.SessionId.ToLowerInvariant() : request.SessionId,
             Events = request.Action == "observe" ? [] : request.Action == "attention" ?
-                ["checks-failing", "conflicting", "review-thread", "changes-requested"] : (request.Events ?? PrWatchEvents).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
+                ["checks-failing", "conflicting", "review-thread", "changes-requested"] : (request.Events ?? (request.Action == "merge" ? MergeEvents : NotifyEvents)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
         };
         if (state.PrWatches.TryGetValue(request.Id, out var existing)) {
             var sameProject = caller.ProjectKey(existing.Request.Project) == caller.ProjectKey(request.Project) ||
@@ -136,6 +141,11 @@ public sealed partial class CoordinationEngine {
             var monitor = entry.Request.Action is "observe" or "attention";
             var changes = (monitor ? AttentionChanges(previous, next) : ChangesFor(previous, next)).ToArray();
             var events = changes.Intersect(entry.View.Events, StringComparer.Ordinal).ToArray();
+            // A merge watch settles minor comments itself, so only a comment that holds the merge wakes its owner.
+            if (entry.Request.Action == "merge" && events.Contains("review-thread") &&
+                next.UnresolvedThreads.Except(previous?.UnresolvedThreads ?? [], StringComparer.Ordinal).All(id =>
+                    read.Feedback.FirstOrDefault(item => item.Id == id) is { Clipped: false } item && ReviewSeverity.IsMinor(item.Body)))
+                events = events.Where(name => name != "review-thread").ToArray();
             var view = entry.View with { ObservedAtUtc = next.CheckedAtUtc, HeadCommit = head, BaseCommit = @base,
                 State = next.State == "open" ? "watching" : "finished" };
             if (monitor) {
@@ -190,6 +200,7 @@ public sealed partial class CoordinationEngine {
         if (current.Conflicting && (prior?.Conflicting != true || prior.Head != current.Head)) yield return "conflicting";
         if (prior is not null && current.Base != prior.Base) yield return "base-changed";
         if (prior is not null && current.UnresolvedThreads.Except(prior.UnresolvedThreads, StringComparer.Ordinal).Any()) yield return "review-thread";
+        if (current.Failure is not null && (prior?.Failure != current.Failure || prior.Head != current.Head)) yield return "checks-failing";
     }
 
     private bool DispatchPrNotice(PrWatchEntry entry) {
@@ -202,7 +213,9 @@ public sealed partial class CoordinationEngine {
         var observation = notice.Observation;
         var wakeId = "pr-note-" + Guid.NewGuid().ToString("N");
         var outcome = pr.Repo + "#" + pr.Number + " · " + string.Join(", ", notice.Events) +
-            " · head " + observation.Head[..12] + " · base " + observation.Base[..12];
+            " · head " + observation.Head[..12] + " · base " + observation.Base[..12] +
+            (entry.View.Merge?.FollowUps is { Length: > 0 } followUps
+                ? " · " + followUps.Length + " minor review comments were left for later; pr_watch_status lists them" : "");
         state.Wakes.Add(wakeId, new(wakeId, entry.Owner, entry.Machine, pr.SessionProvider, pr.SessionId, pr.SessionAddress,
             pr.Action == "attention" ? "Read pr_ready and pr_feedback for current evidence. This notice grants no merge or publication authority." :
             "Read pr_ready for the current candidate if action is needed. This notice grants no merge or publication authority.",
