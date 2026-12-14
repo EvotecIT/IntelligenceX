@@ -120,6 +120,9 @@ public sealed class LedgerProblemTests {
         Assert.Equal("Request to https://[credential]@example.com/api failed reading [path] today", state.Problems[more.Id].Detail);
         var escaped = engine.ReportProblem(new("ask", "failure", "Escaped", "{\"password\":\"prefix\\\"private-suffix\"}"), Pc);
         Assert.Equal("{[credential]}", state.Problems[escaped.Id].Detail);
+        var nearUrl = engine.ReportProblem(new("ask", "failure", "Near a link",
+            "{\"url\":\"https://example.com\",\"password\":\"front@private-suffix\"}"), Pc);
+        Assert.Equal("{\"url\":\"https://example.com\",[credential]}", state.Problems[nearUrl.Id].Detail);
 
         var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
         var body = filer.Body(problem, closed: 7);
