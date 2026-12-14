@@ -13,10 +13,7 @@ internal sealed class UsageCounters(string provider, string file) {
     internal readonly Dictionary<string, Sample> Samples = new(StringComparer.Ordinal);
     internal int Missing;
     private DateTimeOffset _cutoff;
-    private DateTimeOffset _until = DateTimeOffset.MaxValue;
-
-    internal void AdvanceWindow(DateTimeOffset cutoff, DateTimeOffset now) {
-        _until = now.AddSeconds(10);
+    internal void AdvanceWindow(DateTimeOffset cutoff) {
         if (_cutoff == cutoff) return;
         _cutoff = cutoff;
         foreach (var key in Samples.Where(pair => pair.Value.At < cutoff).Select(pair => pair.Key).ToArray())
@@ -43,6 +40,9 @@ internal sealed class UsageCounters(string provider, string file) {
     internal void Read(JsonElement root) {
         var type = Text(root, "type");
         if (!DateTimeOffset.TryParse(Text(root, "timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)) return;
+        // A cold scan can take minutes. Keep records appended during the scan for the next snapshot.
+        // Reject implausible timestamps before they can change the Codex baseline.
+        if (at > DateTimeOffset.UtcNow.AddSeconds(10)) { Missing++; return; }
         var body = Get(root, "payload");
         if (provider == "codex") {
             if (type == "session_meta" && _started is null) {
@@ -83,7 +83,7 @@ internal sealed class UsageCounters(string provider, string file) {
     }
 
     private void Add(string key, DateTimeOffset at, Counts tokens) {
-        if (at < _cutoff || at > _until) return;
+        if (at < _cutoff) return;
         if (tokens.Total == 0 || tokens.Cached > tokens.Input || tokens.Written > tokens.Input || tokens.Reasoning > tokens.Output) {
             Missing++;
             return;

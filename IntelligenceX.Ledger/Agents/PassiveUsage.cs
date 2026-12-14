@@ -66,7 +66,7 @@ internal sealed class PassiveUsage(int maxFiles = 20000, int maxSamples = 500000
                             if (!_files.TryGetValue(info.FullName, out var tail) || info.Length < tail.Offset ||
                                 info.Length == tail.Offset && info.LastWriteTimeUtc != tail.Write)
                                 _files[info.FullName] = tail = new(provider, info.FullName);
-                            tail.Counters.AdvanceWindow(cutoff, now);
+                            tail.Counters.AdvanceWindow(cutoff);
                             var remaining = maxSamples - samples;
                             if (info.Length > tail.Offset) Read(info, tail, buffer, remaining, stop);
                             tail.Write = info.LastWriteTimeUtc;

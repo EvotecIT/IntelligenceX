@@ -84,6 +84,18 @@ public sealed class PassiveUsageTests : IDisposable {
     }
 
     [Fact]
+    public void RecordsWrittenDuringSlowScansAreRetainedForNextSnapshot() {
+        var now = DateTimeOffset.UtcNow;
+        var path = Path.Combine(_root, "sample.jsonl");
+        File.WriteAllLines(path, [JsonSerializer.Serialize(new { timestamp = now, type = "event_msg",
+            payload = new { type = "token_count", info = new { total_token_usage = new { input_tokens = 20, output_tokens = 1 } } } })]);
+        var monitor = new PassiveUsage();
+        Assert.Empty(monitor.Scan([("codex", _root)], now.AddSeconds(-30), default).Rows);
+        var report = monitor.Scan([("codex", _root)], now, default);
+        Assert.Equal(20, Assert.Single(report.Rows, r => r.Days == 1).Input);
+    }
+
+    [Fact]
     public void ExpiredSamplesReleaseBudgetAndPreserveCodexBaseline() {
         var path = Path.Combine(_root, "sample.jsonl");
         var now = DateTimeOffset.UtcNow;
