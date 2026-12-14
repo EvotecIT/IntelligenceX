@@ -212,6 +212,11 @@ public sealed class ClaudeAppJobsTests : IDisposable {
             await HookAsync(Other, "UserPromptSubmit", ClaudeAppJobs.On, bypass);
             await HookAsync(Other, "UserPromptSubmit", "Write the docs.", "default");
             Assert.Equal(Other, ClaudeAppJobs.Host(_state));
+            // A chat that said no keeps its answer when the chosen one closes.
+            await HookAsync(Chat, "UserPromptSubmit", ClaudeAppJobs.Off, bypass);
+            File.SetLastWriteTimeUtc(Path.Combine(ClaudeAppJobs.Root(_state), "seen-" + Other), DateTime.UtcNow - ClaudeAppJobs.AliveFor);
+            await HookAsync(Chat, "UserPromptSubmit", "Fix the parser.", bypass);
+            Assert.Equal(Other, ClaudeAppJobs.Host(_state));
         } finally { Environment.SetEnvironmentVariable("CLAUDE_CODE_ENTRYPOINT", entryPoint); }
     }
 

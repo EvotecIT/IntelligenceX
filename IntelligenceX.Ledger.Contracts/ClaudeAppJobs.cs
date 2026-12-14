@@ -72,13 +72,29 @@ public static class ClaudeAppJobs {
     private static bool IsHost(string stateDirectory, string session) =>
         string.Equals(Host(stateDirectory), session, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Held while a hook changes which chat runs the jobs or whether it is busy, so two chats' hooks can't undo each
+    /// other's change. Waits briefly; a hook that can't get it changes nothing, and the next prompt tries again.</summary>
+    private static FileStream? Gate(string stateDirectory) {
+        Directory.CreateDirectory(Root(stateDirectory));
+        for (var attempt = 0; ; attempt++) {
+            try { return new FileStream(Path.Combine(Root(stateDirectory), "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) when (attempt < 100) { Thread.Sleep(20); }
+            catch (IOException) { return null; }
+        }
+    }
+
     /// <summary>Handles the on and off lines. Returns what the chat should tell the user, or null for any other prompt.</summary>
     internal static string? Switch(string stateDirectory, string session, string prompt, string? permissionMode) {
         prompt = Typed(prompt);
-        if (string.Equals(prompt, Off, StringComparison.OrdinalIgnoreCase)) {
+        var off = string.Equals(prompt, Off, StringComparison.OrdinalIgnoreCase);
+        if (!off && !string.Equals(prompt, On, StringComparison.OrdinalIgnoreCase)) return null;
+        using var gate = Gate(stateDirectory);
+        if (gate is null) return "The Ledger was busy and nothing changed. Tell the user to send the same line again.";
+        if (off) {
             if (IsHost(stateDirectory, session)) File.Delete(HostFile(stateDirectory));
+            // Kept even while no chat may take jobs by itself, in case that is allowed later.
+            File.WriteAllText(OffFile(stateDirectory, session), "");
             if (AnyChat(stateDirectory)) {
-                File.WriteAllText(OffFile(stateDirectory, session), "");
                 return "This chat doesn't take Ledger jobs any more. Tell the user that in one sentence, and that another open chat on this " +
                     "machine can still take them. Jobs already started here should still finish.";
             }
@@ -86,10 +102,8 @@ public static class ClaudeAppJobs {
                 ? "This chat doesn't run Ledger jobs any more. Tell the user that in one sentence. Jobs already started here should still finish."
                 : "Another chat runs this machine's Ledger jobs, so nothing changed. Tell the user to type \"" + Off + "\" there.";
         }
-        if (!string.Equals(prompt, On, StringComparison.OrdinalIgnoreCase)) return null;
         if (!Reachable(stateDirectory, session))
             return "The Ledger can't reach this chat yet. Tell the user to start a new Claude Code chat and type \"" + On + "\" there.";
-        Directory.CreateDirectory(Root(stateDirectory));
         File.Delete(OffFile(stateDirectory, session));
         File.Delete(AdoptedFile(stateDirectory, session));
         SetHost(stateDirectory, session);
@@ -104,6 +118,9 @@ public static class ClaudeAppJobs {
     /// A chat that asks for approvals would leave a job waiting, a scheduled task's chat closes soon after its run, and a
     /// command line session ends with its own work, so those don't qualify.</summary>
     internal static bool Adopt(string stateDirectory, string session, string prompt, string? permissionMode, string? entryPoint, DateTimeOffset now) {
+        if (!IsHost(stateDirectory, session) && !AnyChat(stateDirectory)) return false;
+        using var gate = Gate(stateDirectory);
+        if (gate is null) return false;
         if (IsHost(stateDirectory, session)) {
             // Its next jobs would wait for approvals, so another chat may take them. Jobs it already runs stay with it.
             if (permissionMode != "bypassPermissions" && File.Exists(AdoptedFile(stateDirectory, session))) File.Delete(HostFile(stateDirectory));
@@ -134,12 +151,17 @@ public static class ClaudeAppJobs {
     }
 
     /// <summary>Notes that a chat that runs jobs started a turn. An interrupted turn leaves it busy until the next one ends.</summary>
-    internal static void TurnStarted(string stateDirectory, string session) => File.WriteAllText(BusyFile(stateDirectory, session), "");
+    internal static void TurnStarted(string stateDirectory, string session) {
+        using var gate = Gate(stateDirectory);
+        File.WriteAllText(BusyFile(stateDirectory, session), "");
+    }
 
     /// <summary>Notes that the turn ended. The hook for that runs in the background, so a note newer than its start belongs to the next turn.</summary>
     internal static void TurnEnded(string stateDirectory, string session, DateTimeOffset hookStarted) {
         var busy = BusyFile(stateDirectory, session);
-        if (File.Exists(busy) && File.GetLastWriteTimeUtc(busy) <= hookStarted.UtcDateTime) File.Delete(busy);
+        if (!File.Exists(busy)) return;
+        using var gate = Gate(stateDirectory);
+        if (gate is not null && File.Exists(busy) && File.GetLastWriteTimeUtc(busy) <= hookStarted.UtcDateTime) File.Delete(busy);
     }
 
     /// <summary>Whether the chat is in the middle of a turn, so a waiting job starts only after it.</summary>
