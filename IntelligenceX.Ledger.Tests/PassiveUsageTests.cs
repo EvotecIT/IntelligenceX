@@ -38,6 +38,26 @@ public sealed class PassiveUsageTests : IDisposable {
     }
 
     [Fact]
+    public void RejectedCountersCannotMoveTheCodexBaseline() {
+        var now = DateTimeOffset.UtcNow;
+        string Line(int input, int output, int cached, int reasoning) => JsonSerializer.Serialize(new { timestamp = now, type = "event_msg",
+            payload = new { type = "token_count", info = new { total_token_usage = new { input_tokens = input, output_tokens = output,
+                cached_input_tokens = cached, reasoning_output_tokens = reasoning } } } });
+        File.WriteAllLines(Path.Combine(_root, "sample.jsonl"), [
+            Line(100, 10, 20, 2), Line(90, 9, 20, 2), Line(99, 11, 20, 2),
+            Line(105, 11, 30, 2), Line(105, 11, 23, 5), Line(110, 11, 24, 3)
+        ]);
+        var report = new PassiveUsage().Scan([("codex", _root)], now, default);
+        Assert.Equal(4, report.MissingUsage);
+        var week = Assert.Single(report.Rows, r => r.Days == 7);
+        Assert.Equal(2, week.Samples);
+        Assert.Equal(110, week.Input);
+        Assert.Equal(11, week.Output);
+        Assert.Equal(24, week.Cached);
+        Assert.Equal(3, week.Reasoning);
+    }
+
+    [Fact]
     public void CopiedCodexRolloutsUseTheNestedSessionIdentity() {
         var now = DateTimeOffset.UtcNow;
         var path = Path.Combine(_root, "original.jsonl");

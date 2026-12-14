@@ -8,6 +8,7 @@ internal sealed class UsageCounters(string provider, string file) {
     private readonly string _file = file;
     internal readonly record struct Counts(long Input, long Output, long? Cached, long? Written, long? Reasoning) {
         internal long Total => Input + Output;
+        internal bool Invalid => Cached > Input || Written > Input || Reasoning > Output;
     }
     internal sealed record Sample(string Key, string Session, DateTimeOffset At, string Provider, string Model, string? Effort, Counts Tokens);
     internal readonly Dictionary<string, Sample> Samples = new(StringComparer.Ordinal);
@@ -63,12 +64,18 @@ internal sealed class UsageCounters(string provider, string file) {
             var current = new Counts(input, output, Number(usage, "cached_input_tokens"), Number(usage, "cache_write_input_tokens"),
                 Number(usage, "reasoning_output_tokens"));
             var old = _previous;
-            _previous = current;
-            if (at < _started || current.Total == old.Total) return; // Fork replay or repeated cumulative report.
-            if (input < old.Input || output < old.Output) { Missing++; return; }
+            // Never lower the cumulative baseline after an out-of-order record.
+            if (input < old.Input || output < old.Output || current.Invalid) { Missing++; return; }
+            if (current.Total == old.Total) return;
+            if (at < _started || at < _cutoff) {
+                _previous = current; // Replay and expired history establish the first in-window delta.
+                return;
+            }
             static long? Delta(long? n, long? before, bool first) => first ? n : n >= before ? n - before : null;
             var delta = new Counts(input - old.Input, output - old.Output, Delta(current.Cached, old.Cached, old.Total == 0),
                 Delta(current.Written, old.Written, old.Total == 0), Delta(current.Reasoning, old.Reasoning, old.Total == 0));
+            if (delta.Invalid) { Missing++; return; }
+            _previous = current;
             Add($"codex/{_session}/{input}/{output}", at, delta);
         } else if (type == "assistant") {
             var message = Get(root, "message");
@@ -87,7 +94,7 @@ internal sealed class UsageCounters(string provider, string file) {
 
     private void Add(string key, DateTimeOffset at, Counts tokens) {
         if (at < _cutoff) return;
-        if (tokens.Total == 0 || tokens.Cached > tokens.Input || tokens.Written > tokens.Input || tokens.Reasoning > tokens.Output) {
+        if (tokens.Total == 0 || tokens.Invalid) {
             Missing++;
             return;
         }
