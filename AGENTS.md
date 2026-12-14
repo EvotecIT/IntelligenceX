@@ -64,7 +64,9 @@ pwsh ./Build/Build-Product.ps1 -Plan                 # app, tray, installer and 
 ## Conventions
 
 - `Docs/` is public website content. Internal trackers, backlogs, migration
-  notes, rollout logs and playbooks go in `InternalDocs/`. Don't add drafts to
+  notes and contributor playbooks go in `InternalDocs/`. This folder is public too.
+  Use fictional machines, sessions and sign-in events in fixtures and screenshots.
+  Keep deployment logs and operator measurements in private records. Don't add drafts to
   `Docs/toc.json`. When moving pages out of `Docs/`, update `Docs/toc.json`,
   `Docs/_index.md` and cross-links in the same change.
 - `TODO.md`: only explicit checklist items, grouped by PR, collapsed, no nested
