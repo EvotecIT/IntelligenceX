@@ -75,7 +75,7 @@ public sealed partial class GitHubDashboardService {
         await Task.WhenAll(checksTask, threadsTask, reviewsTask, requestsTask, eyesTask).ConfigureAwait(false);
         var final = await ReadReadinessMetadataAsync(owner, name, number, token).ConfigureAwait(false);
         var observedHead = ReadString(final, "headRefOid");
-        var protection = ParseReadinessProtection(final);
+        var protection = ParseReadinessProtection(final, out var missingApprovalCount, out var missingCheckContexts);
         var checkPage = checksTask.Result;
         var checks = checkPage.Nodes.Select(ParseReadinessCheck).ToList();
         foreach (var required in protection?.RequiredStatusCheckContexts ?? Array.Empty<string>()) {
@@ -84,6 +84,8 @@ public sealed partial class GitHubDashboardService {
             }
         }
         var checksState = CombineReadinessChecks(checks, checkPage.State, protection?.RequiresStatusChecks == true);
+        if (missingCheckContexts && checksState == GitHubReadinessCheckState.Green)
+            checksState = GitHubReadinessCheckState.Unknown;
         var unresolved = threadsTask.Result.Nodes.Where(thread => !thread.GetProperty("isResolved").GetBoolean()).ToArray();
         var reviews = ParseReadinessReviews(reviewsTask.Result.Nodes, head);
         var pending = ParseReadinessPendingReviewers(requestsTask.Result.Nodes, reviewsTask.Result.Nodes,
@@ -107,7 +109,7 @@ public sealed partial class GitHubDashboardService {
         if (pending.Count > 0) waiting.Add("reviewers-pending");
         if (decision == "REVIEW_REQUIRED") waiting.Add("required-approval-pending");
         if (protection?.RequiresApprovingReviews == true && decision is null &&
-            (protection.RequiredApprovingReviewCount > 0 || protection.RequiresCodeOwnerReviews || protection.RequireLastPushApproval))
+            (missingApprovalCount || protection.RequiredApprovingReviewCount > 0 || protection.RequiresCodeOwnerReviews || protection.RequireLastPushApproval))
             waiting.Add("required-approval-unknown");
         if (decision is not (null or "APPROVED" or "REVIEW_REQUIRED" or "CHANGES_REQUESTED")) waiting.Add("review-decision-unknown");
         if (mergeable is not ("MERGEABLE" or "CONFLICTING")) waiting.Add("mergeability-unknown");
@@ -211,21 +213,30 @@ public sealed partial class GitHubDashboardService {
         return value;
     }
 
-    private static GitHubReadinessBranchProtection? ParseReadinessProtection(JsonElement pr) {
+    private static GitHubReadinessBranchProtection? ParseReadinessProtection(JsonElement pr,
+        out bool missingApprovalCount, out bool missingCheckContexts) {
+        missingApprovalCount = missingCheckContexts = false;
         var baseRef = pr.GetProperty("baseRef");
         if (baseRef.ValueKind == JsonValueKind.Null) return null;
         var rule = baseRef.GetProperty("branchProtectionRule");
         if (rule.ValueKind == JsonValueKind.Null) return null;
+        // GitHub returns null for settings that do not apply to a rule. Preserve the
+        // check and review evidence, but do not infer a pass for an incomplete rule.
+        var count = rule.GetProperty("requiredApprovingReviewCount");
+        var contexts = rule.GetProperty("requiredStatusCheckContexts");
+        var requiresChecks = rule.GetProperty("requiresStatusChecks").GetBoolean();
+        missingApprovalCount = count.ValueKind == JsonValueKind.Null;
+        missingCheckContexts = requiresChecks && contexts.ValueKind == JsonValueKind.Null;
         return new GitHubReadinessBranchProtection {
             RequiresApprovingReviews = rule.GetProperty("requiresApprovingReviews").GetBoolean(),
-            RequiredApprovingReviewCount = rule.GetProperty("requiredApprovingReviewCount").GetInt32(),
+            RequiredApprovingReviewCount = missingApprovalCount ? 0 : count.GetInt32(),
             RequiresCodeOwnerReviews = rule.GetProperty("requiresCodeOwnerReviews").GetBoolean(),
             RequireLastPushApproval = rule.GetProperty("requireLastPushApproval").GetBoolean(),
             DismissesStaleReviews = rule.GetProperty("dismissesStaleReviews").GetBoolean(),
             RequiresConversationResolution = rule.GetProperty("requiresConversationResolution").GetBoolean(),
-            RequiresStatusChecks = rule.GetProperty("requiresStatusChecks").GetBoolean(),
+            RequiresStatusChecks = requiresChecks,
             RequiresStrictStatusChecks = rule.GetProperty("requiresStrictStatusChecks").GetBoolean(),
-            RequiredStatusCheckContexts = rule.GetProperty("requiredStatusCheckContexts").EnumerateArray()
+            RequiredStatusCheckContexts = contexts.ValueKind == JsonValueKind.Null ? Array.Empty<string>() : contexts.EnumerateArray()
                 .Select(value => value.GetString() ?? string.Empty).ToArray()
         };
     }
