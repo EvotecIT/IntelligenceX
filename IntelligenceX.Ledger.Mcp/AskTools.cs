@@ -179,7 +179,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
 
     [McpServerTool(Name = "wake", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Wake this session once, then end your turn; do not poll or watch. ci: \"owner/repo#123\" wakes it when the checks on that " +
-        "pull request's current head finish (passed or failed) or the pull request closes; afterMinutes wakes it after a delay. Give exactly one. " +
+        "pull request's current head pass, as soon as one of them fails, or when the pull request closes; afterMinutes wakes it after a delay. Give exactly one. " +
         "prompt is what you want to be told when it fires, such as the next step; the wake arrives as a new message with the reason first. " +
         "A newer ci wake for the same session and pull request replaces a waiting one. A ci wake that waits past the policy's expiry " +
         "(72 hours by default) arrives saying it expired. Reuse the same id when retrying after an error. A Claude wake stays due " +
@@ -227,7 +227,11 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     }
 
     [McpServerTool(Name = "pr_watch_merge", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true)]
-    [Description("Authorize an operator-only direct merge on a configured repository after readiness is verified. expectedHead must be the full approved head. The watch never retargets another commit.")]
+    [Description("Merge a pull request once it's ready, on a repository the writer is configured to merge. Use it only when the user asked for the merge. " +
+        "expectedHead must be the full head you tested; the watch never retargets another commit, so a new push needs a new watch. The Ledger merges once " +
+        "the checks pass, no review comment holds it and it has stayed so for the writer's quiet period. It replies to and resolves review comments " +
+        "labelled P3, Minor, Trivial or Nitpick, and lists them in pr_watch_status as follow-ups; any other open comment holds the merge. Unless you " +
+        "choose events, it wakes this session when a check fails, a conflict or a comment that holds the merge appears, or the pull request is merged or closed.")]
     public Task<CoordinationPrWatch> WatchPullRequestMerge(string id, string project, string repo, int number, string expectedHead,
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {
         var (provider, session) = CurrentSession(sessionId, sessionProvider);

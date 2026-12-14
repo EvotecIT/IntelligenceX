@@ -77,7 +77,7 @@ internal static partial class CoordinationEndpoints {
 }
 
 /// <summary>Watches the pull requests that waiting wakes name, with the same cached GitHub read as pr_ready, and makes
-/// their wakes due once the checks on the current head have finished or the pull request has closed. No model runs.</summary>
+/// their wakes due once the checks on the current head have passed or one has failed, or the pull request has closed. No model runs.</summary>
 internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessService readiness, PrWatchMergeExecutor? merges = null,
     LedgerRuntime? runtime = null) : BackgroundService {
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
@@ -115,7 +115,7 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
                     ? await readiness.ReadExactOwnerAsync(read.PullRequestUrl, runtime, store, stop).ConfigureAwait(false)
                     : null;
                 await store.PrWatchAsync(engine => engine.ObservePullRequest(read, started, copyToOwner), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
-                if (merges?.EnabledFor(repo) == true && read.Verdict == "ready")
+                if (merges?.EnabledFor(repo) == true && (read.Verdict == "ready" || ReviewSeverity.OnlyMinorThreadsHold(read)))
                     await MergeIfAuthorizedAsync(repo, pr, stop).ConfigureAwait(false);
             }
             if (Outcome(read) is not { } outcome) return;
@@ -142,9 +142,21 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
         if (!await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return;
         var started = DateTimeOffset.UtcNow;
         var fresh = await readiness.ReadAsync(repo, pr, stop, forceRefresh: true).ConfigureAwait(false);
+        await store.PrWatchAsync(engine => engine.ObservePullRequest(fresh, started), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
+        if (ReviewSeverity.OnlyMinorThreadsHold(fresh)) {
+            // Only for the head a merge was asked for; the merge itself waits for a later pass and the quiet period.
+            if (fresh.HeadSha is not { } head ||
+                !await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr, head), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return;
+            var settled = await merges!.SettleMinorThreadsAsync(fresh, stop).ConfigureAwait(false);
+            if (settled.Length == 0) return;
+            // The threads are resolved on GitHub now, so record them even when shutdown canceled the run.
+            using var record = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await store.PrWatchAsync(engine => engine.NoteFollowUps(repo, pr, head, settled), DateTimeOffset.UtcNow, record.Token).ConfigureAwait(false);
+            return;
+        }
         var review = await store.PrWatchAsync(engine => engine.ReviewForMerge(fresh), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
         var approvedReview = await merges!.ApprovedReviewAsync(store, review, stop).ConfigureAwait(false);
-        var claim = await store.PrWatchAsync(engine => engine.ClaimPullRequestMerge(fresh, started, approvedReview), DateTimeOffset.UtcNow, stop)
+        var claim = await store.PrWatchAsync(engine => engine.ClaimPullRequestMerge(fresh, started, approvedReview, merges.Settle), DateTimeOffset.UtcNow, stop)
             .ConfigureAwait(false);
         if (claim is null) return;
         var outcome = await merges.MergeAsync(claim, stop).ConfigureAwait(false);
@@ -155,7 +167,8 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
     }
 
     /// <summary>What a wake reports once there is something to act on, or null while the checks are still running or the
-    /// read was incomplete. A head that moved during the read is read again on the next pass.</summary>
+    /// read was incomplete. A head that moved during the read is read again on the next pass. The first failure is reported
+    /// without waiting for the rest: a fix can start while they run, and some runs take hours.</summary>
     internal static string? Outcome(PullRequestReadiness read) {
         var name = read.Repo + "#" + read.Pr;
         if (read.Reasons.Contains(PullRequestReadinessService.RepositoryNotReadable))
@@ -171,6 +184,9 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
             // the failures from GitHub itself, as data.
             "failing" when read.PendingCheckCount == 0 => "The checks on " + name + head + " finished with " +
                 (read.FailingCheckCount > 0 ? read.FailingCheckCount + " failing" : "a failure") + "; read the failures on GitHub.",
+            "failing" => "A check on " + name + head + " failed while " + read.PendingCheckCount + " still run. Read the failure on GitHub " +
+                "and start on the fix now. Just before pushing, read the checks again on GitHub itself, since the Ledger's copy can be a minute old, and fix any other failure in the same push; a push " +
+                "cancels the rest of the run where the workflow allows that.",
             _ => null
         };
     }

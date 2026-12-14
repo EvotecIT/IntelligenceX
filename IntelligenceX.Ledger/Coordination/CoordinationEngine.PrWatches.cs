@@ -8,15 +8,21 @@ internal sealed record PrWatchEntry(CoordinationPrWatchRequest Request, string O
     string? OwnerNotificationId = null, string? MergeReviewRef = null, PrWatchObservation? PendingBaseline = null);
 
 internal sealed record PrWatchObservation(DateTimeOffset CheckedAtUtc, string Head, string Base, bool Ready, bool Conflicting,
-    string[] UnresolvedThreads, string State, string[]? Versions = null, string? Failure = null, bool ChangesRequested = false);
+    string[] UnresolvedThreads, string State, string[]? Versions = null, string? Failure = null, bool ChangesRequested = false,
+    string[]? Holding = null);
 
 internal sealed record PrWatchNotice(PrWatchObservation Observation, string[] Events, PullRequestOwner? BaseOwner);
 
 public sealed partial class CoordinationEngine {
-    private static readonly string[] PrWatchEvents = ["ready", "conflicting", "review-thread", "base-changed", "closed"];
+    private static readonly string[] PrWatchEvents = ["ready", "conflicting", "review-thread", "base-changed", "closed", "checks-failing"];
+    private static readonly string[] NotifyEvents = ["ready", "conflicting", "review-thread", "base-changed", "closed"];
+    /// <summary>A merge watch merges by itself, so it wakes its owner only for what needs the owner.</summary>
+    private static readonly string[] MergeEvents = ["checks-failing", "conflicting", "review-thread", "closed"];
 
     internal CoordinationPrWatch WatchPullRequest(CoordinationPrWatchRequest request, CoordinationPrincipal caller) {
-        Require((request?.Action == "merge" || request?.NotifyOwnerOnBaseChange == true ? caller.Role == "operator" : caller.Role == "client") &&
+        // A client may ask for a merge only where the writer is configured to merge; the endpoint checks that.
+        Require((request?.NotifyOwnerOnBaseChange == true ? caller.Role == "operator" :
+                request?.Action == "merge" ? caller.Role is "operator" or "client" : caller.Role == "client") &&
             Id(caller.MachineId) && caller.RequesterId is null, "pr-watch-role-denied");
         Require(request is not null && Id(request.Id) && request.Id.Length <= 100 && request.Id is not ("." or ".." or "review") &&
             ProjectId(request.Project) && request.Repo is not null && RepoName.IsMatch(request.Repo) && request.Number > 0 &&
@@ -25,14 +31,15 @@ public sealed partial class CoordinationEngine {
             (!request.NotifyOwnerOnBaseChange || request.Action != "review") &&
             request.SessionProvider is "codex" or "claude" && Id(request.SessionId) &&
             (request.SessionAddress is null || request.SessionAddress.Length is > 0 and <= 300 && !request.SessionAddress.Any(char.IsControl)) &&
-            (request.Events is null || request.Events is { Length: > 0 and <= 5 } && request.Events.All(PrWatchEvents.Contains)), "invalid-pr-watch");
+            (request.Events is null || request.Events is { Length: > 0 } && request.Events.Length <= PrWatchEvents.Length && request.Events.All(PrWatchEvents.Contains)), "invalid-pr-watch");
         Require(caller.Role == "operator" || caller.AllowsProject(request.Project), "project-not-authorized");
         request = request with {
             Repo = request.Repo.ToLowerInvariant(),
             ExpectedHead = request.ExpectedHead?.ToLowerInvariant(),
             SessionId = request.SessionProvider == "codex" ? request.SessionId.ToLowerInvariant() : request.SessionId,
             Events = request.Action == "observe" ? [] : request.Action == "attention" ?
-                ["checks-failing", "conflicting", "review-thread", "changes-requested"] : (request.Events ?? PrWatchEvents).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
+                ["checks-failing", "conflicting", "review-thread", "changes-requested"] : (request.Events ?? (state.PrWatches.TryGetValue(request.Id, out var stored) ? stored.Request.Events : null) ??
+                    (request.Action == "merge" ? MergeEvents : NotifyEvents)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
         };
         if (state.PrWatches.TryGetValue(request.Id, out var existing)) {
             var sameProject = caller.ProjectKey(existing.Request.Project) == caller.ProjectKey(request.Project) ||
@@ -125,7 +132,9 @@ public sealed partial class CoordinationEngine {
         var next = new PrWatchObservation(read.CheckedAtUtc, head, @base, ready, conflicting, read.UnresolvedThreadIds, read.State,
             read.Feedback.Select(item => item.Version).ToArray(),
             read.Checks == "failing" ? read.FailureVersion ?? LedgerScope.Id(read.FailingChecks.Order(StringComparer.Ordinal).ToArray()) : null,
-            read.Reasons.Contains("changes-requested"));
+            read.Reasons.Contains("changes-requested"),
+            read.UnresolvedThreadIds.Where(id => read.Feedback.FirstOrDefault(item => item.Id == id) is not { } item ||
+                !ReviewSeverity.Settleable(item)).ToArray());
         var identities = state.PrWatches.Values.Where(entry => entry.View.State == "watching" &&
             entry.View.Repo.Equals(read.Repo, StringComparison.OrdinalIgnoreCase) && entry.View.Number == read.Pr &&
             entry.View.CreatedAtUtc <= (startedAtUtc < read.CheckedAtUtc ? startedAtUtc : read.CheckedAtUtc)).ToArray();
@@ -136,6 +145,12 @@ public sealed partial class CoordinationEngine {
             var monitor = entry.Request.Action is "observe" or "attention";
             var changes = (monitor ? AttentionChanges(previous, next) : ChangesFor(previous, next)).ToArray();
             var events = changes.Intersect(entry.View.Events, StringComparer.Ordinal).ToArray();
+            // A merge watch settles minor comments itself, so only a comment that holds the merge wakes its owner, including
+            // a minor one that was edited or answered since.
+            if (entry.Request.Action == "merge" && entry.View.Events.Contains("review-thread")) {
+                var holds = next.Holding!.Except(previous?.Holding ?? previous?.UnresolvedThreads ?? [], StringComparer.Ordinal).Any();
+                events = events.Where(name => name != "review-thread").Concat(holds ? ["review-thread"] : []).ToArray();
+            }
             var view = entry.View with { ObservedAtUtc = next.CheckedAtUtc, HeadCommit = head, BaseCommit = @base,
                 State = next.State == "open" ? "watching" : "finished" };
             if (monitor) {
@@ -190,6 +205,7 @@ public sealed partial class CoordinationEngine {
         if (current.Conflicting && (prior?.Conflicting != true || prior.Head != current.Head)) yield return "conflicting";
         if (prior is not null && current.Base != prior.Base) yield return "base-changed";
         if (prior is not null && current.UnresolvedThreads.Except(prior.UnresolvedThreads, StringComparer.Ordinal).Any()) yield return "review-thread";
+        if (current.Failure is not null && (prior?.Failure != current.Failure || prior.Head != current.Head)) yield return "checks-failing";
     }
 
     private bool DispatchPrNotice(PrWatchEntry entry) {
@@ -202,7 +218,9 @@ public sealed partial class CoordinationEngine {
         var observation = notice.Observation;
         var wakeId = "pr-note-" + Guid.NewGuid().ToString("N");
         var outcome = pr.Repo + "#" + pr.Number + " · " + string.Join(", ", notice.Events) +
-            " · head " + observation.Head[..12] + " · base " + observation.Base[..12];
+            " · head " + observation.Head[..12] + " · base " + observation.Base[..12] +
+            (entry.View.Merge?.FollowUps is { Length: > 0 } followUps
+                ? " · " + followUps.Length + " minor review comments were left for later; pr_watch_status lists them" : "");
         state.Wakes.Add(wakeId, new(wakeId, entry.Owner, entry.Machine, pr.SessionProvider, pr.SessionId, pr.SessionAddress,
             pr.Action == "attention" ? "Read pr_ready and pr_feedback for current evidence. This notice grants no merge or publication authority." :
             "Read pr_ready for the current candidate if action is needed. This notice grants no merge or publication authority.",

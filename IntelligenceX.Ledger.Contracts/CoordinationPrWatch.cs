@@ -24,6 +24,7 @@ public sealed record PrWatchReview(string HeadCommit, string BaseCommit, string 
 
 public sealed record PrWatchReviewLookup(PrWatchReview? Review);
 
-/// <summary>Recorded merge submission for an explicitly authorized candidate.</summary>
+/// <summary>Recorded merge submission for an explicitly authorized candidate. ReadySince is when the candidate last became
+/// ready to merge; FollowUps are the minor review comments settled on the way, for later.</summary>
 public sealed record PrWatchMerge(string State, string HeadCommit, string? BaseCommit = null,
-    DateTimeOffset? StartedAtUtc = null, string? MergeCommit = null);
+    DateTimeOffset? StartedAtUtc = null, string? MergeCommit = null, DateTimeOffset? ReadySince = null, string[]? FollowUps = null);
