@@ -38,6 +38,25 @@ public sealed class PassiveUsageTests : IDisposable {
     }
 
     [Fact]
+    public void CopiedCodexRolloutsUseTheNestedSessionIdentity() {
+        var now = DateTimeOffset.UtcNow;
+        var path = Path.Combine(_root, "original.jsonl");
+        string Count(int input, int output) => JsonSerializer.Serialize(new { timestamp = now, type = "event_msg",
+            payload = new { type = "token_count", info = new { total_token_usage = new { input_tokens = input, output_tokens = output } } } });
+        File.WriteAllLines(path, [
+            JsonSerializer.Serialize(new { type = "session_meta", timestamp = now, payload = new { meta = new { id = "thread-789" } } }),
+            Count(40, 10), Count(65, 15)
+        ]);
+        File.Copy(path, Path.Combine(_root, "copy.jsonl"));
+        var report = new PassiveUsage().Scan([("codex", _root)], now, default);
+        var week = Assert.Single(report.Rows, r => r.Days == 7);
+        Assert.Equal(2, week.Samples);
+        Assert.Equal(65, week.Input);
+        Assert.Equal(15, week.Output);
+        Assert.Equal(1, week.SessionDays);
+    }
+
+    [Fact]
     public void ClaudeDeduplicatesAcrossFilesAndKeepsUnknownValuesUnknown() {
         var now = DateTimeOffset.UtcNow;
         string Line(string id, int count, int age) => JsonSerializer.Serialize(new {

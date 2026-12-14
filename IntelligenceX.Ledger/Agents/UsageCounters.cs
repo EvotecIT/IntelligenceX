@@ -47,7 +47,10 @@ internal sealed class UsageCounters(string provider, string file) {
         if (provider == "codex") {
             if (type == "session_meta" && _started is null) {
                 _started = at;
-                _session = Text(body, "id") ?? _file;
+                var meta = Get(body, "meta");
+                _session = new[] { Text(body, "id"), Text(meta, "id"), Text(meta, "conversation_id"),
+                    Text(body, "session_id"), Text(body, "sessionId"), Text(body, "thread_id"), Text(body, "threadId") }
+                    .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id)) ?? _file;
             }
             if (type == "turn_context") {
                 _model = Model(Text(body, "model")) ? Text(body, "model")! : "unknown";
