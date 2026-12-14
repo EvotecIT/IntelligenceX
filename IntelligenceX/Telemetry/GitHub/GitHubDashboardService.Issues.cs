@@ -31,7 +31,7 @@ public sealed partial class GitHubDashboardService {
                 count++;
                 var number = item.GetProperty("number").GetInt32();
                 if (number != excluded && item.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String &&
-                    body.GetString()!.Contains(marker, System.StringComparison.Ordinal)) return number;
+                    body.GetString()!.IndexOf(marker, System.StringComparison.Ordinal) >= 0) return number;
             }
             if (count < 100) return null;
         }

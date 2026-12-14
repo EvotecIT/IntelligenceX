@@ -115,6 +115,9 @@ public sealed class LedgerProblemTests {
         var compound = engine.ReportProblem(new("ask", "failure", "Compound",
             "{\"client_secret\":\"example-private-value\",\"access_token\":\"short\"} refresh-token=abc"), Pc);
         Assert.Equal("{[credential],[credential]} [credential]", state.Problems[compound.Id].Detail);
+        var more = engine.ReportProblem(new("ask", "failure", "More",
+            "Request to https://someone:example-value@example.com/api failed reading C:\\Users\\Jane Doe\\private\\config.json today"), Pc);
+        Assert.Equal("Request to https://[credential]@example.com/api failed reading [path] today", state.Problems[more.Id].Detail);
 
         var filer = new LedgerProblemFiler(null!, new LedgerProblemSettings { Repository = "EvotecIT/IntelligenceX" }, new string('c', 40));
         var body = filer.Body(problem, closed: 7);

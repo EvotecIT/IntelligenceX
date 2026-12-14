@@ -40,7 +40,7 @@ public sealed partial class CoordinationEngine {
         .Where(problem => now - problem.LastSeenUtc <= ProblemRetention)
         .Where(problem => problem.FilingFailedUtc is not { } failed || now - failed >= TimeSpan.FromHours(1))
         .Where(problem => problem.Issue is null
-            ? !problem.Automatic || problem.Count >= 3 || problem.Machines.Length >= 2
+            ? !problem.Automatic || problem.Count >= 2 || problem.Machines.Length >= 2
             : problem.Count > problem.CheckedCount)
         .OrderBy(problem => problem.Issue is null ? 0 : 1).ThenBy(problem => problem.FirstSeenUtc).Take(5).ToArray();
 
