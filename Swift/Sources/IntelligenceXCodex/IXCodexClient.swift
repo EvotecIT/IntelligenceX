@@ -507,9 +507,9 @@ public actor IXCodexClient {
                 // A send-only transport has no incremental callback. Recover
                 // the partial draft once, without replaying streamed deltas.
                 if let onBufferedInterruption, onTextDelta == nil || !(httpClient is any IXHTTPStreamingClient) {
-                    for line in response.body.split(separator: 0x0A) {
-                        await emitTextDelta(fromSSELine: Data(line), handler: onBufferedInterruption)
-                    }
+                    var draft = ""
+                    _ = try? IXCodexSSEParser().parse(response.body) { draft += $0 }
+                    if !draft.isEmpty { await onBufferedInterruption(draft) }
                 }
                 throw error
             }

@@ -10,7 +10,7 @@ struct IXCodexSSEParser {
         var eventKeys: [String: [String]] = [:]
     }
 
-    func parse(_ data: Data) throws -> Result {
+    func parse(_ data: Data, onDelta: ((String) -> Void)? = nil) throws -> Result {
         guard let source = String(data: data, encoding: .utf8) else {
             throw IXCodexError.invalidResponse("SSE stream is not UTF-8")
         }
@@ -41,11 +41,15 @@ struct IXCodexSSEParser {
             ).sorted()
             switch type {
             case "response.output_text.delta", "response.refusal.delta":
-                if let delta = object["delta"]?.stringValue { result.text += delta }
+                if let delta = object["delta"]?.stringValue {
+                    result.text += delta
+                    onDelta?(delta)
+                }
             case "response.output_item.added":
                 if let itemID = object["item"]?["id"]?.stringValue
                     ?? object["item_id"]?.stringValue
-                    ?? object["item"]?["call_id"]?.stringValue {
+                    ?? object["item"]?["call_id"]?.stringValue
+                    ?? object["item"]?["tool_call_id"]?.stringValue {
                     var item = object["item"]?.objectValue ?? [:]
                     item["id"] = item["id"] ?? .string(itemID)
                     if let callID = object["call_id"] { item["call_id"] = callID }
@@ -127,14 +131,19 @@ struct IXCodexSSEParser {
                     if let id = item[key]?.stringValue { finalIDs.insert(id) }
                 }
             }
+            func finished(_ id: String) -> Bool {
+                finalIDs.contains(id) || ["id", "call_id", "tool_call_id"].contains { key in
+                    pendingItems[id]?[key]?.stringValue.map(finalIDs.contains) == true
+                }
+            }
             for (id, item) in pendingItems where toolTypes.contains(item["type"]?.stringValue ?? "") ||
-                item["call_id"] != nil || item["name"] != nil {
-                guard finalIDs.contains(id) || item["call_id"]?.stringValue.map(finalIDs.contains) == true else {
+                item["call_id"] != nil || item["tool_call_id"] != nil || item["name"] != nil {
+                guard finished(id) else {
                     throw IXCodexError.malformedToolCall("ChatGPT did not finish every tool call.")
                 }
             }
-            for id in argumentBuffers.keys where !finalIDs.contains(id) {
-                guard pendingItems[id]?["call_id"]?.stringValue.map(finalIDs.contains) == true else {
+            for id in argumentBuffers.keys {
+                guard finished(id) else {
                     throw IXCodexError.malformedToolCall("ChatGPT did not finish streaming tool arguments.")
                 }
             }

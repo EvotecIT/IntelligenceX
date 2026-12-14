@@ -269,8 +269,26 @@ final class IXCodexConversationTests: XCTestCase {
         XCTAssertThrowsError(try IXCodexSSEParser().parse(data))
     }
 
+    func testTerminalToolCallIDMatchesStreamedArguments() throws {
+        let data = Data("""
+        data: {"type":"response.output_item.added","item":{"type":"function_call","id":"i","tool_call_id":"b","name":"read"}}
+
+        data: {"type":"response.function_call_arguments.delta","item_id":"i","delta":"{}"}
+
+        data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","tool_call_id":"b","name":"read","arguments":"{}"}]}}
+
+        """.utf8)
+        XCTAssertNotNil(try IXCodexSSEParser().parse(data).completedResponse)
+    }
+
     func testBufferedInterruptionRetainsDraftWithoutObserver() async throws {
-        let partial = Data(#"data: {"type":"response.output_text.delta","delta":"Draft"}"#.utf8)
+        let partial = Data("""
+        data: {"type":"response.output_text.delta","delta":"Dr"}
+
+        data: {"type":"response.output_text.delta",
+        data: "delta":"aft"}
+
+        """.utf8)
         let queue = ResponseQueue(responses: Array(repeating: .init(statusCode: 200, body: partial), count: 2))
         let conversation = IXCodexConversation(client: makeClient(queue))
         for prompt in ["Question", "Continue"] {
