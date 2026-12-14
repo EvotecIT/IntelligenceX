@@ -59,7 +59,8 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
                                 : Outcome("failed", invalid, "Its answer wasn't in the requested format.");
                         }
                         // It may still be being written. After a minute it's wrong, but whoever wrote it may still be working.
-                        if ((unreadable += _poll) > InvalidLimit) invalid = answer;
+                        // An empty file is one caught between being emptied and rewritten, not an answer.
+                        if (!string.IsNullOrWhiteSpace(answer) && (unreadable += _poll) > InvalidLimit) invalid = answer;
                     }
                     // The chat that took the job, whichever chat new jobs go to now.
                     var claimer = ClaudeAppJobs.Claimer(folder);
