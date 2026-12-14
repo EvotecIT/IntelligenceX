@@ -164,6 +164,16 @@ public sealed class ClaudeAppJobsTests : IDisposable {
         Assert.Equal(0, (await HookAsync(Chat, "FileChanged")).Exit);
     }
 
+    // The app sends this shape as the first message of a chat without a project folder.
+    [Fact]
+    public async Task TheAppsNotesBeforeTheLineDoNotHideIt() {
+        await HookAsync(Chat, "SessionStart");
+        await HookAsync(Chat, "UserPromptSubmit", "<system-reminder>\nType \"" + ClaudeAppJobs.On + "\" in a chat.\n</system-reminder>\n\nExplain it.");
+        Assert.Null(ClaudeAppJobs.Host(_state));
+        await HookAsync(Chat, "UserPromptSubmit", "<system-reminder>\nNo folder was chosen.\n</system-reminder>\n\n\n" + ClaudeAppJobs.On);
+        Assert.Equal(Chat, ClaudeAppJobs.Host(_state));
+    }
+
     [Fact]
     public async Task ClaudeTakesJobsOnlyWhileTheChosenChatIsOpen() {
         var published = new List<SignInFact>();
