@@ -514,6 +514,7 @@ machine. The agent retains the ticket and resumes queued work after a restart.
 
 ```text
 IntelligenceX.Ledger cleanup allocate
+IntelligenceX.Ledger cleanup list
 IntelligenceX.Ledger cleanup delete --id <ticket-uuid>
 IntelligenceX.Ledger cleanup status --id <ticket-uuid>
 IntelligenceX.Ledger cleanup cancel --id <ticket-uuid>
@@ -523,6 +524,27 @@ Commands use the installed agent config by default and accept `--config <agent.j
 directories it allocates for this purpose. It holds a ticket if it finds Git data or a symlink or junction.
 Use the worktree opt-in for linked Git checkouts. Archive observation of previously registered scratch paths
 continues to report whether those paths remain.
+
+### Manage scratch from Codex or Claude
+
+The coordination MCP server uses the local agent on the same machine. The read-only server
+does not offer these operations. Start with `scratch_allocate` and supply a new UUID as
+`operationId`. Retry with the same UUID in the same session if the response is lost. Only
+write to a ticket in state `allocated`. Keep the returned ID until cleanup finishes.
+
+Use `scratch_list` to recover this session's outstanding tickets. Pass `next` as `after`
+to continue. Ticket states are current. Sizes, review flags and the machine-wide summary
+come from the latest background scan and may be absent until the next sample. Use `scratch_status` with the exact ID,
+then `scratch_delete` with that ID and `apply: true` after saving required results elsewhere.
+Use `scratch_cancel` before the agent claims a queued directory. Check the returned state.
+A session without a native UUID or local coordination can use the installed CLI.
+
+The agent checks scratch every five minutes. The tray and machine status show recent totals.
+Paths, owners and ticket IDs remain local. Run `cleanup list` on the owning host to review all
+outstanding tickets, including older allocations without session metadata. The review count
+covers allocated directories with no observed writes for seven days. Bytes are logical file
+sizes. A partial scan marks the inventory incomplete. Confirm that work has ended before
+requesting removal. Age alone never queues deletion and cancelled tickets remain retained.
 
 ## Observe cleanup after archiving a Codex chat
 

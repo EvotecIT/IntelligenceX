@@ -45,6 +45,7 @@ public static class AgentHost {
             var closeouts = Catalog.TopicCloseoutQueue.RunAsync(settings.StateDirectory, Path.GetFullPath(configPath), stop.Token);
             var deliveries = PrDeliveryQueue.RunAsync(settings.StateDirectory, Path.GetFullPath(configPath), stop.Token);
             var cleaning = Task.Run(() => new ScratchCleanupStore(settings).RunAsync(stop.Token), stop.Token);
+            var inventory = Task.Run(() => settings.Scratch.ObserveAsync(settings, stop.Token), stop.Token);
             using var publisher = new SignInPublisher(settings.ReporterConfig);
             var publishing = publisher.RunAsync(stop.Token);
             var codexRefresh = new CodexRefreshIncident(settings.StateDirectory, publisher.Publish);
@@ -54,6 +55,7 @@ public static class AgentHost {
             try { await publishing.ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await closeouts.ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await deliveries.ConfigureAwait(false); } catch (OperationCanceledException) { }
+            try { await inventory.WaitAsync(stop.Token).ConfigureAwait(false); } catch (OperationCanceledException) { }
             try { await cleaning.ConfigureAwait(false); } catch (OperationCanceledException) { }
             return 0;
         }
@@ -187,6 +189,7 @@ internal sealed partial class AgentService {
     private int _grantSeconds = 120;
     /// <summary>Set once the service acknowledged that it renews listed grants; until then heartbeats omit the list.</summary>
     private volatile bool _renewsActiveGrants;
+    private bool _acceptsScratch;
 
     private readonly Action<SignInFact> _publishSignIn;
     private readonly CodexRefreshIncident _codexRefresh;
@@ -280,13 +283,15 @@ internal sealed partial class AgentService {
             if (creatable.Contains("codex") && await ReviewGitAvailableAsync(stop).ConfigureAwait(false))
                 capabilities = capabilities.Append(WatchedReviewSource.Capability);
             var ack = await _ledger.HostAsync(new CoordinationHost(_machineId, _bootId, DateTimeOffset.UtcNow, capabilities.Distinct(StringComparer.Ordinal).Take(64).ToArray(),
-                CreatableProviders: creatable) { ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null }, stop).ConfigureAwait(false);
+                CreatableProviders: creatable) { Scratch = _acceptsScratch ? _settings.Scratch.Latest?.Summary : null, ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null }, stop).ConfigureAwait(false);
+            _acceptsScratch = ack.AcceptsScratch;
             _renewsActiveGrants = ack.RenewsActiveGrants;
             if (ack.GrantSeconds is > 0) _grantSeconds = ack.GrantSeconds.Value;
             if (ack.Ask is not null) _policy = ack.Ask;
             if (_cachesPolicy) await LocalCoordination.CachePolicyAsync(_settings, _ledger, ack, stop).ConfigureAwait(false);
         } catch (Exception error) when (error is HttpRequestException or IOException or TaskCanceledException or
             CoordinationCommandRejectedException or JsonException && !stop.IsCancellationRequested) {
+            _acceptsScratch = false;
             Log("heartbeat-unavailable", error.GetType().Name + ": " + error.Message);
             // The Ledger answered and refused this host (not enrolled, removed, or its token revoked): the bootstrap policy
             // must not keep serving it, so the store waits for a policy the Ledger gives.

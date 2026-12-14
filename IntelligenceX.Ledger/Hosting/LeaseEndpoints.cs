@@ -68,9 +68,16 @@ internal static class LeaseEndpoints {
                 Coverage = status.Coverage.Replace("credits-and-reset-unknown", "accounts:ledger-host-only", StringComparison.Ordinal)
             });
         });
-        app.MapGet(api + "/auth-state", async (string? machine, int? changes, CancellationToken ct) =>
-            Results.Ok(await store.AuthStateAsync(DateTimeOffset.UtcNow, settings.ExpectedReporters, settings.Rules.ReporterTimeout, machine,
-                Math.Clamp(changes ?? 50, 0, 500), ct)));
+        app.MapGet(api + "/auth-state", async (string? machine, int? changes, CancellationToken ct) => {
+            var now = DateTimeOffset.UtcNow;
+            var view = await store.AuthStateAsync(now, settings.ExpectedReporters, settings.Rules.ReporterTimeout, machine,
+                Math.Clamp(changes ?? 50, 0, 500), ct);
+            if (coordination is not null) {
+                var samples = await coordination.ReadScratchAsync(now, ct);
+                view = view with { Machines = view.Machines.Select(m => m with { Scratch = samples.GetValueOrDefault(m.Machine) }).ToArray() };
+            }
+            return Results.Ok(view);
+        });
         app.MapGet(api + "/github-budget", async (CancellationToken ct) => Results.Ok(await store.GitHubBudgetAsync(DateTimeOffset.UtcNow, ct)));
         async Task<string[]> RepositoryCoverage(CancellationToken ct) {
             var reporting = await store.ReportedRepositoryMachinesAsync(ct);

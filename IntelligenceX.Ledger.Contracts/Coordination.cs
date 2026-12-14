@@ -127,6 +127,8 @@ public sealed record ExecutionReceipt(string GrantId, long Generation, string Bo
 /// CreatableProviders lists only currently observed eligible creation routes; unknown/unavailable routes are omitted.</summary>
 public sealed record CoordinationHost(string MachineId, string BootId, DateTimeOffset ObservedAtUtc,
     string[] Capabilities, int[]? Processors = null, string[]? CreatableProviders = null) {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScratchSummary? Scratch { get; init; }
     /// <summary>Every grant this host holds local state for. Each observation renews the grants marked running, so a
     /// helper keeps its grant for as long as it works. A grant the host doesn't list was never taken up there, which is
     /// what lets lapsed admitted work return to the queue. Null from hosts that predate the field: their grants renew

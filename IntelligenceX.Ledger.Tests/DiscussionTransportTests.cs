@@ -56,6 +56,11 @@ public sealed class DiscussionTransportTests {
     }
 
     private static async Task<DiscussionView> Invoke(string config, string? codex, string? claude,
+        string name, object arguments, CancellationToken token) =>
+        Assert.Single(JsonSerializer.Deserialize(await InvokeTool(config, codex, claude, name, arguments, token),
+            LedgerReadJson.Default.DiscussionResult)!.Items);
+
+    internal static async Task<string> InvokeTool(string config, string? codex, string? claude,
         string name, object arguments, CancellationToken token) {
         var start = new ProcessStartInfo("dotnet") {
             ArgumentList = { Path.Combine(AppContext.BaseDirectory, "IntelligenceX.Ledger.Mcp.dll"), "--coordination-config", config },
@@ -89,7 +94,7 @@ public sealed class DiscussionTransportTests {
             await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
             var reply = await Call(2, "tools/call", new { name, arguments });
             var json = reply.GetProperty("content")[0].GetProperty("text").GetString()!;
-            return Assert.Single(JsonSerializer.Deserialize(json, LedgerReadJson.Default.DiscussionResult)!.Items);
+            return json;
         } finally {
             process.StandardInput.Close();
             try { await process.WaitForExitAsync(token); }

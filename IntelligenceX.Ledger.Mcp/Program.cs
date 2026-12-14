@@ -53,7 +53,7 @@ public static class Program {
                     }
                 }));
             mcp.WithTools<LocalArchiveTools>();
-            if (commands) mcp.WithTools<CoordinationTools>().WithTools<AskTools>().WithTools<ProblemTools>().WithTools<ThreadMessageTools>().WithTools<DiscussionTools>(); else mcp.WithTools<LedgerTools>();
+            if (commands) mcp.WithTools<ScratchTools>().WithTools<CoordinationTools>().WithTools<AskTools>().WithTools<ProblemTools>().WithTools<ThreadMessageTools>().WithTools<DiscussionTools>(); else mcp.WithTools<LedgerTools>();
             if (leases) mcp.WithTools<LeaseTools>();
             if (contextClient is not null) mcp.WithTools<SessionContextTools>();
             using var host = builder.Build();

@@ -4,10 +4,11 @@ using IntelligenceX.Ledger.Contracts;
 
 namespace IntelligenceX.Ledger.Reporting;
 
-internal sealed record ScratchCleanupReceipt(Guid Id, string Machine, string Path, string State, string Next, string? Reason = null);
+internal sealed record ScratchCleanupReceipt(Guid Id, string Machine, string Path, string State, string Next, string? Reason = null,
+    ScratchOwner? Owner = null, DateTimeOffset? CreatedUtc = null);
 
 /// <summary>Host-local deletion of directories allocated for disposal by this Ledger agent.</summary>
-internal sealed class ScratchCleanupStore(AgentSettings settings) {
+internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
     private const string Marker = ".ix-ledger-scratch";
     private readonly string _data = Path.GetFullPath(Path.Combine(settings.WorkspaceRoot, "ledger-scratch"));
     private readonly string _jobs = Path.GetFullPath(Path.Combine(settings.StateDirectory, "scratch-cleanup"));
@@ -45,25 +46,70 @@ internal sealed class ScratchCleanupStore(AgentSettings settings) {
     }
 
     private ScratchCleanupReceipt Save(ScratchCleanupReceipt next) {
+        if (next.State is not ("allocating" or "allocated")) {
+            var original = Read(next.Id);
+            next = next with { Owner = original.Owner, CreatedUtc = original.CreatedUtc };
+        }
         LocalFiles.WriteAtomic(Ticket(next.Id), JsonSerializer.Serialize(next, LedgerJson.Options));
         return next;
     }
 
-    internal ScratchCleanupReceipt Allocate() {
-        var id = Guid.NewGuid();
+    internal ScratchCleanupReceipt Allocate(ScratchOwner? owner = null, Guid? operationId = null) {
+        var id = operationId.HasValue && owner != null ? AllocationId(owner, operationId.Value) : Guid.NewGuid();
         using var locked = Lock(id);
-        EnsureDirectory(_data);
-        Directory.CreateDirectory(Target(id));
-        using (var marker = new FileStream(Path.Combine(Target(id), Marker), FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
-            marker.Write(id.ToByteArray());
-            marker.Flush(flushToDisk: true);
+        if (File.Exists(Ticket(id))) {
+            var prior = Owned(Read(id), owner);
+            if (prior.State == "allocating") return CompleteAllocation(prior);
+            if (prior.State == "allocated") {
+                CheckDirectory(prior.Path, 0);
+                VerifyMarker(prior.Path, id);
+            }
+            return prior;
         }
-        return Save(View(id, "allocated", "Use this directory. When finished, request cleanup delete with this ID."));
+        EnsureDirectory(_data);
+        if (ArchiveCleanupStore.PathState(Target(id)) != "absent" || ArchiveCleanupStore.PathState(Retiring(id)) != "absent")
+            throw new InvalidDataException("scratch-path-occupied");
+        var intent = Save(View(id, "allocating", "Retry the same allocation to finish creating the directory.") with {
+            Owner = owner, CreatedUtc = DateTimeOffset.UtcNow
+        });
+        return CompleteAllocation(intent);
     }
 
-    internal ScratchCleanupReceipt Apply(Guid id, string action) {
+    private ScratchCleanupReceipt CompleteAllocation(ScratchCleanupReceipt intent) {
+        var id = intent.Id;
+        var staging = intent.Path + ".allocating";
+        EnsureDirectory(_data);
+        if (ArchiveCleanupStore.PathState(Retiring(id)) != "absent") throw new InvalidDataException("scratch-path-occupied");
+        if (ArchiveCleanupStore.PathState(intent.Path) == "absent") {
+            if (ArchiveCleanupStore.PathState(staging) == "absent") {
+                if (OperatingSystem.IsWindows()) Directory.CreateDirectory(staging);
+                else Directory.CreateDirectory(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            CheckDirectory(staging, 0);
+            // A crash between CreateNew and Write can leave an empty marker. Never write through an existing file.
+            var entries = Directory.EnumerateFileSystemEntries(staging).Take(2).ToArray();
+            var markerPath = Path.Combine(staging, Marker);
+            if (entries.Length == 1 && entries[0] == markerPath &&
+                new FileInfo(markerPath) is { Exists: true } file && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) && file.Length == 0)
+                File.Delete(markerPath);
+            if (!Directory.EnumerateFileSystemEntries(staging).Any()) {
+                using var marker = new FileStream(Path.Combine(staging, Marker), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                marker.Write(id.ToByteArray());
+                marker.Flush(flushToDisk: true);
+            }
+            VerifyMarker(staging, id);
+            if (Directory.EnumerateFileSystemEntries(staging).Skip(1).Any()) throw new InvalidDataException("scratch-path-occupied");
+            Directory.Move(staging, intent.Path);
+        }
+        if (ArchiveCleanupStore.PathState(staging) != "absent") throw new InvalidDataException("scratch-path-occupied");
+        CheckDirectory(intent.Path, 0);
+        VerifyMarker(intent.Path, id);
+        return Save(intent with { State = "allocated", Next = "Use this directory. When finished, request cleanup delete with this ID." });
+    }
+
+    internal ScratchCleanupReceipt Apply(Guid id, string action, ScratchOwner? owner = null) {
         using var locked = Lock(id);
-        var prior = Read(id);
+        var prior = Owned(Read(id), owner);
         return (action, prior.State) switch {
             ("delete", "allocated" or "held" or "cancelled") =>
                 Save(View(id, "queued", "The owning Ledger agent will verify and delete this scratch directory.")),

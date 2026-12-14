@@ -265,7 +265,7 @@ internal sealed class LocalCoordination : IAsyncDisposable {
             context.Response.Headers.CacheControl = "no-store";
             var header = context.Request.Headers.Authorization.ToString();
             var bearer = header.StartsWith("Bearer ", StringComparison.Ordinal) ? header[7..] : "";
-            if (!CoordinationEndpoints.OwnsRoute(context.Request.Path) ||
+            if ((!CoordinationEndpoints.OwnsRoute(context.Request.Path) && context.Request.Path != "/api/coordination/v1/scratch") ||
                 !await CoordinationEndpoints.AuthenticateAsync(context, bearer, configuration, store).ConfigureAwait(false)) {
                 context.Response.StatusCode = 401;
                 return;
@@ -279,6 +279,9 @@ internal sealed class LocalCoordination : IAsyncDisposable {
             }
         });
         CoordinationEndpoints.Map(app, store, folder, bootstrapCheckoutAliases: snapshot.Bootstrap ? snapshot.RepositoryAliases : null);
+        var scratch = new ScratchCleanupStore(settings);
+        app.MapPost("/api/coordination/v1/scratch", (ScratchCommand command, HttpContext http) =>
+            scratch.Execute(command, CoordinationEndpoints.Caller(http), http.RequestAborted));
         app.MapPost("/api/coordination/v1/discussions/attest", (DiscussionCommand command, HttpContext http) =>
             AttestDiscussion(settings, CoordinationEndpoints.Caller(http), command));
         await app.StartAsync(token).ConfigureAwait(false);

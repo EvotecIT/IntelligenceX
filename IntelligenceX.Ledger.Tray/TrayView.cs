@@ -92,6 +92,17 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
             issues.Add(new("warn", "", "github", "GitHub REST budget is low: " + core.Remaining.ToString("N0", CultureInfo.InvariantCulture) + " left",
                 "Every tool on this GitHub account shares 5,000 requests an hour; when it runs out, gh and the reviewers fail until " +
                 core.ResetAtUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture) + ".", "See who is spending it with github_budget."));
+        foreach (var host in auth?.Machines ?? []) {
+            if (host.Scratch is not { } sample) continue;
+
+            if (sample.Unavailable)
+                issues.Add(new("warn", host.Machine, null, $"Scratch inventory unavailable on {host.Machine}",
+                    "Ledger could not read the local inventory.", "Run IntelligenceX.Ledger cleanup list on that machine."));
+            else if (sample.Review > 0 || sample.Held > 0 || sample.Incomplete > 0)
+                issues.Add(new("warn", host.Machine, null, $"Review scratch on {host.Machine}",
+                    $"{sample.Review} idle for at least seven days ({sample.ReviewBytes:N0} bytes), {sample.Held} held, {sample.Incomplete} incomplete.",
+                    "Run IntelligenceX.Ledger cleanup list on that machine. Check with the owner before removing anything."));
+        }
         var history = auth?.Changes ?? [];
         var changes = history.Take(15).Select(change => Change(change, now)).ToArray();
         var timeline = history.Select(change => Describe(change, now)).OfType<TimelineEntry>().Take(15).ToArray();
@@ -116,6 +127,8 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
             Provider(provider, facts.GetValueOrDefault(provider), machine, overview, now)).ToArray();
         var note = machine.Providers.Length == 0 && machine.Reporter == "healthy" ? "Older reporter: only the agent's sign-in shows."
             : machine.LastSeenUtc is { } seen && now - seen > TimeSpan.FromMinutes(5) ? "Last heard " + Ago(now - seen) + "." : null;
+        if (machine.Scratch is { } sample && (sample.Allocated > 0 || sample.Pending > 0 || sample.Held > 0 || sample.Retained > 0))
+            note = (note == null ? "" : note + " ") + $"Scratch: {sample.Allocated} allocated, {sample.Pending} pending, {sample.Held} held, {sample.Retained} retained.";
         return new(machine.Machine, machine.Reporter, lines, note);
     }
 

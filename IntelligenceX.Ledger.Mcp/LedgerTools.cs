@@ -39,7 +39,7 @@ public sealed class LedgerTools(LedgerReadClient client) {
     public Task<LeaseQuery> Who(string key, bool prefix = false, CancellationToken cancellationToken = default) => client.WhoAsync(key, prefix, cancellationToken);
 
     [McpServerTool(Name = "machine_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Read one enrolled machine's reporter and coordination agent health, helper provider readiness, session counts and reservations. Runner flags are local process observations only. Use actions_job for GitHub Actions job and runner evidence.")]
+    [Description("Read one enrolled machine's reporter and coordination agent health, helper provider readiness, recent scratch totals, session counts and reservations. Runner flags are local process observations only. Use actions_job for GitHub Actions job and runner evidence.")]
     public Task<object> MachineStatus(string id, CancellationToken cancellationToken = default) =>
         ReadLookup.ReadAsync(client.MachineStatusAsync(id, cancellationToken), nameof(id), id);
 

@@ -8,6 +8,7 @@ namespace IntelligenceX.Ledger.Agents;
 /// <summary>Machine-local settings for the agent service (its own agent.json). Limits and routing come from the Ledger
 /// policy at run time; these settings only say where things are on this machine.</summary>
 public sealed record AgentSettings {
+    internal ScratchMonitor Scratch { get; } = new();
     public required string MachineId { get; init; }
     /// <summary>The machine reporter's configuration, whose identity and credentials carry the sign-in items.</summary>
     public required string ReporterConfig { get; init; }

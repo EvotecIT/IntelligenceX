@@ -670,6 +670,110 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("cancelled", store.Apply(ticket.Id, "cancel").State);
     }
 
+    [Fact]
+    public void AllocationRetryResumesMarkedIntentAndRefusesAnUnrelatedDirectory() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var operation = Guid.NewGuid();
+        var ticket = store.Allocate(owner, operation);
+        var receipt = Path.Combine(settings.StateDirectory, "scratch-cleanup", ticket.Id.ToString("N") + ".json");
+        void Interrupt() => File.WriteAllText(receipt, JsonSerializer.Serialize(ticket with { State = "allocating" }, LedgerJson.Options));
+        Interrupt();
+        Directory.Move(ticket.Path, ticket.Path + ".allocating");
+        Assert.Equal(ticket, new ScratchCleanupStore(settings).Allocate(owner, operation));
+        Interrupt();
+        var staging = ticket.Path + ".allocating";
+        Directory.Move(ticket.Path, staging);
+        File.WriteAllBytes(Path.Combine(staging, ".ix-ledger-scratch"), []);
+        File.WriteAllText(Path.Combine(staging, "other"), "keep");
+        Assert.Throws<InvalidDataException>(() => store.Allocate(owner, operation));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(staging, "other")));
+        File.Delete(Path.Combine(staging, "other"));
+        Assert.Equal(ticket, store.Allocate(owner, operation));
+        Interrupt();
+        Assert.Equal(ticket, store.Allocate(owner, operation));
+        Interrupt();
+        File.Delete(Path.Combine(ticket.Path, ".ix-ledger-scratch"));
+        Assert.Throws<InvalidDataException>(() => store.Allocate(owner, operation));
+        Assert.False(File.Exists(Path.Combine(ticket.Path, ".ix-ledger-scratch")));
+    }
+
+    [Fact]
+    public void EmptyNativeSessionDoesNotMaskTheOtherProvider() {
+        var id = Guid.NewGuid();
+        Assert.Equal(new ScratchOwner("codex", id), ScratchCleanupStore.NativeOwner(id.ToString(), ""));
+        Assert.Equal(new ScratchOwner("claude", id), ScratchCleanupStore.NativeOwner("", id.ToString()));
+        Assert.Null(ScratchCleanupStore.NativeOwner(id.ToString(), id.ToString()));
+        Assert.Null(ScratchCleanupStore.NativeOwner("", ""));
+    }
+
+    [Fact]
+    public void ScratchPagesUseCachedSizesAndCurrentTicketStates() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var tickets = Enumerable.Range(0, 26).Select(_ => store.Allocate(owner)).OrderBy(t => t.Id).ToArray();
+        store.Allocate(new("claude", Guid.NewGuid()));
+        settings.Scratch.Latest = store.Inventory(DateTimeOffset.UtcNow, default);
+        var cached = settings.Scratch.Latest.Items;
+        var index = Array.FindIndex(cached, t => t.Id == tickets[1].Id);
+        cached[index] = cached[index] with { Reason = "old reason" };
+        File.WriteAllText(Path.Combine(tickets[0].Path, "new-file"), "new content");
+        store.Apply(tickets[0].Id, "delete", owner);
+        var first = store.Page(owner, null, default);
+        Assert.Equal(25, first.Items.Length);
+        Assert.Equal(27, first.Summary!.Allocated);
+        Assert.Equal("queued", first.Items[0].State);
+        Assert.Null(first.Items[0].Bytes);
+        Assert.Equal(0, first.Items[1].Bytes);
+        Assert.Null(first.Items[1].Reason);
+        Assert.Equal(tickets[^1].Id, Assert.Single(store.Page(owner, first.Next, default).Items).Id);
+    }
+
+    [Fact]
+    public void ScratchReviewIsAdvisoryAndOwnerSurvivesCancellationAndRestart() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("claude", Guid.NewGuid());
+        var operation = Guid.NewGuid();
+        var ticket = store.Allocate(owner, operation);
+        Assert.Equal(ticket, store.Allocate(owner, operation));
+        var folder = Directory.CreateDirectory(Path.Combine(ticket.Path, "test"));
+        File.WriteAllBytes(Path.Combine(folder.FullName, "payload"), [1, 2, 3]);
+        Assert.Throws<InvalidDataException>(() => store.Apply(ticket.Id, "delete", new("codex", owner.SessionId)));
+        var now = DateTimeOffset.UtcNow;
+        Assert.False(Assert.Single(store.Inventory(now, default).Items).Review);
+        var later = now.AddDays(8);
+        var idle = store.Inventory(later, default);
+        Assert.Equal(3, idle.Summary!.ReviewBytes);
+        Assert.Equal(1, idle.Summary.Review);
+        Assert.Equal(owner, Assert.Single(idle.Items).Owner);
+        store.Sweep(default);
+        Assert.True(Directory.Exists(ticket.Path));
+        store.Apply(ticket.Id, "delete", owner);
+        Assert.Equal("cancelled", store.Apply(ticket.Id, "cancel", owner).State);
+        var restarted = new ScratchCleanupStore(settings);
+        Assert.Equal(1, restarted.Inventory(later, default).Summary!.Retained);
+        Assert.Equal(0, restarted.Inventory(later, default).Summary!.Review);
+        restarted.Apply(ticket.Id, "delete", owner);
+        restarted.Sweep(default);
+        Assert.Equal("deleted", restarted.Allocate(owner, operation).State);
+        Assert.False(Directory.Exists(ticket.Path));
+        Assert.Empty(restarted.Inventory(later, default).Items);
+    }
+
+    [Fact]
+    public void ScratchInventoryMarksUnverifiedContentIncomplete() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate();
+        Directory.CreateDirectory(Path.Combine(ticket.Path, ".git"));
+        var result = store.Inventory(DateTimeOffset.UtcNow.AddDays(10), default);
+        Assert.Equal(1, result.Summary!.Incomplete);
+        Assert.Equal(0, result.Summary.Review);
+        Assert.Null(Assert.Single(result.Items).Bytes);
+    }
+
     private AgentSettings ScratchSettings() => new() {
         MachineId = "fixture", ReporterConfig = Path.Combine(_root, "reporter.json"),
         CoordinationConfig = Path.Combine(_root, "coordination.json"), StateDirectory = Path.Combine(_root, "state"),
@@ -903,6 +1007,6 @@ public sealed class ArchiveCleanupTests : IDisposable {
         if (OperatingSystem.IsWindows() && Directory.Exists(objects))
             foreach (var file in Directory.EnumerateFiles(objects, "*", SearchOption.AllDirectories))
                 File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
-        Directory.Delete(_root, recursive: true);
+        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 }

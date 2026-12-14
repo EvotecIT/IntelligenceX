@@ -15,7 +15,10 @@ public sealed record AuthChange(string Machine, string Provider, DateTimeOffset 
 
 /// <summary>One machine: its reporter, the facts its reporter last sent and the agent service's sign-in states.</summary>
 public sealed record AuthMachine(string Machine, string Reporter, DateTimeOffset? LastSeenUtc, string? SourceVersion,
-    AuthFact[] Providers, SignInFact[] SignIn);
+    AuthFact[] Providers, SignInFact[] SignIn) {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ScratchSummary? Scratch { get; init; }
+}
 
 /// <summary>Every enrolled machine's sign-in facts and the latest changes, newest first.</summary>
 public sealed record AuthStateView(DateTimeOffset GeneratedAtUtc, AuthMachine[] Machines, AuthChange[] Changes, string[] Coverage);
