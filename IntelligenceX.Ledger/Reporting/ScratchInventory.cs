@@ -31,10 +31,7 @@ internal sealed partial class ScratchCleanupStore {
             return Results.BadRequest();
         try {
             if (command is { Action: "list", Id: null, OperationId: null }) {
-                var inventory = Inventory(DateTimeOffset.UtcNow, token);
-                var items = inventory.Items.Where(t => t.Owner == owner && (!command.After.HasValue || t.Id.CompareTo(command.After.Value) > 0))
-                    .OrderBy(t => t.Id).Take(PageSize + 1).ToArray();
-                return Results.Ok(inventory with { Items = items.Take(PageSize).ToArray(), Next = items.Length > PageSize ? items[PageSize - 1].Id : null });
+                return Results.Ok(Page(owner, command.After, token));
             }
             if (command.After != null) return Results.BadRequest();
             ScratchCleanupReceipt receipt;
@@ -54,6 +51,29 @@ internal sealed partial class ScratchCleanupStore {
 
     private static ScratchTicket TicketView(ScratchCleanupReceipt receipt) => new(receipt.Id, receipt.Machine, receipt.Path,
         receipt.State, receipt.Next, receipt.Reason, receipt.Owner, receipt.CreatedUtc);
+
+    // Page current receipt metadata. Never walk scratch trees on the MCP request path.
+    internal ScratchResult Page(ScratchOwner owner, Guid? after, CancellationToken token) {
+        var snapshot = settings.Scratch.Latest;
+        if (snapshot?.Summary is { } sample && DateTimeOffset.UtcNow - sample.ObservedAtUtc >= TimeSpan.FromMinutes(15))
+            snapshot = null;
+        var items = new List<ScratchTicket>();
+        var state = ArchiveCleanupStore.PathState(_jobs);
+        if (state == "absent") return new([], snapshot?.Summary);
+        if (state != "directory-present") throw new InvalidDataException("unsafe-cleanup-root");
+        var ids = Directory.EnumerateFiles(_jobs, "*.json")
+            .Select(f => Guid.TryParseExact(Path.GetFileNameWithoutExtension(f), "N", out var id) ? id : Guid.Empty)
+            .Where(id => id.CompareTo(after ?? Guid.Empty) > 0).Order();
+        foreach (var id in ids) {
+            token.ThrowIfCancellationRequested();
+            var ticket = Read(id);
+            if (ticket.Owner != owner || ticket.State == "deleted") continue;
+            if (items.Count == PageSize) return new(items.ToArray(), snapshot?.Summary, items[^1].Id);
+            var prior = snapshot?.Items.FirstOrDefault(t => t.Id == id && t.State == ticket.State && t.Owner == owner);
+            items.Add(prior ?? TicketView(ticket));
+        }
+        return new(items.ToArray(), snapshot?.Summary);
+    }
 
     internal ScratchResult Inventory(DateTimeOffset now, CancellationToken token) {
         var items = new List<ScratchTicket>();
@@ -84,7 +104,7 @@ internal sealed partial class ScratchCleanupStore {
         var review = items.Where(t => t.Review).ToArray();
         return new(items.ToArray(), new(now, items.Count(t => t.State == "allocated"),
             items.Count(t => t.State is "queued" or "claiming" or "deleting" or "finalizing"),
-            items.Count(t => t.State.StartsWith("held", StringComparison.Ordinal)), items.Count(t => t.State == "cancelled"),
+            items.Count(t => t.State == "allocating" || t.State.StartsWith("held", StringComparison.Ordinal)), items.Count(t => t.State == "cancelled"),
             review.Length, review.Aggregate(0L, (total, t) => total + Math.Min(long.MaxValue - total, t.Bytes ?? 0)), incomplete));
     }
 

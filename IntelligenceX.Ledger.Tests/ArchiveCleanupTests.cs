@@ -671,6 +671,45 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
+    public void AllocationRetryResumesMarkedIntentAndRefusesAnUnrelatedDirectory() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var operation = Guid.NewGuid();
+        var ticket = store.Allocate(owner, operation);
+        var receipt = Path.Combine(settings.StateDirectory, "scratch-cleanup", ticket.Id.ToString("N") + ".json");
+        void Interrupt() => File.WriteAllText(receipt, JsonSerializer.Serialize(ticket with { State = "allocating" }, LedgerJson.Options));
+        Interrupt();
+        Directory.Move(ticket.Path, ticket.Path + ".allocating");
+        Assert.Equal(ticket, new ScratchCleanupStore(settings).Allocate(owner, operation));
+        Interrupt();
+        Assert.Equal(ticket, store.Allocate(owner, operation));
+        Interrupt();
+        File.Delete(Path.Combine(ticket.Path, ".ix-ledger-scratch"));
+        Assert.Throws<InvalidDataException>(() => store.Allocate(owner, operation));
+        Assert.False(File.Exists(Path.Combine(ticket.Path, ".ix-ledger-scratch")));
+    }
+
+    [Fact]
+    public void ScratchPagesUseCachedSizesAndCurrentTicketStates() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var tickets = Enumerable.Range(0, 26).Select(_ => store.Allocate(owner)).OrderBy(t => t.Id).ToArray();
+        store.Allocate(new("claude", Guid.NewGuid()));
+        settings.Scratch.Latest = store.Inventory(DateTimeOffset.UtcNow, default);
+        File.WriteAllText(Path.Combine(tickets[0].Path, "new-file"), "new content");
+        store.Apply(tickets[0].Id, "delete", owner);
+        var first = store.Page(owner, null, default);
+        Assert.Equal(25, first.Items.Length);
+        Assert.Equal(27, first.Summary!.Allocated);
+        Assert.Equal("queued", first.Items[0].State);
+        Assert.Null(first.Items[0].Bytes);
+        Assert.Equal(0, first.Items[1].Bytes);
+        Assert.Equal(tickets[^1].Id, Assert.Single(store.Page(owner, first.Next, default).Items).Id);
+    }
+
+    [Fact]
     public void ScratchReviewIsAdvisoryAndOwnerSurvivesCancellationAndRestart() {
         var settings = ScratchSettings();
         var store = new ScratchCleanupStore(settings);

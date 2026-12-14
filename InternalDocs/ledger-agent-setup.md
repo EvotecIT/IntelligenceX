@@ -533,7 +533,8 @@ does not offer these operations. Start with `scratch_allocate` and supply a new 
 write to a ticket in state `allocated`. Keep the returned ID until cleanup finishes.
 
 Use `scratch_list` to recover this session's outstanding tickets. Pass `next` as `after`
-to continue. The summary covers the whole machine. Use `scratch_status` with the exact ID,
+to continue. Ticket states are current. Sizes, review flags and the machine-wide summary
+come from the latest background scan and may be absent until the next sample. Use `scratch_status` with the exact ID,
 then `scratch_delete` with that ID and `apply: true` after saving required results elsewhere.
 Use `scratch_cancel` before the agent claims a queued directory. Check the returned state.
 A session without a native UUID or local coordination can use the installed CLI.

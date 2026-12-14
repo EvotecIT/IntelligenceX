@@ -31,7 +31,8 @@ public sealed class CoordinationHttpTests {
                 Scratch = summary with { ObservedAtUtc = now.AddHours(-1) }
             }, token);
             Assert.Null(Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Scratch);
-            await host.HostAsync(new(machine, "boot", now, ["test"]) { Scratch = summary }, token);
+            var ack = await host.HostAsync(new(machine, "boot", now, ["test"]) { Scratch = summary }, token);
+            Assert.True(ack.AcceptsScratch);
             Assert.Equal(summary, Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Scratch);
         });
     }

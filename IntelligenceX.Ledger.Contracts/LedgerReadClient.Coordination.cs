@@ -143,6 +143,9 @@ public sealed record CoordinationAcknowledgement(bool Acknowledged, int? GrantSe
     /// A host lists them only after this, because an older service rejects the unknown field.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool RenewsActiveGrants { get; init; }
+    /// <summary>Send scratch totals only after the writer advertises support for the heartbeat field.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AcceptsScratch { get; init; }
     /// <summary>The policy revision, so a host can keep a current copy for its local store (read with
     /// <see cref="LedgerReadClient.HostPolicyAsync"/>). Older services don't send it.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

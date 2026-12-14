@@ -46,7 +46,7 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
     }
 
     private ScratchCleanupReceipt Save(ScratchCleanupReceipt next) {
-        if (next.State != "allocated") {
+        if (next.State is not ("allocating" or "allocated")) {
             var original = Read(next.Id);
             next = next with { Owner = original.Owner, CreatedUtc = original.CreatedUtc };
         }
@@ -59,6 +59,7 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         using var locked = Lock(id);
         if (File.Exists(Ticket(id))) {
             var prior = Owned(Read(id), owner);
+            if (prior.State == "allocating") return CompleteAllocation(prior);
             if (prior.State == "allocated") {
                 CheckDirectory(prior.Path, 0);
                 VerifyMarker(prior.Path, id);
@@ -68,12 +69,36 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         EnsureDirectory(_data);
         if (ArchiveCleanupStore.PathState(Target(id)) != "absent" || ArchiveCleanupStore.PathState(Retiring(id)) != "absent")
             throw new InvalidDataException("scratch-path-occupied");
-        Directory.CreateDirectory(Target(id));
-        using (var marker = new FileStream(Path.Combine(Target(id), Marker), FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
-            marker.Write(id.ToByteArray());
-            marker.Flush(flushToDisk: true);
+        var intent = Save(View(id, "allocating", "Retry the same allocation to finish creating the directory.") with {
+            Owner = owner, CreatedUtc = DateTimeOffset.UtcNow
+        });
+        return CompleteAllocation(intent);
+    }
+
+    private ScratchCleanupReceipt CompleteAllocation(ScratchCleanupReceipt intent) {
+        var id = intent.Id;
+        var staging = intent.Path + ".allocating";
+        EnsureDirectory(_data);
+        if (ArchiveCleanupStore.PathState(Retiring(id)) != "absent") throw new InvalidDataException("scratch-path-occupied");
+        if (ArchiveCleanupStore.PathState(intent.Path) == "absent") {
+            if (ArchiveCleanupStore.PathState(staging) == "absent") {
+                if (OperatingSystem.IsWindows()) Directory.CreateDirectory(staging);
+                else Directory.CreateDirectory(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            CheckDirectory(staging, 0);
+            if (!Directory.EnumerateFileSystemEntries(staging).Any()) {
+                using var marker = new FileStream(Path.Combine(staging, Marker), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                marker.Write(id.ToByteArray());
+                marker.Flush(flushToDisk: true);
+            }
+            VerifyMarker(staging, id);
+            if (Directory.EnumerateFileSystemEntries(staging).Skip(1).Any()) throw new InvalidDataException("scratch-path-occupied");
+            Directory.Move(staging, intent.Path);
         }
-        return Save(View(id, "allocated", "Use this directory. When finished, request cleanup delete with this ID.") with { Owner = owner, CreatedUtc = DateTimeOffset.UtcNow });
+        if (ArchiveCleanupStore.PathState(staging) != "absent") throw new InvalidDataException("scratch-path-occupied");
+        CheckDirectory(intent.Path, 0);
+        VerifyMarker(intent.Path, id);
+        return Save(intent with { State = "allocated", Next = "Use this directory. When finished, request cleanup delete with this ID." });
     }
 
     internal ScratchCleanupReceipt Apply(Guid id, string action, ScratchOwner? owner = null) {
