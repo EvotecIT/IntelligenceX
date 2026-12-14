@@ -203,8 +203,9 @@ Codex and read its result.
 A session that only has to wait (for CI, or for a reviewer's window) asks the Ledger to wake it and ends its turn.
 `wake` takes `ci: "owner/repo#N"` or `afterMinutes`, plus the prompt the session wants to receive. The service reads
 each watched pull request every minute through the same cached GitHub read as `pr_ready`, with no model involved. A
-CI wake becomes due when the checks on the current head have finished (all passed, or failing with none pending) or
-when the pull request is merged or closed. A head that moves during the read waits for the next pass. A timed wake is
+CI wake becomes due when the checks on the current head have all passed, as soon as one of them fails, or when the
+pull request is merged or closed. A failure is reported while other checks still run, so the fix can start at once;
+the session reads the checks again just before pushing and fixes other failures in the same push. A head that moves during the read waits for the next pass. A timed wake is
 due at its time. A CI wake still waiting after `ask.wakeExpiryHours` (72 by default) becomes due as expired, so the
 session isn't left waiting silently.
 

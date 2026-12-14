@@ -77,7 +77,7 @@ internal static partial class CoordinationEndpoints {
 }
 
 /// <summary>Watches the pull requests that waiting wakes name, with the same cached GitHub read as pr_ready, and makes
-/// their wakes due once the checks on the current head have finished or the pull request has closed. No model runs.</summary>
+/// their wakes due once the checks on the current head have passed or one has failed, or the pull request has closed. No model runs.</summary>
 internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessService readiness, PrWatchMergeExecutor? merges = null,
     LedgerRuntime? runtime = null) : BackgroundService {
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
@@ -155,7 +155,8 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
     }
 
     /// <summary>What a wake reports once there is something to act on, or null while the checks are still running or the
-    /// read was incomplete. A head that moved during the read is read again on the next pass.</summary>
+    /// read was incomplete. A head that moved during the read is read again on the next pass. The first failure is reported
+    /// without waiting for the rest: a fix can start while they run, and some runs take hours.</summary>
     internal static string? Outcome(PullRequestReadiness read) {
         var name = read.Repo + "#" + read.Pr;
         if (read.Reasons.Contains(PullRequestReadinessService.RepositoryNotReadable))
@@ -171,6 +172,9 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
             // the failures from GitHub itself, as data.
             "failing" when read.PendingCheckCount == 0 => "The checks on " + name + head + " finished with " +
                 (read.FailingCheckCount > 0 ? read.FailingCheckCount + " failing" : "a failure") + "; read the failures on GitHub.",
+            "failing" => "A check on " + name + head + " failed while " + read.PendingCheckCount + " still run. Read the failure on GitHub " +
+                "and start on the fix now. Just before pushing, read the checks again and fix any other failure in the same push; a push " +
+                "cancels the rest of the run where the workflow allows that.",
             _ => null
         };
     }

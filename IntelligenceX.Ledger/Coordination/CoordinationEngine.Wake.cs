@@ -137,7 +137,7 @@ public sealed partial class CoordinationEngine {
         .Select(w => (w.Repo!.ToLowerInvariant(), w.Pr!.Value)).Distinct().ToArray();
 
     /// <summary>Makes the waiting wakes on the pull request due with the checks' outcome. Called by the service once the
-    /// checks on the current head have finished, or the pull request is no longer open. Only wakes that existed when GitHub
+    /// checks on the current head have passed or one has failed, or the pull request is no longer open. Only wakes that existed when GitHub
     /// was read are covered: a wake registered after that read (perhaps after a new push) waits for a fresh one.</summary>
     public int ChecksFinished(string repo, int pr, string outcome, DateTimeOffset observedAtUtc) {
         Require(Text(outcome), "invalid-wake-outcome");
