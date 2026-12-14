@@ -17,13 +17,12 @@ public sealed partial class CoordinationEngine {
         var detail = string.IsNullOrWhiteSpace(report.Detail) ? null : LedgerProblemText.Clean(report.Detail);
         var id = "problem-" + LedgerScope.Id(report.Tool, report.Kind, LedgerProblemText.Fingerprint(summary))[..16].ToLowerInvariant();
         var machine = caller.MachineId ?? caller.Id;
+        PruneProblems();
         if (state.Problems.TryGetValue(id, out var known)) {
             state.Problems[id] = known with { LastSeenUtc = now, Count = known.Count + 1, Detail = known.Detail ?? detail,
                 Automatic = known.Automatic && report.Automatic,
                 Machines = known.Machines.Append(machine).Distinct(StringComparer.Ordinal).Take(20).ToArray() };
         } else {
-            foreach (var old in state.Problems.Values.Where(problem => now - problem.LastSeenUtc > ProblemRetention).ToArray())
-                state.Problems.Remove(old.Id);
             Require(state.Problems.Count < MaximumProblems, "problem-limit-reached");
             state.Problems[id] = new(id, report.Tool, report.Kind, summary, detail, report.Automatic, now, now, 1, [machine]);
         }
@@ -38,6 +37,7 @@ public sealed partial class CoordinationEngine {
     /// repeats or shows up on a second machine), and a filed one at each new report, so a closed issue is noticed. A problem
     /// whose filing failed waits an hour, so it never holds back the others.</summary>
     internal LedgerProblem[] ProblemsToFile() => state.Problems.Values
+        .Where(problem => now - problem.LastSeenUtc <= ProblemRetention)
         .Where(problem => problem.FilingFailedUtc is not { } failed || now - failed >= TimeSpan.FromHours(1))
         .Where(problem => problem.Issue is null
             ? !problem.Automatic || problem.Count >= 3 || problem.Machines.Length >= 2
@@ -61,6 +61,12 @@ public sealed partial class CoordinationEngine {
         if (!state.Problems.TryGetValue(id, out var problem)) return false;
         state.Problems[id] = problem with { FilingFailedUtc = now };
         return true;
+    }
+
+    /// <summary>A problem not seen for 30 days is forgotten; if it comes back, it starts again as a new one.</summary>
+    private void PruneProblems() {
+        foreach (var old in state.Problems.Values.Where(problem => now - problem.LastSeenUtc > ProblemRetention).ToArray())
+            state.Problems.Remove(old.Id);
     }
 
     private static int Milestone(int count) => count >= 500 ? 4 : count >= 100 ? 3 : count >= 25 ? 2 : count >= 5 ? 1 : 0;

@@ -51,6 +51,10 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
                         await github.CommentOnIssueAsync(settings.Repository, issue, Comment(problem), stop).ConfigureAwait(false);
                         filed = problem.Count;
                     }
+                } else if (await github.FindIssueAsync(settings.Repository, settings.Label, Marker(problem), problem.Issue, stop).ConfigureAwait(false)
+                    is { } created) {
+                    // An earlier pass created it, but its answer or record was lost.
+                    issue = created;
                 } else {
                     issue = await github.CreateIssueAsync(settings.Repository, Title(problem), Body(problem, problem.Issue), [settings.Label], stop)
                         .ConfigureAwait(false);
@@ -90,15 +94,21 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
         problem.Detail is null ? null : "\n" + problem.Detail,
         "",
         "- Tool: `" + problem.Tool + "`",
-        "- Kind: " + problem.Kind switch { "failure" => "failure", "wrong-answer" => "wrong answer", _ => "missing capability" },
+        "- Kind: " + KindText(problem.Kind),
         "- " + Seen(problem),
         commit is null ? null : "- Ledger version: `" + commit[..Math.Min(12, commit.Length)] + "`",
         closed is null ? null : "\nThis came back after #" + closed.Value.ToString(CultureInfo.InvariantCulture) + " was closed.",
         "",
         problem.Automatic
             ? "The Ledger tools filed this after the same call failed more than once. Further reports of it are added here."
-            : "Reported through the Ledger's problem reports. Further reports of the same problem are added here."
+            : "Reported through the Ledger's problem reports. Further reports of the same problem are added here.",
+        Marker(problem)
     }.Where(line => line is not null));
+
+    private static string KindText(string kind) => kind switch { "failure" => "failure", "wrong-answer" => "wrong answer", _ => "missing capability" };
+
+    /// <summary>The line that ties an issue to its problem, so a creation whose answer was lost is found instead of repeated.</summary>
+    internal static string Marker(LedgerProblem problem) => "<!-- ledger-problem: " + problem.Id + " -->";
 
     internal string Comment(LedgerProblem problem) => Seen(problem) +
         (commit is null ? "." : ", most recently with `" + commit[..Math.Min(12, commit.Length)] + "`.");

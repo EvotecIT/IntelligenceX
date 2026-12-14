@@ -43,6 +43,7 @@ public sealed class ProblemTools(LedgerReadClient client) {
     internal static string? Describe(Exception error) => error switch {
         HttpRequestException { StatusCode: { } status } when (int)status >= 500 => "The Ledger answered HTTP " + (int)status + ".",
         JsonException => "The Ledger's answer could not be read.",
+        InvalidDataException data when data.Data.Contains(LedgerReadClient.UnreadableResponseKey) => "The Ledger's answer could not be read.",
         _ => null
     };
 }

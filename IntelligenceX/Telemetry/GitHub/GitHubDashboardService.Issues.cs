@@ -20,6 +20,18 @@ public sealed partial class GitHubDashboardService {
         (await GetJsonAsync(request, token).ConfigureAwait(false)).Dispose();
     }
 
+    /// <summary>The open issue with this label whose body contains the marker, other than the excluded one.</summary>
+    internal async Task<int?> FindIssueAsync(string repository, string label, string marker, int? excluded, CancellationToken token) {
+        using var document = await GetJsonAsync("/repos/" + repository + "/issues?state=open&per_page=100&labels=" +
+            System.Uri.EscapeDataString(label), token).ConfigureAwait(false);
+        foreach (var item in document.RootElement.EnumerateArray()) {
+            var number = item.GetProperty("number").GetInt32();
+            if (number != excluded && item.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String &&
+                body.GetString()!.Contains(marker, System.StringComparison.Ordinal)) return number;
+        }
+        return null;
+    }
+
     /// <summary>Whether an issue is still open.</summary>
     internal async Task<bool> IssueOpenAsync(string repository, int number, CancellationToken token) {
         using var document = await GetJsonAsync("/repos/" + repository + "/issues/" + number, token).ConfigureAwait(false);

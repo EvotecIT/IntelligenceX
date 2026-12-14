@@ -9,6 +9,15 @@ namespace IntelligenceX.Ledger.Contracts;
 
 /// <summary>Authenticated read transport with bounded responses and no redirect or proxy credential forwarding.</summary>
 public sealed partial class LedgerReadClient : IDisposable {
+    /// <summary>Marks an answer from the Ledger that the client could not use, apart from a command the caller made too large.</summary>
+    internal const string UnreadableResponseKey = "ledger-unreadable-response";
+
+    private static InvalidDataException UnreadableResponse(string message) {
+        var error = new InvalidDataException(message);
+        error.Data[UnreadableResponseKey] = true;
+        return error;
+    }
+
     // A host that is off often drops connection attempts silently, so the connect step gets its own short limit and
     // fails as unreachable instead of running into the whole request's timeout.
     internal static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
@@ -136,16 +145,16 @@ public sealed partial class LedgerReadClient : IDisposable {
         bool acceptUnavailable = false, int maximumBytes = LedgerJson.MaximumResponseBytes) {
         // A health probe answers 503 with its reason in the body.
         if (!(acceptUnavailable && response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable)) response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength > maximumBytes) throw new InvalidDataException("Ledger response exceeds its bound.");
+        if (response.Content.Headers.ContentLength > maximumBytes) throw UnreadableResponse("Ledger response exceeds its bound.");
         await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var output = new MemoryStream();
         var buffer = new byte[16_384];
         int count;
         while ((count = await input.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0) {
-            if (output.Length + count > maximumBytes) throw new InvalidDataException("Ledger response exceeds its bound.");
+            if (output.Length + count > maximumBytes) throw UnreadableResponse("Ledger response exceeds its bound.");
             output.Write(buffer, 0, count);
         }
-        return JsonSerializer.Deserialize(output.ToArray(), type) ?? throw new InvalidDataException("Ledger response is missing.");
+        return JsonSerializer.Deserialize(output.ToArray(), type) ?? throw UnreadableResponse("Ledger response is missing.");
     }
 
     /// <summary>Releases the owned transport.</summary>

@@ -53,6 +53,18 @@ public sealed class LedgerProblemTests {
         Assert.Single(engine.ProblemsToFile());
     }
 
+    // A problem that went quiet for a month and comes back is a new problem, not the old count and issue.
+    [Fact]
+    public void AProblemQuietForAMonthStartsAgain() {
+        var state = CreateState();
+        var first = new CoordinationEngine(state, Now).ReportProblem(new("ask", "failure", "Broken"), Pc);
+        new CoordinationEngine(state, Now).ProblemFiled(first.Id, 9, 1, 1);
+        var later = Now.AddDays(31);
+        Assert.Empty(new CoordinationEngine(state, later).ProblemsToFile());
+        var again = new CoordinationEngine(state, later).ReportProblem(new("ask", "failure", "Broken"), Pc);
+        Assert.Equal((1, (int?)null), (again.Count, again.Issue));
+    }
+
     // One problem GitHub keeps refusing must not hold back the others.
     [Fact]
     public void AProblemWhoseFilingFailedWaitsWhileTheOthersGoAhead() {
@@ -86,6 +98,8 @@ public sealed class LedgerProblemTests {
         var body = filer.Body(problem, closed: 7);
         Assert.DoesNotContain("win-pc", body);
         Assert.Contains("Seen 1 time on 1 machine", body);
+        Assert.Contains("- Kind: failure", body);
+        Assert.Contains(LedgerProblemFiler.Marker(problem), body);
         Assert.Contains("`cccccccccccc`", body);
         Assert.Contains("This came back after #7 was closed.", body);
         Assert.Equal("Ledger ask: Failed reading [path] with [credential]", LedgerProblemFiler.Title(problem));
@@ -96,6 +110,10 @@ public sealed class LedgerProblemTests {
     public void OnlyFailuresThatPointAtTheLedgerAreReportedAutomatically() {
         Assert.Equal("The Ledger answered HTTP 500.", ProblemTools.Describe(new HttpRequestException("x", null, HttpStatusCode.InternalServerError)));
         Assert.NotNull(ProblemTools.Describe(new JsonException("bad")));
+        var unreadable = new InvalidDataException("Ledger response is missing.");
+        unreadable.Data[LedgerReadClient.UnreadableResponseKey] = true;
+        Assert.NotNull(ProblemTools.Describe(unreadable));
+        Assert.Null(ProblemTools.Describe(new InvalidDataException("Coordination command exceeds its bound.")));
         Assert.Null(ProblemTools.Describe(new HttpRequestException("x", null, HttpStatusCode.Conflict)));
         Assert.Null(ProblemTools.Describe(new HttpRequestException("refused")));
         Assert.Null(ProblemTools.Describe(new CoordinationCommandRejectedException("invalid-wake")));
