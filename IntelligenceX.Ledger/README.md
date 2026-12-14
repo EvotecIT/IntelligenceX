@@ -154,6 +154,8 @@ Ledger jobs: on
 
 Jobs for that machine then run there as background subagents, in the permission mode that chat has. `Ledger jobs: off` in the same chat goes back to the command line, and `Ledger jobs: on` in another chat moves them there.
 
+A scheduled task in the Claude app can do the same when its instructions are just that line. It takes over only when no open chat runs the machine's jobs, for example after a restart.
+
 The agent service puts each job in `claude-jobs` in its state folder and changes the file the chat's hook already watches, so waiting costs no tokens. The hook also shows the chat is open: every five minutes without a sign of life the service asks for one, again without a model. When the chat or the app is closed, the machine stops offering Claude, new jobs wait, and the sign-in state reads `app-chat-closed`. A job that was running when the chat closed is resumed as a new subagent once, like any other interrupted helper. Cancelling a request withdraws a job that hasn't started. A running one, or one past its time limit, is stopped by the chat, and nothing else runs for that request until the chat confirms it or is closed. Token use isn't recorded per job, because the app doesn't report it to the service.
 
 The service no longer opens a sign-in window for Claude. The command line's sign-in state is still shown.

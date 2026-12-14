@@ -66,7 +66,7 @@ public static class ClaudeAppJobs {
 
     /// <summary>Handles the on and off lines. Returns what the chat should tell the user, or null for any other prompt.</summary>
     internal static string? Switch(string stateDirectory, string session, string prompt, string? permissionMode) {
-        prompt = prompt.Trim();
+        prompt = Typed(prompt, out var scheduled);
         if (string.Equals(prompt, Off, StringComparison.OrdinalIgnoreCase)) {
             if (IsHost(stateDirectory, session)) File.Delete(HostFile(stateDirectory));
             return Host(stateDirectory) is null
@@ -74,6 +74,9 @@ public static class ClaudeAppJobs {
                 : "Another chat runs this machine's Ledger jobs, so nothing changed. Tell the user to type \"" + Off + "\" there.";
         }
         if (!string.Equals(prompt, On, StringComparison.OrdinalIgnoreCase)) return null;
+        // A scheduled task only fills the gap when no open chat runs the jobs, such as after a restart of the app.
+        if (scheduled && !IsHost(stateDirectory, session) && Alive(stateDirectory, Host(stateDirectory), DateTimeOffset.UtcNow))
+            return "Another open chat already runs this machine's Ledger jobs, so nothing changed. Nothing needs doing. Reply with just: already on.";
         // The agent reaches the chat through this file, which the session start hook creates.
         if (LedgerInbox.WakeSignalPath(stateDirectory, session) is not { } signal || !File.Exists(signal))
             return "The Ledger can't reach this chat yet. Tell the user to start a new Claude Code chat and type \"" + On + "\" there.";
@@ -88,6 +91,18 @@ public static class ClaudeAppJobs {
             "here while this chat and the app stay open, and that typing \"" + Off + "\" stops it." +
             (permissionMode is null or "bypassPermissions" ? "" : " Also tell them that this chat's permission mode is " + permissionMode +
                 ", so a job may stop to wait for their approval; changing that is their choice.");
+    }
+
+    /// <summary>What the user typed. The app puts its own notes before the first message of a chat without a project folder, and
+    /// wraps a scheduled task's instructions in a block with notes of its own; there the last line is what counts.</summary>
+    private static string Typed(string prompt, out bool scheduled) {
+        const string open = "<system-reminder>", close = "</system-reminder>";
+        prompt = prompt.Trim();
+        while (prompt.StartsWith(open, StringComparison.Ordinal) && prompt.IndexOf(close, StringComparison.Ordinal) is > 0 and var end)
+            prompt = prompt[(end + close.Length)..].Trim();
+        const string task = "</scheduled-task>";
+        scheduled = prompt.StartsWith("<scheduled-task ", StringComparison.Ordinal) && prompt.EndsWith(task, StringComparison.Ordinal);
+        return scheduled ? prompt[..^task.Length].TrimEnd().Split('\n')[^1].Trim() : prompt;
     }
 
     /// <summary>Whether a turn should be started for jobs to start or stop. One offer covers everything there at that moment.</summary>
