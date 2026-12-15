@@ -86,8 +86,7 @@ public sealed partial class CoordinationEngine {
             (request.SessionAddress is null || request.SessionAddress.Length is > 0 and <= 300 && !request.SessionAddress.Any(char.IsControl)) &&
             (ci ? request.Repo is { } repo && RepoName.IsMatch(repo) && request.Pr is > 0 && request.AfterMinutes is null
                 : request.AfterMinutes is { } after && double.IsFinite(after) && after > 0 && after <= 7 * 24 * 60), "invalid-wake");
-        var session = request!.SessionProvider == "codex" ? request.SessionId.ToLowerInvariant() :
-            Guid.TryParseExact(request.SessionId, "D", out var claude) ? claude.ToString("D") : request.SessionId;
+        var session = CoordinationSessions.Native(request!.SessionProvider, request.SessionId);
         if (state.Wakes.TryGetValue(request.Id, out var existing)) {
             Require(existing.Owner == caller.Id && existing.Provider == request.SessionProvider && existing.MatchesSession(session) &&
                 existing.Address == request.SessionAddress && existing.Prompt == request.Prompt && existing.Repo == request.Repo &&

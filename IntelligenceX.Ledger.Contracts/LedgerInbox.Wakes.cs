@@ -10,7 +10,7 @@ public static partial class LedgerInbox {
 
     /// <summary>Resolves the host's local, content-free signal for one native Claude session.</summary>
     public static string? WakeSignalPath(string stateDirectory, string session) =>
-        Guid.TryParseExact(session, "D", out var id) && id != Guid.Empty
+        Guid.TryParseExact(CoordinationSessions.Native("claude", session), "D", out var id) && id != Guid.Empty
             ? Path.Combine(Path.GetFullPath(stateDirectory), "claude-wakes", id.ToString("D") + ".signal")
             : null;
 

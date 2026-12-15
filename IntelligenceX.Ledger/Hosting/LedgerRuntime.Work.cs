@@ -31,6 +31,14 @@ internal sealed partial class LedgerRuntime {
     /// </summary>
     internal static readonly TimeSpan ServeWhileRefreshing = TimeSpan.FromMinutes(2);
 
+    /// <summary>How long a reader waits for its own refresh before it takes that previous view instead. A lone reader
+    /// after a busy minute used to wait for the whole refresh, longer than the session-start hook's four seconds, so new
+    /// sessions were told the work view was unavailable. The refresh still finishes and serves the next read.</summary>
+    internal static readonly TimeSpan FreshViewWait = TimeSpan.FromSeconds(1.5);
+
+    /// <summary>Runs before each refresh, so tests can make one slow.</summary>
+    internal Func<Task>? BeforeWorkRefresh { get; set; }
+
     internal void InvalidateWork() => Interlocked.Increment(ref _workRevision);
 
     internal async Task<LedgerWorkView> WorkAsync(ProjectContextService context, DateTimeOffset now, CancellationToken token,
@@ -47,15 +55,34 @@ internal sealed partial class LedgerRuntime {
             Environment.TickCount64 - previous.BuiltAtTicks < (long)ServeWhileRefreshing.TotalMilliseconds)
             return (previous, true);
         if (refreshing) await _workGate.WaitAsync(token);
-        try {
-            var revision = Interlocked.Read(ref _workRevision);
-            if (_workSnapshot is { } cached && cached.Revision == revision && now >= cached.At && now - cached.At < TimeSpan.FromSeconds(10)) snapshot = cached;
-            else {
-                snapshot = await RefreshWorkAsync(now, revision, token);
-                Volatile.Write(ref _workSnapshot, snapshot);
+        var revision = Interlocked.Read(ref _workRevision);
+        if (_workSnapshot is { } cached && cached.Revision == revision && now >= cached.At && now - cached.At < TimeSpan.FromSeconds(10)) {
+            _workGate.Release();
+            return (cached, false);
+        }
+        // The refresh owns the gate from here and releases it when done, whether or not this reader still waits.
+        var refresh = RefreshAndPublishWorkAsync(now, revision);
+        if (Volatile.Read(ref _workSnapshot) is { } stale &&
+            Environment.TickCount64 - stale.BuiltAtTicks < (long)ServeWhileRefreshing.TotalMilliseconds) {
+            var waited = await Task.WhenAny(refresh, Task.Delay(FreshViewWait, token)).ConfigureAwait(false);
+            if (waited != refresh) {
+                _ = refresh.ContinueWith(static failed => _ = failed.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                return (stale, true);
             }
-        } finally { _workGate.Release(); }
+        }
+        snapshot = await refresh.WaitAsync(token).ConfigureAwait(false);
         return (snapshot, false);
+    }
+
+    private async Task<WorkSnapshot> RefreshAndPublishWorkAsync(DateTimeOffset now, long revision) {
+        try {
+            if (BeforeWorkRefresh is { } before) await before().ConfigureAwait(false);
+            // Not the reader's token: a reader that stops waiting leaves the refresh to finish for the next one.
+            var snapshot = await RefreshWorkAsync(now, revision, CancellationToken.None).ConfigureAwait(false);
+            Volatile.Write(ref _workSnapshot, snapshot);
+            return snapshot;
+        } finally { _workGate.Release(); }
     }
 
     private async Task<WorkSnapshot> RefreshWorkAsync(DateTimeOffset now, long revision, CancellationToken token) {

@@ -36,7 +36,7 @@ public sealed partial class CoordinationEngine {
         request = request with {
             Repo = request.Repo.ToLowerInvariant(),
             ExpectedHead = request.ExpectedHead?.ToLowerInvariant(),
-            SessionId = request.SessionProvider == "codex" ? request.SessionId.ToLowerInvariant() : request.SessionId,
+            SessionId = CoordinationSessions.Native(request.SessionProvider, request.SessionId),
             Events = request.Action == "observe" ? [] : request.Action == "attention" ?
                 ["checks-failing", "conflicting", "review-thread", "changes-requested"] : (request.Events ?? (state.PrWatches.TryGetValue(request.Id, out var stored) ? stored.Request.Events : null) ??
                     (request.Action == "merge" ? MergeEvents : NotifyEvents)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()

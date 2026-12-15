@@ -14,14 +14,18 @@ internal sealed partial class AgentService {
         var settings = JsonSerializer.Deserialize<ReporterSettings>(
             await File.ReadAllTextAsync(_settings.ReporterConfig, token).ConfigureAwait(false), LedgerJson.Options);
         if (settings is null || settings.MachineId != _machineId) return;
-        var archive = new DeferredCodexArchive(CodexCli.Resolve(_settings.CodexExecutable), async (thread, ct) =>
-            (await _ledger.CodexArchiveGuardAsync(thread, ct).ConfigureAwait(false)).Pending ||
-            await LocalCoordination.HasPendingCodexArchiveWorkAsync(_settings, thread, ct).ConfigureAwait(false),
+        var archive = new DeferredCodexArchive(CodexCli.Resolve(_settings.CodexExecutable), CodexThreadHasPendingInputAsync,
             (path, ct) => WorkspaceHeld(_settings.StateDirectory, path, ct) ||
                 WorkspaceHeld(Path.Combine(LocalCoordination.Folder(_settings), "agent"), path, ct));
         await new DeferredArchiveStore(settings).SweepAsync(archive.ProcessAsync, DateTimeOffset.UtcNow, token, archive.CleanupAsync)
             .ConfigureAwait(false);
     }
+
+    /// <summary>Whether a Codex chat still has input on its way in either store: a wake, a message, a watch, a discussion,
+    /// a result or question for it. Archiving such a chat would drop that input.</summary>
+    private async Task<bool> CodexThreadHasPendingInputAsync(Guid thread, CancellationToken token) =>
+        (await _ledger.CodexArchiveGuardAsync(thread, token).ConfigureAwait(false)).Pending ||
+        await LocalCoordination.HasPendingCodexArchiveWorkAsync(_settings, thread, token).ConfigureAwait(false);
 
     private static bool WorkspaceHeld(string stateDirectory, string workspace, CancellationToken token) {
         var folder = Path.Combine(stateDirectory, "runs");

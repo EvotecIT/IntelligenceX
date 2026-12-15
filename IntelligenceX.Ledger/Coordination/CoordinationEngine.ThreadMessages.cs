@@ -13,6 +13,10 @@ public sealed partial class CoordinationEngine {
         // Each refusal names the field to change, so a caller can correct it instead of guessing.
         Require(request is not null, "invalid-message");
         request = request! with { Project = CoordinationProjects.ProjectKey(request.Project) };
+        if (request.Provider is "codex" or "claude" && request.SessionId is not null)
+            request = request with { SessionId = CoordinationSessions.Native(request.Provider, request.SessionId) };
+        if (request.SenderProvider is "codex" or "claude" && request.SenderSessionId is not null)
+            request = request with { SenderSessionId = CoordinationSessions.Native(request.SenderProvider, request.SenderSessionId) };
         Require(Id(request!.Id) && request.Id.Length <= 120 && request.Id is not ("." or ".."), "invalid-message-id");
         Require(discussion || !CoordinationThreadMessageOrigin.IsDiscussionNotice(request.Id), "invalid-message-id");
         Require(ProjectId(request.Project), "invalid-message-project");

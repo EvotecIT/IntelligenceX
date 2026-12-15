@@ -40,7 +40,10 @@ public sealed partial class CoordinationEngine {
                 ask.Images.All(CoordinationImage.ValidId) && ask.Images.Distinct(StringComparer.Ordinal).Count() == ask.Images.Length) &&
             (previousResult is null || Encoding.UTF8.GetByteCount(previousResult) <= MaximumTextBytes) &&
             (ask.PullRequest is null || CoordinationAsk.PullRequestReference(ask.PullRequest) is not null), "invalid-ask");
-        ask = ask with { Project = CoordinationProjects.ProjectKey(ask.Project) };
+        ask = ask with {
+            Project = CoordinationProjects.ProjectKey(ask.Project),
+            ReturnSessionId = CoordinationSessions.Native(ask.ReturnProvider, ask.ReturnSessionId)
+        };
         Require(caller.AllowsProject(ask.Project), "project-not-authorized");
         // Only a visual review posts to a pull request; elsewhere the asker decides what to publish.
         Require(ask.PullRequest is null || ask.Output == "visual-review", "ask-pull-request-requires-visual-review");
