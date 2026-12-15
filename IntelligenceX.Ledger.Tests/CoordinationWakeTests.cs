@@ -72,6 +72,10 @@ public sealed class CoordinationWakeTests {
         Assert.Null(AgentService.AdoptLedgerTurn(turn, turn, guard.LedgerTurns));
         Assert.Null(AgentService.AdoptLedgerTurn("result-turn", Guid.NewGuid().ToString("D"), guard.LedgerTurns));
         Assert.Equal(turn, CodexArchiveGuard.DeliveredTurn("codex-app-" + turn));
+        // A delivery through the machine's local store counts the same once both stores' guards are combined.
+        var local = Guid.NewGuid().ToString("D");
+        Assert.Equal(local, AgentService.AdoptLedgerTurn(turn, local,
+            AgentService.Combine(guard, new(false) { LedgerTurns = [local] }).LedgerTurns));
         Assert.Null(CodexArchiveGuard.DeliveredTurn("codex-delivery-unresolved"));
     }
 

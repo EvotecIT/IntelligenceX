@@ -67,6 +67,8 @@ internal sealed partial class LedgerRuntime {
         if (Volatile.Read(ref _workSnapshot) is { } stale && Recent(stale)) {
             var waited = await Task.WhenAny(refresh, Task.Delay(FreshViewWait, token)).ConfigureAwait(false);
             // Rechecked: the wait itself can take the previous view past its age limit.
+            // A reader that gave up gets its cancellation, not the previous view.
+            token.ThrowIfCancellationRequested();
             if (waited != refresh && Recent(stale)) {
                 _ = refresh.ContinueWith(static failed => _ = failed.Exception, CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);

@@ -27,15 +27,20 @@ internal sealed partial class AgentService {
     /// that input. The instance serving the local store reaches the shared Ledger through the machine's own client.</summary>
     private async Task<CodexArchiveGuard> CodexThreadInputAsync(Guid thread, CancellationToken token) {
         var served = await _ledger.CodexArchiveGuardAsync(thread, token).ConfigureAwait(false);
+        CodexArchiveGuard other;
         if (_cachesPolicy) {
-            var local = await LocalCoordination.HasPendingCodexArchiveWorkAsync(_settings with { StateDirectory = _settings.HookState },
-                thread, token).ConfigureAwait(false);
-            return served with { Pending = served.Pending || local };
+            other = await LocalCoordination.CodexArchiveGuardAsync(_settings with { StateDirectory = _settings.HookState }, thread, token)
+                .ConfigureAwait(false);
+        } else {
+            using var shared = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(_settings.CoordinationConfig));
+            other = await shared.CodexArchiveGuardAsync(thread, token).ConfigureAwait(false);
         }
-        using var shared = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(_settings.CoordinationConfig));
-        var other = await shared.CodexArchiveGuardAsync(thread, token).ConfigureAwait(false);
-        return served with { Pending = served.Pending || other.Pending, LedgerTurns = [.. served.LedgerTurns.Union(other.LedgerTurns)] };
+        return Combine(served, other);
     }
+
+    /// <summary>Both stores' guards as one: input pending in either, and the turns deliveries from either started.</summary>
+    internal static CodexArchiveGuard Combine(CodexArchiveGuard first, CodexArchiveGuard second) =>
+        new(first.Pending || second.Pending) { LedgerTurns = [.. first.LedgerTurns.Union(second.LedgerTurns, StringComparer.Ordinal)] };
 
     private static bool WorkspaceHeld(string stateDirectory, string workspace, CancellationToken token) {
         var folder = Path.Combine(stateDirectory, "runs");

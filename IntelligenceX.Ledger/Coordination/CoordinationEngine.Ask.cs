@@ -74,9 +74,12 @@ public sealed partial class CoordinationEngine {
         // repository identity when there is no alias; an ask never claims the requester's writable branch reservation.
         ask = ask with { Project = caller.AllowsRepository(ask.Project)
             ? caller.ProjectKey(ask.Project) : caller.ProjectKeyForSubmission(ask.Project) };
-        // A session already enrolled under another worker id keeps it, so the result can be delivered to that worker.
-        var returnWorker = state.Workers.Values.FirstOrDefault(w => w.MachineId == caller.MachineId && w.Provider == ask.ReturnProvider &&
-            CoordinationSessions.Same(ask.ReturnProvider, w.SessionId, ask.ReturnSessionId))?.Id ?? ask.ReturnProvider + "-" + ask.ReturnSessionId;
+        // A session already enrolled under another worker id keeps it, and the session id as that worker records it, so the
+        // result can be delivered to that worker.
+        var enrolled = state.Workers.Values.FirstOrDefault(w => w.MachineId == caller.MachineId && w.Provider == ask.ReturnProvider &&
+            CoordinationSessions.Same(ask.ReturnProvider, w.SessionId, ask.ReturnSessionId));
+        if (enrolled?.SessionId is { } recorded) ask = ask with { ReturnSessionId = recorded };
+        var returnWorker = enrolled?.Id ?? ask.ReturnProvider + "-" + ask.ReturnSessionId;
         var visual = ask.Output == "visual-review";
         // A follow-up of a Codex ask carries on the earlier helper's conversation, so it runs where that helper ran, with the
         // same provider. Any other follow-up (a Claude helper, whose conversation can't move to a new workspace, or a switch

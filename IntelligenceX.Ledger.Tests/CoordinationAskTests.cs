@@ -209,6 +209,19 @@ public sealed class CoordinationAskTests {
         Assert.Single(engine.QuestionsToDeliver(PcHost, 0, "claude", Native).Items);
     }
 
+    // A requester enrolled with an upper-case UUID keeps a return binding equal to its worker's session, or the result
+    // would be held as for another recipient.
+    [Fact]
+    public void AnEnrolledRequesterKeepsTheSessionIdItsWorkerRecords() {
+        const string Enrolled = "87F043D0-0372-458E-8021-505514A434DE";
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.ObserveWorker(new("pc-claude", "pc", "claude", true, null, Now, Enrolled, BootId: "boot"), PcHost);
+        var back = engine.Ask(Ask() with { ReturnProvider = "claude", ReturnSessionId = "claude:" + Enrolled.ToLowerInvariant() }, Sessions)
+            .Request.ReturnTo!;
+        Assert.Equal(("pc-claude", Enrolled), (back.WorkerId, back.SessionId));
+    }
+
     [Fact]
     public void AQuestionTheHelperStoppedWaitingOnIsNotOfferedToTheRequester() {
         var state = CreateState();
