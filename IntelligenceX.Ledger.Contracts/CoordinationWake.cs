@@ -16,11 +16,10 @@ public sealed record CoordinationWake(string Id, string Owner, string MachineId,
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CoordinationThreadMessageOrigin? Message { get; init; }
 
-    /// <summary>Matches native Claude UUIDs regardless of hex casing, including existing stored wakes.</summary>
+    /// <summary>Matches native Claude UUIDs regardless of hex casing or a provider prefix, including existing stored wakes.</summary>
     public bool MatchesSession(string session) => SameSession(Provider, SessionId, session);
 
-    internal static bool SameSession(string provider, string first, string second) => first == second || provider == "claude" &&
-        Guid.TryParseExact(first, "D", out var stored) && Guid.TryParseExact(second, "D", out var native) && stored == native;
+    internal static bool SameSession(string provider, string first, string second) => CoordinationSessions.Same(provider, first, second);
 }
 
 /// <summary>A page of wakes and the cursor for the feed's order.</summary>
@@ -44,4 +43,14 @@ public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string St
 }
 
 /// <summary>Whether this host still has Ledger work for an exact Codex chat.</summary>
-public sealed record CodexArchiveGuard([property: System.Text.Json.Serialization.JsonRequired] bool Pending);
+public sealed record CodexArchiveGuard([property: System.Text.Json.Serialization.JsonRequired] bool Pending) {
+    /// <summary>Turns this host's wake and message deliveries started in the chat, as their receipts name them. A helper's
+    /// retirement accepts one of them as the chat's last turn, since the Ledger itself started it.</summary>
+    public string[] LedgerTurns { get; init; } = [];
+
+    /// <summary>The turn a Codex delivery receipt names: codex-turn-&lt;id&gt; after a queue pickup, codex-&lt;route&gt;-&lt;id&gt;
+    /// for a submitted turn.</summary>
+    public static string? DeliveredTurn(string? evidence) =>
+        evidence is { Length: > 42 } && evidence.StartsWith("codex-", StringComparison.Ordinal) && evidence[^37] == '-' &&
+        Guid.TryParseExact(evidence[^36..], "D", out var turn) ? turn.ToString("D") : null;
+}

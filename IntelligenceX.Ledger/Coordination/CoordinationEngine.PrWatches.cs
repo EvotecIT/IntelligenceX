@@ -36,7 +36,7 @@ public sealed partial class CoordinationEngine {
         request = request with {
             Repo = request.Repo.ToLowerInvariant(),
             ExpectedHead = request.ExpectedHead?.ToLowerInvariant(),
-            SessionId = request.SessionProvider == "codex" ? request.SessionId.ToLowerInvariant() : request.SessionId,
+            SessionId = CoordinationSessions.Native(request.SessionProvider, request.SessionId),
             Events = request.Action == "observe" ? [] : request.Action == "attention" ?
                 ["checks-failing", "conflicting", "review-thread", "changes-requested"] : (request.Events ?? (state.PrWatches.TryGetValue(request.Id, out var stored) ? stored.Request.Events : null) ??
                     (request.Action == "merge" ? MergeEvents : NotifyEvents)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
@@ -45,7 +45,9 @@ public sealed partial class CoordinationEngine {
             var sameProject = caller.ProjectKey(existing.Request.Project) == caller.ProjectKey(request.Project) ||
                 request.Project == request.Repo && caller.HasExplicitRepositoryMapping(request.Repo, existing.Request.Project);
             Require(existing.Owner == caller.Id && existing.Machine == caller.MachineId && sameProject &&
-                Same(existing.Request with { Project = request.Project }, request), "pr-watch-id-conflict");
+                Same(existing.Request with { Project = request.Project,
+                    SessionId = CoordinationSessions.Native(existing.Request.SessionProvider, existing.Request.SessionId) }, request),
+                "pr-watch-id-conflict");
             return existing.View;
         }
         // A session's new merge request for a pull request replaces its older ones. Those wait for a head that is gone, so

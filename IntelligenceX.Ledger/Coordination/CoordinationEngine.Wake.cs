@@ -86,8 +86,7 @@ public sealed partial class CoordinationEngine {
             (request.SessionAddress is null || request.SessionAddress.Length is > 0 and <= 300 && !request.SessionAddress.Any(char.IsControl)) &&
             (ci ? request.Repo is { } repo && RepoName.IsMatch(repo) && request.Pr is > 0 && request.AfterMinutes is null
                 : request.AfterMinutes is { } after && double.IsFinite(after) && after > 0 && after <= 7 * 24 * 60), "invalid-wake");
-        var session = request!.SessionProvider == "codex" ? request.SessionId.ToLowerInvariant() :
-            Guid.TryParseExact(request.SessionId, "D", out var claude) ? claude.ToString("D") : request.SessionId;
+        var session = CoordinationSessions.Native(request!.SessionProvider, request.SessionId);
         if (state.Wakes.TryGetValue(request.Id, out var existing)) {
             Require(existing.Owner == caller.Id && existing.Provider == request.SessionProvider && existing.MatchesSession(session) &&
                 existing.Address == request.SessionAddress && existing.Prompt == request.Prompt && existing.Repo == request.Repo &&
@@ -238,6 +237,10 @@ public sealed partial class CoordinationEngine {
             binding is not null && Target(binding.MachineId, binding.Provider, binding.SessionId);
         bool ParticipantPending(DiscussionParty party) => Target(party.Machine, party.Provider, party.SessionId);
         var checkedAt = DateTimeOffset.UtcNow;
+        var ledgerTurns = state.Wakes.Values.Concat(state.ThreadMessages.Values)
+            .Where(wake => wake.Delivery?.Host == caller.Id && Target(wake.MachineId, wake.Provider, wake.SessionId))
+            .Select(wake => CodexArchiveGuard.DeliveredTurn(wake.Delivery!.EvidenceRef)).OfType<string>()
+            .Distinct(StringComparer.Ordinal).ToArray();
         return new(state.Discussions.Values.Any(d =>
                 (d.View.State == "agreed" || d.View.State is "open" or "needs-owner" && d.View.ExpiresAtUtc > checkedAt) &&
                 (ParticipantPending(d.View.Initiator) || ParticipantPending(d.View.Peer))) ||
@@ -256,7 +259,7 @@ public sealed partial class CoordinationEngine {
                 state.Work.TryGetValue(binding.RequestId, out var work) && Occupied.Contains(work.State)) ||
             state.Work.Values.Any(work => Occupied.Contains(work.State) && work.Assignee is { } workerId &&
                 state.Workers.TryGetValue(workerId, out var worker) && worker.SessionId is { } session &&
-                Target(worker.MachineId, worker.Provider, session)));
+                Target(worker.MachineId, worker.Provider, session))) { LedgerTurns = ledgerTurns };
     }
 
     private static CoordinationWakePage WakePage(IEnumerable<CoordinationWake> wakes, bool newestFirst = false) {

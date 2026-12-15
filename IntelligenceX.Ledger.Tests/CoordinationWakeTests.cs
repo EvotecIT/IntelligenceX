@@ -1,4 +1,5 @@
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Agents;
 using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Hosting;
 using Xunit;
@@ -30,6 +31,52 @@ public sealed class CoordinationWakeTests {
 
         engine.CancelWake("wake-1", Sessions);
         Assert.False(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+    }
+
+    // Protects #1586: a helper that registered a CI wake before reporting must not be archived by its retirement, or the
+    // follow-up never runs. Retirement waits on the archive guard and resumes once the wake has been delivered or closed.
+    [Fact]
+    public void RetirementWaitsForTheHelpersOwnWakeBeforeArchivingIt() {
+        var helper = Guid.NewGuid();
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.Wake(Ci() with { SessionId = helper.ToString("D") }, Sessions);
+        bool Pending() => CoordinationEngine.CodexArchiveGuardFor(state, PcHost, helper).Pending;
+
+        Assert.Equal("waiting", AgentService.HelperInputStep(Pending(), waitingOn: null));
+        Assert.Equal("waiting", AgentService.HelperInputStep(Pending(), "archive-checkpoint-changed"));
+        Assert.Equal("hold", AgentService.HelperInputStep(Pending(), AgentService.HelperInputPending));
+
+        engine.CancelWake("wake-1", Sessions);
+        Assert.Equal("resume", AgentService.HelperInputStep(Pending(), AgentService.HelperInputPending));
+        Assert.Null(AgentService.HelperInputStep(Pending(), waitingOn: null));
+    }
+
+    // A wake that ran a turn in the finished helper's chat moves its archive checkpoint to that turn; a turn the Ledger
+    // didn't start (someone reopened the chat) still holds the archive.
+    [Fact]
+    public void RetirementArchivesAfterATurnItsOwnWakeStartedButNotAfterAnotherTurn() {
+        var helper = Guid.NewGuid();
+        var turn = Guid.NewGuid().ToString("D");
+        var state = CreateState();
+        new CoordinationEngine(state, Now).Wake(Ci() with { SessionId = helper.ToString("D") }, Sessions);
+        state.Wakes["wake-1"] = state.Wakes["wake-1"] with { State = "delivered", ClosedAtUtc = Now,
+            Delivery = new("wake-attempt", "observed", PcHost.Id, "codex-turn-" + turn, Now) };
+        state.Wakes["other-host"] = state.Wakes["wake-1"] with { Id = "other-host",
+            Delivery = new("other", "observed", MacHost.Id, "codex-turn-" + Guid.NewGuid().ToString("D"), Now) };
+
+        var guard = CoordinationEngine.CodexArchiveGuardFor(state, PcHost, helper);
+        Assert.False(guard.Pending);
+        Assert.Equal([turn], guard.LedgerTurns);
+        Assert.Equal(turn, AgentService.AdoptLedgerTurn("result-turn", turn, guard.LedgerTurns));
+        Assert.Null(AgentService.AdoptLedgerTurn(turn, turn, guard.LedgerTurns));
+        Assert.Null(AgentService.AdoptLedgerTurn("result-turn", Guid.NewGuid().ToString("D"), guard.LedgerTurns));
+        Assert.Equal(turn, CodexArchiveGuard.DeliveredTurn("codex-app-" + turn));
+        // A delivery through the machine's local store counts the same once both stores' guards are combined.
+        var local = Guid.NewGuid().ToString("D");
+        Assert.Equal(local, AgentService.AdoptLedgerTurn(turn, local,
+            AgentService.Combine(guard, new(false) { LedgerTurns = [local] }).LedgerTurns));
+        Assert.Null(CodexArchiveGuard.DeliveredTurn("codex-delivery-unresolved"));
     }
 
     [Fact]
@@ -673,6 +720,38 @@ public sealed class CoordinationWakeTests {
         Assert.Equal("waiting", state.Wakes["wake-2"].State);
         Assert.Equal("wake-limit-reached", Assert.Throws<CoordinationConflictException>(() =>
             engine.Wake(new("claude-timer", "Later.", "claude", "thread-a", AfterMinutes: 5), Sessions)).Message);
+    }
+
+    // Protects #1585: a Claude wake registered as claude:<UUID> must reach the native hook, which knows only the bare UUID.
+    [Fact]
+    public void APrefixedClaudeSessionIsStoredAndSignalledAsItsNativeId() {
+        const string Native = "87f043d0-0372-458e-8021-505514a434de";
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+
+        var wake = engine.Wake(new("prefixed", "Later.", "claude", "claude:" + Native.ToUpperInvariant(), AfterMinutes: 1), Sessions);
+        Assert.Equal(Native, wake.SessionId);
+        // A wake stored before the fix kept the prefix; the hook's own id still finds it.
+        state.Wakes["stored"] = wake with { Id = "stored", SessionId = "claude:" + Native, Order = wake.Order + 1 };
+        new CoordinationEngine(state, Now.AddMinutes(1)).ApplyWakes();
+        Assert.Equal(["prefixed", "stored"], new CoordinationEngine(state, Now.AddMinutes(1))
+            .WakesToDeliver(PcHost, 0, Native).Items.Select(w => w.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(LedgerInbox.WakeSignalPath("state", Native), LedgerInbox.WakeSignalPath("state", "claude:" + Native));
+        Assert.Null(LedgerInbox.WakeSignalPath("state", "codex:" + Native));
+    }
+
+    // A watch registered before the Ledger stored native ids keeps an idempotent retry.
+    [Fact]
+    public void AWatchStoredWithAPrefixedSessionAcceptsItsIdenticalRetry() {
+        const string Native = "87f043d0-0372-458e-8021-505514a434de";
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var request = new CoordinationPrWatchRequest("watch", "sample", "EvotecIT/Sample", 7, "claude", "claude:" + Native, Action: "observe");
+        engine.WatchPullRequest(request, Sessions);
+        Assert.Equal(Native, state.PrWatches["watch"].Request.SessionId);
+        state.PrWatches["watch"] = state.PrWatches["watch"] with {
+            Request = state.PrWatches["watch"].Request with { SessionId = "claude:" + Native } };
+        Assert.Equal("watching", engine.WatchPullRequest(request, Sessions).State);
     }
 
     [Fact]

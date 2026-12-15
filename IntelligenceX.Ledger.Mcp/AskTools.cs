@@ -280,7 +280,12 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         Func<string, string?>? environment = null) {
         environment ??= Environment.GetEnvironmentVariable;
         if (sessionId is { Length: > 0 }) {
-            var provider = sessionProvider ?? (environment("CLAUDECODE") is { Length: > 0 } ? "claude" : "codex");
+            // The board and the working agreement write claude:<id> or codex:<id>; the prefix names the provider.
+            var (named, bare) = CoordinationSessions.Split(sessionId);
+            if (named is not null && sessionProvider is not null && !string.Equals(named, sessionProvider, StringComparison.OrdinalIgnoreCase))
+                throw new McpException("{\"outcome\":\"rejected\",\"error\":\"session-provider-conflict\"}");
+            sessionId = bare;
+            var provider = named ?? sessionProvider ?? (environment("CLAUDECODE") is { Length: > 0 } ? "claude" : "codex");
             if (provider is not ("codex" or "claude")) throw new McpException("{\"outcome\":\"rejected\",\"error\":\"session-provider-unknown\"}");
             return (provider, provider == "codex" ? sessionId.ToLowerInvariant() : sessionId);
         }

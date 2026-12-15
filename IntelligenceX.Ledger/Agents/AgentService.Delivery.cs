@@ -328,6 +328,20 @@ internal sealed partial class AgentService {
             stop).ConfigureAwait(false);
     }
 
+    /// <summary>The retirement wait while a Codex helper still has a wake or other input coming.</summary>
+    internal const string HelperInputPending = "helper-input-pending";
+
+    /// <summary>The retirement step before archiving a Codex helper: start waiting (waiting), keep waiting (hold), stop
+    /// waiting once the input has been delivered or closed (resume), or nothing to do (null).</summary>
+    /// <summary>The chat's latest finished turn, when the Ledger started it and it isn't the archive checkpoint already.
+    /// Any other new turn (someone reopened the chat) still holds the archive.</summary>
+    internal static string? AdoptLedgerTurn(string? checkpoint, string latest, IReadOnlyCollection<string> ledgerTurns) =>
+        latest != checkpoint && ledgerTurns.Contains(latest, StringComparer.OrdinalIgnoreCase) ? latest : null;
+
+    internal static string? HelperInputStep(bool pending, string? waitingOn) => pending
+        ? waitingOn == HelperInputPending ? "hold" : "waiting"
+        : waitingOn == HelperInputPending ? "resume" : null;
+
     /// <summary>Retires a finished helper: its thread idle and archived, its workspace empty and removed. Content left in
     /// the workspace holds retirement for review instead of being deleted.</summary>
     private async Task RetireAsync(CoordinationRetirement job, CancellationToken stop) {
@@ -371,6 +385,21 @@ internal sealed partial class AgentService {
             catch (CoordinationCommandRejectedException error) when (error.ErrorCode == "retirement-descendants-unresolved") { return; }
         }
         if (!job.Evidence.ContainsKey("archived")) {
+            // A helper that registered a wake (or has other input coming) is kept until that input is delivered or closed;
+            // an archived chat can't take it. The wait shows in the request's retirement.
+            if (!claude && Guid.TryParseExact(b.SessionId, "D", out var helperThread)) {
+                var input = await CodexThreadInputAsync(helperThread, stop).ConfigureAwait(false);
+                var step = HelperInputStep(input.Pending, job.WaitingOn);
+                if (step == "waiting") await Step("waiting", HelperInputPending + "-" + key, waitingOn: HelperInputPending).ConfigureAwait(false);
+                if (step is "waiting" or "hold") return;
+                // A wake the helper registered ran a turn after its result. That turn is the one to archive after.
+                if (input.LedgerTurns.Length > 0 && await _codex.LatestFinishedTurnAsync(b.SessionId, stop).ConfigureAwait(false) is { } latest &&
+                    AdoptLedgerTurn(checkpoint, latest, input.LedgerTurns) is { } adopted) {
+                    run = (run with { LedgerTurnId = adopted }).Save(_settings.StateDirectory);
+                    checkpoint = adopted;
+                }
+                if (step == "resume") await Step("resume", "helper-input-settled-" + key, waitingOn: HelperInputPending).ConfigureAwait(false);
+            }
             // Ledger writes above can wait while the user restores the chat. Probe again before recording the archive.
             if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, checkpoint).ConfigureAwait(false)) {
                 if (!await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false)) return;

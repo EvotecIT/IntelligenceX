@@ -14,14 +14,33 @@ internal sealed partial class AgentService {
         var settings = JsonSerializer.Deserialize<ReporterSettings>(
             await File.ReadAllTextAsync(_settings.ReporterConfig, token).ConfigureAwait(false), LedgerJson.Options);
         if (settings is null || settings.MachineId != _machineId) return;
-        var archive = new DeferredCodexArchive(CodexCli.Resolve(_settings.CodexExecutable), async (thread, ct) =>
-            (await _ledger.CodexArchiveGuardAsync(thread, ct).ConfigureAwait(false)).Pending ||
-            await LocalCoordination.HasPendingCodexArchiveWorkAsync(_settings, thread, ct).ConfigureAwait(false),
+        var archive = new DeferredCodexArchive(CodexCli.Resolve(_settings.CodexExecutable),
+            async (thread, ct) => (await CodexThreadInputAsync(thread, ct).ConfigureAwait(false)).Pending,
             (path, ct) => WorkspaceHeld(_settings.StateDirectory, path, ct) ||
                 WorkspaceHeld(Path.Combine(LocalCoordination.Folder(_settings), "agent"), path, ct));
         await new DeferredArchiveStore(settings).SweepAsync(archive.ProcessAsync, DateTimeOffset.UtcNow, token, archive.CleanupAsync)
             .ConfigureAwait(false);
     }
+
+    /// <summary>Whether a Codex chat still has input on its way in either store (a wake, a message, a watch, a discussion,
+    /// a result or question for it), and the turns Ledger deliveries started in it. Archiving such a chat would drop
+    /// that input. The instance serving the local store reaches the shared Ledger through the machine's own client.</summary>
+    private async Task<CodexArchiveGuard> CodexThreadInputAsync(Guid thread, CancellationToken token) {
+        var served = await _ledger.CodexArchiveGuardAsync(thread, token).ConfigureAwait(false);
+        CodexArchiveGuard other;
+        if (_cachesPolicy) {
+            other = await LocalCoordination.CodexArchiveGuardAsync(_settings with { StateDirectory = _settings.HookState }, thread, token)
+                .ConfigureAwait(false);
+        } else {
+            using var shared = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(_settings.CoordinationConfig));
+            other = await shared.CodexArchiveGuardAsync(thread, token).ConfigureAwait(false);
+        }
+        return Combine(served, other);
+    }
+
+    /// <summary>Both stores' guards as one: input pending in either, and the turns deliveries from either started.</summary>
+    internal static CodexArchiveGuard Combine(CodexArchiveGuard first, CodexArchiveGuard second) =>
+        new(first.Pending || second.Pending) { LedgerTurns = [.. first.LedgerTurns.Union(second.LedgerTurns, StringComparer.Ordinal)] };
 
     private static bool WorkspaceHeld(string stateDirectory, string workspace, CancellationToken token) {
         var folder = Path.Combine(stateDirectory, "runs");

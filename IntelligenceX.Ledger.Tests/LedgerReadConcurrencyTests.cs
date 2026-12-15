@@ -122,6 +122,34 @@ public sealed class LedgerReadConcurrencyTests : IDisposable {
         Assert.Equal(later, (await runtime.WorkAsync(context, later, default)).AsOfUtc);
     }
 
+    // Protects the session-start hook, which allows four seconds: a lone reader must not wait for a whole slow refresh
+    // when a recent view exists, and the refresh it started still lands for the next reader.
+    [Fact]
+    public async Task ALoneReaderTakesThePreviousViewWhenItsOwnRefreshIsSlow() {
+        using var store = new LedgerStore(Path.Combine(_directory, "ledger.sqlite"), new(new()));
+        await store.InitializeAsync();
+        var opened = new DateTimeOffset(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        await store.IngestAsync([Session(opened, 1, turnOpen: true)], opened);
+        var runtime = new LedgerRuntime(store, new LedgerSettings { DataDirectory = _directory, ReadToken = new('r', 32),
+            WriteToken = new('w', 32), ExpectedReporters = new() { ["synthetic-machine"] = ["synthetic-reporter"] } });
+        var context = new ProjectContextService(null);
+        Assert.Equal(opened, (await runtime.WorkAsync(context, opened, default)).AsOfUtc);
+
+        var later = opened.AddMinutes(5);
+        runtime.InvalidateWork();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.BeforeWorkRefresh = () => release.Task;
+        var meanwhile = await runtime.WorkAsync(context, later, default).WaitAsync(Bound);
+        Assert.Equal(opened, meanwhile.AsOfUtc);
+        Assert.Contains("work-view-cache:previous-view-while-refreshing", meanwhile.Coverage);
+
+        runtime.BeforeWorkRefresh = null;
+        release.SetResult();
+        Assert.True(await runtime.WorkGate.WaitAsync(Bound), "The background refresh did not finish.");
+        runtime.WorkGate.Release();
+        Assert.Equal(later, (await runtime.WorkAsync(context, later.AddSeconds(1), default).WaitAsync(Bound)).AsOfUtc);
+    }
+
     [Fact]
     public async Task PolicyReadDoesNotWaitForACoordinationCommand() {
         using var store = new CoordinationStore(Path.Combine(_directory, "coordination.sqlite"),
