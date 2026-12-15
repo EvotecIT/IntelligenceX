@@ -22,4 +22,9 @@ public static class CoordinationSessions {
         if (provider == "codex") return id.ToLowerInvariant();
         return provider == "claude" && Guid.TryParseExact(id, "D", out var claude) ? claude.ToString("D") : id;
     }
+
+    /// <summary>Whether two ids name the same session of the provider, including ids stored with a prefix before the Ledger
+    /// stored native ones.</summary>
+    public static bool Same(string provider, string? first, string? second) =>
+        first is not null && second is not null && (first == second || Native(provider, first) == Native(provider, second));
 }

@@ -190,6 +190,25 @@ public sealed class CoordinationAskTests {
         Assert.Equal("pc-session-worker", engine.Ask(Ask(), Sessions).Request.ReturnTo!.WorkerId);
     }
 
+    // Protects asks made before the Ledger stored native session ids (#1585): an identical retry still returns the
+    // stored ask, and the requester's hook, which names its bare id, still receives the helper's question.
+    [Fact]
+    public void AnAskStoredWithAPrefixedClaudeSessionKeepsItsRetryAndReachesTheBareSession() {
+        const string Native = "87f043d0-0372-458e-8021-505514a434de";
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var ask = Ask() with { ReturnProvider = "claude", ReturnSessionId = "claude:" + Native };
+        var work = engine.Ask(ask, Sessions);
+        Assert.Equal(Native, work.Request.ReturnTo!.SessionId);
+        state.Work["ask-1"] = work with { Request = work.Request with { ReturnTo = work.Request.ReturnTo with { SessionId = "claude:" + Native } } };
+
+        Assert.Same(state.Work["ask-1"], engine.Ask(ask, Sessions));
+        Assert.Same(state.Work["ask-1"], engine.Ask(ask with { ReturnSessionId = Native.ToUpperInvariant() }, Sessions));
+        StartHelper(engine, state.Work["ask-1"]);
+        engine.RaiseQuestion("ask-1", new(state.Work["ask-1"].Generation, state.Work["ask-1"].GrantId!, "boot", "Which Xcode version?"), MacHost);
+        Assert.Single(engine.QuestionsToDeliver(PcHost, 0, "claude", Native).Items);
+    }
+
     [Fact]
     public void AQuestionTheHelperStoppedWaitingOnIsNotOfferedToTheRequester() {
         var state = CreateState();

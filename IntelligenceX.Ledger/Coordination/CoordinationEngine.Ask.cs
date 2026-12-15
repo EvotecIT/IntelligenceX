@@ -51,7 +51,8 @@ public sealed partial class CoordinationEngine {
         Require(Encoding.UTF8.GetByteCount(ask.Task) <= CoordinationAsk.MaximumTaskBytes, "ask-task-too-large");
         var pullRequest = CoordinationAsk.PullRequestReference(ask.PullRequest);
         bool Same(CoordinationWork work) => work.Requester == caller.Id && IsAsk(work) && work.Request.TaskBrief == ask.Task &&
-            work.Request.ReturnTo is { } back && back.Provider == ask.ReturnProvider && back.SessionId == ask.ReturnSessionId &&
+            work.Request.ReturnTo is { } back && back.Provider == ask.ReturnProvider &&
+            CoordinationSessions.Same(ask.ReturnProvider, back.SessionId, ask.ReturnSessionId) &&
             (work.Request.MachineId == ask.MachineId || ask.MachineId is null && (ask.Continues is not null ||
                 work.Stages?.ContainsKey(LocalSelectorPreserved) != true && work.Request.MachineId == caller.MachineId &&
                 (LocalAskMachine == caller.MachineId || archived?.Work == work && ArchivedImportMachine == caller.MachineId))) &&
@@ -75,7 +76,7 @@ public sealed partial class CoordinationEngine {
             ? caller.ProjectKey(ask.Project) : caller.ProjectKeyForSubmission(ask.Project) };
         // A session already enrolled under another worker id keeps it, so the result can be delivered to that worker.
         var returnWorker = state.Workers.Values.FirstOrDefault(w => w.MachineId == caller.MachineId && w.Provider == ask.ReturnProvider &&
-            w.SessionId == ask.ReturnSessionId)?.Id ?? ask.ReturnProvider + "-" + ask.ReturnSessionId;
+            CoordinationSessions.Same(ask.ReturnProvider, w.SessionId, ask.ReturnSessionId))?.Id ?? ask.ReturnProvider + "-" + ask.ReturnSessionId;
         var visual = ask.Output == "visual-review";
         // A follow-up of a Codex ask carries on the earlier helper's conversation, so it runs where that helper ran, with the
         // same provider. Any other follow-up (a Claude helper, whose conversation can't move to a new workspace, or a switch
@@ -263,7 +264,7 @@ public sealed partial class CoordinationEngine {
         var items = new List<CoordinationQuestionItem>();
         foreach (var q in state.Questions.Values.Where(q => q.Order > afterOrder).OrderBy(q => q.Order)) {
             if (!state.Work.TryGetValue(q.RequestId, out var work) || work.Request.ReturnTo is not { } returnTo) continue;
-            if (filtered && (returnTo.Provider != provider || returnTo.SessionId != sessionId)) continue;
+            if (filtered && (returnTo.Provider != provider || !CoordinationSessions.Same(provider!, returnTo.SessionId, sessionId))) continue;
             // A question reaches the requester only while the helper still waits on it; notices always do.
             if (returnTo.MachineId == caller.MachineId && q.Delivery is null or { Stage: "held" } &&
                 (q.Kind != "question" || q.State == "asked" && q.Generation == work.Generation && work.State == "question"))

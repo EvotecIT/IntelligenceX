@@ -60,12 +60,14 @@ internal sealed partial class LedgerRuntime {
             _workGate.Release();
             return (cached, false);
         }
-        // The refresh owns the gate from here and releases it when done, whether or not this reader still waits.
-        var refresh = RefreshAndPublishWorkAsync(now, revision);
-        if (Volatile.Read(ref _workSnapshot) is { } stale &&
-            Environment.TickCount64 - stale.BuiltAtTicks < (long)ServeWhileRefreshing.TotalMilliseconds) {
+        // The refresh owns the gate from here and releases it when done, whether or not this reader still waits. It runs on
+        // the pool, so its synchronous reads count against the wait too.
+        var refresh = Task.Run(() => RefreshAndPublishWorkAsync(now, revision), CancellationToken.None);
+        bool Recent(WorkSnapshot view) => Environment.TickCount64 - view.BuiltAtTicks < (long)ServeWhileRefreshing.TotalMilliseconds;
+        if (Volatile.Read(ref _workSnapshot) is { } stale && Recent(stale)) {
             var waited = await Task.WhenAny(refresh, Task.Delay(FreshViewWait, token)).ConfigureAwait(false);
-            if (waited != refresh) {
+            // Rechecked: the wait itself can take the previous view past its age limit.
+            if (waited != refresh && Recent(stale)) {
                 _ = refresh.ContinueWith(static failed => _ = failed.Exception, CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
                 return (stale, true);

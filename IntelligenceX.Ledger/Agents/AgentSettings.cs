@@ -132,6 +132,8 @@ internal sealed record RunRecord {
     public string? TurnId { get; init; }
     /// <summary>Last Codex turn before a question or retry, including turns with no billable usage.</summary>
     public string? PausedTurnId { get; init; }
+    /// <summary>A turn a Ledger wake or message started in the finished helper's chat. Retirement archives after it.</summary>
+    public string? LedgerTurnId { get; init; }
     public RunRecord PauseCodexTurn() => this with { PausedTurnId = TurnId ?? PausedTurnId, TurnId = null };
     /// <summary>turn, question or done.</summary>
     public string Phase { get; init; } = "turn";
