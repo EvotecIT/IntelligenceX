@@ -675,10 +675,19 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     }
 
     // Empty is an explicit zero-turn checkpoint. An absent turn alone is never permission to archive.
-    internal static string? ArchiveTurn(RunRecord run) =>
-        (run.TurnId ?? run.PausedTurnId ?? (run.Started ? run.UsageTurn : null)) is { Length: > 0 } id ? id :
+    internal static string? ArchiveTurn(RunRecord run) => run.LedgerTurnId ??
+        ((run.TurnId ?? run.PausedTurnId ?? (run.Started ? run.UsageTurn : null)) is { Length: > 0 } id ? id :
         run is { TurnId: null, Bound: true, Submitted: true, Started: false, Phase: "done", ResultRef.Length: > 0,
-            PendingSucceeded: false, KnownTurns: 0, UsageTurn: null } ? "" : null;
+            PendingSucceeded: false, KnownTurns: 0, UsageTurn: null } ? "" : null);
+
+    /// <summary>The chat's latest turn when it has finished, or null while one runs or none can be read.</summary>
+    internal async Task<string?> LatestFinishedTurnAsync(string threadId, CancellationToken token) {
+        await using var server = await OpenAsync(token).ConfigureAwait(false);
+        var turn = await DeferredCodexArchive.LatestTurnAsync(server.CallAsync, new JsonObject { ["threadId"] = threadId }, token)
+            .ConfigureAwait(false);
+        return DeferredCodexArchive.Field(turn, "status") is "completed" or "failed" or "interrupted"
+            ? DeferredCodexArchive.Field(turn, "id") : null;
+    }
 
     private static async Task<bool> VerifyArchiveTurnAsync(
         Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, string threadId, string? expectedTurn,

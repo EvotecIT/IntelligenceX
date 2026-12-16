@@ -167,6 +167,10 @@ works while Claude is at its usage limit. A session that doesn't collect is sign
 Until then the item is held as `claude-waiting-for-session`, or as `claude-session-not-enrolled` when the session has
 not run the hook. The result of a paused ask is not offered until the ask is resumed.
 
+A Claude session is addressed by the UUID in `CLAUDE_CODE_SESSION_ID`. The tools fill it in from the session's
+environment when `sessionId` is omitted. The `claude:<uuid>` and `codex:<uuid>` forms used on the board are accepted
+too: the prefix names the provider and the Ledger stores the bare id, which is the one the hook knows.
+
 Daily usage totals expose unknown cost and synthetic record counts. A zero sum with
 unknown costs cannot establish a free operation.
 
@@ -429,6 +433,9 @@ Ledger schedules its own temporary helpers for retirement against their original
 retrieve an unconsumed result after retirement. For Codex, the agent checks the workspace, native queue and
 terminal turn before sending the archive. A changed turn holds the job. A writer refusal permits a retry,
 while an uncertain send waits for native confirmation. Claude keeps its session history for resume.
+A Codex helper that still has input coming, such as a CI wake it registered for follow-up work, a message, a
+PR watch or a result for it, isn't archived: the retirement waits as `helper-input-pending` (visible in
+`request_status`) and goes on once that input has been delivered or closed.
 
 For a Codex helper created outside the Ledger, first verify that the requester received and accepted its
 result, no follow-up remains, and the operator authorized retirement. On the owning machine run

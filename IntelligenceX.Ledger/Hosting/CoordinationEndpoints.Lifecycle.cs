@@ -35,7 +35,7 @@ internal static partial class CoordinationEndpoints {
                     state.Work.TryGetValue(result.RequestId, out var work) && ResultVisible(result, work, caller) &&
                     (caller.Role != "host" || engine.DeliveryAllowed(work)) && work.Order > Math.Max(0, afterOrder ?? 0) && result.ConsumedAtUtc is null &&
                     (!filtered || result.ReturnTo.MachineId == caller.MachineId && result.ReturnTo.Provider == provider &&
-                        result.ReturnTo.SessionId == sessionId && result.State is "intent" or "held"))
+                        CoordinationSessions.Same(provider!, result.ReturnTo.SessionId, sessionId) && result.State is "intent" or "held"))
                     .OrderBy(result => state.Work[result.RequestId].Order).Take(17).ToArray();
                 return new CoordinationResultPage(page.Take(16).ToArray(), page.Length > 16 ? state.Work[page[15].RequestId].Order : null);
             }, DateTimeOffset.UtcNow, ct)));

@@ -33,6 +33,19 @@ public sealed class AskToolsTests {
         Assert.Throws<McpException>(() => AskTools.CurrentSession("x", "gemini", None));
     }
 
+    // Protects #1585: the working agreement writes a session as claude:<id>. The prefix names the provider and is not
+    // part of the id the native hook knows, even inside a Codex shell where CLAUDECODE is unset.
+    [Fact]
+    public void AProviderPrefixNamesTheProviderAndIsNotPartOfTheSessionId() {
+        string? None(string _) => null;
+        const string Claude = "87f043d0-0372-458e-8021-505514a434de";
+        Assert.Equal(("claude", Claude), AskTools.CurrentSession("claude:" + Claude, null, None));
+        Assert.Equal(("claude", Claude), AskTools.CurrentSession("claude:" + Claude, "claude", None));
+        Assert.Equal(("codex", "thread-1"), AskTools.CurrentSession("codex:THREAD-1", null, name => name == "CLAUDECODE" ? "1" : null));
+        using var conflict = JsonDocument.Parse(Assert.Throws<McpException>(() => AskTools.CurrentSession("claude:" + Claude, "codex", None)).Message);
+        Assert.Equal("session-provider-conflict", conflict.RootElement.GetProperty("error").GetString());
+    }
+
     private static readonly string Here = new('a', 40);
     private static (string?, string?, string?) Checkout() => ("ExampleOrg/LocalRepo", "feature/x", Here);
 

@@ -223,7 +223,7 @@ public static partial class LedgerInbox {
         for (var page = 0; page < 8; page++) {
             var results = await ledger.ResultsAsync(after, "claude", session, token).ConfigureAwait(false);
             foreach (var result in results.Items.Where(r => r.ReturnTo.MachineId == machineId && r.ReturnTo.Provider == "claude" &&
-                r.ReturnTo.SessionId == session && r.ConsumedAtUtc is null && r.State is "intent" or "held")) {
+                CoordinationSessions.Same("claude", r.ReturnTo.SessionId, session) && r.ConsumedAtUtc is null && r.State is "intent" or "held")) {
                 var attempt = "hook-" + Hash(result.RequestId, result.Generation, result.AttemptId)[..32];
                 if (!attested) {
                     // The running session is the recipient; attest it as the agent service does before a send.
@@ -252,7 +252,7 @@ public static partial class LedgerInbox {
         for (var page = 0; page < 8; page++) {
             var questions = await ledger.QuestionsAsync(after, "claude", session, token).ConfigureAwait(false);
             foreach (var item in questions.Items.Where(i => i.Target == "question" && i.ReturnTo.MachineId == machineId &&
-                i.ReturnTo.Provider == "claude" && i.ReturnTo.SessionId == session)) {
+                i.ReturnTo.Provider == "claude" && CoordinationSessions.Same("claude", i.ReturnTo.SessionId, session))) {
                 var q = item.Question;
                 var part = q.Kind == "notice" ? "Notice about your ask " + q.RequestId + ": " + q.Text
                     : "Question " + q.Number + " from the helper working on your ask " + q.RequestId + " (" + item.HelperProvider + " on " +
