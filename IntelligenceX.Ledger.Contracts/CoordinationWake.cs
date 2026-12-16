@@ -45,8 +45,10 @@ public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string St
 /// <summary>Whether this host still has Ledger work for an exact Codex chat.</summary>
 public sealed record CodexArchiveGuard([property: System.Text.Json.Serialization.JsonRequired] bool Pending) {
     /// <summary>Turns this host's wake and message deliveries started in the chat, as their receipts name them. A helper's
-    /// retirement accepts one of them as the chat's last turn, since the Ledger itself started it.</summary>
-    public string[] LedgerTurns { get; init; } = [];
+    /// retirement accepts one of them as the chat's last turn, since the Ledger itself started it. A Ledger that predates
+    /// this field leaves it out, and the generated reader then supplies null, so it reads as no turns.</summary>
+    public string[] LedgerTurns { get => _ledgerTurns; init => _ledgerTurns = value ?? []; }
+    private readonly string[] _ledgerTurns = [];
 
     /// <summary>The turn a Codex delivery receipt names: codex-turn-&lt;id&gt; after a queue pickup, codex-&lt;route&gt;-&lt;id&gt;
     /// for a submitted turn.</summary>

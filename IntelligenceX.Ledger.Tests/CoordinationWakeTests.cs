@@ -79,6 +79,17 @@ public sealed class CoordinationWakeTests {
         Assert.Null(CodexArchiveGuard.DeliveredTurn("codex-delivery-unresolved"));
     }
 
+    // A Ledger that predates delivered turns answers with pending alone; the agent combines that guard with its other
+    // store's during a helper's retirement.
+    [Fact]
+    public void AGuardFromALedgerWithoutDeliveredTurnsReadsAsNoTurns() {
+        var old = System.Text.Json.JsonSerializer.Deserialize("""{"pending":false}""", LedgerReadJson.Default.CodexArchiveGuard)!;
+
+        Assert.Empty(old.LedgerTurns);
+        var turn = Guid.NewGuid().ToString("D");
+        Assert.Equal([turn], AgentService.Combine(old, new(false) { LedgerTurns = [turn] }).LedgerTurns);
+    }
+
     [Fact]
     public void ArchiveGuardHoldsAnAdmittedWorkerBeforeTheNativeBindingExists() {
         var thread = Guid.NewGuid();
