@@ -232,12 +232,38 @@ extension IXRealtimeWebRTCSession {
     /// own windows are captured; sharing the whole device needs a broadcast
     /// upload extension that passes frames to `sendVideoFrame`.
     public func startScreenVideo(maximumDimension: Int32 = 1280) async throws {
-        // Already sharing: keep the running capture, which owns the recorder,
-        // and cancel any camera start still in progress.
+        try await runScreenStart {
+            try await self.beginScreenCapture(maximumDimension: maximumDimension)
+        }
+    }
+
+    /// Runs one screen start at a time. A repeated request while ReplayKit is
+    /// still starting joins that start instead of superseding it; once the
+    /// capture is running, a repeated request keeps it.
+    func runScreenStart(
+        _ start: @escaping @MainActor () async throws -> Void
+    ) async throws {
+        if let pendingScreenStart {
+            try await pendingScreenStart.value
+            return
+        }
         if isCapturingScreen {
+            // Cancel any camera start still in progress; the running capture
+            // keeps the recorder.
             _ = beginVideoOperation()
             return
         }
+        let task = Task { @MainActor in try await start() }
+        pendingScreenStart = task
+        defer {
+            if pendingScreenStart == task {
+                pendingScreenStart = nil
+            }
+        }
+        try await task.value
+    }
+
+    private func beginScreenCapture(maximumDimension: Int32) async throws {
         try attachVideoTrack()
         guard let videoSource, let videoFrameCapturer else { return }
         let operation = beginVideoOperation()
@@ -322,6 +348,8 @@ extension IXRealtimeWebRTCSession {
 #endif
 
     func detachVideo() -> IXRealtimeWebRTCVideoTeardown {
+        // A start from this session must not be joined by the next one.
+        pendingScreenStart = nil
 #if os(iOS) || os(macOS)
         let camera = cameraCapturer
         cameraCapturer = nil

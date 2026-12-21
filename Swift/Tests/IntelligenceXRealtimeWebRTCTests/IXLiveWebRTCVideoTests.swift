@@ -229,6 +229,35 @@ final class IXLiveWebRTCVideoTests: XCTestCase {
     }
 
     @MainActor
+    func testRepeatedScreenStartJoinsAStartStillInProgress() async throws {
+        let session = Self.secretSession()
+        let gate = VideoTestGate()
+        let log = VideoTestLog()
+        let start: @MainActor () async throws -> Void = {
+            let operation = session.beginVideoOperation()
+            session.isCapturingScreen = true
+            try await session.completeVideoStart(operation) {
+                await log.append("start capture")
+                await gate.wait()
+            } cancel: {
+                await log.append("stop capture")
+            }
+        }
+        let first = Task { @MainActor in try await session.runScreenStart(start) }
+        await gate.waitUntilStarted()
+
+        let second = Task { @MainActor in try await session.runScreenStart(start) }
+        await Task.yield()
+        await gate.release()
+
+        try await first.value
+        try await second.value
+        XCTAssertTrue(session.isCapturingScreen)
+        let entries = await log.entries
+        XCTAssertEqual(entries, ["start capture"])
+    }
+
+    @MainActor
     func testLiveSessionIsNotReadyBeforeSessionStarted() throws {
         let live = IXRealtimeWebRTCSession(
             liveClient: Self.liveClient(recorder: LiveOfferRecorder()),
