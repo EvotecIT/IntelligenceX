@@ -36,6 +36,9 @@ public sealed record LedgerWorkRow(string Label, string? ProjectId, LedgerItemVi
     /// <summary>True for a recent open session added by the optional roster.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Open { get; init; }
+    /// <summary>The model and effort the session last ran with, read from its machine's session logs.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SessionModelView? Model { get; init; }
 }
 
 /// <summary>The request that started a helper and the session that asked for it.</summary>

@@ -61,19 +61,25 @@ public sealed class PassiveUsageTests : IDisposable {
     public void CopiedCodexRolloutsUseTheNestedSessionIdentity() {
         var now = DateTimeOffset.UtcNow;
         var path = Path.Combine(_root, "original.jsonl");
+        var thread = Guid.NewGuid().ToString();
         string Count(int input, int output) => JsonSerializer.Serialize(new { timestamp = now, type = "event_msg",
             payload = new { type = "token_count", info = new { total_token_usage = new { input_tokens = input, output_tokens = output } } } });
         File.WriteAllLines(path, [
-            JsonSerializer.Serialize(new { type = "session_meta", timestamp = now, payload = new { meta = new { id = "thread-789" } } }),
+            JsonSerializer.Serialize(new { type = "session_meta", timestamp = now, payload = new { meta = new { id = thread } } }),
+            JsonSerializer.Serialize(new { type = "turn_context", timestamp = now, payload = new { model = "gpt-6.2-sol", effort = "medium" } }),
             Count(40, 10), Count(65, 15)
         ]);
         File.Copy(path, Path.Combine(_root, "copy.jsonl"));
-        var report = new PassiveUsage().Scan([("codex", _root)], now, default);
+        var reader = new PassiveUsage();
+        var report = reader.Scan([("codex", _root)], now, default);
         var week = Assert.Single(report.Rows, r => r.Days == 7);
         Assert.Equal(2, week.Samples);
         Assert.Equal(65, week.Input);
         Assert.Equal(15, week.Output);
         Assert.Equal(1, week.SessionDays);
+        // The session's model totals in the catalog count the copy once too.
+        var session = Assert.Single(reader.Catalog(null, null, now).Sessions);
+        Assert.Equal((thread, 65L, 15L), (session.SessionId, session.Models.Sum(m => m.Input), session.Models.Sum(m => m.Output)));
     }
 
     [Fact]

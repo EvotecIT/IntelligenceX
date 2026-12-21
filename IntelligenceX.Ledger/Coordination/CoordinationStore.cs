@@ -58,6 +58,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             CREATE TABLE IF NOT EXISTS coordination_branch_repository_identities(
               id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_problems(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_model_catalogs(machine TEXT PRIMARY KEY, json TEXT NOT NULL);
             """, cancellationToken: token);
         await db.RunInTransactionAsync(async (tx, ct) => {
             var inserted = await tx.ExecuteNonQueryAsync("INSERT OR IGNORE INTO coordination_state(id,json) VALUES(1,@json)",
@@ -67,6 +68,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             if (inserted > 0) await SaveRepositoryOwnersAsync(tx, initialPolicy, ct);
             return inserted;
         }, token);
+        await LoadModelCatalogsAsync(token);
         await ExecuteAsync((engine, _) => { engine.ValidateRequesterPrincipals(); return true; }, DateTimeOffset.UtcNow, token);
     }
 
@@ -92,7 +94,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             return new CoordinationEngine(copy, now, configuredPrincipals) {
                 ArchivedDependencies = engine.ArchivedDependencies, RepositoryAliases = engine.RepositoryAliases,
                 ExplicitRepositoryProjects = engine.ExplicitRepositoryProjects,
-                RepositoryCatalogAvailable = engine.RepositoryCatalogAvailable
+                RepositoryCatalogAvailable = engine.RepositoryCatalogAvailable, ModelCatalogs = engine.ModelCatalogs
             }
                 .Submit(request!, caller, archived);
         }, now, token, null, request?.Dependencies);
@@ -123,23 +125,54 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
 
     internal Task<CoordinationWork> AskAsync(CoordinationAsk ask, CoordinationPrincipal caller, DateTimeOffset now, CancellationToken token,
         string? previousResult = null) {
-        var title = ask?.DisplayTitle?.Trim();
-        CoordinationValidation.Require(ask?.DisplayTitle is null || title is { Length: > 0 and <= 120 } &&
-            !title.Any(char.IsControl), "invalid-display-title");
+        var title = AskTitle(ask);
         return ExecuteAsync(ask?.Id, (engine, _, archived) => engine.Ask(ask!, caller, archived, previousResult), now, token, title,
             checkLegacyImport: ask?.MachineId is null);
     }
 
+    private static string? AskTitle(CoordinationAsk? ask) {
+        var title = ask?.DisplayTitle?.Trim();
+        CoordinationValidation.Require(ask?.DisplayTitle is null || title is { Length: > 0 and <= 120 } &&
+            !title.Any(char.IsControl), "invalid-display-title");
+        return title;
+    }
+
+    /// <summary>Runs the ask's admission on a copy of the state, without housekeeping, so nothing is written.
+    /// <paramref name="imageExists"/> checks a new ask's image ids as the ask endpoint does.</summary>
+    internal async Task<CoordinationAskPreview> PreviewAskAsync(CoordinationAsk ask, CoordinationPrincipal caller, DateTimeOffset now,
+        CancellationToken token, string? previousResult = null, Func<string, bool>? imageExists = null) {
+        // The title is checked as the ask would check it, and against the saved one when the id is already recorded.
+        var title = AskTitle(ask);
+        return await ExecuteAsync(ask?.Id, (engine, state, archived) => {
+            CoordinationValidation.Require(state.Work.ContainsKey(ask!.Id) || archived is not null || ask.Images is null ||
+                imageExists is null || ask.Images.All(imageExists), "ask-image-unknown");
+            var copy = JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.Serialize(state, Json), Json)!;
+            copy.Policy.AllowedRepositoryOwners = state.Policy.AllowedRepositoryOwners.ToArray();
+            copy.BranchRepositoryIdentities = new(state.BranchRepositoryIdentities, StringComparer.Ordinal);
+            var preview = new CoordinationEngine(copy, now, configuredPrincipals) {
+                ArchivedDependencies = engine.ArchivedDependencies, RepositoryAliases = engine.RepositoryAliases,
+                ExplicitRepositoryProjects = engine.ExplicitRepositoryProjects, RepositoryCatalogAvailable = engine.RepositoryCatalogAvailable,
+                LocalAskMachine = engine.LocalAskMachine, ArchivedImportMachine = engine.ArchivedImportMachine, ModelCatalogs = engine.ModelCatalogs
+            };
+            var work = preview.Ask(ask!, caller, archived, previousResult);
+            // An id the Ledger already holds returns that ask as it was recorded.
+            return preview.LastAskPreview ?? new CoordinationAskPreview(work.Request.RequiredProvider ?? work.Provider ?? "unknown", "recorded",
+                work.Request.Capability, work.Request.MachineId ?? work.Machine, work.Request.Helper?.Model, "recorded",
+                work.Request.Helper?.Effort, "recorded");
+        }, now, token, title, checkLegacyImport: ask?.MachineId is null, preview: true);
+    }
+
     private async Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
         DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,
-        bool checkLegacyImport = false, bool includePrWatches = false, string? discussionId = null, string? discussionBudget = null) {
+        bool checkLegacyImport = false, bool includePrWatches = false, string? discussionId = null, string? discussionBudget = null,
+        bool preview = false) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         var aliases = ProjectContext is null ? null : await ProjectContext.RepositoryAliasesAsync(token);
         await _gate.WaitAsync(token);
         try {
             await using var db = await _database.OpenSessionAsync(path, token);
             List<CoordinationArchiveEntry>? archived = null;
-            var sweep = discussionId == null && now >= _nextDiscussionSweep;
+            var sweep = !preview && discussionId == null && now >= _nextDiscussionSweep;
             var committed = await db.RunInTransactionAsync(async (tx, ct) => {
                 var (state, value, migrateOwners, discussions) = await ReadProjectionAsync(tx, ct);
                 var policyRevision = state.Policy.Revision;
@@ -240,10 +273,12 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     ArchivedDependencies = archivedDependencies, LocalAskMachine = LocalAskMachine, ArchivedImportMachine = importedMachine,
                     ThreadMessageIdRetired = messageRetired, RepositoryAliases = aliases?.Aliases ?? LocalRepositoryAliases,
                     ExplicitRepositoryProjects = aliases?.ExplicitRepositoryProjects,
-                    RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null)
+                    RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null),
+                    ModelCatalogs = ModelCatalogs(now)
                 };
                 if (sweep && discussions != "{}") engine.SweepDiscussions();
-                engine.PreserveBranchRepositoryIdentities();
+                // A preview runs on its own copy and leaves the live state, and so every row written from it, unchanged.
+                if (!preview) engine.PreserveBranchRepositoryIdentities();
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));
                 var result = command(engine, state, archivedEntry);
                 if (askTitle is not null) {
@@ -252,10 +287,10 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                         var existing = await tx.ExecuteScalarAsync("SELECT title FROM coordination_ask_titles WHERE request=@request",
                             new Dictionary<string, object?> { ["request"] = requestId }, ct);
                         CoordinationValidation.Require(existing as string == askTitle, "request-id-conflict");
-                    } else await tx.ExecuteNonQueryAsync("INSERT INTO coordination_ask_titles(request,title) VALUES(@request,@title)", args, ct);
+                    } else if (!preview) await tx.ExecuteNonQueryAsync("INSERT INTO coordination_ask_titles(request,title) VALUES(@request,@title)", args, ct);
                 }
                 var updated = JsonSerializer.Serialize(state, Json);
-                if (updated != value) await tx.ExecuteNonQueryAsync("UPDATE coordination_state SET json=@json WHERE id=1",
+                if (updated != value && !preview) await tx.ExecuteNonQueryAsync("UPDATE coordination_state SET json=@json WHERE id=1",
                     new Dictionary<string, object?> { ["json"] = updated }, ct);
                 if (migrateOwners || state.Policy.Revision != policyRevision) await SaveRepositoryOwnersAsync(tx, state.Policy, ct);
                 var branchIdentities = JsonSerializer.Serialize(state.BranchRepositoryIdentities, Json);

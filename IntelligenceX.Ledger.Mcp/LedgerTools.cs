@@ -43,6 +43,13 @@ public sealed class LedgerTools(LedgerReadClient client) {
     public Task<object> MachineStatus(string id, CancellationToken cancellationToken = default) =>
         ReadLookup.ReadAsync(client.MachineStatusAsync(id, cancellationToken), nameof(id), id);
 
+    [McpServerTool(Name = "models", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Read the models each machine's Codex and Claude offer, from what the clients themselves report (Codex's model list " +
+        "for the signed-in account and its configured default, Claude's aliases and the models its sessions ran), with the efforts each " +
+        "accepts, and the Ledger policy's default model and effort per kind of work and provider (edit with policy paths such as " +
+        "ask.models.review.codex.model). A machine with no recent report lists no models, and asks to it are not checked.")]
+    public Task<ModelCatalogReport> Models(CancellationToken cancellationToken = default) => client.ModelCatalogAsync(cancellationToken);
+
     [McpServerTool(Name = "model_usage", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read passive native Codex and Claude observations per machine, model and effort over 1, 7 or 30 UTC days including today. Input includes cache, output includes reasoning. Median and p90 count tokens per session per UTC day within each group. Missing counters are unknown. This does not measure quota or task quality.")]
     public Task<ModelUsageReport> ModelUsage(int days = 7, CancellationToken cancellationToken = default) =>
@@ -131,7 +138,8 @@ public sealed class LedgerTools(LedgerReadClient client) {
             view.Items.Select(row => new WorkSummaryRow(row.Item.Id, row.Label, row.Item.Provider, row.Item.MachineId,
                 row.Item.Verdict, row.Item.ReasonCode, row.Item.SinceUtc, row.Item.NextActor, row.Item.LastKnown, row.Item.Session?.Origin ?? "unknown") {
                     Open = row.Open, UsageLimit = row.Item.UsageLimit, Helper = row.Helper, StartedBy = row.StartedBy,
-                    Session = row.Item.Session is { } session ? new(session.LastActivityAtUtc) : null
+                    Session = row.Item.Session is { } session ? new(session.LastActivityAtUtc) : null,
+                    Model = row.Model is { } observed ? observed with { Usage = null } : null
                 }).ToArray(),
             view.Coverage, view.Truncated) { OpenCount = view.OpenCount };
     }
@@ -189,6 +197,9 @@ public sealed record WorkSummaryRow(string Id, string Label, string Provider, st
     public WorkStartedByView? StartedBy { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkSessionSummary? Session { get; init; }
+    /// <summary>The model and effort the session last ran with.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SessionModelView? Model { get; init; }
 }
 
 /// <summary>Session activity without expanding the compact row into an evidence record.</summary>

@@ -103,6 +103,17 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         }
         var requestedProject = request.Checkpoint.Project;
         request = ResolveRequestProjects(request, caller.ProjectKeyForSubmission);
+        // A helper's model and effort are checked like an ask's, against the machines that could run the request. A model
+        // name means something only to one provider, so it needs one.
+        if (request.Helper is { } options && (options.Model ?? options.Effort) is not null) {
+            Require(options.Model is null || request.RequiredProvider is not null, "invalid-helper-options");
+            if (request.RequiredProvider is { } helperProvider) {
+                var (model, effort) = HelperChoice(helperProvider, options);
+                CheckModel(helperProvider, state.Policy.Machines.Where(m => m.Enabled && (request.MachineId is null || m.Id == request.MachineId) &&
+                    m.Capabilities.Contains(request.Capability) && Fits(request.Resources, m, new())).Select(m => m.Id),
+                    model, effort, fromAsk: options.Model is not null);
+            }
+        }
         RequireRequesterScope(caller, request.GoalId, request.AuthorizationRef, request.Checkpoint);
         Require(state.Goals.TryGetValue(request.GoalId, out var goal) &&
             ControlRevision(goal) == request.ControlRevision && !goal.Stopped && !goal.Paused && !goal.Accepted &&

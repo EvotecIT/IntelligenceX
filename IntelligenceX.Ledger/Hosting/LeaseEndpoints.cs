@@ -63,8 +63,11 @@ internal static class LeaseEndpoints {
             var observed = store.BudgetStatusAsync(ct);
             var accounts = AccountLimits.ReadAsync(ct);
             var status = await observed;
+            var now = DateTimeOffset.UtcNow;
             return Results.Ok(status with {
                 Accounts = await accounts,
+                Models = coordination is null ? [] : new[] { "codex", "claude" }.SelectMany(provider => coordination.RecentModelUsage(provider, now)
+                    .Select(t => new BudgetModelUsage(provider, t.Model, t.Effort, t.Input, t.Output))).ToArray(),
                 Coverage = status.Coverage.Replace("credits-and-reset-unknown", "accounts:ledger-host-only", StringComparison.Ordinal)
             });
         });
@@ -73,6 +76,8 @@ internal static class LeaseEndpoints {
             if (coordination is null) return Results.NotFound();
             return Results.Ok(await coordination.UsageAsync(days ?? 7, DateTimeOffset.UtcNow, ct));
         });
+        app.MapGet(api + "/models", async (CancellationToken ct) => coordination is null ? Results.NotFound()
+            : Results.Ok(await coordination.ModelCatalogAsync(DateTimeOffset.UtcNow, ct)));
         app.MapGet(api + "/auth-state", async (string? machine, int? changes, CancellationToken ct) => {
             var now = DateTimeOffset.UtcNow;
             var view = await store.AuthStateAsync(now, settings.ExpectedReporters, settings.Rules.ReporterTimeout, machine,

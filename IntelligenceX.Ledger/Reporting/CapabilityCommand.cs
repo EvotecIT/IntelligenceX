@@ -5,7 +5,7 @@ using IntelligenceX.Ledger.Contracts;
 namespace IntelligenceX.Ledger.Reporting;
 
 internal static class CapabilityCommand {
-    internal sealed record Model(string Id, string[] Efforts, string[] Inputs);
+    internal sealed record Model(string Id, string[] Efforts, string[] Inputs, string? Name = null, string? DefaultEffort = null);
 
     internal static Model[] Codex(JsonElement root) {
         static string[] Values(JsonElement item, string key) =>
@@ -21,7 +21,11 @@ internal static class CapabilityCommand {
             if (model.ValueKind != JsonValueKind.Object || !model.TryGetProperty("visibility", out var visibility) ||
                 visibility.ValueKind != JsonValueKind.String || !visibility.ValueEquals("list") || !model.TryGetProperty("slug", out var id) ||
                 id.ValueKind != JsonValueKind.String || !Identifier(id.GetString()!)) continue;
-            result.Add(new(id.GetString()!, Values(model, "supported_reasoning_levels"), Values(model, "input_modalities")));
+            static string? Text(JsonElement item, string key) => item.TryGetProperty(key, out var value) &&
+                value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 and <= 128 } text &&
+                !text.Any(char.IsControl) ? text : null;
+            result.Add(new(id.GetString()!, Values(model, "supported_reasoning_levels"), Values(model, "input_modalities"),
+                Text(model, "display_name"), Text(model, "default_reasoning_level") is { } level && Identifier(level) ? level : null));
             if (result.Count == 128) break;
         }
         return result.ToArray();

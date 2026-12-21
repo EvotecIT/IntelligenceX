@@ -89,7 +89,13 @@ public sealed record BudgetStatus(BudgetLimit[] Limits, int TotalGroups, string 
 
     /// <summary>The Ledger host's own accounts as their clients report them; other machines' accounts aren't reported yet.</summary>
     public AccountLimit[] Accounts { get; init; } = [];
+
+    /// <summary>Tokens by provider, model and effort over the last day across machines, from each machine's session logs.</summary>
+    public BudgetModelUsage[] Models { get; init; } = [];
 }
+
+/// <summary>Tokens one model and effort spent over the last day. Input includes cache, output includes reasoning.</summary>
+public sealed record BudgetModelUsage(string Provider, string Model, string? Effort, long Input, long Output);
 
 /// <summary>
 /// One provider account's usage: how much of its window is used, when it resets and what credit is left, as the

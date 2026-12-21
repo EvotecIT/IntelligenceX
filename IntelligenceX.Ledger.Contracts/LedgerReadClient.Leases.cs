@@ -19,6 +19,10 @@ public sealed partial class LedgerReadClient {
     public Task<ModelUsageReport> ModelUsageAsync(int days = 7, CancellationToken token = default) =>
         GetAsync("api/ledger/v1/model-usage?days=" + days, LedgerReadJson.Default.ModelUsageReport, token,
             maximumBytes: MaximumCoordinationRecordBytes); // Up to 128 machines with 40 rows each.
+    /// <summary>Reads the models each machine's Codex and Claude clients offer and the policy's default per kind of work.</summary>
+    public Task<ModelCatalogReport> ModelCatalogAsync(CancellationToken token = default) =>
+        GetAsync("api/ledger/v1/models", LedgerReadJson.Default.ModelCatalogReport, token,
+            maximumBytes: MaximumCoordinationRecordBytes);
     public Task<BudgetStatus> BudgetStatusAsync(CancellationToken token = default) =>
         GetAsync("api/ledger/v1/budget-status", LedgerReadJson.Default.BudgetStatus, token);
     /// <summary>Reads who is spending the GitHub REST budget: per component and machine, and per rate-limit window.</summary>

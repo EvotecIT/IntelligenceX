@@ -45,7 +45,10 @@ internal sealed partial class LedgerRuntime {
         string? verdict = null, int limit = 200, bool includeOpen = false) {
         var labels = await context.LabelsAsync(token);
         var (snapshot, refreshing) = await ReadWorkSnapshotAsync(now, token);
-        return View(snapshot, labels, verdict, limit, includeOpen, servedWhileRefreshing: refreshing);
+        var view = View(snapshot, labels, verdict, limit, includeOpen, servedWhileRefreshing: refreshing);
+        if (_coordination is null) return view;
+        return view with { Items = view.Items.Select(row => row.Item.SourceSessionId is { } session
+            ? row with { Model = _coordination.SessionModel(row.Item.MachineId, row.Item.Provider, session.ToString(), now) } : row).ToArray() };
     }
 
     private async Task<(WorkSnapshot Snapshot, bool Refreshing)> ReadWorkSnapshotAsync(DateTimeOffset now, CancellationToken token) {

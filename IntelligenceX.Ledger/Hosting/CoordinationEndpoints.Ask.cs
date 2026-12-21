@@ -18,6 +18,14 @@ internal static partial class CoordinationEndpoints {
             return Results.Ok(await store.AskAsync(ask, Caller(http), DateTimeOffset.UtcNow, ct,
                 ask.Continues is { } earlier ? await PreviousResultAsync(store, artifacts, earlier, Caller(http), ct) : null));
         });
+        // Runs the ask's admission on a copy of the state, so the caller sees the model and effort it would get, or the
+        // rejection it would get, and nothing is created.
+        app.MapPost(Prefix + "/ask/preview", async (CoordinationAsk ask, HttpContext http, CancellationToken ct) => {
+            CoordinationValidation.Require(ask is not null && CoordinationValidation.Id(ask.Id), "invalid-ask");
+            return Results.Ok(await store.PreviewAskAsync(ask!, Caller(http), DateTimeOffset.UtcNow, ct,
+                ask!.Continues is { } earlier ? await PreviousResultAsync(store, artifacts, earlier, Caller(http), ct) : null, images.Exists));
+        });
+        app.MapGet(Prefix + "/models", async (CancellationToken ct) => Results.Ok(await store.ModelCatalogAsync(DateTimeOffset.UtcNow, ct)));
         app.MapGet(Prefix + "/questions", async (long? afterOrder, string? provider, string? sessionId, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((engine, _) => engine.QuestionsToDeliver(Caller(http), Math.Max(0, afterOrder ?? 0), provider, sessionId),
                 DateTimeOffset.UtcNow, ct)));
