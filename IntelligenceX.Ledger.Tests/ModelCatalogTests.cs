@@ -124,6 +124,18 @@ public sealed class ModelCatalogTests : IDisposable {
         Assert.Equal(CoordinationEngine.ModelUnsupported, Assert.Throws<CoordinationConflictException>(() =>
             engine.CheckModel("codex", ["pc", "mac"], "new-model", null, true)).Message);
 
+        // A machine with no helper slot can't run the ask, so its listing doesn't admit it; the others are tried in the
+        // scheduler's order, so the preview names the model the Mac would run.
+        var asks = new CoordinationState { Policy = new(1, [
+            new("pc", 0, 1, 4, 4096, ["shared"], AllowedCreateProviders: ["codex"]),
+            new("mac", 4, 1, 4, 4096, ["shared"], AllowedCreateProviders: ["codex"]) ]) };
+        var admission = new CoordinationEngine(asks, Now) { ModelCatalogs = new Dictionary<string, ProviderCatalog[]> {
+            ["pc"] = [Listing("gpt-6.2-sol", "low")], ["mac"] = [Listing("gpt-6.3-sol", "low")] } };
+        Assert.Equal(CoordinationEngine.ModelUnsupported, Assert.Throws<CoordinationConflictException>(() => admission.Ask(
+            Ask("pc-only") with { MachineId = null, Capability = "shared", Model = "gpt-6.2-sol", Effort = "low" }, Sessions)).Message);
+        admission.Ask(Ask("any-sol") with { MachineId = null, Capability = "shared", Model = "sol", Effort = "low" }, Sessions);
+        Assert.Equal("gpt-6.3-sol", admission.LastAskPreview!.Model);
+
         var request = new CoordinationRequest("help", "goal", "help", "shared", null, null, new(AgentSlots: 1),
             new("sample", "main", Commit, null, "ask", "ask"), [], 1, "ask", "codex", Helper: new("sol", "high"));
         Assert.Equal(["mac", "studio"], new[] { "pc", "mac", "studio" }.Where(machine => engine.ModelPlaceable(request, machine)));

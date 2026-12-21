@@ -137,7 +137,10 @@ public sealed partial class CoordinationEngine {
         // Checked against what the clients on the machines that could run it offer, so a model or effort the account can't
         // use is refused here instead of failing inside the helper's first turn. The ask keeps the name it was given, so a
         // retry matches it however the catalogs change; the agent that runs it turns the name into its client's exact id.
-        var runners = state.Policy.Machines.Where(m => Offers(m, provider!)).Select(m => m.Id).ToArray();
+        // Only machines with room for a helper, in the order the scheduler tries them, so the preview names the model the
+        // first of them would run.
+        var runners = state.Policy.Machines.Where(m => Offers(m, provider!) && Fits(new(AgentSlots: 1), m, new()))
+            .Select(m => m.Id).Order(StringComparer.Ordinal).ToArray();
         var checkedModel = CheckModel(provider!, runners, model, effort, fromAsk: ask.Model is not null);
         LastAskPreview = new(provider!, kind, capability!, ask.MachineId ?? LocalAskMachine, checkedModel.Model,
             ask.Model is not null ? "ask" : choice?.Model is not null ? "policy" : model is not null ? "policy-codex-default" : "client-default",

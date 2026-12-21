@@ -27,14 +27,15 @@ internal sealed class PassiveUsage(int maxFiles = 20000, int maxSamples = 500000
                 using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(settings.CoordinationConfig));
                 var now = DateTimeOffset.UtcNow;
                 var snapshot = monitor.Scan(Roots(), now, stop);
+                if (now >= helpDue) {
+                    help = await CapabilityCommand.ClaudeHelpAsync(ClaudeExecutable(settings), ClaudeSearch()).ConfigureAwait(false) ?? help;
+                    helpDue = now.AddHours(1);
+                }
+                // Kept before anything is sent, so helpers this agent runs while the Ledger is unreachable still get exact ids.
+                var catalog = monitor.Catalog(CodexHome(), help, now);
+                LocalModels.Latest = catalog;
                 await client.PublishModelUsageAsync(snapshot, stop).ConfigureAwait(false);
                 try {
-                    if (now >= helpDue) {
-                        help = await CapabilityCommand.ClaudeHelpAsync(ClaudeExecutable(settings), ClaudeSearch()).ConfigureAwait(false) ?? help;
-                        helpDue = now.AddHours(1);
-                    }
-                    var catalog = monitor.Catalog(CodexHome(), help, now);
-                    LocalModels.Latest = catalog;
                     await client.PublishModelCatalogAsync(catalog, stop).ConfigureAwait(false);
                 } catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound) {
                     // A writer that predates model catalogs; usage still went through.
