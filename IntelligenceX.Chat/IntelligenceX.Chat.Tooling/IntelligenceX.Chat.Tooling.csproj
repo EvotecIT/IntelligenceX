@@ -16,7 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="DBAClientX.SQLite" Version="1.0.26" />
+    <PackageReference Include="DBAClientX.SQLite" Version="1.0.27" />
   </ItemGroup>
 
   <ItemGroup>
