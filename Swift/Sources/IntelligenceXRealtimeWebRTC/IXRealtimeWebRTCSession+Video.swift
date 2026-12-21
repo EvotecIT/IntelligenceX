@@ -94,7 +94,9 @@ extension IXRealtimeWebRTCSession {
     ) async throws {
         try attachVideoTrack()
         guard let videoSource else { return }
+        let generation = lifecycleGeneration
         await stopScreenCapture()
+        try validateVideoGeneration(generation)
         let devices = LKRTCCameraVideoCapturer.captureDevices()
         let wanted: AVCaptureDevice.Position = position == .front ? .front : .back
         guard let device = devices.first(where: { $0.position == wanted }) ?? devices.first else {
@@ -132,6 +134,12 @@ extension IXRealtimeWebRTCSession {
                 }
             }
         }
+        // `disconnect()` during start-up stops the capturer before it starts,
+        // so a capture that finishes afterwards must be stopped here.
+        if lifecycleGeneration != generation {
+            await capturer.stopCapture()
+            throw CancellationError()
+        }
     }
 
     /// Shares this app's screen with GPT-Live using ReplayKit in-app capture.
@@ -140,16 +148,21 @@ extension IXRealtimeWebRTCSession {
     /// upload extension that passes frames to `sendVideoFrame`.
     public func startScreenVideo(maximumDimension: Int32 = 1280) async throws {
         try attachVideoTrack()
-        guard let videoSource, let sink = videoFrameSink() else { return }
+        guard let videoSource, let videoFrameCapturer else { return }
+        let generation = lifecycleGeneration
         await cameraCapturer?.stopCapture()
+        try validateVideoGeneration(generation)
         let recorder = RPScreenRecorder.shared()
         guard recorder.isAvailable else {
             throw IXCodexError.invalidResponse("Screen capture is not available")
         }
-        videoSource.adaptOutputFormat(
-            toWidth: maximumDimension,
-            height: maximumDimension,
-            fps: 10
+        // The output size follows the first frame, so the screen keeps its
+        // aspect ratio instead of being cropped to a square.
+        let sink = IXRealtimeVideoFrameSink(
+            source: videoSource,
+            capturer: videoFrameCapturer,
+            maximumDimension: maximumDimension,
+            framesPerSecond: 10
         )
         isCapturingScreen = true
         do {
@@ -167,8 +180,21 @@ extension IXRealtimeWebRTCSession {
                 )
             }
         } catch {
-            isCapturingScreen = false
+            if lifecycleGeneration == generation {
+                isCapturingScreen = false
+            }
             throw error
+        }
+        // Teardown during start-up saw no running capture, so stop it here.
+        if lifecycleGeneration != generation {
+            try? await recorder.stopCapture()
+            throw CancellationError()
+        }
+    }
+
+    private func validateVideoGeneration(_ generation: UInt64) throws {
+        guard lifecycleGeneration == generation else {
+            throw CancellationError()
         }
     }
 
@@ -198,10 +224,13 @@ extension IXRealtimeWebRTCSession {
     /// Stops sharing video. The call keeps running and video can be started
     /// again without renegotiation.
     public func stopVideo() async {
+        let generation = lifecycleGeneration
 #if os(iOS) || os(macOS)
         await cameraCapturer?.stopCapture()
         await stopScreenCapture()
 #endif
+        // A reconnect while capture was stopping owns a new sender.
+        guard lifecycleGeneration == generation else { return }
         videoSender?.track = nil
     }
 
@@ -254,10 +283,32 @@ final class IXRealtimeWebRTCVideoTeardown: @unchecked Sendable {
 final class IXRealtimeVideoFrameSink: @unchecked Sendable {
     private let source: LKRTCVideoSource
     private let capturer: LKRTCVideoCapturer
+    private let maximumDimension: Int32?
+    private let framesPerSecond: Int32
+    private let lock = NSLock()
+    private var adaptedSize: (width: Int, height: Int)?
 
-    init(source: LKRTCVideoSource, capturer: LKRTCVideoCapturer) {
+    /// With `maximumDimension`, the output format is set from the first frame
+    /// and again whenever the frame size changes, scaled to keep its aspect ratio.
+    init(
+        source: LKRTCVideoSource,
+        capturer: LKRTCVideoCapturer,
+        maximumDimension: Int32? = nil,
+        framesPerSecond: Int32 = 15
+    ) {
         self.source = source
         self.capturer = capturer
+        self.maximumDimension = maximumDimension
+        self.framesPerSecond = framesPerSecond
+    }
+
+    static func scaledSize(
+        width: Int,
+        height: Int,
+        maximumDimension: Int32
+    ) -> (width: Int32, height: Int32) {
+        let scale = min(1, Double(maximumDimension) / Double(max(width, height, 1)))
+        return (Int32(Double(width) * scale), Int32(Double(height) * scale))
     }
 
     func send(
@@ -265,6 +316,28 @@ final class IXRealtimeVideoFrameSink: @unchecked Sendable {
         timestampNanoseconds: Int64,
         rotation: IXRealtimeVideoRotation
     ) {
+        if let maximumDimension {
+            let width = CVPixelBufferGetWidth(pixelBuffer)
+            let height = CVPixelBufferGetHeight(pixelBuffer)
+            lock.lock()
+            let changed = adaptedSize.map { $0.width != width || $0.height != height } ?? true
+            if changed {
+                adaptedSize = (width, height)
+            }
+            lock.unlock()
+            if changed {
+                let size = Self.scaledSize(
+                    width: width,
+                    height: height,
+                    maximumDimension: maximumDimension
+                )
+                source.adaptOutputFormat(
+                    toWidth: size.width,
+                    height: size.height,
+                    fps: framesPerSecond
+                )
+            }
+        }
         let frame = LKRTCVideoFrame(
             buffer: LKRTCCVPixelBuffer(pixelBuffer: pixelBuffer),
             rotation: rotation.webRTCRotation,

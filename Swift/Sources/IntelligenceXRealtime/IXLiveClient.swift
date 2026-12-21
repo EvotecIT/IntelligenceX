@@ -37,48 +37,41 @@ public actor IXLiveClient {
         offer: String,
         retryUnauthorized: Bool = true
     ) async throws -> IXLiveSessionAnswer {
+        guard endpoint.scheme?.lowercased() == "https" else {
+            throw IXCodexError.invalidResponse("The Live sessions endpoint must use HTTPS")
+        }
         try IXCodexToolSchemaValidator.validate(tools)
         try IXLiveSessionRequest.validate(offer: offer, options: options)
+        let body = try IXLiveSessionRequest.body(
+            options: options,
+            tools: tools,
+            offer: offer
+        ).encodedData()
         let timeout = requestTimeoutInterval
         return try await IXElapsedDeadline.run(timeoutInterval: timeout) {
             try await self.createSessionWithinDeadline(
-                options: options,
-                tools: tools,
-                offer: offer,
+                body: body,
                 retryUnauthorized: retryUnauthorized
             )
         }
     }
 
     private func createSessionWithinDeadline(
-        options: IXLiveSessionOptions,
-        tools: [IXCodexToolDefinition],
-        offer: String,
+        body: Data,
         retryUnauthorized: Bool
     ) async throws -> IXLiveSessionAnswer {
-        let bundle = try await authSession.validBundle()
-        let body = IXLiveSessionRequest.body(options: options, tools: tools, offer: offer)
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(bundle.accessToken)", forHTTPHeaderField: "Authorization")
-        if let accountID = bundle.accountID {
-            request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-ID")
-        }
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        request.httpBody = try body.encodedData()
-        let response = try await httpClient.send(
-            request,
-            timeoutInterval: requestTimeoutInterval
-        )
+        let authorization = try await authSession.requestAuthorization()
+        var response = try await send(body: body, bundle: authorization.bundle)
         if response.statusCode == 401 && retryUnauthorized {
-            _ = try await authSession.validBundle(forceRefresh: true)
-            return try await createSessionWithinDeadline(
-                options: options,
-                tools: tools,
-                offer: offer,
-                retryUnauthorized: false
-            )
+            // Recovery stays bound to the account and sign-in generation that
+            // made the request, so a sign-in change cannot replay this offer
+            // and its settings under another account.
+            let recovered = try await authSession.recoverRejectedBundle(authorization)
+            let current = try await authSession.validateRecoveredAuthorization(recovered)
+            guard current.bundle.accountID == authorization.bundle.accountID else {
+                throw CancellationError()
+            }
+            response = try await send(body: body, bundle: current.bundle)
         }
         guard (200..<300).contains(response.statusCode) else {
             let value = try? IXJSONValue.decode(response.body)
@@ -89,5 +82,18 @@ public actor IXLiveClient {
             throw IXCodexError.requestFailed(status: response.statusCode, message: message)
         }
         return try IXLiveSessionAnswer(data: response.body)
+    }
+
+    private func send(body: Data, bundle: IXCodexAuthBundle) async throws -> IXHTTPResponse {
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(bundle.accessToken)", forHTTPHeaderField: "Authorization")
+        if let accountID = bundle.accountID {
+            request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-ID")
+        }
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.httpBody = body
+        return try await httpClient.send(request, timeoutInterval: requestTimeoutInterval)
     }
 }

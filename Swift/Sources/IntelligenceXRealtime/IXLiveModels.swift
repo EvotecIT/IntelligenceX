@@ -458,8 +458,13 @@ public struct IXLiveEvent: Sendable, Equatable {
            let callID = item["call_id"]?.stringValue,
            let name = item["name"]?.stringValue {
             let rawArguments = item["arguments"]?.stringValue ?? "{}"
-            let arguments = rawArguments.data(using: .utf8)
-                .flatMap { try? IXJSONValue.decode($0) } ?? .object([:])
+            guard let argumentData = rawArguments.data(using: .utf8),
+                  let arguments = try? IXJSONValue.decode(argumentData) else {
+                return .error(
+                    message: "GPT-Live returned malformed arguments for \(name); the tool was not executed.",
+                    code: nil
+                )
+            }
             return .functionCallCompleted(
                 delegationID: delegationID,
                 callID: callID,

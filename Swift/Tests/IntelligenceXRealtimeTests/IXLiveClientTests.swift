@@ -188,6 +188,81 @@ final class IXLiveClientTests: XCTestCase {
         ))
     }
 
+    func testUnauthorizedRetryIsNotReplayedUnderAnotherAccount() async throws {
+        let store = IXMemoryCodexCredentialStore(bundle: .init(
+            accessToken: "account-a-token",
+            refreshToken: "refresh-a",
+            expiresAt: .distantFuture,
+            accountID: "account-a"
+        ))
+        let attempts = LiveRequestRecorder()
+        let client = IXLiveClient(
+            authSession: IXCodexAuthSession(credentialStore: store),
+            httpClient: IXClosureHTTPClient { request in
+                await attempts.record(request)
+                await store.save(.init(
+                    accessToken: "account-b-token",
+                    refreshToken: "refresh-b",
+                    expiresAt: .distantFuture,
+                    accountID: "account-b"
+                ))
+                return IXHTTPResponse(statusCode: 401)
+            }
+        )
+
+        do {
+            _ = try await client.createSession(
+                options: .init(instructions: "Hello."),
+                offer: Self.audioOffer
+            )
+            XCTFail("A request rejected for account A must not be replayed as account B")
+        } catch is CancellationError {
+        }
+        let count = await attempts.count
+        XCTAssertEqual(count, 1)
+        let recorded = await attempts.request
+        XCTAssertEqual(recorded?.value(forHTTPHeaderField: "Authorization"), "Bearer account-a-token")
+    }
+
+    func testCleartextEndpointIsRejectedBeforeCredentialsAreRead() async {
+        let client = IXLiveClient(
+            authSession: Self.authSession(),
+            endpoint: URL(string: "http://example.test/v1/live/sessions")!,
+            httpClient: IXClosureHTTPClient { _ in
+                XCTFail("Credentials must not be sent without TLS")
+                return Self.json(500, [:])
+            }
+        )
+
+        await assertInvalid(
+            client,
+            IXLiveSessionOptions(instructions: "Hi."),
+            offer: Self.audioOffer,
+            containing: "HTTPS"
+        )
+    }
+
+    func testMalformedDelegatedArgumentsDoNotRunTheTool() throws {
+        let decoded = try event([
+            "type": "response.event",
+            "delegation_id": "item_9",
+            "event": [
+                "type": "response.output_item.done",
+                "item": [
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "set_light",
+                    "arguments": "{\"on\":tr",
+                ],
+            ],
+        ])
+
+        guard case .error(let message, _) = decoded else {
+            return XCTFail("Expected an error, got \(decoded)")
+        }
+        XCTAssertTrue(message.contains("set_light"), message)
+    }
+
     func testClientEventsMatchLiveProtocol() throws {
         XCTAssertEqual(
             IXLiveClientEvent.appendInstructions("The camera is on."),

@@ -58,6 +58,7 @@ public sealed class OpenAILiveWebRtcAnswer {
 /// </summary>
 public sealed class OpenAILiveClient : IDisposable {
     private readonly OpenAILiveOptions _options;
+    private readonly string _sessionsUrl;
     private readonly OpenAINativeOptions _chatGptOptions;
     private readonly OpenAINativeAuthManager _authManager;
     private readonly HttpClient _httpClient;
@@ -83,6 +84,7 @@ public sealed class OpenAILiveClient : IDisposable {
             PreferCurrentCodexSession = true
         };
         _options.Validate();
+        _sessionsUrl = _options.SessionsUrl;
         _chatGptOptions.Validate();
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _ownsHttpClient = ownsHttpClient;
@@ -109,10 +111,13 @@ public sealed class OpenAILiveClient : IDisposable {
         }
 
         var payload = BuildSessionPayload(session, sdpOffer);
+        // Capture the sign-in generation before reading credentials, so a logout or account
+        // change while this request is in flight cannot be refreshed and replayed.
+        var authenticationOperation = _authManager.CaptureOperation();
         var authorization = await ResolveAuthorizationAsync(cancellationToken).ConfigureAwait(false);
         var response = await SendAsync(payload, authorization, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.Unauthorized && authorization.Bundle is not null) {
-            var refreshed = await _authManager.RefreshAsync(authorization.Bundle, cancellationToken).ConfigureAwait(false);
+            var refreshed = await _authManager.RefreshAsync(authorization.Bundle, authenticationOperation, cancellationToken).ConfigureAwait(false);
             authorization = new LiveAuthorization(refreshed.AccessToken, refreshed.AccountId, refreshed);
             response = await SendAsync(payload, authorization, cancellationToken).ConfigureAwait(false);
         }
@@ -220,7 +225,7 @@ public sealed class OpenAILiveClient : IDisposable {
         string payload,
         LiveAuthorization authorization,
         CancellationToken cancellationToken) {
-        using var request = new HttpRequestMessage(HttpMethod.Post, _options.SessionsUrl) {
+        using var request = new HttpRequestMessage(HttpMethod.Post, _sessionsUrl) {
             Content = new StringContent(payload, Encoding.UTF8, "application/json")
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authorization.Token);

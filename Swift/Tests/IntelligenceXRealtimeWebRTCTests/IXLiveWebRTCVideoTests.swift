@@ -71,6 +71,21 @@ final class IXLiveWebRTCVideoTests: XCTestCase {
         XCTAssertFalse(session.isVideoEnabled)
     }
 
+    func testScreenFramesKeepTheirAspectRatio() {
+        XCTAssertTrue(
+            IXRealtimeVideoFrameSink.scaledSize(width: 1179, height: 2556, maximumDimension: 1280)
+                == (590, 1280)
+        )
+        XCTAssertTrue(
+            IXRealtimeVideoFrameSink.scaledSize(width: 2560, height: 1440, maximumDimension: 1280)
+                == (1280, 720)
+        )
+        XCTAssertTrue(
+            IXRealtimeVideoFrameSink.scaledSize(width: 640, height: 480, maximumDimension: 1280)
+                == (640, 480)
+        )
+    }
+
     private static func liveClient(recorder: LiveOfferRecorder) -> IXLiveClient {
         IXLiveClient(
             authSession: IXCodexAuthSession(

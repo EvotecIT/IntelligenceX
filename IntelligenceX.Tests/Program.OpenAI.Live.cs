@@ -116,6 +116,20 @@ internal static partial class Program {
         AssertEqual("client", session.GetProperty("delegation").GetProperty("type").GetString(), "Live client delegation");
     }
 
+    private static void TestLiveClientKeepsTheValidatedEndpoint() {
+        var handler = new RecordingLiveHandler(
+            HttpStatusCode.Created,
+            """{"transport":{"type":"webrtc","sdp":"answer-sdp"}}""");
+        var options = new OpenAILiveOptions { ApiKey = "sk-test" };
+        using var httpClient = new HttpClient(handler);
+        using var client = new OpenAILiveClient(options, LiveChatGptOptions(), httpClient, ownsHttpClient: false);
+
+        options.SessionsUrl = "http://example.test/v1/live/sessions";
+        client.CreateWebRtcSessionAsync("v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n").GetAwaiter().GetResult();
+
+        AssertEqual("https://api.openai.com/v1/live/sessions", handler.Url, "Live endpoint fixed at construction");
+    }
+
     private static void TestLiveSessionSendsBuiltInAndCustomVoices() {
         var builtIn = OpenAILiveClient.BuildSessionPayload(new OpenAILiveSessionOptions {
             Voice = OpenAILiveVoices.Sandeul

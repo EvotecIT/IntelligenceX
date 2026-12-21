@@ -51,6 +51,8 @@ public final class IXRealtimeWebRTCSession: NSObject {
     private let negotiate: @Sendable (String) async throws -> IXLiveSessionAnswer
     /// Whether the offer carries a send-only video section for GPT-Live.
     public let sendsVideo: Bool
+    /// GPT-Live expects the offer after ICE gathering has finished.
+    private let waitsForICEGathering: Bool
     private let audioSessionProfile: IXRealtimeAudioSessionProfile
     private let onEvent: EventHandler
     private let onState: StateHandler
@@ -62,7 +64,7 @@ public final class IXRealtimeWebRTCSession: NSObject {
     private var outputPlaybackEnabled = true
     private var ownsAudioSession = false
     private var audioSessionOwnerID: UUID?
-    private var lifecycleGeneration: UInt64 = 0
+    private(set) var lifecycleGeneration: UInt64 = 0
     private var pendingEventData: [(generation: UInt64, data: Data)] = []
     private var isDeliveringEvents = false
     private var audioSessionObserverTokens: [NSObjectProtocol] = []
@@ -115,6 +117,7 @@ public final class IXRealtimeWebRTCSession: NSObject {
             )
         }
         self.sendsVideo = false
+        self.waitsForICEGathering = false
         self.audioSessionProfile = audioSessionProfile
         self.onEvent = onEvent
         self.onState = onState
@@ -143,6 +146,7 @@ public final class IXRealtimeWebRTCSession: NSObject {
             )
         }
         self.sendsVideo = options.sendsVideo
+        self.waitsForICEGathering = true
         self.audioSessionProfile = audioSessionProfile
         self.onEvent = onEvent
         self.onState = onState
@@ -265,7 +269,12 @@ public final class IXRealtimeWebRTCSession: NSObject {
         try validateConnection(generation: generation)
         try await setLocalDescription(offer, peer: peer)
         try validateConnection(generation: generation)
-        let negotiated = try await negotiate(offer.sdp)
+        var offerSDP = offer.sdp
+        if waitsForICEGathering {
+            offerSDP = try await gatheredOfferSDP(peer: peer, generation: generation)
+                ?? offer.sdp
+        }
+        let negotiated = try await negotiate(offerSDP)
         try validateConnection(generation: generation)
         liveSessionID = negotiated.sessionID
         let answer = LKRTCSessionDescription(type: .answer, sdp: negotiated.sdp)
@@ -516,6 +525,24 @@ public final class IXRealtimeWebRTCSession: NSObject {
     private func reportState(_ state: IXRealtimeConnectionState) {
         guard connectionStateGate.accepts(state) else { return }
         onState(state)
+    }
+
+    /// Waits for ICE gathering to finish so the offer carries its candidates,
+    /// as OpenAI's GPT-Live WebRTC guide does before posting the offer.
+    private func gatheredOfferSDP(
+        peer: LKRTCPeerConnection,
+        generation: UInt64,
+        timeout: Duration = .seconds(10)
+    ) async throws -> String? {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while peer.iceGatheringState != .complete {
+            guard ContinuousClock.now < deadline else {
+                throw IXCodexError.invalidResponse("Timed out while gathering ICE candidates")
+            }
+            try await Task.sleep(for: .milliseconds(20))
+            try validateConnection(generation: generation)
+        }
+        return peer.localDescription?.sdp
     }
 
     private func createOffer(
