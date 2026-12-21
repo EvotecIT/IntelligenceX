@@ -61,6 +61,7 @@ public sealed class ModelCatalogTests : IDisposable {
         Assert.Equal("opus", ModelAliases.Resolve("Opus", claude.Models));
         Assert.Equal("claude-opus-5-5", ModelAliases.Resolve("opus 5.5", claude.Models));
         Assert.Equal("claude-haiku-5-5", ModelAliases.Resolve("haiku", claude.Models));
+        Assert.Equal("claude-sonnet-4-20250514", ModelAliases.Resolve("sonnet 4", [new CatalogModel("claude-sonnet-4-20250514")]));
         Assert.Equal(["low", "medium", "high", "xhigh", "max"], claude.Models.Single(model => model.Id == "claude-opus-5-5").Efforts);
     }
 

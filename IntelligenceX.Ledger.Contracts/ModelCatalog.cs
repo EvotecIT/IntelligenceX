@@ -92,13 +92,14 @@ public static class ModelAliases {
     }
 
     // "gpt-6.2-sol" and "Sol 6.2" both become words {gpt, sol} and version "6.2". Claude's "claude-opus-5-5" gives version
-    // "5.5", so "opus 5.5" matches it too. "gpt" alone never distinguishes a model, so it is never required.
+    // "5.5", so "opus 5.5" matches it too. "gpt" alone never distinguishes a model, so it is never required. A snapshot
+    // date such as the 20250514 in "claude-sonnet-4-20250514" (eight digits) is not part of the version.
     private static (HashSet<string> Words, string? Version) Parse(string text) {
         var words = new HashSet<string>(StringComparer.Ordinal);
         var digits = new List<string>();
         foreach (var token in System.Text.RegularExpressions.Regex.Split(text.ToLowerInvariant(), "[^a-z0-9]+")) {
             if (token.Length == 0) continue;
-            if (token.All(char.IsAsciiDigit)) digits.Add(token);
+            if (token.All(char.IsAsciiDigit)) { if (token.Length < 8) digits.Add(token); }
             else if (token != "gpt") words.Add(token);
         }
         return (words, digits.Count == 0 ? null : string.Join('.', digits));

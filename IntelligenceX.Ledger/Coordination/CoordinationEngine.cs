@@ -109,8 +109,8 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
             Require(options.Model is null || request.RequiredProvider is not null, "invalid-helper-options");
             if (request.RequiredProvider is { } helperProvider) {
                 var (model, effort) = HelperChoice(helperProvider, options);
-                CheckModel(helperProvider, state.Policy.Machines.Where(m => m.Enabled &&
-                    (request.MachineId is null || m.Id == request.MachineId) && m.Capabilities.Contains(request.Capability)).Select(m => m.Id),
+                CheckModel(helperProvider, state.Policy.Machines.Where(m => m.Enabled && (request.MachineId is null || m.Id == request.MachineId) &&
+                    m.Capabilities.Contains(request.Capability) && Fits(request.Resources, m, new())).Select(m => m.Id),
                     model, effort, fromAsk: options.Model is not null);
             }
         }
