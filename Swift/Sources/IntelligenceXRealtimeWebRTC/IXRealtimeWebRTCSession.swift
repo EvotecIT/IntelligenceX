@@ -78,7 +78,11 @@ public final class IXRealtimeWebRTCSession: NSObject {
 #if os(iOS) || os(macOS)
     var cameraCapturer: LKRTCCameraVideoCapturer?
     var isCapturingScreen = false
+    /// Test seams for capture shutdown; nil uses the camera and ReplayKit.
+    var cameraStopOverride: (@MainActor () async -> Void)?
+    var screenStopOverride: (@MainActor () async -> Void)?
 #endif
+    var videoOperationGeneration: UInt64 = 0
 
     /// The opaque GPT-Live session ID returned by `/v1/live/sessions`, or nil
     /// for a Realtime session.

@@ -86,6 +86,89 @@ final class IXLiveWebRTCVideoTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testStopVideoCancelsACaptureStartStillInProgress() async throws {
+        let session = Self.secretSession()
+        let gate = VideoTestGate()
+        let cancelled = VideoTestFlag()
+        let operation = session.beginVideoOperation()
+        let start = Task { @MainActor in
+            try await session.completeVideoStart(operation) {
+                await gate.wait()
+            } cancel: {
+                await cancelled.set()
+            }
+        }
+        await gate.waitUntilStarted()
+
+        await session.stopVideo()
+        await gate.release()
+
+        do {
+            try await start.value
+            XCTFail("A capture that finishes starting after stopVideo must not keep running")
+        } catch is CancellationError {
+        }
+        let wasCancelled = await cancelled.value
+        XCTAssertTrue(wasCancelled)
+    }
+
+    @MainActor
+    func testNewerStartSupersedesAPendingStart() async throws {
+        let session = Self.secretSession()
+        let gate = VideoTestGate()
+        let cancelled = VideoTestFlag()
+        let first = session.beginVideoOperation()
+        let start = Task { @MainActor in
+            try await session.completeVideoStart(first) {
+                await gate.wait()
+            } cancel: {
+                await cancelled.set()
+            }
+        }
+        await gate.waitUntilStarted()
+
+        let second = session.beginVideoOperation()
+        await gate.release()
+
+        do {
+            try await start.value
+            XCTFail("An older start must not win over a newer one")
+        } catch is CancellationError {
+        }
+        let wasCancelled = await cancelled.value
+        XCTAssertTrue(wasCancelled)
+        XCTAssertNoThrow(try session.validateVideoOperation(second))
+    }
+
+    @MainActor
+    func testStaleStopVideoLeavesAReplacementScreenCaptureRunning() async {
+        let session = Self.secretSession()
+        let cameraGate = VideoTestGate()
+        let screenStopped = VideoTestFlag()
+        session.cameraStopOverride = { await cameraGate.wait() }
+        session.screenStopOverride = { await screenStopped.set() }
+        let stop = Task { @MainActor in await session.stopVideo() }
+        await cameraGate.waitUntilStarted()
+
+        session.disconnect()
+        session.isCapturingScreen = true
+        await cameraGate.release()
+        await stop.value
+
+        XCTAssertTrue(session.isCapturingScreen)
+        let wasStopped = await screenStopped.value
+        XCTAssertFalse(wasStopped)
+    }
+
+    @MainActor
+    private static func secretSession() -> IXRealtimeWebRTCSession {
+        IXRealtimeWebRTCSession(
+            secret: .init(value: "test-secret", expiresAt: .distantFuture, model: "test-model"),
+            onEvent: { _ in }
+        )
+    }
+
     private static func liveClient(recorder: LiveOfferRecorder) -> IXLiveClient {
         IXLiveClient(
             authSession: IXCodexAuthSession(
@@ -109,5 +192,39 @@ private actor LiveOfferRecorder {
 
     func record(_ request: URLRequest) {
         self.request = request
+    }
+}
+
+private actor VideoTestGate {
+    private var started = false
+    private var released = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        started = true
+        startWaiters.forEach { $0.resume() }
+        startWaiters.removeAll()
+        guard !released else { return }
+        await withCheckedContinuation { releaseWaiters.append($0) }
+    }
+
+    func waitUntilStarted() async {
+        guard !started else { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+
+    func release() {
+        released = true
+        releaseWaiters.forEach { $0.resume() }
+        releaseWaiters.removeAll()
+    }
+}
+
+private actor VideoTestFlag {
+    private(set) var value = false
+
+    func set() {
+        value = true
     }
 }

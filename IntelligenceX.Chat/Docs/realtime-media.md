@@ -105,14 +105,15 @@ let session = IXRealtimeWebRTCSession(
     onState: { state in assistant.connectionChanged(state) }
 )
 try await session.connect()
-try await session.startCameraVideo(position: .back)
 ```
 
 `connect()` returns once the SDP answer is applied, before the event channel opens. Send events only after
-`onState` reports `.connected` (or `session.isReady` is true), for example from `connectionChanged`:
+`onState` reports `.connected` (or `session.isReady` is true). Tell the model about the camera only after
+`startCameraVideo` succeeds, for example from `connectionChanged`:
 
 ```swift
 if state == .connected, session.isReady {
+    try await session.startCameraVideo(position: .back)
     try session.send(IXLiveClientEvent.appendInstructions("The camera is now on."))
 }
 ```

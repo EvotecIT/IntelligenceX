@@ -83,6 +83,66 @@ extension IXRealtimeWebRTCSession {
         return IXRealtimeVideoFrameSink(source: videoSource, capturer: videoFrameCapturer)
     }
 
+}
+
+/// Identifies one video start or stop. A later start, `stopVideo()` or
+/// `disconnect()` makes earlier operations stale.
+struct IXRealtimeVideoOperation: Equatable {
+    let lifecycle: UInt64
+    let video: UInt64
+}
+
+extension IXRealtimeWebRTCSession {
+    /// Starts a video operation and makes any pending one stale.
+    func beginVideoOperation() -> IXRealtimeVideoOperation {
+        videoOperationGeneration &+= 1
+        return currentVideoOperation
+    }
+
+    var currentVideoOperation: IXRealtimeVideoOperation {
+        IXRealtimeVideoOperation(
+            lifecycle: lifecycleGeneration,
+            video: videoOperationGeneration
+        )
+    }
+
+    func validateVideoOperation(_ operation: IXRealtimeVideoOperation) throws {
+        guard currentVideoOperation == operation else {
+            throw CancellationError()
+        }
+    }
+
+    /// Runs the final, suspending step of a capture start. A start that
+    /// finishes after `stopVideo()`, a newer start or `disconnect()` already
+    /// ran is stopped again, because those saw no running capture to stop.
+    func completeVideoStart(
+        _ operation: IXRealtimeVideoOperation,
+        start: () async throws -> Void,
+        cancel: () async -> Void
+    ) async throws {
+        try validateVideoOperation(operation)
+        try await start()
+        guard currentVideoOperation == operation else {
+            await cancel()
+            throw CancellationError()
+        }
+    }
+
+    /// Stops sharing video. The call keeps running and video can be started
+    /// again without renegotiation. Pending camera or screen starts are
+    /// cancelled.
+    public func stopVideo() async {
+        let operation = beginVideoOperation()
+#if os(iOS) || os(macOS)
+        await stopCameraCapture()
+        // A reconnect or a newer video operation owns the capture from here.
+        guard currentVideoOperation == operation else { return }
+        await stopScreenCapture()
+#endif
+        guard currentVideoOperation == operation else { return }
+        videoSender?.track = nil
+    }
+
 #if os(iOS) || os(macOS)
     /// Starts the device camera and shares it with GPT-Live. The app must
     /// already hold camera permission. Frames are scaled down to fit
@@ -94,9 +154,9 @@ extension IXRealtimeWebRTCSession {
     ) async throws {
         try attachVideoTrack()
         guard let videoSource else { return }
-        let generation = lifecycleGeneration
+        let operation = beginVideoOperation()
         await stopScreenCapture()
-        try validateVideoGeneration(generation)
+        try validateVideoOperation(operation)
         let devices = LKRTCCameraVideoCapturer.captureDevices()
         let wanted: AVCaptureDevice.Position = position == .front ? .front : .back
         guard let device = devices.first(where: { $0.position == wanted }) ?? devices.first else {
@@ -125,20 +185,18 @@ extension IXRealtimeWebRTCSession {
         )
         let capturer = cameraCapturer ?? LKRTCCameraVideoCapturer(delegate: videoSource)
         cameraCapturer = capturer
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            capturer.startCapture(with: device, format: format, fps: rate) { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume()
+        try await completeVideoStart(operation) {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                capturer.startCapture(with: device, format: format, fps: rate) { error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume()
+                    }
                 }
             }
-        }
-        // `disconnect()` during start-up stops the capturer before it starts,
-        // so a capture that finishes afterwards must be stopped here.
-        if lifecycleGeneration != generation {
+        } cancel: {
             await capturer.stopCapture()
-            throw CancellationError()
         }
     }
 
@@ -149,9 +207,9 @@ extension IXRealtimeWebRTCSession {
     public func startScreenVideo(maximumDimension: Int32 = 1280) async throws {
         try attachVideoTrack()
         guard let videoSource, let videoFrameCapturer else { return }
-        let generation = lifecycleGeneration
-        await cameraCapturer?.stopCapture()
-        try validateVideoGeneration(generation)
+        let operation = beginVideoOperation()
+        await stopCameraCapture()
+        try validateVideoOperation(operation)
         let recorder = RPScreenRecorder.shared()
         guard recorder.isAvailable else {
             throw IXCodexError.invalidResponse("Screen capture is not available")
@@ -166,42 +224,47 @@ extension IXRealtimeWebRTCSession {
         )
         isCapturingScreen = true
         do {
-            try await recorder.startCapture { sampleBuffer, bufferType, error in
-                guard error == nil,
-                      bufferType == .video,
-                      let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-                    return
+            try await completeVideoStart(operation) {
+                try await recorder.startCapture { sampleBuffer, bufferType, error in
+                    guard error == nil,
+                          bufferType == .video,
+                          let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+                        return
+                    }
+                    let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+                    sink.send(
+                        pixelBuffer,
+                        timestampNanoseconds: Int64(CMTimeGetSeconds(time) * 1_000_000_000),
+                        rotation: .none
+                    )
                 }
-                let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-                sink.send(
-                    pixelBuffer,
-                    timestampNanoseconds: Int64(CMTimeGetSeconds(time) * 1_000_000_000),
-                    rotation: .none
-                )
+            } cancel: {
+                try? await recorder.stopCapture()
             }
         } catch {
-            if lifecycleGeneration == generation {
+            if currentVideoOperation == operation {
                 isCapturingScreen = false
             }
             throw error
         }
-        // Teardown during start-up saw no running capture, so stop it here.
-        if lifecycleGeneration != generation {
-            try? await recorder.stopCapture()
-            throw CancellationError()
-        }
     }
 
-    private func validateVideoGeneration(_ generation: UInt64) throws {
-        guard lifecycleGeneration == generation else {
-            throw CancellationError()
+    func stopCameraCapture() async {
+        if let cameraStopOverride {
+            await cameraStopOverride()
+        } else {
+            await cameraCapturer?.stopCapture()
         }
     }
 
     func stopScreenCapture() async {
         guard isCapturingScreen else { return }
         isCapturingScreen = false
-        try? await RPScreenRecorder.shared().stopCapture()
+        if let screenStopOverride {
+            await screenStopOverride()
+        } else {
+            try? await RPScreenRecorder.shared().stopCapture()
+        }
     }
 
     /// Picks the smallest camera format that still covers the requested size,
@@ -220,19 +283,6 @@ extension IXRealtimeWebRTCSession {
             ?? sized.max { $0.1 < $1.1 }?.0
     }
 #endif
-
-    /// Stops sharing video. The call keeps running and video can be started
-    /// again without renegotiation.
-    public func stopVideo() async {
-        let generation = lifecycleGeneration
-#if os(iOS) || os(macOS)
-        await cameraCapturer?.stopCapture()
-        await stopScreenCapture()
-#endif
-        // A reconnect while capture was stopping owns a new sender.
-        guard lifecycleGeneration == generation else { return }
-        videoSender?.track = nil
-    }
 
     func detachVideo() -> IXRealtimeWebRTCVideoTeardown {
 #if os(iOS) || os(macOS)
