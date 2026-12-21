@@ -107,10 +107,12 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         // name means something only to one provider, so it needs one.
         if (request.Helper is { } options && (options.Model ?? options.Effort) is not null) {
             Require(options.Model is null || request.RequiredProvider is not null, "invalid-helper-options");
-            if (request.RequiredProvider is { } helperProvider)
+            if (request.RequiredProvider is { } helperProvider) {
+                var (model, effort) = HelperChoice(helperProvider, options);
                 CheckModel(helperProvider, state.Policy.Machines.Where(m => m.Enabled &&
                     (request.MachineId is null || m.Id == request.MachineId) && m.Capabilities.Contains(request.Capability)).Select(m => m.Id),
-                    options.Model, options.Effort, fromAsk: true);
+                    model, effort, fromAsk: options.Model is not null);
+            }
         }
         RequireRequesterScope(caller, request.GoalId, request.AuthorizationRef, request.Checkpoint);
         Require(state.Goals.TryGetValue(request.GoalId, out var goal) &&

@@ -9,6 +9,8 @@ public sealed partial class CoordinationStore {
     /// <summary>A catalog older than this no longer says what a machine offers, so asks for it go unverified.</summary>
     internal static readonly TimeSpan ModelCatalogLifetime = TimeSpan.FromHours(6);
     private static readonly TimeSpan SessionModelLifetime = TimeSpan.FromDays(3);
+    // Agents report every ten minutes; usage totals from a report older than this are no longer the last day's.
+    private static readonly TimeSpan UsageReportLifetime = TimeSpan.FromMinutes(30);
 
     // The latest snapshot per machine. Catalogs are also kept in their own table, so admission can check models as soon
     // as the writer restarts instead of waiting for every agent's next report.
@@ -84,7 +86,9 @@ public sealed partial class CoordinationStore {
 
     /// <summary>Tokens by provider, model and effort over the last day across machines, from the session reports.</summary>
     internal ModelTokens[] RecentModelUsage(string provider, DateTimeOffset now) =>
-        _models.Values.SelectMany(s => s.Sessions).Where(s => s.Provider == provider && now - s.LastAtUtc < TimeSpan.FromDays(1))
+        // Only fresh reports: their totals cover the day before they were sent.
+        _models.Values.Where(s => now - s.ObservedAtUtc < UsageReportLifetime)
+            .SelectMany(s => s.Sessions).Where(s => s.Provider == provider && now - s.LastAtUtc < TimeSpan.FromDays(1))
             .SelectMany(s => s.Models).GroupBy(t => (t.Model, t.Effort))
             .Select(g => new ModelTokens(g.Key.Model, g.Key.Effort, g.Sum(t => t.Input), g.Sum(t => t.Output)))
             .OrderByDescending(t => t.Input + t.Output).ToArray();

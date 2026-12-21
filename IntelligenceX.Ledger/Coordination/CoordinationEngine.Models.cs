@@ -49,5 +49,12 @@ public sealed partial class CoordinationEngine {
     /// eligible.</summary>
     internal bool ModelPlaceable(CoordinationRequest request, string machine) =>
         request.Helper is not { } helper || (helper.Model ?? helper.Effort) is null || request.RequiredProvider is not { } provider ||
-        Catalog(machine, provider) is not { } catalog || Fit(catalog, helper.Model, helper.Effort) is { Model: true, Effort: true };
+        Catalog(machine, provider) is not { } catalog || HelperChoice(provider, helper) is var (model, effort) &&
+            Fit(catalog, model, effort) is { Model: true, Effort: true };
+
+    /// <summary>The model and effort a helper actually runs with: its own, then for Codex the policy's Codex defaults, as
+    /// the agent's Codex helper falls back to them.</summary>
+    private (string? Model, string? Effort) HelperChoice(string provider, CoordinationHelperOptions helper) => provider == "codex"
+        ? (helper.Model ?? state.Policy.Ask.CodexModel, helper.Effort ?? state.Policy.Ask.CodexEffort)
+        : (helper.Model, helper.Effort);
 }

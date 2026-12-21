@@ -178,7 +178,7 @@ internal static class AgentInstaller {
     internal static string? Find(string name) {
         if (name == "codex" && CodexCli.DesktopApp() is { } app) return app;
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var names = OperatingSystem.IsWindows() ? new[] { name + ".exe" } : [name];
+        var names = OperatingSystem.IsWindows() && !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? new[] { name + ".exe" } : [name];
         var folders = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Concat([Path.Combine(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin",
                 "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",

@@ -277,7 +277,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     ModelCatalogs = ModelCatalogs(now)
                 };
                 if (sweep && discussions != "{}") engine.SweepDiscussions();
-                engine.PreserveBranchRepositoryIdentities();
+                // A preview runs on its own copy and leaves the live state, and so every row written from it, unchanged.
+                if (!preview) engine.PreserveBranchRepositoryIdentities();
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));
                 var result = command(engine, state, archivedEntry);
                 if (askTitle is not null) {
@@ -289,7 +290,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     } else if (!preview) await tx.ExecuteNonQueryAsync("INSERT INTO coordination_ask_titles(request,title) VALUES(@request,@title)", args, ct);
                 }
                 var updated = JsonSerializer.Serialize(state, Json);
-                if (updated != value) await tx.ExecuteNonQueryAsync("UPDATE coordination_state SET json=@json WHERE id=1",
+                if (updated != value && !preview) await tx.ExecuteNonQueryAsync("UPDATE coordination_state SET json=@json WHERE id=1",
                     new Dictionary<string, object?> { ["json"] = updated }, ct);
                 if (migrateOwners || state.Policy.Revision != policyRevision) await SaveRepositoryOwnersAsync(tx, state.Policy, ct);
                 var branchIdentities = JsonSerializer.Serialize(state.BranchRepositoryIdentities, Json);
