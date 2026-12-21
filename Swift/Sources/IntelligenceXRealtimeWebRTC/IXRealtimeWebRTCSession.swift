@@ -75,6 +75,7 @@ public final class IXRealtimeWebRTCSession: NSObject {
     var videoFrameCapturer: LKRTCVideoCapturer?
 #if os(iOS) || os(macOS)
     var cameraCapturer: LKRTCCameraVideoCapturer?
+    var isCapturingScreen = false
 #endif
 
     /// The opaque GPT-Live session ID returned by `/v1/live/sessions`, or nil

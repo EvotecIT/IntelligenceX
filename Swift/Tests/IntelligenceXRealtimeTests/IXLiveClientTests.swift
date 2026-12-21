@@ -73,6 +73,26 @@ final class IXLiveClientTests: XCTestCase {
         XCTAssertNil(configuration["speech_eagerness"])
     }
 
+    func testVoicesEncodeAsNamesOrCustomIDs() {
+        let builtIn = IXLiveSessionOptions(instructions: "Hi.", voice: .sandeul)
+            .sessionConfiguration()
+        XCTAssertEqual(builtIn["audio"]?["output"]?["voice"], .string("sandeul"))
+
+        let literal = IXLiveSessionOptions(instructions: "Hi.", voice: "aabha")
+        XCTAssertEqual(literal.voice, .aabha)
+
+        let custom = IXLiveSessionOptions(instructions: "Hi.", voice: .custom(id: "voice_123"))
+            .sessionConfiguration()
+        XCTAssertEqual(
+            custom["audio"]?["output"]?["voice"],
+            .object(["id": .string("voice_123")])
+        )
+
+        XCTAssertEqual(IXLiveSessionOptions(instructions: "Hi.").voice, .marin)
+        XCTAssertEqual(IXLiveVoice.addedInGPTLive1_2.count, 10)
+        XCTAssertTrue(Set(IXLiveVoice.addedInGPTLive1_2).isSubset(of: Set(IXLiveVoice.builtInVoices)))
+    }
+
     func testVideoNeedsAVideoModelAndAVideoOffer() async throws {
         let client = IXLiveClient(
             authSession: Self.authSession(),

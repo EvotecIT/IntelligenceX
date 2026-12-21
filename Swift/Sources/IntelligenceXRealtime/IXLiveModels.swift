@@ -65,12 +65,150 @@ public struct IXLiveResponsesDelegation: Sendable, Equatable {
     }
 }
 
+/// An output voice for a GPT-Live session: a built-in voice name or a custom
+/// voice ID. String literals create built-in voices, so `"marin"` works.
+public enum IXLiveVoice: Sendable, Equatable, Hashable, ExpressibleByStringLiteral {
+    case builtIn(String)
+    case custom(id: String)
+
+    public init(stringLiteral value: String) {
+        self = .builtIn(value)
+    }
+
+    /// The service default.
+    public static let defaultVoice = marin
+
+    public static let aabha = IXLiveVoice.builtIn("aabha")
+    public static let alloy = IXLiveVoice.builtIn("alloy")
+    public static let ash = IXLiveVoice.builtIn("ash")
+    public static let bailin = IXLiveVoice.builtIn("bailin")
+    public static let ballad = IXLiveVoice.builtIn("ballad")
+    public static let beacon = IXLiveVoice.builtIn("beacon")
+    public static let bossa = IXLiveVoice.builtIn("bossa")
+    public static let brise = IXLiveVoice.builtIn("brise")
+    public static let calandria = IXLiveVoice.builtIn("calandria")
+    public static let cedar = IXLiveVoice.builtIn("cedar")
+    public static let cinder = IXLiveVoice.builtIn("cinder")
+    public static let compas = IXLiveVoice.builtIn("compas")
+    public static let coral = IXLiveVoice.builtIn("coral")
+    public static let delta = IXLiveVoice.builtIn("delta")
+    public static let destello = IXLiveVoice.builtIn("destello")
+    public static let echo = IXLiveVoice.builtIn("echo")
+    public static let flitz = IXLiveVoice.builtIn("flitz")
+    public static let gleam = IXLiveVoice.builtIn("gleam")
+    public static let halo = IXLiveVoice.builtIn("halo")
+    public static let harema = IXLiveVoice.builtIn("harema")
+    public static let hornero = IXLiveVoice.builtIn("hornero")
+    public static let juni = IXLiveVoice.builtIn("juni")
+    public static let lino = IXLiveVoice.builtIn("lino")
+    public static let luciernaga = IXLiveVoice.builtIn("luciernaga")
+    public static let marin = IXLiveVoice.builtIn("marin")
+    public static let meridian = IXLiveVoice.builtIn("meridian")
+    public static let nader = IXLiveVoice.builtIn("nader")
+    public static let nira = IXLiveVoice.builtIn("nira")
+    public static let noeul = IXLiveVoice.builtIn("noeul")
+    public static let nuri = IXLiveVoice.builtIn("nuri")
+    public static let orkun = IXLiveVoice.builtIn("orkun")
+    public static let pearl = IXLiveVoice.builtIn("pearl")
+    public static let quartz = IXLiveVoice.builtIn("quartz")
+    public static let ripple = IXLiveVoice.builtIn("ripple")
+    public static let sage = IXLiveVoice.builtIn("sage")
+    public static let sandeul = IXLiveVoice.builtIn("sandeul")
+    public static let senda = IXLiveVoice.builtIn("senda")
+    public static let shida = IXLiveVoice.builtIn("shida")
+    public static let shimmer = IXLiveVoice.builtIn("shimmer")
+    public static let sillage = IXLiveVoice.builtIn("sillage")
+    public static let stone = IXLiveVoice.builtIn("stone")
+    public static let tanyang = IXLiveVoice.builtIn("tanyang")
+    public static let tempo = IXLiveVoice.builtIn("tempo")
+    public static let verse = IXLiveVoice.builtIn("verse")
+    public static let vesper = IXLiveVoice.builtIn("vesper")
+    public static let willow = IXLiveVoice.builtIn("willow")
+    public static let yaz = IXLiveVoice.builtIn("yaz")
+    public static let yomna = IXLiveVoice.builtIn("yomna")
+
+    /// Built-in voice names in the Live API session schema.
+    public static let builtInVoices: [IXLiveVoice] = [
+        .aabha,
+        .alloy,
+        .ash,
+        .bailin,
+        .ballad,
+        .beacon,
+        .bossa,
+        .brise,
+        .calandria,
+        .cedar,
+        .cinder,
+        .compas,
+        .coral,
+        .delta,
+        .destello,
+        .echo,
+        .flitz,
+        .gleam,
+        .halo,
+        .harema,
+        .hornero,
+        .juni,
+        .lino,
+        .luciernaga,
+        .marin,
+        .meridian,
+        .nader,
+        .nira,
+        .noeul,
+        .nuri,
+        .orkun,
+        .pearl,
+        .quartz,
+        .ripple,
+        .sage,
+        .sandeul,
+        .senda,
+        .shida,
+        .shimmer,
+        .sillage,
+        .stone,
+        .tanyang,
+        .tempo,
+        .verse,
+        .vesper,
+        .willow,
+        .yaz,
+        .yomna,
+    ]
+
+    /// Voices added with GPT-Live-1.2: Mandarin (tanyang, bailin), Spanish from
+    /// Spain (senda, lino), Turkish (yaz, orkun), Korean (sandeul), Indian
+    /// English (aabha) and Egyptian Arabic (yomna, nader).
+    public static let addedInGPTLive1_2: [IXLiveVoice] = [
+        .tanyang,
+        .bailin,
+        .senda,
+        .lino,
+        .yaz,
+        .orkun,
+        .sandeul,
+        .aabha,
+        .yomna,
+        .nader,
+    ]
+
+    var sessionValue: IXJSONValue {
+        switch self {
+        case .builtIn(let name): .string(name)
+        case .custom(let id): .object(["id": .string(id)])
+        }
+    }
+}
+
 /// Session settings sent when a GPT-Live WebRTC session starts. The model,
 /// instructions and voice cannot change after `session.started`.
 public struct IXLiveSessionOptions: Sendable, Equatable {
     public var model: String
     public var instructions: String
-    public var voice: String?
+    public var voice: IXLiveVoice?
     public var speechEagerness: IXLiveSpeechEagerness?
     public var delegation: IXLiveDelegation?
     public var store: Bool?
@@ -82,7 +220,7 @@ public struct IXLiveSessionOptions: Sendable, Equatable {
     public init(
         model: String = IXLiveModel.defaultModel,
         instructions: String,
-        voice: String? = "marin",
+        voice: IXLiveVoice? = .defaultVoice,
         speechEagerness: IXLiveSpeechEagerness? = nil,
         delegation: IXLiveDelegation? = nil,
         store: Bool? = nil,
@@ -106,7 +244,7 @@ public struct IXLiveSessionOptions: Sendable, Equatable {
         ]
         if let voice {
             configuration["audio"] = .object([
-                "output": .object(["voice": .string(voice)]),
+                "output": .object(["voice": voice.sessionValue]),
             ])
         }
         if let speechEagerness {

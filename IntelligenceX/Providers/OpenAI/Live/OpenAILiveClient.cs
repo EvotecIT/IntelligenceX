@@ -139,9 +139,13 @@ public sealed class OpenAILiveClient : IDisposable {
         if (!string.IsNullOrWhiteSpace(session.Instructions)) {
             sessionPayload.Add("instructions", session.Instructions);
         }
-        if (!string.IsNullOrWhiteSpace(session.Voice)) {
+        if (!string.IsNullOrWhiteSpace(session.CustomVoiceId)) {
             sessionPayload.Add("audio", new JsonObject()
-                .Add("output", new JsonObject().Add("voice", session.Voice)));
+                .Add("output", new JsonObject()
+                    .Add("voice", new JsonObject().Add("id", session.CustomVoiceId!.Trim()))));
+        } else if (!string.IsNullOrWhiteSpace(session.Voice)) {
+            sessionPayload.Add("audio", new JsonObject()
+                .Add("output", new JsonObject().Add("voice", session.Voice!.Trim())));
         }
         if (session.SpeechEagerness is { } eagerness) {
             sessionPayload.Add("speech_eagerness", eagerness.ToString().ToLowerInvariant());

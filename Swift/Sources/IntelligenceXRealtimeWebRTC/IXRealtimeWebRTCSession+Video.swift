@@ -5,6 +5,7 @@ import IntelligenceXRealtime
 @preconcurrency import LiveKitWebRTC
 #if os(iOS) || os(macOS)
 import AVFoundation
+import ReplayKit
 #endif
 
 /// Camera selection for live video sent to GPT-Live.
@@ -70,13 +71,16 @@ extension IXRealtimeWebRTCSession {
         rotation: IXRealtimeVideoRotation = .none
     ) throws {
         try attachVideoTrack()
-        guard let videoSource, let videoFrameCapturer else { return }
-        let frame = LKRTCVideoFrame(
-            buffer: LKRTCCVPixelBuffer(pixelBuffer: pixelBuffer),
-            rotation: rotation.webRTCRotation,
-            timeStampNs: timestampNanoseconds
+        videoFrameSink()?.send(
+            pixelBuffer,
+            timestampNanoseconds: timestampNanoseconds,
+            rotation: rotation
         )
-        videoSource.capturer(videoFrameCapturer, didCapture: frame)
+    }
+
+    func videoFrameSink() -> IXRealtimeVideoFrameSink? {
+        guard let videoSource, let videoFrameCapturer else { return nil }
+        return IXRealtimeVideoFrameSink(source: videoSource, capturer: videoFrameCapturer)
     }
 
 #if os(iOS) || os(macOS)
@@ -90,6 +94,7 @@ extension IXRealtimeWebRTCSession {
     ) async throws {
         try attachVideoTrack()
         guard let videoSource else { return }
+        await stopScreenCapture()
         let devices = LKRTCCameraVideoCapturer.captureDevices()
         let wanted: AVCaptureDevice.Position = position == .front ? .front : .back
         guard let device = devices.first(where: { $0.position == wanted }) ?? devices.first else {
@@ -129,6 +134,50 @@ extension IXRealtimeWebRTCSession {
         }
     }
 
+    /// Shares this app's screen with GPT-Live using ReplayKit in-app capture.
+    /// The system asks the user for permission the first time. Only the app's
+    /// own windows are captured; sharing the whole device needs a broadcast
+    /// upload extension that passes frames to `sendVideoFrame`.
+    public func startScreenVideo(maximumDimension: Int32 = 1280) async throws {
+        try attachVideoTrack()
+        guard let videoSource, let sink = videoFrameSink() else { return }
+        await cameraCapturer?.stopCapture()
+        let recorder = RPScreenRecorder.shared()
+        guard recorder.isAvailable else {
+            throw IXCodexError.invalidResponse("Screen capture is not available")
+        }
+        videoSource.adaptOutputFormat(
+            toWidth: maximumDimension,
+            height: maximumDimension,
+            fps: 10
+        )
+        isCapturingScreen = true
+        do {
+            try await recorder.startCapture { sampleBuffer, bufferType, error in
+                guard error == nil,
+                      bufferType == .video,
+                      let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+                    return
+                }
+                let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+                sink.send(
+                    pixelBuffer,
+                    timestampNanoseconds: Int64(CMTimeGetSeconds(time) * 1_000_000_000),
+                    rotation: .none
+                )
+            }
+        } catch {
+            isCapturingScreen = false
+            throw error
+        }
+    }
+
+    func stopScreenCapture() async {
+        guard isCapturingScreen else { return }
+        isCapturingScreen = false
+        try? await RPScreenRecorder.shared().stopCapture()
+    }
+
     /// Picks the smallest camera format that still covers the requested size,
     /// falling back to the largest available.
     static func cameraFormat(
@@ -148,9 +197,10 @@ extension IXRealtimeWebRTCSession {
 
     /// Stops sharing video. The call keeps running and video can be started
     /// again without renegotiation.
-    public func stopVideo() {
+    public func stopVideo() async {
 #if os(iOS) || os(macOS)
-        cameraCapturer?.stopCapture()
+        await cameraCapturer?.stopCapture()
+        await stopScreenCapture()
 #endif
         videoSender?.track = nil
     }
@@ -159,11 +209,14 @@ extension IXRealtimeWebRTCSession {
 #if os(iOS) || os(macOS)
         let camera = cameraCapturer
         cameraCapturer = nil
+        let screen = isCapturingScreen
+        isCapturingScreen = false
 #endif
         videoSender?.track = nil
         let teardown = IXRealtimeWebRTCVideoTeardown(track: videoTrack)
 #if os(iOS) || os(macOS)
         teardown.camera = camera
+        teardown.stopsScreenCapture = screen
 #endif
         videoSender = nil
         videoSource = nil
@@ -178,6 +231,7 @@ final class IXRealtimeWebRTCVideoTeardown: @unchecked Sendable {
     private let track: LKRTCVideoTrack?
 #if os(iOS) || os(macOS)
     var camera: LKRTCCameraVideoCapturer?
+    var stopsScreenCapture = false
 #endif
 
     init(track: LKRTCVideoTrack?) {
@@ -187,12 +241,40 @@ final class IXRealtimeWebRTCVideoTeardown: @unchecked Sendable {
     func perform() {
 #if os(iOS) || os(macOS)
         camera?.stopCapture()
+        if stopsScreenCapture {
+            RPScreenRecorder.shared().stopCapture(handler: nil)
+        }
 #endif
         track?.isEnabled = false
     }
 }
 
-private extension IXRealtimeVideoRotation {
+/// Delivers frames into the WebRTC video source. LiveKit's video source is
+/// thread-safe, so capture callbacks can send frames from their own queues.
+final class IXRealtimeVideoFrameSink: @unchecked Sendable {
+    private let source: LKRTCVideoSource
+    private let capturer: LKRTCVideoCapturer
+
+    init(source: LKRTCVideoSource, capturer: LKRTCVideoCapturer) {
+        self.source = source
+        self.capturer = capturer
+    }
+
+    func send(
+        _ pixelBuffer: CVPixelBuffer,
+        timestampNanoseconds: Int64,
+        rotation: IXRealtimeVideoRotation
+    ) {
+        let frame = LKRTCVideoFrame(
+            buffer: LKRTCCVPixelBuffer(pixelBuffer: pixelBuffer),
+            rotation: rotation.webRTCRotation,
+            timeStampNs: timestampNanoseconds
+        )
+        source.capturer(capturer, didCapture: frame)
+    }
+}
+
+extension IXRealtimeVideoRotation {
     var webRTCRotation: LKRTCVideoRotation {
         switch self {
         case .none: ._0

@@ -49,8 +49,11 @@ public sealed class OpenAILiveSessionOptions {
     /// <summary>Frontend instructions for the voice model.</summary>
     public string? Instructions { get; set; }
 
-    /// <summary>Output voice. Defaults to <c>marin</c>.</summary>
-    public string? Voice { get; set; } = "marin";
+    /// <summary>Built-in output voice from <see cref="OpenAILiveVoices"/>. Defaults to <c>marin</c>.</summary>
+    public string? Voice { get; set; } = OpenAILiveVoices.Marin;
+
+    /// <summary>Custom voice ID. When set, it is sent instead of <see cref="Voice"/>.</summary>
+    public string? CustomVoiceId { get; set; }
 
     /// <summary>Optional turn-taking eagerness. The service default is medium.</summary>
     public OpenAILiveSpeechEagerness? SpeechEagerness { get; set; }

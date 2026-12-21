@@ -96,6 +96,7 @@ let session = IXRealtimeWebRTCSession(
     liveClient: liveClient,
     options: IXLiveSessionOptions(
         instructions: "Help with the home.",
+        voice: .sandeul,
         delegation: .responses(.init(model: "gpt-6-luna")),
         sendsVideo: true
     ),
@@ -118,14 +119,19 @@ if case .functionCallCompleted(_, let callID, let name, let arguments) = event.s
 }
 ```
 
-`sendVideoFrame(_:timestampNanoseconds:)` shares frames from any `CVPixelBuffer` source, such as a screen or
-an AR view, and `stopVideo()` stops sharing while the call continues. GPT-Live samples and resizes frames,
+`startScreenVideo()` shares the app's own screen through ReplayKit, and the system asks the user first.
+Sharing the whole device needs a broadcast upload extension. `sendVideoFrame(_:timestampNanoseconds:)` shares
+frames from any other `CVPixelBuffer` source, such as an AR view, and `await stopVideo()` stops sharing while the call continues. GPT-Live samples and resizes frames,
 so small text and brief movements can be missed. With Responses delegation, GPT-Live can attach sampled
 camera frames to the delegated request; with client delegation it doesn't send frames to the app.
 
 .NET hosts and servers use `OpenAILiveClient.CreateWebRtcSessionAsync(offer, options)`, which returns the
 SDP answer and the Live session ID. It uses `OpenAILiveOptions.ApiKey` when set and the ChatGPT OAuth bundle
 otherwise. The Live WebSocket API is audio only, so .NET has no video path without a WebRTC stack.
+
+Voices are set when the session starts. `IXLiveVoice` and `OpenAILiveVoices` list the built-in names from the
+Live session schema, including the ten added with GPT-Live-1.2 (Mandarin, Spanish from Spain, Turkish, Korean,
+Indian English and Egyptian Arabic). Custom voices go in as `.custom(id:)` in Swift or `CustomVoiceId` in .NET.
 
 ## Host integration boundary
 

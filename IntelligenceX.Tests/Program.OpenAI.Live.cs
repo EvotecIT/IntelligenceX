@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -113,6 +114,30 @@ internal static partial class Program {
         var session = body.RootElement.GetProperty("session");
         AssertEqual(false, session.TryGetProperty("audio", out _), "Live voice omitted");
         AssertEqual("client", session.GetProperty("delegation").GetProperty("type").GetString(), "Live client delegation");
+    }
+
+    private static void TestLiveSessionSendsBuiltInAndCustomVoices() {
+        var builtIn = OpenAILiveClient.BuildSessionPayload(new OpenAILiveSessionOptions {
+            Voice = OpenAILiveVoices.Sandeul
+        }, "v=0");
+        using (var body = JsonDocument.Parse(builtIn)) {
+            AssertEqual("sandeul", body.RootElement.GetProperty("session").GetProperty("audio")
+                .GetProperty("output").GetProperty("voice").GetString(), "Live built-in voice");
+        }
+
+        var custom = OpenAILiveClient.BuildSessionPayload(new OpenAILiveSessionOptions {
+            Voice = OpenAILiveVoices.Marin,
+            CustomVoiceId = "voice_123"
+        }, "v=0");
+        using (var body = JsonDocument.Parse(custom)) {
+            AssertEqual("voice_123", body.RootElement.GetProperty("session").GetProperty("audio")
+                .GetProperty("output").GetProperty("voice").GetProperty("id").GetString(), "Live custom voice");
+        }
+
+        AssertEqual(10, OpenAILiveVoices.AddedInGptLive12.Count, "Voices added with GPT-Live-1.2");
+        foreach (var voice in OpenAILiveVoices.AddedInGptLive12) {
+            AssertEqual(true, ((ICollection<string>)OpenAILiveVoices.All).Contains(voice), "Added voice is built in: " + voice);
+        }
     }
 
     private static OpenAINativeOptions LiveChatGptOptions() {
