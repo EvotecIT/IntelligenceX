@@ -39,8 +39,8 @@ internal static class ModelCatalogReader {
             foreach (var line in File.ReadLines(file.FullName)) {
                 var text = line.Trim();
                 if (text.StartsWith('[')) return null; // Keys after the first table belong to that table.
-                var match = Regex.Match(text, "^model\\s*=\\s*\"([A-Za-z0-9._-]{1,128})\"");
-                if (match.Success) return match.Groups[1].Value;
+                var match = Regex.Match(text, "^model\\s*=\\s*([\"'])([A-Za-z0-9._-]{1,128})\\1");
+                if (match.Success) return match.Groups[2].Value;
             }
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         return null;

@@ -142,7 +142,7 @@ internal static partial class CoordinationEndpoints {
             if (!CoordinationStore.ValidModels(snapshot, DateTimeOffset.UtcNow)) return Results.BadRequest();
             return await store.PublishModelsAsync(machine, snapshot, ct)
                 ? Results.Ok(new CoordinationAcknowledgement(true)) : Results.StatusCode(403);
-        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(262144));
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(LedgerJson.MaximumBatchBytes));
         app.MapPost(Prefix + "/hosts", async (CoordinationHost host, HttpContext http, CancellationToken ct) => {
             // The load hold comes from the machine's own reporter, never from the host's observation.
             var hold = loadHold is null || !CoordinationValidation.Id(host?.MachineId) ? null : await loadHold(host!.MachineId, ct);

@@ -125,7 +125,7 @@ internal sealed partial class AgentService {
     /// <summary>Where the asker's images (and those of the earlier round) are put for the helper, and where the helper puts
     /// images it wants to return, relative to its working directory.</summary>
     internal const string ImagesIn = ".ledger/in", ImagesOut = ".ledger/out";
-    private string? Model(CoordinationWork work) => work.Request.Helper?.Model ?? _policy.CodexModel;
+    private string? Model(CoordinationWork work) => LocalModels.Resolve("codex", work.Request.Helper?.Model ?? _policy.CodexModel);
     private string? Effort(CoordinationWork work) => work.Request.Helper?.Effort ?? _policy.CodexEffort;
 
     /// <summary>Branch and commit as the helper should read them. An ask about another repository may leave either

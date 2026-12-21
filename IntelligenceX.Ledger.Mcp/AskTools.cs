@@ -63,21 +63,10 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
                 actualBytes, maxBytes = CoordinationAsk.MaximumTaskBytes, hint = TaskLengthHint }));
         var (returnProvider, session) = CurrentSession(sessionId, sessionProvider);
         var checkout = GitSource();
-        var verifyAlias = project is not null && DeclarationValidation.Identifier(project) &&
-            CoordinationProjects.RepositoryOwner(checkout.Project) is not null && (branch is null || commit is null);
         // An uncertain outcome names the id, so a retry with it returns the ask the service may already have taken.
         var askId = id ?? "ask-" + Guid.NewGuid().ToString("N");
         async Task<CoordinationWork> On(LedgerReadClient ledger, string? routedMachine) {
-            var sourceProject = project;
-            if (verifyAlias) {
-                try {
-                    if (await ledger.IsCheckoutProjectAsync(project!, checkout.Project!, token).ConfigureAwait(false))
-                        sourceProject = checkout.Project;
-                } catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound) {
-                    // Older writers cannot verify a bare alias. Keep the explicit-source rules for a different repository.
-                }
-            }
-            var target = Source(sourceProject, branch, commit, output, () => checkout);
+            var target = await SourceAsync(ledger, project, branch, commit, output, checkout, token).ConfigureAwait(false);
             var uploaded = images is { Length: > 0 } ? await UploadAsync(ledger, images, token).ConfigureAwait(false) : null;
             return await ledger.AskAsync(new CoordinationAsk(askId, task, target.Project, target.Branch, target.Commit,
                 returnProvider, session, routedMachine, provider, kind, capability, sessionAddress, continues, model, effort, output) {
@@ -85,7 +74,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
             }, token).ConfigureAwait(false);
         }
         async Task<CoordinationWork> Checked() {
-            try { return await RouteAsync(On, id is null, machine, askId, token, continues).ConfigureAwait(false); }
+            try { return await RouteAsync(On, work => work with { Route = "local" }, id is null, machine, askId, token, continues).ConfigureAwait(false); }
             catch (CoordinationCommandRejectedException error) when (ModelRejection(error.ErrorCode) is not null) {
                 throw new McpException(await ModelRejectionAsync(client, error.ErrorCode, machine, provider, model, effort, token).ConfigureAwait(false));
             }
@@ -105,11 +94,16 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         (string Provider, string SessionId) session;
         try { session = CurrentSession(sessionId, sessionProvider); }
         catch (McpException) { session = ("codex", "ask-preview"); } // A preview creates nothing, so it needs no return session.
-        var target = Source(project, branch, commit, output, GitSource);
-        var preview = new CoordinationAsk("preview-" + Guid.NewGuid().ToString("N"), string.IsNullOrWhiteSpace(task) ? "Preview." : task,
-            target.Project, target.Branch, target.Commit, session.Provider, session.SessionId, machine, provider, kind, capability,
-            null, continues, model, effort, output);
-        try { return await client.PreviewAskAsync(preview, token).ConfigureAwait(false); }
+        var checkout = GitSource();
+        var previewId = "preview-" + Guid.NewGuid().ToString("N");
+        // Sent where the ask would go: the local store for a follow-up to a local ask, or when the Ledger can't be reached.
+        async Task<CoordinationAskPreview> On(LedgerReadClient ledger, string? routedMachine) {
+            var target = await SourceAsync(ledger, project, branch, commit, output, checkout, token).ConfigureAwait(false);
+            return await ledger.PreviewAskAsync(new CoordinationAsk(previewId, string.IsNullOrWhiteSpace(task) ? "Preview." : task,
+                target.Project, target.Branch, target.Commit, session.Provider, session.SessionId, routedMachine, provider, kind, capability,
+                null, continues, model, effort, output), token).ConfigureAwait(false);
+        }
+        try { return await RouteAsync(On, preview => preview, fresh: true, machine, previewId, token, continues).ConfigureAwait(false); }
         catch (CoordinationCommandRejectedException error) when (ModelRejection(error.ErrorCode) is not null) {
             throw new McpException(await ModelRejectionAsync(client, error.ErrorCode, machine, provider, model, effort, token).ConfigureAwait(false));
         } catch (CoordinationCommandRejectedException error) {
@@ -117,6 +111,21 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
                 ? JsonSerializer.Serialize(new { outcome = "rejected", error = error.ErrorCode, hint })
                 : JsonSerializer.Serialize(new { outcome = "rejected", error = error.ErrorCode }));
         }
+    }
+
+    /// <summary>The project, branch and commit an ask is about. A bare project alias the Ledger confirms is this checkout's
+    /// repository is read as this checkout, so its branch and commit fill in as for no project at all.</summary>
+    private static async Task<(string Project, string Branch, string Commit)> SourceAsync(LedgerReadClient ledger, string? project,
+        string? branch, string? commit, string? output, (string? Project, string? Branch, string? Commit) checkout, CancellationToken token) {
+        if (project is not null && DeclarationValidation.Identifier(project) &&
+            CoordinationProjects.RepositoryOwner(checkout.Project) is not null && (branch is null || commit is null)) {
+            try {
+                if (await ledger.IsCheckoutProjectAsync(project, checkout.Project!, token).ConfigureAwait(false)) project = checkout.Project;
+            } catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound) {
+                // Older writers cannot verify a bare alias. Keep the explicit-source rules for a different repository.
+            }
+        }
+        return Source(project, branch, commit, output, () => checkout);
     }
 
     /// <summary>The field a model rejection is about, or null for any other rejection.</summary>
@@ -158,15 +167,15 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     /// doesn't hold goes only to the Ledger, because the Ledger may already have it, and one the local store can't say it
     /// doesn't hold goes nowhere: the error comes back for a later retry.</summary>
     /// <remarks>The local policy limits execution to this machine. Preserve the caller's selector for immutable retries after import.</remarks>
-    internal async Task<CoordinationWork> RouteAsync(Func<LedgerReadClient, string?, Task<CoordinationWork>> send, bool fresh, string? machine,
+    internal async Task<T> RouteAsync<T>(Func<LedgerReadClient, string?, Task<T>> send, Func<T, T> local, bool fresh, string? machine,
         string askId, CancellationToken token, string? continues = null) {
         // A retry goes where its id is; a new follow-up goes where the ask it continues is, since the Ledger can't continue
         // a local ask it hasn't imported.
         if ((fresh ? continues : askId) is { } owned && await _local.HolderAsync(owned, token).ConfigureAwait(false) is { } holder)
-            return await send(holder.Client, machine).ConfigureAwait(false) with { Route = "local" };
+            return local(await send(holder.Client, machine).ConfigureAwait(false));
         try { return await send(client, machine).ConfigureAwait(false); }
-        catch (LedgerUnreachableException error) when (fresh && _local.Current() is { } local && (machine is null || machine == local.MachineId)) {
-            try { return await send(local.Client, machine).ConfigureAwait(false) with { Route = "local" }; }
+        catch (LedgerUnreachableException error) when (fresh && _local.Current() is { } store && (machine is null || machine == store.MachineId)) {
+            try { return local(await send(store.Client, machine).ConfigureAwait(false)); }
             // The agent isn't serving its store, or this machine can't run the ask: report the Ledger as unreachable.
             catch (LedgerUnreachableException) { throw Unreachable.Exception(error, askId, local: "local-store-unreachable"); }
             catch (CoordinationCommandRejectedException refused) { throw Unreachable.Exception(error, askId, local: refused.ErrorCode); }

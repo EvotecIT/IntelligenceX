@@ -62,6 +62,11 @@ public sealed record CoordinationAskPreview(string Provider, string Kind, string
 /// the name has must be a word of the model id or display name, and a version, when given, must be the model's version.
 /// The client's own order breaks ties, so a bare family name picks the client's preferred model of that family.</summary>
 public static class ModelAliases {
+    /// <summary>A model name as an ask records it: trimmed, with each run of spaces turned into a dash, so "sol 6.2" is
+    /// kept as "sol-6.2". It depends on nothing else, so a retry with the same name always records the same value.</summary>
+    public static string? Name(string? requested) =>
+        requested is null ? null : string.Join('-', requested.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     /// <summary>The exact catalog id for <paramref name="requested"/>, or null when no listed model matches.</summary>
     public static string? Resolve(string? requested, IReadOnlyList<CatalogModel> models) {
         if (string.IsNullOrWhiteSpace(requested) || requested.Length > 128) return null;

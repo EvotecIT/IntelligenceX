@@ -33,7 +33,9 @@ internal sealed class PassiveUsage(int maxFiles = 20000, int maxSamples = 500000
                         help = await CapabilityCommand.ClaudeHelpAsync(ClaudeExecutable(settings), ClaudeSearch()).ConfigureAwait(false) ?? help;
                         helpDue = now.AddHours(1);
                     }
-                    await client.PublishModelCatalogAsync(monitor.Catalog(CodexHome(), help, now), stop).ConfigureAwait(false);
+                    var catalog = monitor.Catalog(CodexHome(), help, now);
+                    LocalModels.Latest = catalog;
+                    await client.PublishModelCatalogAsync(catalog, stop).ConfigureAwait(false);
                 } catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound) {
                     // A writer that predates model catalogs; usage still went through.
                 }
@@ -47,7 +49,9 @@ internal sealed class PassiveUsage(int maxFiles = 20000, int maxSamples = 500000
 
     /// <summary>This machine's model catalog from the clients' own files and the sessions this tailer has read.</summary>
     internal MachineModelSnapshot Catalog(string? codexHome, string? claudeHelp, DateTimeOffset now) {
-        var samples = _files.Values.SelectMany(t => t.Counters.Samples.Values).ToArray();
+        // The same event can be in two files (a copied rollout, a resumed Claude session): count it once, as Scan does.
+        var samples = _files.Values.SelectMany(t => t.Counters.Samples.Values)
+            .GroupBy(s => s.Key).Select(g => g.MaxBy(s => s.Tokens.Total)!).ToArray();
         string[] Observed(string provider) => samples.Where(s => s.Provider == provider && s.Model != "unknown")
             .Select(s => s.Model).Distinct(StringComparer.Ordinal).ToArray();
         var providers = new[] {
@@ -57,7 +61,7 @@ internal sealed class PassiveUsage(int maxFiles = 20000, int maxSamples = 500000
         return new(now, providers) { Sessions = ModelCatalogReader.Sessions(samples, now) };
     }
 
-    private static string? CodexHome() =>
+    internal static string? CodexHome() =>
         LocalAgentWorkStateService.DiscoverNativeRoots("codex").Where(r => r.SourceKind == UsageSourceKind.LocalLogs)
             .Select(r => r.Path).FirstOrDefault(path => File.Exists(Path.Combine(path, "models_cache.json"))) ??
         (Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } home ? home

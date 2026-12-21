@@ -30,7 +30,7 @@ public sealed class ModelCatalogTests : IDisposable {
 
     private ProviderCatalog Codex() {
         File.WriteAllText(Path.Combine(_directory, "models_cache.json"), CodexCache);
-        File.WriteAllText(Path.Combine(_directory, "config.toml"), "model = \"gpt-6.2-sol\"\nmodel_reasoning_effort = \"high\"\n[profiles.other]\nmodel = \"gpt-6.1-terra\"\n");
+        File.WriteAllText(Path.Combine(_directory, "config.toml"), "model = 'gpt-6.2-sol'\nmodel_reasoning_effort = \"high\"\n[profiles.other]\nmodel = \"gpt-6.1-terra\"\n");
         return ModelCatalogReader.Codex(_directory, ["gpt-6.2-sol"])!;
     }
 
@@ -77,12 +77,14 @@ public sealed class ModelCatalogTests : IDisposable {
         new(id, "Release the package.", "sample", "main", Commit, "claude", "requester-session", "pc", "codex");
 
     [Fact]
-    public void AnAskGetsTheExactIdAndAModelOrEffortTheMachineLacksIsRefusedBeforeAdmission() {
+    public void AnAskKeepsItsModelNameAndAModelOrEffortTheMachineLacksIsRefusedBeforeAdmission() {
         var engine = Engine(out var state);
-        var work = engine.Ask(Ask("sol") with { Model = "sol-6.2", Effort = "medium" }, Sessions);
-        Assert.Equal(("gpt-6.2-sol", "medium"), (work.Request.Helper!.Model, work.Request.Helper.Effort));
-        // A retry that repeats the alias is the same ask.
-        Assert.Same(state.Work["sol"], engine.Ask(Ask("sol") with { Model = "sol-6.2", Effort = "medium" }, Sessions));
+        var work = engine.Ask(Ask("sol") with { Model = "sol 6.2", Effort = "medium" }, Sessions);
+        Assert.Equal(("sol-6.2", "medium"), (work.Request.Helper!.Model, work.Request.Helper.Effort));
+        Assert.Equal(("gpt-6.2-sol", "verified"), (engine.LastAskPreview!.Model, engine.LastAskPreview.Check));
+        // A retry that repeats the name is the same ask, also once the machine's catalog has expired.
+        Assert.Same(state.Work["sol"], engine.Ask(Ask("sol") with { Model = "sol 6.2", Effort = "medium" }, Sessions));
+        Assert.Same(state.Work["sol"], new CoordinationEngine(state, Now).Ask(Ask("sol") with { Model = "sol 6.2", Effort = "medium" }, Sessions));
 
         Assert.Equal(CoordinationEngine.ModelUnsupported, Assert.Throws<CoordinationConflictException>(() =>
             engine.Ask(Ask("missing") with { Model = "sol-9" }, Sessions)).Message);
@@ -96,8 +98,48 @@ public sealed class ModelCatalogTests : IDisposable {
         Assert.DoesNotContain("missing", state.Work.Keys);
         Assert.DoesNotContain("persistent-sol", state.Work.Keys);
 
-        var claude = engine.Ask(Ask("claude") with { Provider = "claude", Model = "opus 5.5" }, Sessions);
-        Assert.Equal("claude-opus-5-5", claude.Request.Helper!.Model);
+        engine.Ask(Ask("claude") with { Provider = "claude", Model = "opus 5.5" }, Sessions);
+        Assert.Equal("claude-opus-5-5", engine.LastAskPreview!.Model);
+    }
+
+    [Fact]
+    public void AMachineThatCanRunTheChoiceIsFoundAndOnlyItGetsTheHelper() {
+        static ProviderCatalog Listing(string id, params string[] efforts) =>
+            new("codex", "test", Now, null, [new CatalogModel(id) { Efforts = efforts }]);
+        var state = new CoordinationState { Policy = new(1, [
+            new("pc", 4, 1, 4, 4096, ["shared"], AllowedCreateProviders: ["codex"]),
+            new("mac", 4, 1, 4, 4096, ["shared"], AllowedCreateProviders: ["codex"]),
+            new("studio", 4, 1, 4, 4096, ["shared"], AllowedCreateProviders: ["codex"]) ]) };
+        var catalogs = new Dictionary<string, ProviderCatalog[]> {
+            ["pc"] = [Listing("gpt-6.2-sol", "low")], ["mac"] = [Listing("gpt-6.3-sol", "low", "high")] };
+        var engine = new CoordinationEngine(state, Now) { ModelCatalogs = catalogs };
+        // The model and effort are one choice: the Mac's sol takes high effort even though the PC's sol comes first.
+        var choice = engine.CheckModel("codex", ["pc", "mac"], "sol", "high", fromAsk: true);
+        Assert.Equal(("gpt-6.3-sol", true), (choice.Model, choice.Verified));
+        Assert.Equal(CoordinationEngine.EffortUnsupported, Assert.Throws<CoordinationConflictException>(() =>
+            engine.CheckModel("codex", ["pc", "mac"], "sol", "max", fromAsk: true)).Message);
+        // The studio reported nothing, so a model the others lack might still run there.
+        Assert.Equal(("new-model", false), (engine.CheckModel("codex", ["pc", "mac", "studio"], "new-model", null, true) is var open
+            ? (open.Model, open.Verified) : default));
+        Assert.Equal(CoordinationEngine.ModelUnsupported, Assert.Throws<CoordinationConflictException>(() =>
+            engine.CheckModel("codex", ["pc", "mac"], "new-model", null, true)).Message);
+
+        var request = new CoordinationRequest("help", "goal", "help", "shared", null, null, new(AgentSlots: 1),
+            new("sample", "main", Commit, null, "ask", "ask"), [], 1, "ask", "codex", Helper: new("sol", "high"));
+        Assert.Equal(["mac", "studio"], new[] { "pc", "mac", "studio" }.Where(machine => engine.ModelPlaceable(request, machine)));
+    }
+
+    [Fact]
+    public void TheRunningMachineTurnsTheNameIntoItsClientsId() {
+        var before = LocalModels.Latest;
+        try {
+            LocalModels.Latest = new(Now, [Codex(), Claude()]);
+            Assert.Equal("gpt-6.2-sol", LocalModels.Resolve("codex", "sol-6.2"));
+            Assert.Equal("claude-opus-5-5", LocalModels.Resolve("claude", "opus-5.5"));
+            Assert.Equal("opus", LocalModels.Resolve("claude", "opus"));
+            Assert.Equal("not-listed", LocalModels.Resolve("codex", "not-listed"));
+            Assert.Null(LocalModels.Resolve("codex", null));
+        } finally { LocalModels.Latest = before; }
     }
 
     [Fact]
@@ -199,7 +241,9 @@ public sealed class ModelCatalogTests : IDisposable {
             Assert.Equal(("gpt-6.2-sol", "sol 6.2", "verified"), (preview.Model, preview.RequestedModel, preview.Check));
             // The preview created nothing.
             await Assert.ThrowsAnyAsync<HttpRequestException>(() => sessions.RequestAsync("ask-sol", token));
-            Assert.Equal("gpt-6.2-sol", (await sessions.AskAsync(ask, token)).Request.Helper!.Model);
+            Assert.Equal("sol-6.2", (await sessions.AskAsync(ask, token)).Request.Helper!.Model);
+            // A preview of the recorded ask, with its title, matches it.
+            Assert.Equal("recorded", (await sessions.PreviewAskAsync(ask, token)).ModelSource);
 
             var bad = ask with { Id = "ask-bad", Model = "sol-6.9" };
             var rejected = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() => sessions.AskAsync(bad, token));

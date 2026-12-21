@@ -151,9 +151,10 @@ internal sealed partial class AgentService {
         var turn = TurnKey(record);
         var inApp = _claudeApp.Handles(session, turn);
         var helper = work.Request.Helper;
+        var model = LocalModels.Resolve("claude", helper?.Model);
         Task<TurnOutcome> Run(bool resume, string text) => inApp
-            ? _claudeApp.RunTurnAsync(session, turn, resume, record.Workspace, text, OutputSchema(work), helper?.Model, helper?.Effort, limit, Accepted, stop)
-            : _claudeHelper.RunTurnAsync(session, resume, record.Workspace, text, OutputSchema(work), helper?.Model, limit, Launched, Accepted, stop, helper?.Effort);
+            ? _claudeApp.RunTurnAsync(session, turn, resume, record.Workspace, text, OutputSchema(work), model, helper?.Effort, limit, Accepted, stop)
+            : _claudeHelper.RunTurnAsync(session, resume, record.Workspace, text, OutputSchema(work), model, limit, Launched, Accepted, stop, helper?.Effort);
         var outcome = await Run(mayExist, prompt).ConfigureAwait(false);
         if (outcome is { Status: "rejected", Error: ClaudeRunner.NoSession }) {
             // No earlier launch got as far as creating the session: start it now, with the task (and any answer given).

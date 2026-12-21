@@ -185,12 +185,16 @@ catalogs of the machines that could run it before admitting anything:
   `sol 6.2` and `sol-6.2` become `gpt-6.2-sol`, `astra 6.3` becomes `gpt-6.3-astra`, and a bare family such as `terra`
   takes the client's preferred model of that family. Claude aliases such as `opus` stay as they are, because the
   Claude CLI resolves them itself.
-- A model no machine offers is rejected with `ask-model-unsupported`, and an effort the model doesn't accept with
+- The model and effort are checked together: some machine has to list the model and accept the effort for it. A model
+  no machine offers is rejected with `ask-model-unsupported`, and an effort the model doesn't accept with
   `ask-effort-unsupported`. With no model named, the effort is checked against the client's configured default.
   A policy default the machine doesn't offer is rejected with `ask-policy-model-unsupported`. The `ask` tool adds the
   field and every valid model and effort for the target machines to the rejection.
-- A machine that hasn't reported a catalog is not checked, so asks to it behave as before.
-- Placement skips machines whose catalog lacks the request's model.
+- When any of those machines hasn't reported a catalog, a model the others lack is admitted unverified, since that
+  machine might run it. `request_submit` needs `requiredProvider` when it names a model.
+- Placement skips machines whose catalog lacks the model or the effort for it.
+- The request keeps the name as given (spaces become dashes), so a retry matches it however the catalogs change.
+  The agent that runs the helper turns the name into its own client's exact id.
 
 `ix_ask.ask_preview` takes the same options as `ask` and returns the provider, machine, exact model and effort the ask
 would get, where each came from (`ask`, `policy`, `policy-codex-default` or `client-default`), whether a catalog

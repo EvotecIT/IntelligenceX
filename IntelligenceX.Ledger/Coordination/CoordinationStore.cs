@@ -125,16 +125,31 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
 
     internal Task<CoordinationWork> AskAsync(CoordinationAsk ask, CoordinationPrincipal caller, DateTimeOffset now, CancellationToken token,
         string? previousResult = null) {
-        var title = ask?.DisplayTitle?.Trim();
-        CoordinationValidation.Require(ask?.DisplayTitle is null || title is { Length: > 0 and <= 120 } &&
-            !title.Any(char.IsControl), "invalid-display-title");
+        var title = AskTitle(ask);
         return ExecuteAsync(ask?.Id, (engine, _, archived) => engine.Ask(ask!, caller, archived, previousResult), now, token, title,
             checkLegacyImport: ask?.MachineId is null);
     }
 
-    internal Task<CoordinationAskPreview> PreviewAskAsync(CoordinationAsk ask, CoordinationPrincipal caller, DateTimeOffset now,
-        CancellationToken token, string? previousResult = null) =>
-        ExecuteAsync(ask?.Id, (engine, state, archived) => {
+    private static string? AskTitle(CoordinationAsk? ask) {
+        var title = ask?.DisplayTitle?.Trim();
+        CoordinationValidation.Require(ask?.DisplayTitle is null || title is { Length: > 0 and <= 120 } &&
+            !title.Any(char.IsControl), "invalid-display-title");
+        return title;
+    }
+
+    internal async Task<CoordinationAskPreview> PreviewAskAsync(CoordinationAsk ask, CoordinationPrincipal caller, DateTimeOffset now,
+        CancellationToken token, string? previousResult = null) {
+        // The title is checked as the ask would check it, and against the saved one when the id is already recorded.
+        var title = AskTitle(ask);
+        string? saved = null;
+        if (title is not null) {
+            await using var db = await _database.OpenSessionAsync(path, token);
+            saved = await db.ExecuteScalarAsync("SELECT title FROM coordination_ask_titles WHERE request=@request",
+                new Dictionary<string, object?> { ["request"] = ask.Id }, cancellationToken: token) as string;
+        }
+        return await ExecuteAsync(ask?.Id, (engine, state, archived) => {
+            CoordinationValidation.Require(title is null || saved == title || !state.Work.ContainsKey(ask!.Id) && archived is null,
+                "request-id-conflict");
             var copy = JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.Serialize(state, Json), Json)!;
             copy.Policy.AllowedRepositoryOwners = state.Policy.AllowedRepositoryOwners.ToArray();
             copy.BranchRepositoryIdentities = new(state.BranchRepositoryIdentities, StringComparer.Ordinal);
@@ -149,6 +164,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 work.Request.Capability, work.Request.MachineId ?? work.Machine, work.Request.Helper?.Model, "recorded",
                 work.Request.Helper?.Effort, "recorded");
         }, now, token, null, checkLegacyImport: ask?.MachineId is null);
+    }
 
     private async Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
         DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,

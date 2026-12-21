@@ -13,6 +13,8 @@ public sealed partial class CoordinationStore {
     // The latest snapshot per machine. Catalogs are also kept in their own table, so admission can check models as soon
     // as the writer restarts instead of waiting for every agent's next report.
     private readonly ConcurrentDictionary<string, MachineModelSnapshot> _models = new(StringComparer.Ordinal);
+    // One report at a time, so an older report can never overwrite a newer one in the table.
+    private readonly SemaphoreSlim _modelWrites = new(1, 1);
 
     internal static bool ValidModels(MachineModelSnapshot value, DateTimeOffset now) =>
         value is not null && value.ObservedAtUtc <= now.AddSeconds(10) && now - value.ObservedAtUtc < TimeSpan.FromMinutes(30) &&
@@ -31,18 +33,21 @@ public sealed partial class CoordinationStore {
 
     internal async Task<bool> PublishModelsAsync(string machine, MachineModelSnapshot snapshot, CancellationToken token) {
         if (!await ReadAsync(s => s.Policy.Machines.Any(m => m.Id == machine), token)) return false;
-        var kept = _models.AddOrUpdate(machine, snapshot, (_, before) => before.ObservedAtUtc > snapshot.ObservedAtUtc ? before : snapshot);
-        if (kept != snapshot) return true;
-        await using var db = await _database.OpenSessionAsync(path, token);
-        await db.ExecuteNonQueryAsync("""
-            INSERT INTO coordination_model_catalogs(machine,json) VALUES(@machine,@json)
-            ON CONFLICT(machine) DO UPDATE SET json=excluded.json
-            """, new Dictionary<string, object?> {
-                ["machine"] = machine,
-                // Sessions change every report and are only for status views, so the table keeps catalogs alone.
-                ["json"] = JsonSerializer.Serialize(snapshot with { Sessions = [] }, Json)
-            }, cancellationToken: token);
-        return true;
+        await _modelWrites.WaitAsync(token);
+        try {
+            if (_models.TryGetValue(machine, out var before) && before.ObservedAtUtc > snapshot.ObservedAtUtc) return true;
+            await using var db = await _database.OpenSessionAsync(path, token);
+            await db.ExecuteNonQueryAsync("""
+                INSERT INTO coordination_model_catalogs(machine,json) VALUES(@machine,@json)
+                ON CONFLICT(machine) DO UPDATE SET json=excluded.json
+                """, new Dictionary<string, object?> {
+                    ["machine"] = machine,
+                    // Sessions change every report and are only for status views, so the table keeps catalogs alone.
+                    ["json"] = JsonSerializer.Serialize(snapshot with { Sessions = [] }, Json)
+                }, cancellationToken: token);
+            _models[machine] = snapshot;
+            return true;
+        } finally { _modelWrites.Release(); }
     }
 
     private async Task LoadModelCatalogsAsync(CancellationToken token) {
