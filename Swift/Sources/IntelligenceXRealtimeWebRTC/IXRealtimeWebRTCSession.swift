@@ -89,7 +89,11 @@ public final class IXRealtimeWebRTCSession: NSObject {
     /// for it so the old stop cannot end the new capture.
     var screenTeardownTask: Task<Void, Never>?
     /// A screen start still waiting for ReplayKit; repeated requests join it.
-    var pendingScreenStart: Task<Void, Error>?
+    var pendingScreenStart: IXRealtimePendingScreenStart?
+    /// Test seams: called when a request joins a pending screen start, and
+    /// right after a new screen start is scheduled.
+    var screenStartJoinObserver: (@MainActor () -> Void)?
+    var screenStartScheduledObserver: (@MainActor () -> Void)?
     private var liveSessionStarted = false
 
     /// The opaque GPT-Live session ID returned by `/v1/live/sessions`, or nil

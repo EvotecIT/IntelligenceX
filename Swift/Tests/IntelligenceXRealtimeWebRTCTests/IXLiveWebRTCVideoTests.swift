@@ -232,22 +232,21 @@ final class IXLiveWebRTCVideoTests: XCTestCase {
     func testRepeatedScreenStartJoinsAStartStillInProgress() async throws {
         let session = Self.secretSession()
         let gate = VideoTestGate()
+        let joined = VideoTestSignal()
+        let secondDone = VideoTestFlag()
         let log = VideoTestLog()
-        let start: @MainActor () async throws -> Void = {
-            let operation = session.beginVideoOperation()
-            session.isCapturingScreen = true
-            try await session.completeVideoStart(operation) {
-                await log.append("start capture")
-                await gate.wait()
-            } cancel: {
-                await log.append("stop capture")
-            }
-        }
+        session.screenStartJoinObserver = { Task { await joined.signal() } }
+        let start = Self.screenStart(session, gate: gate, log: log, name: "capture")
         let first = Task { @MainActor in try await session.runScreenStart(start) }
         await gate.waitUntilStarted()
 
-        let second = Task { @MainActor in try await session.runScreenStart(start) }
-        await Task.yield()
+        let second = Task { @MainActor in
+            try await session.runScreenStart(start)
+            await secondDone.set()
+        }
+        await joined.wait()
+        let finishedEarly = await secondDone.value
+        XCTAssertFalse(finishedEarly, "A joined request must wait for the pending start")
         await gate.release()
 
         try await first.value
@@ -255,6 +254,89 @@ final class IXLiveWebRTCVideoTests: XCTestCase {
         XCTAssertTrue(session.isCapturingScreen)
         let entries = await log.entries
         XCTAssertEqual(entries, ["start capture"])
+    }
+
+    @MainActor
+    func testScreenStartAfterStopVideoReplacesTheStalePendingStart() async throws {
+        let session = Self.secretSession()
+        let firstGate = VideoTestGate()
+        let secondGate = VideoTestGate()
+        let log = VideoTestLog()
+        session.screenStopOverride = {}
+        await secondGate.release()
+        let first = Task { @MainActor in
+            try await session.runScreenStart(
+                Self.screenStart(session, gate: firstGate, log: log, name: "first")
+            )
+        }
+        await firstGate.waitUntilStarted()
+
+        await session.stopVideo()
+        let second = Task { @MainActor in
+            try await session.runScreenStart(
+                Self.screenStart(session, gate: secondGate, log: log, name: "second")
+            )
+        }
+        await Task.yield()
+        await firstGate.release()
+
+        do {
+            try await first.value
+            XCTFail("The stopped start must not succeed")
+        } catch is CancellationError {
+        }
+        try await second.value
+        XCTAssertTrue(session.isCapturingScreen)
+        let entries = await log.entries
+        XCTAssertEqual(entries, ["start first", "stop first", "start second"])
+    }
+
+    @MainActor
+    func testStopVideoCancelsAScreenStartThatHasNotRunYet() async {
+        let session = Self.secretSession()
+        let log = VideoTestLog()
+        // stopVideo() invalidates the operation synchronously before it
+        // suspends; this runs it in the window before the scheduled start.
+        session.screenStartScheduledObserver = { _ = session.beginVideoOperation() }
+
+        do {
+            try await session.runScreenStart { operation in
+                try session.validateVideoOperation(operation)
+                await log.append("start capture")
+            }
+            XCTFail("A start scheduled before stopVideo() must be cancelled")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+        let entries = await log.entries
+        XCTAssertEqual(entries, [])
+    }
+
+    @MainActor
+    private static func screenStart(
+        _ session: IXRealtimeWebRTCSession,
+        gate: VideoTestGate,
+        log: VideoTestLog,
+        name: String
+    ) -> @MainActor (IXRealtimeVideoOperation) async throws -> Void {
+        { operation in
+            try session.validateVideoOperation(operation)
+            session.isCapturingScreen = true
+            do {
+                try await session.completeVideoStart(operation) {
+                    await log.append("start \(name)")
+                    await gate.wait()
+                } cancel: {
+                    await log.append("stop \(name)")
+                }
+            } catch {
+                if session.currentVideoOperation == operation {
+                    session.isCapturingScreen = false
+                }
+                throw error
+            }
+        }
     }
 
     @MainActor
@@ -351,5 +433,21 @@ private actor VideoTestLog {
 
     func append(_ entry: String) {
         entries.append(entry)
+    }
+}
+
+private actor VideoTestSignal {
+    private var signaled = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func signal() {
+        signaled = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
+    }
+
+    func wait() async {
+        guard !signaled else { return }
+        await withCheckedContinuation { waiters.append($0) }
     }
 }
