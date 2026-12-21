@@ -18,13 +18,19 @@ public sealed partial class CoordinationEngine {
     private ProviderCatalog? Catalog(string machine, string provider) =>
         ModelCatalogs?.GetValueOrDefault(machine)?.FirstOrDefault(p => p.Provider == provider);
 
+    /// <summary>The catalog to check <paramref name="model"/> against on a machine, or null when there is nothing to check:
+    /// no catalog, or a partial one that doesn't list the model (the client may still accept it).</summary>
+    private ProviderCatalog? Checkable(string machine, string provider, string? model) =>
+        Catalog(machine, provider) is { } catalog && !(catalog.Partial && model is not null && ModelAliases.Resolve(model, catalog.Models) is null)
+            ? catalog : null;
+
     /// <summary>Checks a model and effort against the catalogs of the machines that could run them and returns the exact id
     /// the first fitting catalog lists. <paramref name="fromAsk"/> says the model came from the ask rather than the policy, so
     /// a bad policy default is reported as such. The model and effort are one choice: some machine has to list the model and
     /// accept the effort for it. A machine with no reported catalog might still run it, so the choice is rejected only when
     /// every machine reported a catalog and none fits; otherwise it is left unverified.</summary>
     internal ModelChoice CheckModel(string provider, IEnumerable<string> machines, string? model, string? effort, bool fromAsk) {
-        var listed = machines.Select(machine => Catalog(machine, provider)).ToArray();
+        var listed = machines.Select(machine => Checkable(machine, provider, model)).ToArray();
         var fits = listed.OfType<ProviderCatalog>().Select(catalog => Fit(catalog, model, effort)).ToArray();
         if (fits.Length == 0) return new(model, effort, false);
         if (fits.FirstOrDefault(fit => fit.Model && fit.Effort) is { Model: true } match) return new(model is null ? null : match.Id, effort, true);
@@ -49,8 +55,8 @@ public sealed partial class CoordinationEngine {
     /// eligible.</summary>
     internal bool ModelPlaceable(CoordinationRequest request, string machine) =>
         request.Helper is not { } helper || (helper.Model ?? helper.Effort) is null || request.RequiredProvider is not { } provider ||
-        Catalog(machine, provider) is not { } catalog || HelperChoice(provider, helper) is var (model, effort) &&
-            Fit(catalog, model, effort) is { Model: true, Effort: true };
+        HelperChoice(provider, helper) is var (model, effort) &&
+            (Checkable(machine, provider, model) is not { } catalog || Fit(catalog, model, effort) is { Model: true, Effort: true });
 
     /// <summary>The model and effort a helper actually runs with: its own, then for Codex the policy's Codex defaults, as
     /// the agent's Codex helper falls back to them.</summary>

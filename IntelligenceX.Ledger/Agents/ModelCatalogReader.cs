@@ -55,7 +55,9 @@ internal static class ModelCatalogReader {
             .Concat(observed.Where(id => id.StartsWith("claude-", StringComparison.Ordinal)).Distinct(StringComparer.Ordinal)
                 .Order(StringComparer.Ordinal).Select(id => new CatalogModel(id) { Efforts = efforts, Observed = true }))
             .Take(MaximumModels).ToArray();
-        return models.Length == 0 ? null : new("claude", aliases.Length > 0 ? "claude-cli-help" : "claude-session-logs", null, null, models);
+        // The Claude CLI also takes full model names it doesn't print, so this list is never all it accepts.
+        return models.Length == 0 ? null
+            : new("claude", aliases.Length > 0 ? "claude-cli-help" : "claude-session-logs", null, null, models) { Partial = true };
     }
 
     /// <summary>The model and effort each recent session last ran with, and its tokens by model over the last day. Only

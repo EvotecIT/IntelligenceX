@@ -15,9 +15,13 @@ public sealed record CatalogModel(string Id) {
 
 /// <summary>The models one provider's client offers on a machine, in the client's own order of preference. Source names
 /// where the list came from (for example <c>codex-models-cache</c>); <see cref="SourceAtUtc"/> is when the client wrote it.
-/// DefaultModel is the model the client uses when none is named, where its configuration says.</summary>
+/// DefaultModel is the model the client uses when none is named, where its configuration says. A <see cref="Partial"/>
+/// list names models the client accepts but not all of them (Claude's aliases and the models its sessions ran), so a
+/// model missing from it is not refused, only left unverified.</summary>
 public sealed record ProviderCatalog(string Provider, string Source, DateTimeOffset? SourceAtUtc, string? DefaultModel,
-    CatalogModel[] Models);
+    CatalogModel[] Models) {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Partial { get; init; }
+}
 
 /// <summary>The model and effort a session last ran with, and its tokens by model over the last day, read from the
 /// machine's own session logs.</summary>
@@ -72,12 +76,13 @@ public static class ModelAliases {
         if (string.IsNullOrWhiteSpace(requested) || requested.Length > 128) return null;
         var exact = models.FirstOrDefault(m => string.Equals(m.Id, requested.Trim(), StringComparison.OrdinalIgnoreCase));
         if (exact is not null) return exact.Id;
-        var (words, version) = Parse(requested);
-        if (words.Count == 0 && version is null) return null;
+        var (words, version, dated) = Parse(requested);
+        // A name that pins a snapshot date asks for that exact snapshot, which the exact match above didn't find.
+        if (dated || words.Count == 0 && version is null) return null;
         foreach (var model in models) {
             foreach (var name in new[] { model.Id, model.Name }) {
                 if (name is null) continue;
-                var (modelWords, modelVersion) = Parse(name);
+                var (modelWords, modelVersion, _) = Parse(name);
                 if (words.All(modelWords.Contains) && (version is null || version == modelVersion)) return model.Id;
             }
         }
@@ -94,14 +99,15 @@ public static class ModelAliases {
     // "gpt-6.2-sol" and "Sol 6.2" both become words {gpt, sol} and version "6.2". Claude's "claude-opus-5-5" gives version
     // "5.5", so "opus 5.5" matches it too. "gpt" alone never distinguishes a model, so it is never required. A snapshot
     // date such as the 20250514 in "claude-sonnet-4-20250514" (eight digits) is not part of the version.
-    private static (HashSet<string> Words, string? Version) Parse(string text) {
+    private static (HashSet<string> Words, string? Version, bool Dated) Parse(string text) {
         var words = new HashSet<string>(StringComparer.Ordinal);
         var digits = new List<string>();
+        var dated = false;
         foreach (var token in System.Text.RegularExpressions.Regex.Split(text.ToLowerInvariant(), "[^a-z0-9]+")) {
             if (token.Length == 0) continue;
-            if (token.All(char.IsAsciiDigit)) { if (token.Length < 8) digits.Add(token); }
+            if (token.All(char.IsAsciiDigit)) { if (token.Length < 8) digits.Add(token); else dated = true; }
             else if (token != "gpt") words.Add(token);
         }
-        return (words, digits.Count == 0 ? null : string.Join('.', digits));
+        return (words, digits.Count == 0 ? null : string.Join('.', digits), dated);
     }
 }

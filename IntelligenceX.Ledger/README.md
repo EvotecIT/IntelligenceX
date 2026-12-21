@@ -190,6 +190,9 @@ catalogs of the machines that could run it before admitting anything:
   `ask-effort-unsupported`. With no model named, the effort is checked against the client's configured default.
   A policy default the machine doesn't offer is rejected with `ask-policy-model-unsupported`. The `ask` tool adds the
   field and every valid model and effort for the target machines to the rejection.
+- Claude's list (its aliases and the models its sessions ran) is not everything the CLI accepts, so a Claude model
+  missing from it goes through unverified; its efforts are still checked. A name with a snapshot date must match
+  that exact id.
 - When any of those machines hasn't reported a catalog, a model the others lack is admitted unverified, since that
   machine might run it. `request_submit` needs `requiredProvider` when it names a model.
 - Placement skips machines whose catalog lacks the model or the effort for it.

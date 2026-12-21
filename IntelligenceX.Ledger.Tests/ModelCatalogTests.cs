@@ -62,6 +62,7 @@ public sealed class ModelCatalogTests : IDisposable {
         Assert.Equal("claude-opus-5-5", ModelAliases.Resolve("opus 5.5", claude.Models));
         Assert.Equal("claude-haiku-5-5", ModelAliases.Resolve("haiku", claude.Models));
         Assert.Equal("claude-sonnet-4-20250514", ModelAliases.Resolve("sonnet 4", [new CatalogModel("claude-sonnet-4-20250514")]));
+        Assert.Null(ModelAliases.Resolve("claude-sonnet-4-20250515", [new CatalogModel("claude-sonnet-4-20250514")]));
         Assert.Equal(["low", "medium", "high", "xhigh", "max"], claude.Models.Single(model => model.Id == "claude-opus-5-5").Efforts);
     }
 
@@ -101,6 +102,11 @@ public sealed class ModelCatalogTests : IDisposable {
 
         engine.Ask(Ask("claude") with { Provider = "claude", Model = "opus 5.5" }, Sessions);
         Assert.Equal("claude-opus-5-5", engine.LastAskPreview!.Model);
+        // Claude's list is partial: a full id it hasn't seen goes through unverified, but its effort list still applies.
+        engine.Ask(Ask("claude-new") with { Provider = "claude", Model = "claude-sonnet-5-5" }, Sessions);
+        Assert.Equal(("claude-sonnet-5-5", "unverified"), (engine.LastAskPreview!.Model, engine.LastAskPreview.Check));
+        Assert.Equal(CoordinationEngine.EffortUnsupported, Assert.Throws<CoordinationConflictException>(() =>
+            engine.Ask(Ask("claude-ultra") with { Provider = "claude", Model = "opus", Effort = "minimal" }, Sessions)).Message);
     }
 
     [Fact]
