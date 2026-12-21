@@ -18,6 +18,31 @@ public static class OpenAIModelCatalog {
     public const string DefaultRealtimeModel = "gpt-realtime-2.1";
 
     /// <summary>
+    /// Default model for full-duplex GPT-Live sessions (<c>/v1/live/sessions</c>). It accepts live video input.
+    /// </summary>
+    public const string DefaultLiveModel = "gpt-live-1.2";
+
+    /// <summary>
+    /// GPT-Live models that accept a WebRTC video track alongside microphone audio.
+    /// </summary>
+    public static IReadOnlyList<string> LiveVideoModels { get; } = new[] { DefaultLiveModel };
+
+    /// <summary>
+    /// Returns whether a GPT-Live model accepts video input.
+    /// </summary>
+    public static bool SupportsLiveVideoInput(string? model) {
+        if (string.IsNullOrWhiteSpace(model)) {
+            return false;
+        }
+        foreach (var candidate in LiveVideoModels) {
+            if (string.Equals(candidate, model!.Trim(), StringComparison.OrdinalIgnoreCase)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Current default model used by OpenAI's image-generation capability.
     /// </summary>
     public const string DefaultImageModel = "gpt-image-2";

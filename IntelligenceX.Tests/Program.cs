@@ -524,6 +524,9 @@ internal static partial class Program {
         failed += Run("Realtime session payload carries voice contract", TestRealtimeSessionPayloadCarriesVoiceContract);
         failed += Run("Realtime session validates service contract", TestRealtimeSessionValidatesServiceContract);
         failed += Run("Realtime events project text audio and errors", TestRealtimeEventsProjectTextAudioAndErrors);
+        failed += Run("Live session carries model, video offer and OAuth", TestLiveSessionCarriesModelVideoOfferAndOAuth);
+        failed += Run("Live video needs a video model and a video offer", TestLiveVideoNeedsVideoModelAndVideoOffer);
+        failed += Run("Live session uses API key and reports errors", TestLiveSessionUsesApiKeyAndReportsErrors);
         failed += Run("Stored ChatGPT auth takes precedence over Codex fallback", TestStoredChatGptAuthTakesPrecedenceOverCodexFallback);
         failed += Run("ChatGPT OAuth refresh is single-flight for shared bundles", TestChatGptOAuthRefreshIsSingleFlightForSharedBundles);
         failed += Run("Treatment prompt builder includes artifacts and contract", TestTreatmentPromptBuilderIncludesArtifactsAndContract);

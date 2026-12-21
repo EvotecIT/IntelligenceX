@@ -47,8 +47,10 @@ public final class IXRealtimeWebRTCSession: NSObject {
     public typealias EventHandler = @MainActor @Sendable (IXRealtimeEvent) async -> Void
     public typealias StateHandler = @MainActor @Sendable (IXRealtimeConnectionState) -> Void
 
-    private let secret: IXRealtimeClientSecret
-    private let exchange: any IXRealtimeSDPExchanging
+    private let credentialExpiresAt: Date?
+    private let negotiate: @Sendable (String) async throws -> IXLiveSessionAnswer
+    /// Whether the offer carries a send-only video section for GPT-Live.
+    public let sendsVideo: Bool
     private let audioSessionProfile: IXRealtimeAudioSessionProfile
     private let onEvent: EventHandler
     private let onState: StateHandler
@@ -67,6 +69,17 @@ public final class IXRealtimeWebRTCSession: NSObject {
     private var microphoneWasEnabledBeforeInterruption = false
     private var isRecoveringAudioSession = false
     private var connectionStateGate = IXRealtimeConnectionStateGate()
+    var videoSender: LKRTCRtpSender?
+    var videoSource: LKRTCVideoSource?
+    var videoTrack: LKRTCVideoTrack?
+    var videoFrameCapturer: LKRTCVideoCapturer?
+#if os(iOS) || os(macOS)
+    var cameraCapturer: LKRTCCameraVideoCapturer?
+#endif
+
+    /// The opaque GPT-Live session ID returned by `/v1/live/sessions`, or nil
+    /// for a Realtime session.
+    public private(set) var liveSessionID: String?
 
     /// Indicates whether the Realtime event channel can currently accept
     /// session updates, tool outputs, and response requests.
@@ -93,8 +106,42 @@ public final class IXRealtimeWebRTCSession: NSObject {
         onEvent: @escaping EventHandler,
         onState: @escaping StateHandler = { _ in }
     ) {
-        self.secret = secret
-        self.exchange = exchange
+        self.credentialExpiresAt = secret.expiresAt
+        self.negotiate = { offer in
+            IXLiveSessionAnswer(
+                sessionID: nil,
+                sdp: try await exchange.exchange(offer: offer, secret: secret)
+            )
+        }
+        self.sendsVideo = false
+        self.audioSessionProfile = audioSessionProfile
+        self.onEvent = onEvent
+        self.onState = onState
+        super.init()
+    }
+
+    /// Creates a GPT-Live session. The SDP offer is sent with the session
+    /// settings to `/v1/live/sessions`; when `options.sendsVideo` is set the
+    /// offer includes a send-only video section, and `startCameraVideo` or
+    /// `sendVideoFrame` can then share video without renegotiating. Decode
+    /// received events with `IXLiveEvent(_:)`.
+    public init(
+        liveClient: IXLiveClient,
+        options: IXLiveSessionOptions,
+        tools: [IXCodexToolDefinition] = [],
+        audioSessionProfile: IXRealtimeAudioSessionProfile = .voiceConversation,
+        onEvent: @escaping EventHandler,
+        onState: @escaping StateHandler = { _ in }
+    ) {
+        self.credentialExpiresAt = nil
+        self.negotiate = { offer in
+            try await liveClient.createSession(
+                options: options,
+                tools: tools,
+                offer: offer
+            )
+        }
+        self.sendsVideo = options.sendsVideo
         self.audioSessionProfile = audioSessionProfile
         self.onEvent = onEvent
         self.onState = onState
@@ -106,7 +153,7 @@ public final class IXRealtimeWebRTCSession: NSObject {
     }
 
     public func connect() async throws {
-        guard secret.expiresAt > Date() else {
+        if let credentialExpiresAt, credentialExpiresAt <= Date() {
             throw IXCodexError.authenticationRequired
         }
         disconnect()
@@ -198,6 +245,10 @@ public final class IXRealtimeWebRTCSession: NSObject {
             throw IXCodexError.invalidResponse("WebRTC microphone track could not be added")
         }
 
+        if sendsVideo {
+            try addVideoTransceiver(peer: peer, factory: peerFactory)
+        }
+
         let channel = peer.dataChannel(forLabel: "oai-events", configuration: LKRTCDataChannelConfiguration())
         channel?.delegate = self
         dataChannel = channel
@@ -213,9 +264,10 @@ public final class IXRealtimeWebRTCSession: NSObject {
         try validateConnection(generation: generation)
         try await setLocalDescription(offer, peer: peer)
         try validateConnection(generation: generation)
-        let answerSDP = try await exchange.exchange(offer: offer.sdp, secret: secret)
+        let negotiated = try await negotiate(offer.sdp)
         try validateConnection(generation: generation)
-        let answer = LKRTCSessionDescription(type: .answer, sdp: answerSDP)
+        liveSessionID = negotiated.sessionID
+        let answer = LKRTCSessionDescription(type: .answer, sdp: negotiated.sdp)
         try await setRemoteDescription(answer, peer: peer)
         try validateConnection(generation: generation)
     }
@@ -250,6 +302,8 @@ public final class IXRealtimeWebRTCSession: NSObject {
         dataChannel = nil
         let detachedLocalAudioTrack = localAudioTrack
         localAudioTrack = nil
+        let detachedVideo = detachVideo()
+        liveSessionID = nil
         let detachedRemoteAudioTracks = Array(remoteAudioTracks.values)
         remoteAudioTracks.removeAll()
         let detachedPeerConnection = peerConnection
@@ -270,6 +324,7 @@ public final class IXRealtimeWebRTCSession: NSObject {
             peerConnection: detachedPeerConnection
         )
         Task.detached(priority: .utility) {
+            detachedVideo.perform()
             teardown.perform()
             if shouldDeactivateAudioSession,
                let detachedAudioSessionOwnerID {

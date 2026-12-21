@@ -17,6 +17,10 @@
   - `IXRealtimeAudioSessionReservation.prepare(profile:)` / `release()` activate the voice audio session ahead of `connect()` with reference-counted ownership.
   - `IXURLSessionRealtimeWebSocketConnector(session:)` reuses a caller-owned `URLSession`; `defaultSessionConfiguration()` exposes the default policy.
   - `IXRealtimeClientSecretPrefetcher` mints a client secret ahead of time, hands it out once while enough lifetime remains, joins in-flight mints, and supports `invalidate()`; `IXRealtimeClientSecretRequest.minimal(options:scope:)` mints a content-free secret.
+- Support OpenAI's GPT-Live API (`/v1/live/sessions`) and `gpt-live-1.2` live video input. Realtime defaults are unchanged.
+  - .NET: `OpenAILiveClient.CreateWebRtcSessionAsync` exchanges a WebRTC offer for a Live session with an API key or the ChatGPT OAuth bundle. `OpenAIModelCatalog.DefaultLiveModel` is `gpt-live-1.2`.
+  - Swift: `IXLiveClient`, `IXLiveSessionOptions`, `IXLiveEvent` and `IXLiveClientEvent` cover the Live session request, server events, client delegation and Responses delegation tool results.
+  - Swift: `IXRealtimeWebRTCSession(liveClient:options:)` starts a Live WebRTC session. With `sendsVideo`, the offer carries a send-only H.264 video section, and `startCameraVideo(position:)`, `sendVideoFrame(_:timestampNanoseconds:)` and `stopVideo()` share the camera or custom frames without renegotiating.
 - Swift: `IXCodexResponseOptions.promptCacheKey` sets a stable `prompt_cache_key` across conversations, and `IXCodexUsage.cachedInputTokens` reports `input_tokens_details.cached_tokens`.
 
 ## 0.1.0
