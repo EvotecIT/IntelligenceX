@@ -22,11 +22,8 @@ internal static partial class CoordinationEndpoints {
         // rejection it would get, and nothing is created.
         app.MapPost(Prefix + "/ask/preview", async (CoordinationAsk ask, HttpContext http, CancellationToken ct) => {
             CoordinationValidation.Require(ask is not null && CoordinationValidation.Id(ask.Id), "invalid-ask");
-            var known = await store.ExecuteAsync((_, state) => state.Work.ContainsKey(ask!.Id), DateTimeOffset.UtcNow, ct) ||
-                await store.ArchivedAsync(ask!.Id, ct) is not null;
-            CoordinationValidation.Require(known || ask!.Images is null || ask.Images.All(images.Exists), "ask-image-unknown");
             return Results.Ok(await store.PreviewAskAsync(ask!, Caller(http), DateTimeOffset.UtcNow, ct,
-                ask.Continues is { } earlier ? await PreviousResultAsync(store, artifacts, earlier, Caller(http), ct) : null));
+                ask!.Continues is { } earlier ? await PreviousResultAsync(store, artifacts, earlier, Caller(http), ct) : null, images.Exists));
         });
         app.MapGet(Prefix + "/models", async (CancellationToken ct) => Results.Ok(await store.ModelCatalogAsync(DateTimeOffset.UtcNow, ct)));
         app.MapGet(Prefix + "/questions", async (long? afterOrder, string? provider, string? sessionId, HttpContext http, CancellationToken ct) =>

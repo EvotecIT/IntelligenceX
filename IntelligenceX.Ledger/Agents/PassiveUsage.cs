@@ -69,7 +69,7 @@ internal sealed class PassiveUsage(int maxFiles = 20000, int maxSamples = 500000
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex"));
 
     private static string? ClaudeExecutable(AgentSettings settings) =>
-        Path.IsPathFullyQualified(settings.ClaudeExecutable) ? settings.ClaudeExecutable : AgentInstaller.Find("claude");
+        Path.IsPathFullyQualified(settings.ClaudeExecutable) ? settings.ClaudeExecutable : AgentInstaller.Find(settings.ClaudeExecutable);
 
     private static IEnumerable<string> ClaudeSearch() =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)

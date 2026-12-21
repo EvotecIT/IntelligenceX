@@ -137,11 +137,15 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         return title;
     }
 
+    /// <summary>Runs the ask's admission on a copy of the state, without housekeeping, so nothing is written.
+    /// <paramref name="imageExists"/> checks a new ask's image ids as the ask endpoint does.</summary>
     internal async Task<CoordinationAskPreview> PreviewAskAsync(CoordinationAsk ask, CoordinationPrincipal caller, DateTimeOffset now,
-        CancellationToken token, string? previousResult = null) {
+        CancellationToken token, string? previousResult = null, Func<string, bool>? imageExists = null) {
         // The title is checked as the ask would check it, and against the saved one when the id is already recorded.
         var title = AskTitle(ask);
         return await ExecuteAsync(ask?.Id, (engine, state, archived) => {
+            CoordinationValidation.Require(state.Work.ContainsKey(ask!.Id) || archived is not null || ask.Images is null ||
+                imageExists is null || ask.Images.All(imageExists), "ask-image-unknown");
             var copy = JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.Serialize(state, Json), Json)!;
             copy.Policy.AllowedRepositoryOwners = state.Policy.AllowedRepositoryOwners.ToArray();
             copy.BranchRepositoryIdentities = new(state.BranchRepositoryIdentities, StringComparer.Ordinal);
@@ -155,20 +159,20 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             return preview.LastAskPreview ?? new CoordinationAskPreview(work.Request.RequiredProvider ?? work.Provider ?? "unknown", "recorded",
                 work.Request.Capability, work.Request.MachineId ?? work.Machine, work.Request.Helper?.Model, "recorded",
                 work.Request.Helper?.Effort, "recorded");
-        }, now, token, title, checkLegacyImport: ask?.MachineId is null, compareTitleOnly: true);
+        }, now, token, title, checkLegacyImport: ask?.MachineId is null, preview: true);
     }
 
     private async Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
         DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,
         bool checkLegacyImport = false, bool includePrWatches = false, string? discussionId = null, string? discussionBudget = null,
-        bool compareTitleOnly = false) {
+        bool preview = false) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         var aliases = ProjectContext is null ? null : await ProjectContext.RepositoryAliasesAsync(token);
         await _gate.WaitAsync(token);
         try {
             await using var db = await _database.OpenSessionAsync(path, token);
             List<CoordinationArchiveEntry>? archived = null;
-            var sweep = discussionId == null && now >= _nextDiscussionSweep;
+            var sweep = !preview && discussionId == null && now >= _nextDiscussionSweep;
             var committed = await db.RunInTransactionAsync(async (tx, ct) => {
                 var (state, value, migrateOwners, discussions) = await ReadProjectionAsync(tx, ct);
                 var policyRevision = state.Policy.Revision;
@@ -282,7 +286,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                         var existing = await tx.ExecuteScalarAsync("SELECT title FROM coordination_ask_titles WHERE request=@request",
                             new Dictionary<string, object?> { ["request"] = requestId }, ct);
                         CoordinationValidation.Require(existing as string == askTitle, "request-id-conflict");
-                    } else if (!compareTitleOnly) await tx.ExecuteNonQueryAsync("INSERT INTO coordination_ask_titles(request,title) VALUES(@request,@title)", args, ct);
+                    } else if (!preview) await tx.ExecuteNonQueryAsync("INSERT INTO coordination_ask_titles(request,title) VALUES(@request,@title)", args, ct);
                 }
                 var updated = JsonSerializer.Serialize(state, Json);
                 if (updated != value) await tx.ExecuteNonQueryAsync("UPDATE coordination_state SET json=@json WHERE id=1",

@@ -87,17 +87,20 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         "effort after policy routing and alias resolution, where each came from (ask, policy, policy-codex-default or client-default), " +
         "whether a reported model list confirmed them (check: verified or unverified) and the models the chosen provider offers on the machines " +
         "that could run it. Takes the same options as ask; task is optional, and images are not uploaded. An option the ask would reject is " +
-        "rejected here the same way. With id, it shows the ask already recorded under that id.")]
+        "rejected here the same way. request_status shows an ask already recorded.")]
     public async Task<CoordinationAskPreview> AskPreview(string? task = null, string? machine = null, string? provider = null,
         string? kind = null, string? capability = null, string? project = null, string? branch = null, string? commit = null,
         string? model = null, string? effort = null, string? output = null, string? continues = null,
-        string? sessionId = null, string? sessionProvider = null, CancellationToken token = default, string? id = null,
+        string? sessionId = null, string? sessionProvider = null, CancellationToken token = default,
         string? sessionAddress = null, string? displayTitle = null, string? pullRequest = null) {
         (string Provider, string SessionId) session;
         try { session = CurrentSession(sessionId, sessionProvider); }
-        catch (McpException) { session = ("codex", "ask-preview"); } // A preview creates nothing, so it needs no return session.
+        // A preview creates nothing, so it needs no return session; options that name one are still checked as ask checks them.
+        catch (McpException error) when (error.Message.Contains("\"session-unknown\"", StringComparison.Ordinal)) {
+            session = ("codex", "ask-preview");
+        }
         var checkout = GitSource();
-        var previewId = id ?? "preview-" + Guid.NewGuid().ToString("N");
+        var previewId = "preview-" + Guid.NewGuid().ToString("N");
         // Sent where the ask would go: the local store for a follow-up to a local ask, or when the Ledger can't be reached.
         async Task<CoordinationAskPreview> On(LedgerReadClient ledger, string? routedMachine) {
             var target = await SourceAsync(ledger, project, branch, commit, output, checkout, token).ConfigureAwait(false);
@@ -106,7 +109,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
                 sessionAddress, continues, model, effort, output) { DisplayTitle = displayTitle, PullRequest = pullRequest }, token).ConfigureAwait(false);
         }
         // A preview creates nothing, so an unreachable Ledger leaves nothing to retry or fall back to.
-        try { return await RouteAsync(On, preview => preview, fresh: id is null, machine, previewId, token, continues, recoverable: false).ConfigureAwait(false); }
+        try { return await RouteAsync(On, preview => preview, fresh: true, machine, previewId, token, continues, recoverable: false).ConfigureAwait(false); }
         catch (LedgerUnreachableException error) { throw Unreachable.Exception(error); }
         catch (CoordinationCommandRejectedException error) when (ModelRejection(error.ErrorCode) is not null) {
             throw new McpException(await ModelRejectionAsync(client, error.ErrorCode, machine, provider, model, effort, token).ConfigureAwait(false));
