@@ -292,6 +292,45 @@ final class IXLiveWebRTCVideoTests: XCTestCase {
     }
 
     @MainActor
+    func testStopVideoCancelsAScreenStartWaitingForStaleCleanup() async {
+        let session = Self.secretSession()
+        let firstGate = VideoTestGate()
+        let secondGate = VideoTestGate()
+        let log = VideoTestLog()
+        session.screenStopOverride = {}
+        await secondGate.release()
+        let first = Task { @MainActor in
+            try await session.runScreenStart(
+                Self.screenStart(session, gate: firstGate, log: log, name: "first")
+            )
+        }
+        await firstGate.waitUntilStarted()
+        await session.stopVideo()
+
+        let second = Task { @MainActor in
+            try await session.runScreenStart(
+                Self.screenStart(session, gate: secondGate, log: log, name: "second")
+            )
+        }
+        await Task.yield()
+        // The second start is waiting for the first one's cleanup.
+        await session.stopVideo()
+        await firstGate.release()
+
+        _ = try? await first.value
+        do {
+            try await second.value
+            XCTFail("A start waiting for cleanup must be cancelled by stopVideo()")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+        XCTAssertFalse(session.isCapturingScreen)
+        let entries = await log.entries
+        XCTAssertEqual(entries, ["start first", "stop first"])
+    }
+
+    @MainActor
     func testStopVideoCancelsAScreenStartThatHasNotRunYet() async {
         let session = Self.secretSession()
         let log = VideoTestLog()

@@ -246,39 +246,44 @@ extension IXRealtimeWebRTCSession {
         }
     }
 
-    /// Runs one screen start at a time. A repeated request while ReplayKit is
-    /// still starting joins that start if it still owns the current video
-    /// operation; a start made stale by `stopVideo()` or a camera start is
-    /// left to clean up and replaced. Once the capture is running, a repeated
-    /// request keeps it.
+    /// Runs one screen start at a time. Like every video start and stop, a
+    /// request takes its video operation synchronously when it is made,
+    /// before any suspension, so any later start, `stopVideo()` or
+    /// `disconnect()` cancels it.
     ///
-    /// The operation is taken before the start is scheduled, so a
-    /// `stopVideo()` that runs before the scheduled task does cancels it.
-    /// A cancelled caller gets `CancellationError` but does not stop a
-    /// capture other callers may share; `stopVideo()` stops it.
+    /// A repeated request while ReplayKit is still starting joins that start
+    /// if it still owns the current operation. A start made stale by
+    /// `stopVideo()` or a camera start is awaited for its cleanup by the new
+    /// start, which then checks its own operation again. Once the capture is
+    /// running, a repeated request keeps it. A cancelled caller gets
+    /// `CancellationError` but does not stop a capture other callers may
+    /// share; `stopVideo()` stops it.
     func runScreenStart(
         _ start: @escaping @MainActor (IXRealtimeVideoOperation) async throws -> Void
     ) async throws {
-        while let pending = pendingScreenStart {
-            if pending.operation == currentVideoOperation {
-                screenStartJoinObserver?()
-                try await pending.task.value
-                try Task.checkCancellation()
-                return
-            }
-            _ = try? await pending.task.value
-            if pendingScreenStart?.task == pending.task {
-                pendingScreenStart = nil
-            }
-        }
-        if isCapturingScreen {
-            // Cancel any camera start still in progress; the running capture
-            // keeps the recorder.
-            _ = beginVideoOperation()
+        if let pending = pendingScreenStart,
+           pending.operation == currentVideoOperation {
+            screenStartJoinObserver?()
+            try await pending.task.value
+            try Task.checkCancellation()
             return
         }
+        let stale = pendingScreenStart?.task
+        // Cancels any older camera or screen start.
         let operation = beginVideoOperation()
-        let task = Task { @MainActor in try await start(operation) }
+        if stale == nil, isCapturingScreen {
+            return
+        }
+        let task = Task { @MainActor in
+            if let stale {
+                _ = try? await stale.value
+                try self.validateVideoOperation(operation)
+                if self.isCapturingScreen {
+                    return
+                }
+            }
+            try await start(operation)
+        }
         pendingScreenStart = IXRealtimePendingScreenStart(task: task, operation: operation)
         screenStartScheduledObserver?()
         defer {
