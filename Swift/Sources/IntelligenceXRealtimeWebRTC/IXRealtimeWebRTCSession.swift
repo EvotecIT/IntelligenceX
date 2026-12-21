@@ -83,6 +83,12 @@ public final class IXRealtimeWebRTCSession: NSObject {
     var screenStopOverride: (@MainActor () async -> Void)?
 #endif
     var videoOperationGeneration: UInt64 = 0
+    var videoStartsInFlight = 0
+    var videoStartWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Stops a detached session's ReplayKit capture. A new screen start waits
+    /// for it so the old stop cannot end the new capture.
+    var screenTeardownTask: Task<Void, Never>?
+    private var liveSessionStarted = false
 
     /// The opaque GPT-Live session ID returned by `/v1/live/sessions`, or nil
     /// for a Realtime session.
@@ -92,7 +98,14 @@ public final class IXRealtimeWebRTCSession: NSObject {
     /// session updates, tool outputs, and response requests.
     public var isReady: Bool {
         peerConnection?.connectionState == .connected &&
-            dataChannel?.readyState == .open
+            dataChannel?.readyState == .open &&
+            hasStartedLiveSession
+    }
+
+    /// GPT-Live accepts commands only after `session.started`; Realtime
+    /// sessions are ready as soon as the transport is.
+    var hasStartedLiveSession: Bool {
+        !waitsForICEGathering || liveSessionStarted
     }
 
     /// Controls whether the local microphone track is sent to Realtime without
@@ -318,6 +331,7 @@ public final class IXRealtimeWebRTCSession: NSObject {
         localAudioTrack = nil
         let detachedVideo = detachVideo()
         liveSessionID = nil
+        liveSessionStarted = false
         let detachedRemoteAudioTracks = Array(remoteAudioTracks.values)
         remoteAudioTracks.removeAll()
         let detachedPeerConnection = peerConnection
@@ -366,8 +380,19 @@ public final class IXRealtimeWebRTCSession: NSObject {
             guard let event = try? IXRealtimeEvent(data: pending.data) else {
                 continue
             }
+            observeLiveEvent(event)
             await onEvent(event)
             guard pending.generation == lifecycleGeneration else { return }
+        }
+    }
+
+    /// Marks a GPT-Live session ready once `session.started` arrives, and
+    /// reports `.connected` then if the transport is already open.
+    func observeLiveEvent(_ event: IXRealtimeEvent) {
+        guard waitsForICEGathering, event.type == "session.started" else { return }
+        liveSessionStarted = true
+        if isReady {
+            reportState(.connected)
         }
     }
 
@@ -626,7 +651,9 @@ extension IXRealtimeWebRTCSession: LKRTCDataChannelDelegate {
     nonisolated public func dataChannelDidChangeState(_ dataChannel: LKRTCDataChannel) {
         Task { @MainActor [weak self] in
             guard let self, dataChannel === self.dataChannel else { return }
-            if dataChannel.readyState == .open { self.reportState(.connected) }
+            if dataChannel.readyState == .open, self.hasStartedLiveSession {
+                self.reportState(.connected)
+            }
             if dataChannel.readyState == .closed { self.reportState(.disconnected) }
         }
     }
@@ -738,7 +765,7 @@ extension IXRealtimeWebRTCSession: LKRTCPeerConnectionDelegate {
             // open yet. `dataChannelDidChangeState` is the readiness signal used
             // before callers send session configuration or tool events.
             case .connected:
-                if self.dataChannel?.readyState == .open {
+                if self.dataChannel?.readyState == .open, self.hasStartedLiveSession {
                     self.reportState(.connected)
                 }
             // Report transport loss even when ICE may recover later. Clients

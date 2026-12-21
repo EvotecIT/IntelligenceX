@@ -162,6 +162,94 @@ final class IXLiveWebRTCVideoTests: XCTestCase {
     }
 
     @MainActor
+    func testNewerCameraStartWaitsForASupersededStartToStop() async throws {
+        let session = Self.secretSession()
+        let gate = VideoTestGate()
+        let log = VideoTestLog()
+        let first = session.beginVideoOperation()
+        let older = Task { @MainActor in
+            try await session.completeVideoStart(first) {
+                await gate.wait()
+            } cancel: {
+                await log.append("stop older")
+            }
+        }
+        await gate.waitUntilStarted()
+
+        let second = session.beginVideoOperation()
+        let newer = Task { @MainActor in
+            await session.waitForPendingVideoStarts()
+            try await session.completeVideoStart(second) {
+                await log.append("start newer")
+            } cancel: {
+                await log.append("stop newer")
+            }
+        }
+        await Task.yield()
+        await gate.release()
+
+        _ = try? await older.value
+        try await newer.value
+        let entries = await log.entries
+        XCTAssertEqual(entries, ["stop older", "start newer"])
+    }
+
+    @MainActor
+    func testScreenStartWaitsForTheDetachedScreenStop() async {
+        let session = Self.secretSession()
+        let gate = VideoTestGate()
+        let log = VideoTestLog()
+        session.screenStopOverride = {
+            await gate.wait()
+            await log.append("stop old capture")
+        }
+        await gate.release()
+        session.isCapturingScreen = true
+        session.disconnect()
+        XCTAssertFalse(session.isCapturingScreen)
+
+        let start = Task { @MainActor in
+            await session.waitForScreenTeardown()
+            await log.append("start new capture")
+        }
+        await start.value
+
+        let entries = await log.entries
+        XCTAssertEqual(entries, ["stop old capture", "start new capture"])
+    }
+
+    @MainActor
+    func testRepeatedScreenStartKeepsTheRunningCapture() async throws {
+        let session = Self.secretSession()
+        session.isCapturingScreen = true
+
+        try await session.startScreenVideo()
+
+        XCTAssertTrue(session.isCapturingScreen)
+    }
+
+    @MainActor
+    func testLiveSessionIsNotReadyBeforeSessionStarted() throws {
+        let live = IXRealtimeWebRTCSession(
+            liveClient: Self.liveClient(recorder: LiveOfferRecorder()),
+            options: .init(instructions: "Hi."),
+            onEvent: { _ in }
+        )
+        XCTAssertFalse(live.hasStartedLiveSession)
+
+        live.observeLiveEvent(try IXRealtimeEvent(
+            data: Data(#"{"type":"session.updated"}"#.utf8)
+        ))
+        XCTAssertFalse(live.hasStartedLiveSession)
+        live.observeLiveEvent(try IXRealtimeEvent(
+            data: Data(#"{"type":"session.started","session":{"id":"live_1"}}"#.utf8)
+        ))
+        XCTAssertTrue(live.hasStartedLiveSession)
+
+        XCTAssertTrue(Self.secretSession().hasStartedLiveSession)
+    }
+
+    @MainActor
     private static func secretSession() -> IXRealtimeWebRTCSession {
         IXRealtimeWebRTCSession(
             secret: .init(value: "test-secret", expiresAt: .distantFuture, model: "test-model"),
@@ -226,5 +314,13 @@ private actor VideoTestFlag {
 
     func set() {
         value = true
+    }
+}
+
+private actor VideoTestLog {
+    private(set) var entries: [String] = []
+
+    func append(_ entry: String) {
+        entries.append(entry)
     }
 }

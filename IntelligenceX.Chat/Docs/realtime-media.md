@@ -107,9 +107,10 @@ let session = IXRealtimeWebRTCSession(
 try await session.connect()
 ```
 
-`connect()` returns once the SDP answer is applied, before the event channel opens. Send events only after
-`onState` reports `.connected` (or `session.isReady` is true). Tell the model about the camera only after
-`startCameraVideo` succeeds, for example from `connectionChanged`:
+`connect()` returns once the SDP answer is applied, before GPT-Live has started the session. For Live
+sessions, `onState` reports `.connected` and `session.isReady` becomes true only after the event channel is
+open and `session.started` has arrived, so send commands from that point. Tell the model about the camera
+only after `startCameraVideo` succeeds, for example from `connectionChanged`:
 
 ```swift
 if state == .connected, session.isReady {

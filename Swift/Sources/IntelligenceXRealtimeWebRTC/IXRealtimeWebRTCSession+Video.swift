@@ -121,11 +121,36 @@ extension IXRealtimeWebRTCSession {
         cancel: () async -> Void
     ) async throws {
         try validateVideoOperation(operation)
+        videoStartsInFlight += 1
+        defer { finishVideoStart() }
         try await start()
         guard currentVideoOperation == operation else {
             await cancel()
             throw CancellationError()
         }
+    }
+
+    /// Waits until earlier capture starts have finished, including stopping
+    /// a superseded one, so a newer start never shares a capturer that an
+    /// older start is about to stop.
+    func waitForPendingVideoStarts() async {
+        while videoStartsInFlight > 0 {
+            await withCheckedContinuation { videoStartWaiters.append($0) }
+        }
+    }
+
+    private func finishVideoStart() {
+        videoStartsInFlight -= 1
+        guard videoStartsInFlight == 0 else { return }
+        let waiters = videoStartWaiters
+        videoStartWaiters.removeAll()
+        waiters.forEach { $0.resume() }
+    }
+
+    /// Waits for a previous session's ReplayKit stop before a new screen
+    /// capture starts on the shared recorder.
+    func waitForScreenTeardown() async {
+        await screenTeardownTask?.value
     }
 
     /// Stops sharing video. The call keeps running and video can be started
@@ -155,6 +180,8 @@ extension IXRealtimeWebRTCSession {
         try attachVideoTrack()
         guard let videoSource else { return }
         let operation = beginVideoOperation()
+        await waitForPendingVideoStarts()
+        try validateVideoOperation(operation)
         await stopScreenCapture()
         try validateVideoOperation(operation)
         let devices = LKRTCCameraVideoCapturer.captureDevices()
@@ -205,10 +232,20 @@ extension IXRealtimeWebRTCSession {
     /// own windows are captured; sharing the whole device needs a broadcast
     /// upload extension that passes frames to `sendVideoFrame`.
     public func startScreenVideo(maximumDimension: Int32 = 1280) async throws {
+        // Already sharing: keep the running capture, which owns the recorder,
+        // and cancel any camera start still in progress.
+        if isCapturingScreen {
+            _ = beginVideoOperation()
+            return
+        }
         try attachVideoTrack()
         guard let videoSource, let videoFrameCapturer else { return }
         let operation = beginVideoOperation()
+        await waitForPendingVideoStarts()
+        try validateVideoOperation(operation)
         await stopCameraCapture()
+        try validateVideoOperation(operation)
+        await waitForScreenTeardown()
         try validateVideoOperation(operation)
         let recorder = RPScreenRecorder.shared()
         guard recorder.isAvailable else {
@@ -288,14 +325,26 @@ extension IXRealtimeWebRTCSession {
 #if os(iOS) || os(macOS)
         let camera = cameraCapturer
         cameraCapturer = nil
-        let screen = isCapturingScreen
-        isCapturingScreen = false
+        if isCapturingScreen {
+            isCapturingScreen = false
+            // ReplayKit's recorder is shared, so this stop is kept and awaited
+            // by the next screen start instead of running unordered.
+            let previous = screenTeardownTask
+            let stopOverride = screenStopOverride
+            screenTeardownTask = Task { @MainActor in
+                await previous?.value
+                if let stopOverride {
+                    await stopOverride()
+                } else {
+                    try? await RPScreenRecorder.shared().stopCapture()
+                }
+            }
+        }
 #endif
         videoSender?.track = nil
         let teardown = IXRealtimeWebRTCVideoTeardown(track: videoTrack)
 #if os(iOS) || os(macOS)
         teardown.camera = camera
-        teardown.stopsScreenCapture = screen
 #endif
         videoSender = nil
         videoSource = nil
@@ -310,7 +359,6 @@ final class IXRealtimeWebRTCVideoTeardown: @unchecked Sendable {
     private let track: LKRTCVideoTrack?
 #if os(iOS) || os(macOS)
     var camera: LKRTCCameraVideoCapturer?
-    var stopsScreenCapture = false
 #endif
 
     init(track: LKRTCVideoTrack?) {
@@ -320,9 +368,6 @@ final class IXRealtimeWebRTCVideoTeardown: @unchecked Sendable {
     func perform() {
 #if os(iOS) || os(macOS)
         camera?.stopCapture()
-        if stopsScreenCapture {
-            RPScreenRecorder.shared().stopCapture(handler: nil)
-        }
 #endif
         track?.isEnabled = false
     }
