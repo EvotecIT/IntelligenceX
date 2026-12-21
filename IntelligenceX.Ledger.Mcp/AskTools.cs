@@ -35,7 +35,10 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         "continues: the id of an earlier Codex ask of yours; the helper carries on from that conversation (a forked copy) on the same machine. " +
         "The Ledger policy picks a model and effort for each kind of work and provider (for example Sonnet for reviews, Opus for " +
         "implementation and design reviews); model and effort (low, medium, high, xhigh, max; ultra and persistent are Codex only) override that " +
-        "choice for this ask, for Codex or Claude, such as model \"opus\" for a risky review. kind: engine (default), review, visual, quick. " +
+        "choice for this ask, for Codex or Claude, such as model \"opus\" for a risky review. model takes an exact id or a short name such as " +
+        "\"sol\", \"astra 6.3\" or \"terra\", resolved to the exact id the target machine's client lists; a model or effort that machine " +
+        "can't use is rejected before anything starts, with the valid choices. ask_preview shows what an ask would get, and the models tool " +
+        "lists every machine's models and the policy defaults. kind: engine (default), review, visual, quick. " +
         "output: \"review\" for a merge-gate review of the branch at the commit, returned as JSON with pass, verdict, failedChecks, findings and validation. " +
         "output: \"visual-review\" asks Claude for a design verdict (approve, changes or blocked, with findings) on the images you attach and, " +
         "where the task says how to reach it, the running product; name a machine that renders the target natively. " +
@@ -81,7 +84,73 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
                 DisplayTitle = displayTitle, Images = uploaded, PullRequest = pullRequest
             }, token).ConfigureAwait(false);
         }
-        return await Command(RouteAsync(On, id is null, machine, askId, token, continues), askId, retried: id is not null).ConfigureAwait(false);
+        async Task<CoordinationWork> Checked() {
+            try { return await RouteAsync(On, id is null, machine, askId, token, continues).ConfigureAwait(false); }
+            catch (CoordinationCommandRejectedException error) when (ModelRejection(error.ErrorCode) is not null) {
+                throw new McpException(await ModelRejectionAsync(client, error.ErrorCode, machine, provider, model, effort, token).ConfigureAwait(false));
+            }
+        }
+        return await Command(Checked(), askId, retried: id is not null).ConfigureAwait(false);
+    }
+
+    [McpServerTool(Name = "ask_preview", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Show what an ask with these options would get, without creating anything: the provider, machine, the exact model and " +
+        "effort after policy routing and alias resolution, where each came from (ask, policy, policy-codex-default or client-default), " +
+        "whether a reported model list confirmed them (check: verified or unverified) and the models the chosen provider offers on the machines " +
+        "that could run it. Takes the same options as ask; task is optional. An option the ask would reject is rejected here the same way.")]
+    public async Task<CoordinationAskPreview> AskPreview(string? task = null, string? machine = null, string? provider = null,
+        string? kind = null, string? capability = null, string? project = null, string? branch = null, string? commit = null,
+        string? model = null, string? effort = null, string? output = null, string? continues = null,
+        string? sessionId = null, string? sessionProvider = null, CancellationToken token = default) {
+        (string Provider, string SessionId) session;
+        try { session = CurrentSession(sessionId, sessionProvider); }
+        catch (McpException) { session = ("codex", "ask-preview"); } // A preview creates nothing, so it needs no return session.
+        var target = Source(project, branch, commit, output, GitSource);
+        var preview = new CoordinationAsk("preview-" + Guid.NewGuid().ToString("N"), string.IsNullOrWhiteSpace(task) ? "Preview." : task,
+            target.Project, target.Branch, target.Commit, session.Provider, session.SessionId, machine, provider, kind, capability,
+            null, continues, model, effort, output);
+        try { return await client.PreviewAskAsync(preview, token).ConfigureAwait(false); }
+        catch (CoordinationCommandRejectedException error) when (ModelRejection(error.ErrorCode) is not null) {
+            throw new McpException(await ModelRejectionAsync(client, error.ErrorCode, machine, provider, model, effort, token).ConfigureAwait(false));
+        } catch (CoordinationCommandRejectedException error) {
+            throw new McpException(Hints.TryGetValue(error.ErrorCode, out var hint)
+                ? JsonSerializer.Serialize(new { outcome = "rejected", error = error.ErrorCode, hint })
+                : JsonSerializer.Serialize(new { outcome = "rejected", error = error.ErrorCode }));
+        }
+    }
+
+    /// <summary>The field a model rejection is about, or null for any other rejection.</summary>
+    internal static string? ModelRejection(string error) => error switch {
+        "ask-model-unsupported" => "model",
+        "ask-policy-model-unsupported" => "policy",
+        "ask-effort-unsupported" => "effort",
+        _ => null
+    };
+
+    /// <summary>A model rejection with the models and efforts the machines that could run the ask offer, so the caller can
+    /// pick one without another round trip. Without a catalog to read it falls back to the plain hint.</summary>
+    internal static async Task<string> ModelRejectionAsync(LedgerReadClient ledger, string error, string? machine, string? provider,
+        string? model, string? effort, CancellationToken token) {
+        var field = ModelRejection(error)!;
+        var hint = field switch {
+            "model" => "model is not one the target machine's client offers. Use an id or short name from choices, or omit model for the policy default.",
+            "policy" => "The policy's default model for this kind of work is not one the target machine offers. Pass model from choices, " +
+                "or change ask.models.<kind>.<provider>.model in the Ledger policy.",
+            _ => "effort is not one the chosen model accepts on the target machine. Use one of the efforts listed with the model in choices."
+        };
+        try {
+            var catalog = await ledger.AskModelsAsync(token).ConfigureAwait(false);
+            var choices = catalog.Machines.Where(m => machine is null || m.Machine == machine)
+                .SelectMany(m => m.Providers.Where(p => provider is null || p.Provider == provider)
+                    .Select(p => new { machine = m.Machine, provider = p.Provider, defaultModel = p.DefaultModel,
+                        models = p.Models.Select(x => new { id = x.Id, name = x.Name, efforts = x.Efforts }).ToArray() }))
+                .ToArray();
+            return JsonSerializer.Serialize(new { outcome = "rejected", error, field = field == "policy" ? "model" : field,
+                requested = field == "effort" ? effort : model, hint, choices });
+        } catch (Exception failure) when (failure is HttpRequestException or IOException or JsonException or
+            InvalidDataException or TaskCanceledException or LedgerUnreachableException) {
+            return JsonSerializer.Serialize(new { outcome = "rejected", error, field = field == "policy" ? "model" : field, hint });
+        }
     }
 
     /// <summary>Sends an ask to the Ledger, or to this machine's local store: always when the local store already holds
@@ -334,6 +403,9 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         ["invalid-checkpoint-branch"] = "branch is a branch name of at most 200 characters.",
         ["invalid-checkpoint-commit"] = "commit is the full 40- or 64-character SHA, not a short one.",
         ["project-not-authorized"] = "This machine's sessions may not ask about that project. It has to be added to the Ledger's coordination configuration.",
+        ["ask-model-unsupported"] = "model is not one the target machine's client offers. The models tool lists every machine's models.",
+        ["ask-policy-model-unsupported"] = "The policy's default model for this kind of work is not offered on the target machine. Pass model, or change the policy.",
+        ["ask-effort-unsupported"] = "effort is not one the chosen model accepts. The models tool lists each model's efforts.",
         ["ask-machine-unknown"] = "machine is one of the machines in the Ledger policy (the policy tool lists them).",
         ["ask-provider-unavailable"] = "No machine with that capability may start that provider. Omit provider or pick another machine.",
         ["ask-continues-running"] = "The earlier ask has not finished. request_status shows what it waits for: answer its question with " +

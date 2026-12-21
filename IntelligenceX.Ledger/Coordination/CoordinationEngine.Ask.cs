@@ -11,6 +11,9 @@ public sealed partial class CoordinationEngine {
     private const int MaximumUsagePerRequest = 256;
 
     private static bool IsAsk(CoordinationWork work) => work.Origin == AskOrigin;
+
+    /// <summary>What the last ask this engine admitted resolved to; the preview endpoint runs an ask on a copy and reads it.</summary>
+    internal CoordinationAskPreview? LastAskPreview { get; private set; }
     private static bool Text(string? value) => !string.IsNullOrWhiteSpace(value) && Encoding.UTF8.GetByteCount(value) <= MaximumTextBytes;
     private static string QuestionKey(string requestId, int number) => requestId + "#" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -62,7 +65,8 @@ public sealed partial class CoordinationEngine {
             (ask.Provider is null || work.Request.RequiredProvider == ask.Provider) &&
             (ask.Capability is null || work.Request.Capability == ask.Capability) &&
             // Model and effort the policy chose are recorded on the work, so a retry that left them out still matches.
-            work.Request.Helper?.ContinuesRequestId == ask.Continues && (ask.Model is null || work.Request.Helper?.Model == ask.Model) &&
+            work.Request.Helper?.ContinuesRequestId == ask.Continues && (ask.Model is null || work.Request.Helper?.Model == ask.Model ||
+                work.Request.Helper?.Model is { } stored && ModelNames(work.Request.RequiredProvider, ask.Model, stored)) &&
             (ask.Effort is null || work.Request.Helper?.Effort == ask.Effort) && work.Request.Helper?.Output == ask.Output &&
             (work.Request.Helper?.Images ?? []).SequenceEqual(ask.Images ?? [], StringComparer.Ordinal) &&
             work.Request.Helper?.PullRequest == pullRequest;
@@ -131,6 +135,18 @@ public sealed partial class CoordinationEngine {
         // Everything is resolved now, including Codex's older global defaults, so a later policy edit never changes this ask.
         var model = ask.Model ?? choice?.Model ?? (provider == "codex" ? state.Policy.Ask.CodexModel : null);
         var effort = ask.Effort ?? choice?.Effort ?? (provider == "codex" ? state.Policy.Ask.CodexEffort : null);
+        // Checked against what the clients on the machines that could run it offer, so a model or effort the account can't
+        // use is refused here instead of failing inside the helper's first turn. Aliases become the exact id.
+        var runners = state.Policy.Machines.Where(m => Offers(m, provider!)).Select(m => m.Id).ToArray();
+        var checkedModel = CheckModel(provider!, runners, model, effort, fromAsk: ask.Model is not null);
+        LastAskPreview = new(provider!, kind, capability!, ask.MachineId ?? LocalAskMachine, checkedModel.Model,
+            ask.Model is not null ? "ask" : choice?.Model is not null ? "policy" : model is not null ? "policy-codex-default" : "client-default",
+            effort, ask.Effort is not null ? "ask" : choice?.Effort is not null ? "policy" : effort is not null ? "policy-codex-default" : "client-default") {
+            RequestedModel = ask.Model is not null && ask.Model != checkedModel.Model ? ask.Model : null,
+            Check = checkedModel.Verified ? "verified" : "unverified",
+            Choices = runners.Select(id => new MachineModels(id, null, Catalog(id, provider!) is { } listed ? [listed] : [])).ToArray()
+        };
+        model = checkedModel.Model;
         var checkpoint = new WorkCheckpoint(ask.Project, ask.Branch, ask.Commit, watchedReviewUrl, AskOrigin,
             watchedBase is null ? AskOrigin : WatchedReviewSource.Reference(watchedBase));
         var goalId = "ask-" + ask.Id;

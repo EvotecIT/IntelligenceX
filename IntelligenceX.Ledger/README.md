@@ -153,7 +153,7 @@ The report is separate from per-request `ask_usage`. Adding the two can count th
 
 The agent reads local Codex sessions, archives and Claude project logs at startup, then checks for appended
 records every ten minutes. It calls no models, starts no assessment jobs and changes no routing settings.
-Only aggregate snapshots go to the writer. Restarting the writer clears the snapshots until agents refresh.
+This report sends only aggregate snapshots to the writer. Restarting the writer clears the snapshots until agents refresh.
 A null machine observation means no recent upload. The report depends on retained logs and can change when
 files are removed. Check incomplete files, missing counters and truncation before comparing rows.
 
@@ -162,6 +162,47 @@ Input includes cached reads and cache writes. Reasoning is part of output. Optio
 The median and 90th percentile measure input plus output per session per UTC day within each group. A session
 using two efforts contributes separately to each. Neither the sample count nor a session-day measures completed
 tasks, subscription quota, or quality. Avoid comparing different workloads as if they were identical.
+
+### Check and choose models
+
+Each machine's agent also reports which models its clients offer, every ten minutes with the usage snapshot:
+
+- Codex: the model list Codex writes to `models_cache.json` in its home for the signed-in account (listed models
+  only, with the reasoning efforts each accepts), and the default `model` from the top of `config.toml`.
+- Claude: the aliases and efforts `claude --help` prints, and the exact models the machine's Claude sessions ran.
+
+The agent reads these files and help text only. It starts no model, probes no sign-in and reads no credentials. The
+writer keeps the latest catalog per machine in SQLite, so checks work straight after a restart. A catalog older than
+six hours is ignored.
+
+Read them with `ix_ledger.models` (`GET /api/ledger/v1/models`), which also returns the policy's default model and
+effort per kind of work and provider.
+
+When an ask, `request_submit` or a pull-request review names a model or effort, the writer checks it against the
+catalogs of the machines that could run it before admitting anything:
+
+- A short name resolves to the exact id the client lists. Words and version must match the id or display name, so
+  `sol 6.2` and `sol-6.2` become `gpt-6.2-sol`, `astra 6.3` becomes `gpt-6.3-astra`, and a bare family such as `terra`
+  takes the client's preferred model of that family. Claude aliases such as `opus` stay as they are, because the
+  Claude CLI resolves them itself.
+- A model no machine offers is rejected with `ask-model-unsupported`, and an effort the model doesn't accept with
+  `ask-effort-unsupported`. With no model named, the effort is checked against the client's configured default.
+  A policy default the machine doesn't offer is rejected with `ask-policy-model-unsupported`. The `ask` tool adds the
+  field and every valid model and effort for the target machines to the rejection.
+- A machine that hasn't reported a catalog is not checked, so asks to it behave as before.
+- Placement skips machines whose catalog lacks the request's model.
+
+`ix_ask.ask_preview` takes the same options as `ask` and returns the provider, machine, exact model and effort the ask
+would get, where each came from (`ask`, `policy`, `policy-codex-default` or `client-default`), whether a catalog
+confirmed them, and the choices. It creates nothing.
+
+Defaults live in the Ledger policy under `ask.models.<kind>.<provider>` (`model` and `effort`), with
+`ask.codexModel`/`ask.codexEffort` as Codex fallbacks. Change one with a policy path, for example
+`ledger policy set ask.models.review.codex.model gpt-6.2-sol`. An ask's own `model` and `effort` override them.
+
+The observed model and effort of each session, read from its machine's session logs, appear in `session_status`
+(`model`), in `work_status` and the work view rows (`model`), and as tokens per model over the last day in
+`budget_status` (`models`). These reports carry native session ids with the model, effort and token counts only.
 
 ### Run Claude jobs in the Claude app
 

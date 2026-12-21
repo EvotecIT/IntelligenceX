@@ -8,6 +8,16 @@ public sealed partial class LedgerReadClient {
         PostAsync("ask", ask, LedgerReadJson.Default.CoordinationAsk, LedgerReadJson.Default.CoordinationWork, token,
             LedgerJson.MaximumBatchBytes);
 
+    /// <summary>Returns the provider, machine, model and effort an ask would get, without creating it. The ask is
+    /// validated as <see cref="AskAsync"/> would validate it, so a rejection here is the rejection the ask would get.</summary>
+    public Task<CoordinationAskPreview> PreviewAskAsync(CoordinationAsk ask, CancellationToken token = default) =>
+        PostAsync("ask/preview", ask, LedgerReadJson.Default.CoordinationAsk, LedgerReadJson.Default.CoordinationAskPreview, token,
+            LedgerJson.MaximumBatchBytes);
+
+    /// <summary>Reads every machine's model catalog and the policy defaults through the coordination route.</summary>
+    public Task<ModelCatalogReport> AskModelsAsync(CancellationToken token = default) =>
+        GetAsync("api/coordination/v1/models", LedgerReadJson.Default.ModelCatalogReport, token, maximumBytes: MaximumCoordinationRecordBytes);
+
     /// <summary>Asks for this session to be woken once: when a pull request's checks finish, or after a delay.</summary>
     public Task<CoordinationWake> WakeAsync(CoordinationWakeRequest wake, CancellationToken token = default) =>
         PostAsync("wakes", wake, LedgerReadJson.Default.CoordinationWakeRequest, LedgerReadJson.Default.CoordinationWake, token);

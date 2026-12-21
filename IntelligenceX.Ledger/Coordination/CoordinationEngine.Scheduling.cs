@@ -143,7 +143,7 @@ public sealed partial class CoordinationEngine {
                 state.Work[r.Id] = work with { Reason = "branch-occupied" }; continue;
             }
             var candidates = state.Policy.Machines.Where(m => m.Enabled && (r.MachineId is null || m.Id == r.MachineId) &&
-                m.Capabilities.Contains(r.Capability) && Fits(r.Resources, m, new()) &&
+                m.Capabilities.Contains(r.Capability) && Fits(r.Resources, m, new()) && ModelPlaceable(r, m.Id) &&
                 Fresh(m.Id) && state.Hosts[m.Id].Capabilities.Contains(r.Capability) &&
                 (WatchedReviewSource.BaseCommit(r) is null || state.Hosts[m.Id].Capabilities.Contains(WatchedReviewSource.Capability)) &&
                 (r.Resources.Processors is null || r.Resources.Processors.All(p => state.Hosts[m.Id].Processors?.Contains(p) == true)) &&

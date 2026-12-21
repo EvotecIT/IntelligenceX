@@ -201,8 +201,10 @@ public static class Program {
             Results.Ok(await store.CleanupPlanAsync(DateTimeOffset.UtcNow, machine, ct)));
         app.MapGet(prefix + "/session-status", async (string id, CancellationToken ct) => {
             var machines = await runtime.MachinesAsync(DateTimeOffset.UtcNow, ct);
-            return Results.Ok(await store.SessionStatusAsync(id, DateTimeOffset.UtcNow, ct,
-                machines.Where(machine => machine.State != "healthy").Select(machine => machine.Id).ToHashSet(StringComparer.Ordinal)));
+            var status = await store.SessionStatusAsync(id, DateTimeOffset.UtcNow, ct,
+                machines.Where(machine => machine.State != "healthy").Select(machine => machine.Id).ToHashSet(StringComparer.Ordinal));
+            return Results.Ok(status is { Id: { } session, Machine: { } machine, Provider: { } provider } && coordinationStore is not null
+                ? status with { Model = coordinationStore.SessionModel(machine, provider, session, DateTimeOffset.UtcNow) } : status);
         });
         async Task<HashSet<string>> SilentMachines(DateTimeOffset now, CancellationToken ct) =>
             (await runtime.MachinesAsync(now, ct)).Where(machine => machine.State != "healthy").Select(machine => machine.Id).ToHashSet(StringComparer.Ordinal);

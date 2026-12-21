@@ -77,6 +77,10 @@ public sealed partial class LedgerReadClient {
     public Task<CoordinationAcknowledgement> ImportAsync(CoordinationImport import, CancellationToken token = default) =>
         PostAsync("imports", import, LedgerReadJson.Default.CoordinationImport, LedgerReadJson.Default.CoordinationAcknowledgement, token,
             CoordinationImport.MaximumRequestBytes);
+    /// <summary>Publishes this machine's client model lists and the models its recent sessions ran.</summary>
+    public Task<CoordinationAcknowledgement> PublishModelCatalogAsync(MachineModelSnapshot snapshot, CancellationToken token = default) =>
+        PostAsync("hosts/model-catalog", snapshot, LedgerReadJson.Default.MachineModelSnapshot, LedgerReadJson.Default.CoordinationAcknowledgement, token,
+            LedgerJson.MaximumBatchBytes);
     public Task<CoordinationAcknowledgement> PublishModelUsageAsync(ModelUsageSnapshot snapshot, CancellationToken token = default) =>
         PostAsync("hosts/model-usage", snapshot, LedgerReadJson.Default.ModelUsageSnapshot, LedgerReadJson.Default.CoordinationAcknowledgement, token);
     public Task<CoordinationAcknowledgement> HostAsync(CoordinationHost host, CancellationToken token = default) =>

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Reporting;
 using IntelligenceX.Telemetry.Agents;
 using IntelligenceX.Telemetry.Usage;
 
@@ -19,11 +20,23 @@ internal sealed class PassiveUsage(int maxFiles = 20000, int maxSamples = 500000
 
     internal static async Task RunAsync(AgentSettings settings, CancellationToken stop) {
         var monitor = new PassiveUsage();
+        string? help = null;
+        var helpDue = DateTimeOffset.MinValue;
         while (!stop.IsCancellationRequested) {
             try {
                 using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(settings.CoordinationConfig));
-                var snapshot = monitor.Scan(Roots(), DateTimeOffset.UtcNow, stop);
+                var now = DateTimeOffset.UtcNow;
+                var snapshot = monitor.Scan(Roots(), now, stop);
                 await client.PublishModelUsageAsync(snapshot, stop).ConfigureAwait(false);
+                try {
+                    if (now >= helpDue) {
+                        help = await CapabilityCommand.ClaudeHelpAsync(ClaudeExecutable(settings), ClaudeSearch()).ConfigureAwait(false) ?? help;
+                        helpDue = now.AddHours(1);
+                    }
+                    await client.PublishModelCatalogAsync(monitor.Catalog(CodexHome(), help, now), stop).ConfigureAwait(false);
+                } catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound) {
+                    // A writer that predates model catalogs; usage still went through.
+                }
             } catch (Exception error) when (!stop.IsCancellationRequested && error is not OutOfMemoryException) {
                 // A missing log root or a writer being upgraded cannot affect the agent's other work.
                 AgentService.Log("usage-observation-unavailable", error.GetType().Name);
@@ -31,6 +44,31 @@ internal sealed class PassiveUsage(int maxFiles = 20000, int maxSamples = 500000
             await Task.Delay(TimeSpan.FromMinutes(10), stop).ConfigureAwait(false);
         }
     }
+
+    /// <summary>This machine's model catalog from the clients' own files and the sessions this tailer has read.</summary>
+    internal MachineModelSnapshot Catalog(string? codexHome, string? claudeHelp, DateTimeOffset now) {
+        var samples = _files.Values.SelectMany(t => t.Counters.Samples.Values).ToArray();
+        string[] Observed(string provider) => samples.Where(s => s.Provider == provider && s.Model != "unknown")
+            .Select(s => s.Model).Distinct(StringComparer.Ordinal).ToArray();
+        var providers = new[] {
+            codexHome is null ? null : ModelCatalogReader.Codex(codexHome, Observed("codex")),
+            ModelCatalogReader.Claude(claudeHelp, Observed("claude"))
+        }.OfType<ProviderCatalog>().ToArray();
+        return new(now, providers) { Sessions = ModelCatalogReader.Sessions(samples, now) };
+    }
+
+    private static string? CodexHome() =>
+        LocalAgentWorkStateService.DiscoverNativeRoots("codex").Where(r => r.SourceKind == UsageSourceKind.LocalLogs)
+            .Select(r => r.Path).FirstOrDefault(path => File.Exists(Path.Combine(path, "models_cache.json"))) ??
+        (Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } home ? home
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex"));
+
+    private static string? ClaudeExecutable(AgentSettings settings) =>
+        Path.IsPathFullyQualified(settings.ClaudeExecutable) ? settings.ClaudeExecutable : AgentInstaller.Find("claude");
+
+    private static IEnumerable<string> ClaudeSearch() =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"));
 
     private static IEnumerable<(string Provider, string Path)> Roots() {
         foreach (var provider in new[] { "codex", "claude" })

@@ -58,6 +58,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             CREATE TABLE IF NOT EXISTS coordination_branch_repository_identities(
               id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_problems(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_model_catalogs(machine TEXT PRIMARY KEY, json TEXT NOT NULL);
             """, cancellationToken: token);
         await db.RunInTransactionAsync(async (tx, ct) => {
             var inserted = await tx.ExecuteNonQueryAsync("INSERT OR IGNORE INTO coordination_state(id,json) VALUES(1,@json)",
@@ -67,6 +68,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             if (inserted > 0) await SaveRepositoryOwnersAsync(tx, initialPolicy, ct);
             return inserted;
         }, token);
+        await LoadModelCatalogsAsync(token);
         await ExecuteAsync((engine, _) => { engine.ValidateRequesterPrincipals(); return true; }, DateTimeOffset.UtcNow, token);
     }
 
@@ -92,7 +94,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             return new CoordinationEngine(copy, now, configuredPrincipals) {
                 ArchivedDependencies = engine.ArchivedDependencies, RepositoryAliases = engine.RepositoryAliases,
                 ExplicitRepositoryProjects = engine.ExplicitRepositoryProjects,
-                RepositoryCatalogAvailable = engine.RepositoryCatalogAvailable
+                RepositoryCatalogAvailable = engine.RepositoryCatalogAvailable, ModelCatalogs = engine.ModelCatalogs
             }
                 .Submit(request!, caller, archived);
         }, now, token, null, request?.Dependencies);
@@ -129,6 +131,24 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         return ExecuteAsync(ask?.Id, (engine, _, archived) => engine.Ask(ask!, caller, archived, previousResult), now, token, title,
             checkLegacyImport: ask?.MachineId is null);
     }
+
+    internal Task<CoordinationAskPreview> PreviewAskAsync(CoordinationAsk ask, CoordinationPrincipal caller, DateTimeOffset now,
+        CancellationToken token, string? previousResult = null) =>
+        ExecuteAsync(ask?.Id, (engine, state, archived) => {
+            var copy = JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.Serialize(state, Json), Json)!;
+            copy.Policy.AllowedRepositoryOwners = state.Policy.AllowedRepositoryOwners.ToArray();
+            copy.BranchRepositoryIdentities = new(state.BranchRepositoryIdentities, StringComparer.Ordinal);
+            var preview = new CoordinationEngine(copy, now, configuredPrincipals) {
+                ArchivedDependencies = engine.ArchivedDependencies, RepositoryAliases = engine.RepositoryAliases,
+                ExplicitRepositoryProjects = engine.ExplicitRepositoryProjects, RepositoryCatalogAvailable = engine.RepositoryCatalogAvailable,
+                LocalAskMachine = engine.LocalAskMachine, ArchivedImportMachine = engine.ArchivedImportMachine, ModelCatalogs = engine.ModelCatalogs
+            };
+            var work = preview.Ask(ask!, caller, archived, previousResult);
+            // An id the Ledger already holds returns that ask as it was recorded.
+            return preview.LastAskPreview ?? new CoordinationAskPreview(work.Request.RequiredProvider ?? work.Provider ?? "unknown", "recorded",
+                work.Request.Capability, work.Request.MachineId ?? work.Machine, work.Request.Helper?.Model, "recorded",
+                work.Request.Helper?.Effort, "recorded");
+        }, now, token, null, checkLegacyImport: ask?.MachineId is null);
 
     private async Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
         DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,
@@ -240,7 +260,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     ArchivedDependencies = archivedDependencies, LocalAskMachine = LocalAskMachine, ArchivedImportMachine = importedMachine,
                     ThreadMessageIdRetired = messageRetired, RepositoryAliases = aliases?.Aliases ?? LocalRepositoryAliases,
                     ExplicitRepositoryProjects = aliases?.ExplicitRepositoryProjects,
-                    RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null)
+                    RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null),
+                    ModelCatalogs = ModelCatalogs(now)
                 };
                 if (sweep && discussions != "{}") engine.SweepDiscussions();
                 engine.PreserveBranchRepositoryIdentities();

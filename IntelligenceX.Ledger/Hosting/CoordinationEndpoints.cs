@@ -30,7 +30,7 @@ internal static partial class CoordinationEndpoints {
     }
 
     internal static CoordinationPrincipal Caller(HttpContext context) => (CoordinationPrincipal)context.Items[typeof(CoordinationPrincipal)]!;
-    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/pr-watches", "/messages", "/discussions", "/images", "/imports", "/problems" }
+    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/pr-watches", "/messages", "/discussions", "/images", "/imports", "/problems", "/models" }
         .Any(suffix => path.StartsWithSegments(Prefix + suffix));
 
     internal static async Task<bool> AuthenticateAsync(HttpContext context, string bearer, CoordinationConfiguration config,
@@ -137,6 +137,12 @@ internal static partial class CoordinationEndpoints {
             return await store.PublishUsageAsync(machine, snapshot, ct)
                 ? Results.Ok(new CoordinationAcknowledgement(true)) : Results.StatusCode(403);
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(65536));
+        app.MapPost(Prefix + "/hosts/model-catalog", async (MachineModelSnapshot snapshot, HttpContext http, CancellationToken ct) => {
+            if (Caller(http) is not { Role: "host", MachineId: { } machine }) return Results.StatusCode(403);
+            if (!CoordinationStore.ValidModels(snapshot, DateTimeOffset.UtcNow)) return Results.BadRequest();
+            return await store.PublishModelsAsync(machine, snapshot, ct)
+                ? Results.Ok(new CoordinationAcknowledgement(true)) : Results.StatusCode(403);
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(262144));
         app.MapPost(Prefix + "/hosts", async (CoordinationHost host, HttpContext http, CancellationToken ct) => {
             // The load hold comes from the machine's own reporter, never from the host's observation.
             var hold = loadHold is null || !CoordinationValidation.Id(host?.MachineId) ? null : await loadHold(host!.MachineId, ct);
