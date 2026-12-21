@@ -47,8 +47,12 @@ public final class IXRealtimeWebRTCSession: NSObject {
     public typealias EventHandler = @MainActor @Sendable (IXRealtimeEvent) async -> Void
     public typealias StateHandler = @MainActor @Sendable (IXRealtimeConnectionState) -> Void
 
-    private let secret: IXRealtimeClientSecret
-    private let exchange: any IXRealtimeSDPExchanging
+    private let credentialExpiresAt: Date?
+    private let negotiate: @Sendable (String) async throws -> IXLiveSessionAnswer
+    /// Whether the offer carries a send-only video section for GPT-Live.
+    public let sendsVideo: Bool
+    /// GPT-Live expects the offer after ICE gathering has finished.
+    private let waitsForICEGathering: Bool
     private let audioSessionProfile: IXRealtimeAudioSessionProfile
     private let onEvent: EventHandler
     private let onState: StateHandler
@@ -60,19 +64,54 @@ public final class IXRealtimeWebRTCSession: NSObject {
     private var outputPlaybackEnabled = true
     private var ownsAudioSession = false
     private var audioSessionOwnerID: UUID?
-    private var lifecycleGeneration: UInt64 = 0
+    private(set) var lifecycleGeneration: UInt64 = 0
     private var pendingEventData: [(generation: UInt64, data: Data)] = []
     private var isDeliveringEvents = false
     private var audioSessionObserverTokens: [NSObjectProtocol] = []
     private var microphoneWasEnabledBeforeInterruption = false
     private var isRecoveringAudioSession = false
     private var connectionStateGate = IXRealtimeConnectionStateGate()
+    var videoSender: LKRTCRtpSender?
+    var videoSource: LKRTCVideoSource?
+    var videoTrack: LKRTCVideoTrack?
+    var videoFrameCapturer: LKRTCVideoCapturer?
+#if os(iOS) || os(macOS)
+    var cameraCapturer: LKRTCCameraVideoCapturer?
+    var isCapturingScreen = false
+    /// Test seams for capture shutdown; nil uses the camera and ReplayKit.
+    var cameraStopOverride: (@MainActor () async -> Void)?
+    var screenStopOverride: (@MainActor () async -> Void)?
+#endif
+    var videoOperationGeneration: UInt64 = 0
+    var videoStartsInFlight = 0
+    var videoStartWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Stops a detached session's ReplayKit capture. A new screen start waits
+    /// for it so the old stop cannot end the new capture.
+    var screenTeardownTask: Task<Void, Never>?
+    /// A screen start still waiting for ReplayKit; repeated requests join it.
+    var pendingScreenStart: IXRealtimePendingScreenStart?
+    /// Test seams: called when a request joins a pending screen start, and
+    /// right after a new screen start is scheduled.
+    var screenStartJoinObserver: (@MainActor () -> Void)?
+    var screenStartScheduledObserver: (@MainActor () -> Void)?
+    private var liveSessionStarted = false
+
+    /// The opaque GPT-Live session ID returned by `/v1/live/sessions`, or nil
+    /// for a Realtime session.
+    public private(set) var liveSessionID: String?
 
     /// Indicates whether the Realtime event channel can currently accept
     /// session updates, tool outputs, and response requests.
     public var isReady: Bool {
         peerConnection?.connectionState == .connected &&
-            dataChannel?.readyState == .open
+            dataChannel?.readyState == .open &&
+            hasStartedLiveSession
+    }
+
+    /// GPT-Live accepts commands only after `session.started`; Realtime
+    /// sessions are ready as soon as the transport is.
+    var hasStartedLiveSession: Bool {
+        !waitsForICEGathering || liveSessionStarted
     }
 
     /// Controls whether the local microphone track is sent to Realtime without
@@ -93,8 +132,44 @@ public final class IXRealtimeWebRTCSession: NSObject {
         onEvent: @escaping EventHandler,
         onState: @escaping StateHandler = { _ in }
     ) {
-        self.secret = secret
-        self.exchange = exchange
+        self.credentialExpiresAt = secret.expiresAt
+        self.negotiate = { offer in
+            IXLiveSessionAnswer(
+                sessionID: nil,
+                sdp: try await exchange.exchange(offer: offer, secret: secret)
+            )
+        }
+        self.sendsVideo = false
+        self.waitsForICEGathering = false
+        self.audioSessionProfile = audioSessionProfile
+        self.onEvent = onEvent
+        self.onState = onState
+        super.init()
+    }
+
+    /// Creates a GPT-Live session. The SDP offer is sent with the session
+    /// settings to `/v1/live/sessions`; when `options.sendsVideo` is set the
+    /// offer includes a send-only video section, and `startCameraVideo` or
+    /// `sendVideoFrame` can then share video without renegotiating. Decode
+    /// received events with `IXLiveEvent(_:)`.
+    public init(
+        liveClient: IXLiveClient,
+        options: IXLiveSessionOptions,
+        tools: [IXCodexToolDefinition] = [],
+        audioSessionProfile: IXRealtimeAudioSessionProfile = .voiceConversation,
+        onEvent: @escaping EventHandler,
+        onState: @escaping StateHandler = { _ in }
+    ) {
+        self.credentialExpiresAt = nil
+        self.negotiate = { offer in
+            try await liveClient.createSession(
+                options: options,
+                tools: tools,
+                offer: offer
+            )
+        }
+        self.sendsVideo = options.sendsVideo
+        self.waitsForICEGathering = true
         self.audioSessionProfile = audioSessionProfile
         self.onEvent = onEvent
         self.onState = onState
@@ -106,7 +181,7 @@ public final class IXRealtimeWebRTCSession: NSObject {
     }
 
     public func connect() async throws {
-        guard secret.expiresAt > Date() else {
+        if let credentialExpiresAt, credentialExpiresAt <= Date() {
             throw IXCodexError.authenticationRequired
         }
         disconnect()
@@ -198,6 +273,10 @@ public final class IXRealtimeWebRTCSession: NSObject {
             throw IXCodexError.invalidResponse("WebRTC microphone track could not be added")
         }
 
+        if sendsVideo {
+            try addVideoTransceiver(peer: peer, factory: peerFactory)
+        }
+
         let channel = peer.dataChannel(forLabel: "oai-events", configuration: LKRTCDataChannelConfiguration())
         channel?.delegate = self
         dataChannel = channel
@@ -213,9 +292,15 @@ public final class IXRealtimeWebRTCSession: NSObject {
         try validateConnection(generation: generation)
         try await setLocalDescription(offer, peer: peer)
         try validateConnection(generation: generation)
-        let answerSDP = try await exchange.exchange(offer: offer.sdp, secret: secret)
+        var offerSDP = offer.sdp
+        if waitsForICEGathering {
+            offerSDP = try await gatheredOfferSDP(peer: peer, generation: generation)
+                ?? offer.sdp
+        }
+        let negotiated = try await negotiate(offerSDP)
         try validateConnection(generation: generation)
-        let answer = LKRTCSessionDescription(type: .answer, sdp: answerSDP)
+        liveSessionID = negotiated.sessionID
+        let answer = LKRTCSessionDescription(type: .answer, sdp: negotiated.sdp)
         try await setRemoteDescription(answer, peer: peer)
         try validateConnection(generation: generation)
     }
@@ -250,6 +335,9 @@ public final class IXRealtimeWebRTCSession: NSObject {
         dataChannel = nil
         let detachedLocalAudioTrack = localAudioTrack
         localAudioTrack = nil
+        let detachedVideo = detachVideo()
+        liveSessionID = nil
+        liveSessionStarted = false
         let detachedRemoteAudioTracks = Array(remoteAudioTracks.values)
         remoteAudioTracks.removeAll()
         let detachedPeerConnection = peerConnection
@@ -270,6 +358,7 @@ public final class IXRealtimeWebRTCSession: NSObject {
             peerConnection: detachedPeerConnection
         )
         Task.detached(priority: .utility) {
+            detachedVideo.perform()
             teardown.perform()
             if shouldDeactivateAudioSession,
                let detachedAudioSessionOwnerID {
@@ -297,8 +386,19 @@ public final class IXRealtimeWebRTCSession: NSObject {
             guard let event = try? IXRealtimeEvent(data: pending.data) else {
                 continue
             }
+            observeLiveEvent(event)
             await onEvent(event)
             guard pending.generation == lifecycleGeneration else { return }
+        }
+    }
+
+    /// Marks a GPT-Live session ready once `session.started` arrives, and
+    /// reports `.connected` then if the transport is already open.
+    func observeLiveEvent(_ event: IXRealtimeEvent) {
+        guard waitsForICEGathering, event.type == "session.started" else { return }
+        liveSessionStarted = true
+        if isReady {
+            reportState(.connected)
         }
     }
 
@@ -462,6 +562,24 @@ public final class IXRealtimeWebRTCSession: NSObject {
         onState(state)
     }
 
+    /// Waits for ICE gathering to finish so the offer carries its candidates,
+    /// as OpenAI's GPT-Live WebRTC guide does before posting the offer.
+    private func gatheredOfferSDP(
+        peer: LKRTCPeerConnection,
+        generation: UInt64,
+        timeout: Duration = .seconds(10)
+    ) async throws -> String? {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while peer.iceGatheringState != .complete {
+            guard ContinuousClock.now < deadline else {
+                throw IXCodexError.invalidResponse("Timed out while gathering ICE candidates")
+            }
+            try await Task.sleep(for: .milliseconds(20))
+            try validateConnection(generation: generation)
+        }
+        return peer.localDescription?.sdp
+    }
+
     private func createOffer(
         peer: LKRTCPeerConnection,
         constraints: LKRTCMediaConstraints
@@ -539,7 +657,9 @@ extension IXRealtimeWebRTCSession: LKRTCDataChannelDelegate {
     nonisolated public func dataChannelDidChangeState(_ dataChannel: LKRTCDataChannel) {
         Task { @MainActor [weak self] in
             guard let self, dataChannel === self.dataChannel else { return }
-            if dataChannel.readyState == .open { self.reportState(.connected) }
+            if dataChannel.readyState == .open, self.hasStartedLiveSession {
+                self.reportState(.connected)
+            }
             if dataChannel.readyState == .closed { self.reportState(.disconnected) }
         }
     }
@@ -651,7 +771,7 @@ extension IXRealtimeWebRTCSession: LKRTCPeerConnectionDelegate {
             // open yet. `dataChannelDidChangeState` is the readiness signal used
             // before callers send session configuration or tool events.
             case .connected:
-                if self.dataChannel?.readyState == .open {
+                if self.dataChannel?.readyState == .open, self.hasStartedLiveSession {
                     self.reportState(.connected)
                 }
             // Report transport loss even when ICE may recover later. Clients

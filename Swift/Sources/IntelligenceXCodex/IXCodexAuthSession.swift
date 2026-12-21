@@ -253,19 +253,19 @@ public actor IXCodexAuthSession {
     /// Recovers a rejected request without rotating a concurrently replaced token.
     /// The account and token comparison belongs to the same credential read that
     /// decides whether to start a refresh.
-    struct RequestAuthorization: Sendable {
-        let bundle: IXCodexAuthBundle
-        let generation: UInt64
+    package struct RequestAuthorization: Sendable {
+        package let bundle: IXCodexAuthBundle
+        package let generation: UInt64
     }
 
-    func requestAuthorization() async throws -> RequestAuthorization {
+    package func requestAuthorization() async throws -> RequestAuthorization {
         let generation = authGeneration
         let bundle = try await validBundle()
         try validateAuthorization(expectedGeneration: generation)
         return RequestAuthorization(bundle: bundle, generation: generation)
     }
 
-    func recoverRejectedBundle(_ rejected: RequestAuthorization) async throws -> RequestAuthorization {
+    package func recoverRejectedBundle(_ rejected: RequestAuthorization) async throws -> RequestAuthorization {
         try validateAuthorization(expectedGeneration: rejected.generation)
         let bundle = try await validBundle(forceRefresh: false, rejectedBundle: rejected.bundle)
         try validateAuthorization(expectedGeneration: rejected.generation)
@@ -275,7 +275,7 @@ public actor IXCodexAuthSession {
 
     /// Preserve the initial request's generation through credential refresh and
     /// replay, including a same-account interactive replacement.
-    func validateRecoveredAuthorization(_ recovered: RequestAuthorization) async throws -> RequestAuthorization {
+    package func validateRecoveredAuthorization(_ recovered: RequestAuthorization) async throws -> RequestAuthorization {
         try validateAuthorization(expectedGeneration: recovered.generation)
         let bundle = try await validBundle(forceRefresh: false, expectedAccount: recovered.bundle.accountID)
         try validateAuthorization(expectedGeneration: recovered.generation)
