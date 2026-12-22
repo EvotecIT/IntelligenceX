@@ -1,3 +1,5 @@
+using IntelligenceX.Desktop.Sources;
+
 namespace IntelligenceX.Desktop.Model;
 
 /// <summary>Combines what the sources report into one snapshot.</summary>
@@ -12,7 +14,8 @@ internal static class DeskMerge {
         var working = work.Where(item => item.Working).OrderBy(item => item.SinceUtc ?? now).ToArray();
         // The tightest limit first: it is the one the notch shows. A missing reading goes last.
         var limits = known.SelectMany(part => part.Limits).DistinctBy(limit => limit.Key, StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(limit => limit.UsedPercent ?? -1).ToArray();
+            // A window can start again between two checks.
+            .Select(limit => Readings.Current(limit, now)).OrderByDescending(limit => limit.UsedPercent ?? -1).ToArray();
         var machines = known.SelectMany(part => part.Machines).GroupBy(machine => machine.Id, StringComparer.OrdinalIgnoreCase)
             // The sources see different sides of a machine, so the worst of what they say stands.
             .Select(group => group.MaxBy(machine => machine.Health)! with { IsThisPc = group.Any(machine => machine.IsThisPc) })

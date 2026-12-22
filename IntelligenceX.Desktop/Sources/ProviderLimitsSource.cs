@@ -26,7 +26,7 @@ internal sealed class ProviderLimitsSource(ProviderLimitSnapshotService service,
             else if (_readings.TryGetValue(snapshot.ProviderId, out var last)) {
                 failed.Add(Providers.Name(snapshot.ProviderId));
                 DeskLog.Write("Limits not read from " + snapshot.ProviderId + ": " + snapshot.DetailMessage);
-                read = last.Limits.Select(limit => now - last.AtUtc < Readings.KeepFor ? Readings.Current(limit, now) : limit with { UsedPercent = null, ResetsAtUtc = null }).ToArray();
+                read = Readings.Kept(last.Limits, last.AtUtc, now);
             }
             limits.AddRange(read);
         }

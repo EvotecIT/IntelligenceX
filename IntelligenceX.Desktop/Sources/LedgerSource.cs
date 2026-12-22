@@ -20,7 +20,7 @@ internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine)
     internal static LimitItem Steady(Dictionary<string, (LimitItem Limit, DateTimeOffset AtUtc)> readings, LimitItem limit, DateTimeOffset now) {
         limit = Readings.Current(limit, now);
         if (limit.UsedPercent is not null) readings[limit.Key] = (limit, limit.ObservedAtUtc ?? now);
-        else if (readings.TryGetValue(limit.Key, out var last) && now - last.AtUtc < Readings.KeepFor && Readings.Current(last.Limit, now) is { UsedPercent: not null } kept) return kept;
+        else if (readings.TryGetValue(limit.Key, out var last) && Readings.StandsIn(last.AtUtc, now) && Readings.Current(last.Limit, now) is { UsedPercent: not null } kept) return kept;
         return limit;
     }
 

@@ -82,6 +82,36 @@ public class SourceTests {
     }
 
     [Fact]
+    public async Task Limits_run_out_while_a_source_can_not_be_reached() {
+        var clock = new Clock();
+        await using var source = new Failing(clock);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var seen = new List<(double?, double?, string?)>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => source.RunAsync(part => {
+            seen.Add((part.Limits[0].UsedPercent, part.Limits[1].UsedPercent, part.Problem));
+            clock.Now += TimeSpan.FromMinutes(25);
+            if (seen.Count == 4) stop.Cancel();
+        }, stop.Token));
+        Assert.Equal([(90, 40, null), (90, 40, "Away"), (null, 40, "Away"), (null, null, "Away")], seen);
+    }
+
+    private sealed class Clock : TimeProvider {
+        public DateTimeOffset Now = SourceTests.Now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Failing(Clock clock) : PolledSource(TimeSpan.FromMilliseconds(1), clock) {
+        private bool _read;
+        protected override Task<DeskPart> ReadAsync(CancellationToken token) {
+            if (_read) throw new IOException("away");
+            _read = true;
+            return Task.FromResult(new DeskPart {
+            Limits = [new("a", "A", 90) { ResetsAtUtc = SourceTests.Now.AddMinutes(40) }, new("b", "B", 40)] });
+        }
+        protected override string Explain(Exception error) => "Away";
+    }
+
+    [Fact]
     public async Task A_provider_that_stops_answering_keeps_its_limits_for_an_hour_and_is_named() {
         await using var source = new ProviderLimitsSource(null!, []);
         ProviderLimitSnapshot Snapshot(string id, params ProviderLimitWindow[] windows) => new(id, id, "test", null, null, windows, null, null, Now);
