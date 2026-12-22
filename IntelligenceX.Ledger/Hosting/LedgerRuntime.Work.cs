@@ -34,7 +34,7 @@ internal sealed partial class LedgerRuntime {
     /// <summary>How long a reader waits for its own refresh before it takes that previous view instead. A lone reader
     /// after a busy minute used to wait for the whole refresh, longer than the session-start hook's four seconds, so new
     /// sessions were told the work view was unavailable. The refresh still finishes and serves the next read.</summary>
-    internal static readonly TimeSpan FreshViewWait = TimeSpan.FromSeconds(1.5);
+    internal TimeSpan FreshViewWait { get; init; } = TimeSpan.FromSeconds(1.5);
 
     /// <summary>Runs before each refresh, so tests can make one slow.</summary>
     internal Func<Task>? BeforeWorkRefresh { get; set; }
