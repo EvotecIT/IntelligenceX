@@ -970,9 +970,11 @@ Continue that failure-signature collection across all remaining non-AD0 DCs in t
         Assert.DoesNotContain("DC target", text, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void BuildNoTextReplFallbackTextForTesting_KeepsPkiResultWithoutPerCaRows() {
-        var calls = new[] { BuildToolCall("call_1", "ad_monitoring_probe_run", """{"probe_kind":"pki","include_children":false}""") };
+    [Theory]
+    [InlineData("""{"probe_kind":"pki","include_children":false}""")]
+    [InlineData("""{"probe_kind":"pki","include_children":false,"targets":["ca01.example.test\\Example CA","ca02.example.test\\Second CA"]}""")]
+    public void BuildNoTextReplFallbackTextForTesting_KeepsPkiResultWithoutPerCaRows(string arguments) {
+        var calls = new[] { BuildToolCall("call_1", "ad_monitoring_probe_run", arguments) };
         var outputs = new[] {
             new ToolOutput("call_1", """{"ok":true,"probe_kind":"pki","probe_result":{"target":"2 CAs","status":"Degraded"},"result_rows":[{"target":"2 CAs","status":"Degraded","error":"CRL is overdue"}],"effective_targets":["ca01.example.test","ca02.example.test"]}""")
         };
