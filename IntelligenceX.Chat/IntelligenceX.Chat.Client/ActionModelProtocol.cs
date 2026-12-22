@@ -19,7 +19,7 @@ internal static class ActionModelProtocol {
     private const string DomainIntentChoiceMarker = "ix:domain-intent-choice:v1";
     private const int MaxActionParsingChars = 64 * 1024;
     private static readonly Regex LooseActionBlockRegex = new(
-        @"(?is)(?:^|\n)\s*id\s*:?\s*(?<id>[^\r\n]+)\s*\r?\n\s*title\s*:?\s*(?<title>[^\r\n]*)\s*\r?\n\s*request\s*:?\s*(?<request>.*?)\r?\n\s*reply\s*:?\s*(?<reply>[^\r\n]+)",
+        @"(?is)(?:^|\n)\s*id\s*:?\s*(?<id>[^\r\n]+)\s*\r?\n\s*title\s*:?\s*(?<title>[^\r\n]*)\s*\r?\n\s*request\s*:?\s*(?<request>.*?)(?:\r?\n\s*mutating\s*:?\s*(?<mutating>\S*)[^\S\r\n]*)?\r?\n\s*reply\s*:?\s*(?<reply>[^\r\n]+)",
         RegexOptions.CultureInvariant);
 
     public static bool TryStripAndExtractPendingActions(
@@ -428,7 +428,7 @@ internal static class ActionModelProtocol {
                 continue;
             }
 
-            extracted.Add(new AssistantPendingAction(id, title, request, reply));
+            extracted.Add(new AssistantPendingAction(id, title, request, reply) { Mutating = bool.TryParse(match.Groups["mutating"].Value, out var changes) ? changes : null });
             removeRanges.Add((match.Index, match.Index + match.Length));
         }
 

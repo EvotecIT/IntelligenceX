@@ -100,6 +100,9 @@ internal sealed class ChatDesk : Bindable {
     public bool IsChecking => _link is ChatLink.Checking;
     public bool HasModels => Models.Count > 0;
     public string Provider => Choice?.Name ?? "";
+    /// <summary>Says when the provider doesn't get a part of the open chat, because another one was asked.</summary>
+    public string Unseen => Choice is { } choice && Current is { } chat && chat.Turns.Any(turn => !choice.MaySee(turn.Source)) ? choice.Name + " doesn't get the messages you sent to another provider." : "";
+    public bool HasUnseen => Unseen.Length > 0;
     public string SignInText => Choice?.Provider is ChatProvider.Copilot
         ? "Chat uses your own GitHub account and its Copilot plan. You get a short code to type on GitHub's page."
         : "Chat uses your own ChatGPT account. Your browser opens and you sign in there.";
@@ -342,8 +345,9 @@ internal sealed class ChatDesk : Bindable {
         if (question.Length == 0 || IsRunning || _link is not ChatLink.Ready) return;
         if (fromDraft) Draft = "";
         var chat = Current ?? new Conversation();
-        var earlier = chat.Turns.TakeLast(EarlierTurns).Select(turn => new ChatEarlierTurn(turn.Question, turn.Answer)).ToArray();
-        var turn = chat.Ask(question);
+        // What another provider was told stays there.
+        var earlier = chat.Turns.Where(said => Choice!.MaySee(said.Source)).TakeLast(EarlierTurns).Select(turn => new ChatEarlierTurn(turn.Question, turn.Answer)).ToArray();
+        var turn = chat.Ask(question, Choice!.Source);
         Chats.Remove(chat);
         Chats.Insert(0, chat);
         (_running, Current) = (chat, chat);

@@ -836,6 +836,7 @@ internal sealed partial class ChatServiceSession {
             await CancelActiveChatIfAnyAsync().ConfigureAwait(false);
             CancelLoginIfActive();
             await DisposeClientAsync(client).ConfigureAwait(false);
+            _copilot.Dispose();
             ResetConnectedRuntimeSkillInventory();
         }
     }

@@ -38,7 +38,8 @@ public class SourceTests {
         var card = new OwnerCard("topic:one", "1", "Keep the export?", "contoso/reports", "question", "waiting", "It has two users.", "https://example.com/1", Now, null, null, 0, 0) { Answers = ["Yes"] };
         var dashboard = new OwnerDashboard(Now, Now, [], true, [card], [], [], new() { ["waitingOnOwner"] = 57 });
         var budget = new BudgetStatus([], 0) { Accounts = [new("codex", "test", Now) { Machine = "builder", UsedPercent = 51, WindowMinutes = 10080 },
-            new("claude", "test", Now) { Machine = "desk", UsedPercent = 20, ShortUsedPercent = 80, ShortResetsAtUtc = Now.AddHours(1) }] };
+            new("claude", "test", Now) { Machine = "desk", UsedPercent = 20, ShortUsedPercent = 80, ShortResetsAtUtc = Now.AddHours(1) },
+            new("copilot", "test", Now) { Machine = "desk", UsedPercent = 90, ResetsAtUtc = Now.AddMinutes(-5), ShortUsedPercent = 50, ShortResetsAtUtc = Now.AddHours(1) }] };
 
         var part = LedgerSource.Project(work, dashboard, budget, "desk");
 
@@ -48,7 +49,7 @@ public class SourceTests {
         // The stuck session without a reason stays out; the connection can't send answers, so none are offered.
         Assert.Equal(["Fix search", "Keep the export?"], part.Needs.Select(need => need.Title));
         Assert.All(part.Needs, need => Assert.Empty(need.Answers));
-        Assert.Equal([("Codex · builder", 51d), ("Claude", 80d)], part.Limits.Select(limit => (limit.Name, limit.UsedPercent!.Value)));
+        Assert.Equal([("Codex · builder", 51d), ("Claude", 80d), ("GitHub Copilot", 50d)], part.Limits.Select(limit => (limit.Name, limit.UsedPercent!.Value)));
         Assert.Equal([(true, MachineHealth.Good), (false, MachineHealth.Warn)], part.Machines.Select(machine => (machine.IsThisPc, machine.Health)));
     }
 

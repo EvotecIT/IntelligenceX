@@ -136,6 +136,28 @@ public sealed class ChatDeskTests : IDisposable {
         Assert.Equal([new ChatEarlierTurn("First", "Answer")], _service.Asked[^1].EarlierTurns!);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("http://127.0.0.1:1234/v1", true)]
+    [InlineData("https://models.example.com/v1", false)]
+    public async Task Another_provider_gets_earlier_messages_only_on_this_pc(string? server, bool gets) {
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("First");
+        _service.Models = [Model("m")];
+        var next = Desk(server is null ? new(ChatProvider.Copilot) : new(ChatProvider.Local, server));
+        await next.LoadAsync();
+        await next.ConnectAsync();
+        next.Open(next.Chats[0]);
+        Assert.Equal(!gets, next.HasUnseen);
+        await next.AskAsync("Second");
+        Assert.Equal(gets, _service.Asked[^1].EarlierTurns is not null);
+        await next.AskAsync("Third");
+        Assert.Equal(gets ? ["First", "Second"] : ["Second"], _service.Asked[^1].EarlierTurns!.Select(turn => turn.Question));
+    }
+
+    [Fact]
+    public async Task The_sample_service_passes_the_check() => Assert.NotEmpty((await new SampleChat().RunTurnAsync(new() { RequestId = "1", Text = "Ready?" }, null, default)).Response.Text);
+
     [Fact]
     public async Task A_stopped_answer_keeps_its_beginning_and_an_example_of_an_action() {
         var text = "Start " + new string('x', 70_000) + "\n```\n[Action]\nix:action:v1\n```\nEnd";

@@ -127,10 +127,12 @@ internal sealed partial class App : Application {
 
     /// <summary>One change at a time: a second one waits, so no replaced hub keeps running unseen.</summary>
     private async Task ReplaceHubAsync(Task before, bool clear) {
-        await before;
+        await before.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
         var old = _hub;
         _hub = null;
-        if (old is not null) await old.DisposeAsync();
+        // Whatever goes wrong with the old one, the new one still starts.
+        try { if (old is not null) await old.DisposeAsync(); }
+        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Sources not stopped cleanly: " + error); }
         // Nothing from a use that was switched off stays on screen.
         if (clear) _desk.Apply(DeskSnapshot.Starting);
         if (!_stopping) StartHub();

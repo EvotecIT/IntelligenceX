@@ -1177,7 +1177,6 @@ internal sealed partial class ChatServiceSession {
                     .ConfigureAwait(false);
                 await CompleteDeltaWritesAsync().ConfigureAwait(false);
                 usageDto = MapUsage(result.Usage);
-                RememberHistoryIsHeld(client, threadIdForDelta);
                 toolCallsCount = result.ToolCallsCount;
                 toolRounds = result.ToolRounds;
                 projectionFallbackCount = result.ProjectionFallbackCount;

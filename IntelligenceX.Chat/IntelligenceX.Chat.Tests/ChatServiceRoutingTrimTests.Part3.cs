@@ -328,6 +328,31 @@ public sealed partial class ChatServiceRoutingTrimTests {
         Assert.Contains("ix_action_selection", expanded, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData("true", "\"mutating\":true")]
+    [InlineData("false", "\"mutating\":false")]
+    public void ExpandContinuationUserRequest_KeepsMutabilityOfLoosePendingActionBlock(string value, string expected) {
+        var session = ChatServiceTestSessionFactory.CreateIsolatedSession();
+        session.RememberPendingActionsForTesting("thread-001", $"id: act_one\ntitle: 同期\nrequest: Pull changes on DC04.\nmutating: {value}\nreply: /act act_one");
+
+        var expanded = session.ExpandContinuationUserRequestForTesting("thread-001", "/act act_one");
+
+        Assert.Contains(expected, expanded, StringComparison.Ordinal);
+        Assert.DoesNotContain("mutating: ", expanded, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("length", true)]
+    [InlineData("content_filter", false)]
+    public void AppendTurnCompletionNotice_BlamesTheContextOnlyWhenItRanOut(string reason, bool context) {
+        var turn = new IntelligenceX.OpenAI.AppServer.Models.TurnInfo("t", null, "incomplete", [], [], new IntelligenceX.Json.JsonObject().Add("finish_reason", reason), null, null);
+
+        var text = ChatServiceSession.AppendTurnCompletionNotice("Draft", turn);
+
+        Assert.Equal(context, text.Contains("larger context", StringComparison.Ordinal));
+        Assert.Equal(!context, text.Contains(reason, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void ExpandContinuationUserRequest_ResolvesMultiLinePendingActionRequest() {
         var session = ChatServiceTestSessionFactory.CreateIsolatedSession();

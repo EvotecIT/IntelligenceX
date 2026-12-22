@@ -77,16 +77,15 @@ internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine)
         SinceUtc = card.UpdatedAtUtc, Url = card.Url, Action = card.Url is null ? null : "Open"
     };
 
-    /// <summary>The window closest to running out stands for the account. A short one that has started again since no longer counts.</summary>
+    /// <summary>The window closest to running out stands for the account. One that has started again since no longer counts.</summary>
     private static LimitItem Limit(AccountLimit account, string? thisMachine, DateTimeOffset now) {
         var name = Providers.Name(account.Provider) + (account.Machine is null || account.Machine == thisMachine ? "" : " · " + account.Machine);
         var key = "ledger:" + account.Provider + ":" + account.Machine;
-        return account.ShortUsedPercent is { } used && used >= (account.UsedPercent ?? 0) && !(account.ShortResetsAtUtc <= now)
-            ? new(key, name, used) { ResetsAtUtc = account.ShortResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc }
-            : new(key, name, account.UsedPercent) {
-                Window = account.WindowMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null, ResetsAtUtc = account.ResetsAtUtc,
-                ObservedAtUtc = account.ObservedAtUtc
-            };
+        var tight = Readings.Current(new(key, name, account.ShortUsedPercent) { ResetsAtUtc = account.ShortResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc }, now);
+        var wide = Readings.Current(new(key, name, account.UsedPercent) {
+            Window = account.WindowMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null, ResetsAtUtc = account.ResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc
+        }, now);
+        return tight.UsedPercent is { } used && used >= (wide.UsedPercent ?? 0) ? tight : wide;
     }
 
     protected override string Explain(Exception error) => "The Ledger can't be reached. Other machines show what was last known.";

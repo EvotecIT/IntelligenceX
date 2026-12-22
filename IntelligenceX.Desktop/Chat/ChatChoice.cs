@@ -16,6 +16,14 @@ internal sealed record ChatChoice(ChatProvider Provider, string? Server = null, 
         _ => LocalModelServers.All.FirstOrDefault(known => SameServer(known.BaseUrl))?.Name ?? (Uri.TryCreate(Server, UriKind.Absolute, out var server) ? server.Authority : "Your server")
     };
 
+    /// <summary>Names who gets the questions, as it is stored with each answer.</summary>
+    public string Source => IsLocal ? "server:" + Server?.TrimEnd('/').ToLowerInvariant() : Provider.ToString();
+
+    private bool IsOnThisPc => IsLocal && Uri.TryCreate(Server, UriKind.Absolute, out var server) && server.IsLoopback;
+
+    /// <summary>Whether an earlier answer may be shown to this provider: it wrote it itself, or it runs on this PC.</summary>
+    public bool MaySee(string? source) => IsOnThisPc || source == Source;
+
     public bool SameServer(string address) => string.Equals(Server?.TrimEnd('/'), address.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>What to start the chat service with.</summary>

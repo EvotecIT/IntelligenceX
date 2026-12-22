@@ -81,6 +81,21 @@ public sealed class ActionModelProtocolTests {
     }
 
     /// <summary>
+    /// Ensures a loose action block still says whether it changes something, and that other values stay unknown.
+    /// </summary>
+    [Theory]
+    [InlineData("mutating: true\n", true)]
+    [InlineData("mutating\nfalse\n", false)]
+    [InlineData("mutating: maybe\n", null)]
+    [InlineData("", null)]
+    public void TryStripAndExtractPendingActions_KeepsMutabilityOfLooseBlock(string line, bool? expected) {
+        Assert.True(ActionModelProtocol.TryStripAndExtractPendingActions("id: one\ntitle: Sync\nrequest: Pull changes.\n" + line + "reply: /act one", out var actions, out _));
+
+        var action = Assert.Single(actions);
+        Assert.Equal(("Pull changes.", expected), (action.Request, action.Mutating));
+    }
+
+    /// <summary>
     /// Ensures malformed action blocks are still stripped from visible text without exposing invalid follow-up actions.
     /// </summary>
     [Fact]

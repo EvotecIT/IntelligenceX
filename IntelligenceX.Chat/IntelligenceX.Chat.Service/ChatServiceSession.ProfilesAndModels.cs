@@ -97,8 +97,7 @@ internal sealed partial class ChatServiceSession {
         if (opts.TransportKind == OpenAITransportKind.CopilotNative) {
             opts.CopilotOptions.Streaming = _options.OpenAIStreaming;
             opts.CopilotOptions.TokenProvider = _copilot.GetTokenAsync;
-            var baseUrl = Environment.GetEnvironmentVariable("COPILOT_BASE_URL");
-            if (!string.IsNullOrWhiteSpace(baseUrl)) opts.CopilotOptions.BaseUrl = baseUrl;
+            if (_copilot.CustomAddress is { } baseUrl) opts.CopilotOptions.BaseUrl = baseUrl;
         }
 
         return opts;

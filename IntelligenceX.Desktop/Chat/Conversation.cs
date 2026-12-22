@@ -20,7 +20,7 @@ internal sealed record ChatStep(string Id, string Name, StepState State, double 
 internal sealed record ChatAction(string Title, string Request, string Reply, bool Changes);
 
 /// <summary>A question and everything that came back. This is also how it is stored.</summary>
-internal sealed record SavedTurn(string Question, string Answer, AnswerState State, string? Error, ChatStep[] Steps, ChatAction[] Actions, double Seconds);
+internal sealed record SavedTurn(string Question, string Answer, AnswerState State, string? Error, ChatStep[] Steps, ChatAction[] Actions, double Seconds, string? Source = null);
 
 internal sealed record SavedChat(string Id, string Title, string? ThreadId, DateTimeOffset AtUtc, SavedTurn[] Turns);
 
@@ -31,7 +31,7 @@ internal abstract class Bindable : INotifyPropertyChanged {
 }
 
 /// <summary>A question and its answer as it comes in.</summary>
-internal sealed class ChatTurn(string question) : Bindable {
+internal sealed class ChatTurn(string question, string? source = null) : Bindable {
     // Far more than a model writes at once. A stopped answer is kept from here, so its beginning has to stay.
     private const int LongestAnswer = 1024 * 1024;
     private readonly ChatTurnTextAccumulator _text = new(LongestAnswer);
@@ -40,6 +40,8 @@ internal sealed class ChatTurn(string question) : Bindable {
     private bool _startsOver;
 
     public string Question => question;
+    /// <summary>Who was asked. Null in chats stored before this was kept.</summary>
+    public string? Source => source;
     public string Answer { get; private set; } = "";
     public AnswerState State { get; private set; } = AnswerState.Working;
     public string? Error { get; private set; }
@@ -125,10 +127,10 @@ internal sealed class ChatTurn(string question) : Bindable {
     // Machine-readable action blocks are cut off as they stream in; they become cards when the answer is complete.
     private static string Visible(string text) => ActionModelProtocol.BeforeActions(text);
 
-    public SavedTurn Save() => new(Question, Answer, State, Error, [.. Steps], [.. Actions], _seconds);
+    public SavedTurn Save() => new(Question, Answer, State, Error, [.. Steps], [.. Actions], _seconds, Source);
 
     public static ChatTurn From(SavedTurn saved) {
-        var turn = new ChatTurn(saved.Question) {
+        var turn = new ChatTurn(saved.Question, saved.Source) {
             Answer = saved.Answer ?? "", Error = saved.Error, _seconds = saved.Seconds,
             // The app closed while this one was being answered.
             State = saved.State == AnswerState.Working ? AnswerState.Stopped : saved.State
@@ -155,10 +157,10 @@ internal sealed class Conversation : Bindable {
     /// <summary>The last answer ends with something for the person to decide.</summary>
     public bool Waits => Turns.LastOrDefault() is { IsWorking: false, HasActions: true };
 
-    public ChatTurn Ask(string question) {
+    public ChatTurn Ask(string question, string? source = null) {
         if (Turns.Count == 0) Title = ChatWords.Title(question);
         else foreach (var earlier in Turns) if (earlier.HasActions) earlier.ClearActions();
-        var turn = new ChatTurn(question);
+        var turn = new ChatTurn(question, source);
         Turns.Add(turn);
         Changed();
         return turn;

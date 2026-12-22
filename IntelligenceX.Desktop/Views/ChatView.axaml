@@ -16,6 +16,7 @@
         </Button.Flyout>
       </Button>
       <TextBlock DockPanel.Dock="Bottom" Classes="caption attention" Text="New messages in this chat aren't being saved. It is too long, or its folder can't be written." IsVisible="{Binding Current.IsUnsaved, FallbackValue=False}" TextWrapping="Wrap" Margin="0,2,0,0" />
+      <TextBlock DockPanel.Dock="Bottom" Classes="caption" Text="{Binding Unseen}" IsVisible="{Binding HasUnseen}" TextWrapping="Wrap" Margin="0,2,0,0" />
       <TextBlock Classes="heading cut" Text="{Binding Current.Title, FallbackValue=''}" VerticalAlignment="Center" />
     </DockPanel>
     <ScrollViewer Grid.Row="1" Name="Scroll" IsVisible="{Binding IsOpen}" HorizontalScrollBarVisibility="Disabled">
@@ -155,7 +156,9 @@
           <StackPanel>
             <TextBlock Classes="heading" Text="Sign in to start" />
             <TextBlock Classes="second" Text="{Binding SignInText}" TextWrapping="Wrap" LineHeight="20" Margin="0,4,0,0" />
-            <TextBlock Classes="caption attention" Text="{Binding Problem}" IsVisible="{Binding HasProblem}" TextWrapping="Wrap" Margin="0,8,0,0" />
+            <ScrollViewer MaxHeight="120" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasProblem}" Margin="0,8,0,0">
+              <TextBlock Classes="caption attention" Text="{Binding Problem}" TextWrapping="Wrap" />
+            </ScrollViewer>
           </StackPanel>
           <Button Grid.Column="1" Classes="ix main" Content="{Binding SignInButton}" Command="{Binding SignIn}" VerticalAlignment="Center" />
         </Grid>
@@ -192,7 +195,9 @@
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
           <StackPanel>
             <TextBlock Classes="heading" Text="{Binding FailedTitle}" />
-            <SelectableTextBlock Text="{Binding Problem}" Foreground="{DynamicResource Ink2}" TextWrapping="Wrap" LineHeight="20" Margin="0,4,0,0" />
+            <ScrollViewer MaxHeight="120" HorizontalScrollBarVisibility="Disabled" Margin="0,4,0,0">
+              <SelectableTextBlock Text="{Binding Problem}" Foreground="{DynamicResource Ink2}" TextWrapping="Wrap" LineHeight="20" />
+            </ScrollViewer>
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
             <Button Classes="ix" Content="Change provider" Command="{Binding Change}" />

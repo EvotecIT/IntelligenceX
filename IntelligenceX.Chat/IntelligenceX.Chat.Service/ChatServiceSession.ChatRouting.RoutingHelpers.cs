@@ -311,7 +311,7 @@ internal sealed partial class ChatServiceSession {
         return string.Empty;
     }
 
-    private static string AppendTurnCompletionNotice(string text, TurnInfo turn) {
+    internal static string AppendTurnCompletionNotice(string text, TurnInfo turn) {
         var status = (turn.Status ?? string.Empty).Trim();
         if (status.Length == 0 || string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase)) {
             return text;
@@ -321,7 +321,7 @@ internal sealed partial class ChatServiceSession {
         var details = reason.Length == 0
             ? $"status '{status}'"
             : $"status '{status}' (reason: {reason})";
-        var notice = string.Equals(status, "incomplete", StringComparison.OrdinalIgnoreCase)
+        var notice = reason is "length" or "max_tokens" or "max_output_tokens"
             ? "Partial response: the model ran out of room before it finished. Ask for less at once, or load the model with a larger context."
             : $"Partial response: the model stopped with {details}.";
 
@@ -356,7 +356,7 @@ internal sealed partial class ChatServiceSession {
         try {
             var response = turn.Raw.GetObject("response");
             if (response is null) {
-                return string.Empty;
+                return (turn.Raw.GetString("finish_reason") ?? string.Empty).Trim();
             }
 
             var incompleteDetails = response.GetObject("incomplete_details");

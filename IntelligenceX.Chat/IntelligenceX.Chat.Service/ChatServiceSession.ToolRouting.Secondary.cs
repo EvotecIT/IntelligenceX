@@ -49,6 +49,8 @@ internal sealed partial class ChatServiceSession {
 
             var plannerOptions = new ChatOptions {
                 Model = plannerModel,
+                // Earlier picks would fill a small context, so this one gets a thread that is gone afterwards.
+                Ephemeral = namesOnly,
                 Tools = null,
                 ToolChoice = ToolChoice.None,
                 ParallelToolCalls = false,
@@ -70,12 +72,9 @@ internal sealed partial class ChatServiceSession {
                     """
             };
 
-            if (namesOnly) {
-                // Earlier picks would fill a small context, and this one doesn't need them.
-                ForgetPlannerThreadContext(activeThreadId);
+            if (!plannerOptions.Ephemeral) {
+                _ = await EnsurePlannerThreadAsync(client, activeThreadId, plannerOptions.Model, cancellationToken).ConfigureAwait(false);
             }
-
-            _ = await EnsurePlannerThreadAsync(client, activeThreadId, plannerOptions.Model, cancellationToken).ConfigureAwait(false);
 
             TurnInfo turn;
             // The choice is for the service only and must not appear in the answer.

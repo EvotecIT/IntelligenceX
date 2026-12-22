@@ -57,7 +57,7 @@ internal sealed class SampleChat(bool signedIn = true, string? code = null, bool
     public async Task<ChatTurnRunResult> RunTurnAsync(ChatRequest request, Func<ChatTurnUpdate, CancellationToken, ValueTask>? onUpdate, CancellationToken cancellationToken) {
         if (expires && request.EarlierTurns is not null) { signedIn = false; throw new ChatServiceRequestException("The sign-in has expired.", "not_authenticated"); }
         ToolCallDto[] calls = [new() { CallId = "1", Name = "ad_replication_summary", ArgumentsJson = "{}" }, new() { CallId = "2", Name = "eventlog_live_query", ArgumentsJson = "{}" }];
-        async Task Say(ChatServiceMessage message, int wait) { await onUpdate!(ChatTurnUpdate.FromMessage(message)!, cancellationToken); await Task.Delay(wait, cancellationToken); }
+        async Task Say(ChatServiceMessage message, int wait) { if (onUpdate is null) return; await onUpdate(ChatTurnUpdate.FromMessage(message)!, cancellationToken); await Task.Delay(wait, cancellationToken); }
         foreach (var call in calls) {
             ChatStatusMessage Status(string status) => new() { Kind = ChatServiceMessageKind.Event, RequestId = request.RequestId, ThreadId = "sample", Status = status, ToolName = call.Name, ToolCallId = call.CallId, DurationMs = 1200 };
             await Say(Status(ChatStatusCodes.ToolRunning), 900);

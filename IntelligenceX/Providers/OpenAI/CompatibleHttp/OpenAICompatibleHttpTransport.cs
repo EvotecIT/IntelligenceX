@@ -437,12 +437,16 @@ internal partial class OpenAICompatibleHttpTransport : IOpenAITransport, ILocalT
     }
 
     private const long MaximumErrorResponseBytes = 64 * 1024;
+    private static readonly TimeSpan ErrorResponseTimeout = TimeSpan.FromSeconds(5);
 
     private static async Task<bool> IsContextOverflowAsync(HttpContent content, CancellationToken cancellationToken) {
+        // The reason is a bonus: a server that never finishes sending it must not hold up the status.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(ErrorResponseTimeout);
         try {
-            var text = await ResponseBudgetStream.ReadTextAsync(content, MaximumErrorResponseBytes, cancellationToken).ConfigureAwait(false);
+            var text = await TaskCancellation.WaitAsync(ResponseBudgetStream.ReadTextAsync(content, MaximumErrorResponseBytes, limit.Token), limit.Token).ConfigureAwait(false);
             return IsContextOverflow(JsonLite.Parse(text)?.AsObject());
-        } catch (Exception ex) when (ex is not OperationCanceledException) {
+        } catch (Exception) when (!cancellationToken.IsCancellationRequested) {
             return false;
         }
     }

@@ -57,8 +57,9 @@ internal sealed partial class ChatServiceSession {
             return;
         }
         try {
-            var account = await client.GetAccountAsync(cancellationToken).ConfigureAwait(false);
-            var accountId = account.AccountId;
+            var accountId = _options.OpenAITransport == OpenAITransportKind.CopilotNative
+                ? await ReadCopilotAccountIdAsync(client, cancellationToken).ConfigureAwait(false)
+                : (await client.GetAccountAsync(cancellationToken).ConfigureAwait(false)).AccountId;
             var nativeUsage = await TryGetNativeUsageSnapshotAsync(accountId, cancellationToken).ConfigureAwait(false);
             await WriteAsync(writer, new LoginStatusMessage {
                 Kind = ChatServiceMessageKind.Response,
@@ -83,6 +84,24 @@ internal sealed partial class ChatServiceSession {
             }, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// Copilot answers with a valid credential even while GitHub's account page doesn't, so only a missing or rejected one counts as
+    /// signed out.
+    /// </summary>
+    private async Task<string?> ReadCopilotAccountIdAsync(IntelligenceXClient client, CancellationToken cancellationToken) {
+        _ = await _copilot.GetTokenAsync(cancellationToken).ConfigureAwait(false);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(CopilotAccountTimeout);
+        try {
+            return (await client.GetAccountAsync(limit.Token).ConfigureAwait(false)).AccountId;
+        } catch (Exception ex) when (ex is not OpenAIAuthenticationRequiredException && !cancellationToken.IsCancellationRequested) {
+            Trace.TraceWarning($"Copilot account not read: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static readonly TimeSpan CopilotAccountTimeout = TimeSpan.FromSeconds(10);
 
     private async Task<NativeUsageSnapshotDto?> TryGetNativeUsageSnapshotAsync(string? accountId, CancellationToken cancellationToken) {
         if (_options.OpenAITransport != OpenAITransportKind.Native) {
