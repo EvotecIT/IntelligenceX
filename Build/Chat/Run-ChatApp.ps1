@@ -19,7 +19,19 @@ function Write-Header($text) { Write-Host "`n=== $text ===" -ForegroundColor Cya
 function Write-Step($text)   { Write-Host "[+] $text" -ForegroundColor Yellow }
 
 function Stop-IfRunning {
-    param([string[]] $Names)
+    param(
+        [string[]] $Names,
+        # Leaves a process alone when this app started it.
+        [string] $NotStartedBy
+    )
+
+    $kept = @()
+    if ($NotStartedBy) {
+        $parents = @(Get-Process -Name $NotStartedBy -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+        if ($parents.Count -gt 0) {
+            $kept = @(Get-CimInstance Win32_Process | Where-Object { $parents -contains $_.ParentProcessId } | ForEach-Object { $_.ProcessId })
+        }
+    }
 
     foreach ($name in $Names) {
         $procs = Get-Process -Name $name -ErrorAction SilentlyContinue
@@ -28,6 +40,10 @@ function Stop-IfRunning {
         }
 
         foreach ($p in $procs) {
+            if ($kept -contains $p.Id) {
+                continue
+            }
+
             try {
                 Stop-Process -Id $p.Id -Force -ErrorAction Stop
             } catch {
@@ -217,7 +233,7 @@ if ($App -eq 'Desktop') {
     # Its service runs from a copy and stops with the app, so another app's service is left alone.
     Stop-IfRunning -Names @('IntelligenceX.Desktop')
 } else {
-    Stop-IfRunning -Names @('IntelligenceX.Chat.App', 'IntelligenceX.Chat.Service')
+    Stop-IfRunning -Names @('IntelligenceX.Chat.App', 'IntelligenceX.Chat.Service') -NotStartedBy 'IntelligenceX.Desktop'
 }
 
 $privateToolPackState = Resolve-ChatPrivateToolPackState `

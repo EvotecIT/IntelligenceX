@@ -212,6 +212,42 @@ internal static class ActionModelProtocol {
         return true;
     }
 
+    /// <summary>
+    /// The part of an answer that is still coming in that a person should read: everything before the first action block. An example of
+    /// one inside a code fence is part of the answer.
+    /// </summary>
+    internal static string BeforeActions(string text) {
+        if (!text.Contains(ActionHeader, StringComparison.OrdinalIgnoreCase) && !text.Contains(ActionMarker, StringComparison.OrdinalIgnoreCase)) {
+            return text;
+        }
+
+        var inFence = false;
+        // Where a header stands that only blank lines have followed so far.
+        var header = -1;
+        for (var start = 0; start < text.Length;) {
+            var next = text.IndexOf('\n', start);
+            var line = text[start..(next < 0 ? text.Length : next)].Trim();
+            if (IsFenceBoundary(line)) {
+                inFence = !inFence;
+                header = -1;
+            } else if (!inFence && string.Equals(line, ActionMarker, StringComparison.OrdinalIgnoreCase)) {
+                return text[..(header < 0 ? start : header)].TrimEnd();
+            } else if (!inFence && string.Equals(line, ActionHeader, StringComparison.OrdinalIgnoreCase)) {
+                header = start;
+            } else if (line.Length > 0) {
+                header = -1;
+            }
+
+            if (next < 0) {
+                break;
+            }
+
+            start = next + 1;
+        }
+
+        return header < 0 ? text : text[..header].TrimEnd();
+    }
+
     private static bool IsFenceBoundary(string line) =>
         !string.IsNullOrWhiteSpace(line) && line.StartsWith("```", StringComparison.Ordinal);
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -435,6 +436,34 @@ internal partial class OpenAICompatibleHttpTransport : IOpenAITransport, ILocalT
         }
     }
 
+    private const long MaximumErrorResponseBytes = 64 * 1024;
+
+    private static async Task<bool> IsContextOverflowAsync(HttpContent content, CancellationToken cancellationToken) {
+        try {
+            var text = await ResponseBudgetStream.ReadTextAsync(content, MaximumErrorResponseBytes, cancellationToken).ConfigureAwait(false);
+            return IsContextOverflow(JsonLite.Parse(text)?.AsObject());
+        } catch (Exception ex) when (ex is not OperationCanceledException) {
+            return false;
+        }
+    }
+
+    /// <summary>Recognizes the codes servers use for a request that is longer than the model's context.</summary>
+    private static bool IsContextOverflow(JsonObject? answer) {
+        var error = answer?.GetObject("error") ?? answer;
+        if (error is null) return false;
+        // Some servers put the original error, as JSON, inside the message.
+        var message = error.GetString("message") ?? error.GetString("error") ?? string.Empty;
+        return IsCode(error.GetString("code")) || IsCode(error.GetString("type"))
+            || message.IndexOf("exceed_context_size_error", StringComparison.Ordinal) >= 0
+            || message.IndexOf("exceeds the available context size", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        static bool IsCode(string? code) => code is "exceed_context_size_error" or "context_length_exceeded";
+    }
+
+    // Not marked as something to retry without tools: a model that loses its tools makes up their results.
+    private static InvalidOperationException ContextOverflow() =>
+        new("This chat is longer than the model can read at once. Start a new chat, or load the model with a larger context.");
+
     private async Task<ChatCompletionResponse> SendChatCompletionsAsync(JsonObject body, long? maxResponseBytes, CancellationToken cancellationToken) {
         if (maxResponseBytes.HasValue && maxResponseBytes.Value < 1) throw new ArgumentOutOfRangeException(nameof(maxResponseBytes));
         var json = JsonLite.Serialize(JsonValue.From(body));
@@ -443,6 +472,9 @@ internal partial class OpenAICompatibleHttpTransport : IOpenAITransport, ILocalT
         await PrepareRequestAsync(request, cancellationToken).ConfigureAwait(false);
 
         using var response = await TaskCancellation.WaitAsync(_http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken), cancellationToken, abandoned => abandoned.Dispose()).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.BadRequest && await IsContextOverflowAsync(response.Content, cancellationToken).ConfigureAwait(false)) {
+            throw ContextOverflow();
+        }
         response.EnsureSuccessStatusCode();
 
         var contentType = response.Content.Headers.ContentType?.MediaType;
@@ -520,8 +552,8 @@ internal partial class OpenAICompatibleHttpTransport : IOpenAITransport, ILocalT
             if (obj is null) {
                 throw new InvalidDataException("The chat stream contained a non-object data frame.");
             }
-            if (obj.GetObject("error") is not null || obj.GetString("type") == "error")
-                throw new InvalidOperationException("The provider failed the chat request.");
+            if (obj.GetObject("error") is not null || obj.GetString("error") is not null || obj.GetString("type") == "error")
+                throw IsContextOverflow(obj) ? ContextOverflow() : new InvalidOperationException("The provider failed the chat request.");
 
             // Best-effort usage parsing: some servers include usage on the final chunk.
             finalUsage ??= obj.GetObject("usage");

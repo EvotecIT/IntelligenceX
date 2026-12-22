@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using IntelligenceX.Authentication.GitHub;
 using IntelligenceX.Json;
+using IntelligenceX.OpenAI;
 using IntelligenceX.OpenAI.AppServer.Models;
 using IntelligenceX.OpenAI.Auth;
 using IntelligenceX.OpenAI.Chat;
@@ -51,7 +52,7 @@ public sealed class CopilotNativeAuthentication : IDisposable {
                     throw new InvalidOperationException("The GitHub credential belongs to a different account.");
                 _verifiedToken = token;
             }
-            if (_signedOut) throw new InvalidOperationException("Copilot is signed out. Sign in before sending requests.");
+            if (_signedOut) throw new OpenAIAuthenticationRequiredException("Copilot is signed out. Sign in before sending requests.");
             return token;
         } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
             throw new OperationCanceledException(cancellationToken);
@@ -62,13 +63,13 @@ public sealed class CopilotNativeAuthentication : IDisposable {
 
     private async Task<string> GetSelectedTokenAsync(CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
-        if (_signedOut) throw new InvalidOperationException("Copilot is signed out. Sign in before sending requests.");
+        if (_signedOut) throw new OpenAIAuthenticationRequiredException("Copilot is signed out. Sign in before sending requests.");
         if (_options.TokenProvider is not null)
             return ValidateToken(await TaskCancellation.WaitAsync(_options.TokenProvider(cancellationToken), cancellationToken).ConfigureAwait(false));
         if (!string.IsNullOrWhiteSpace(_options.GitHubToken)) return ValidateToken(_options.GitHubToken!);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
-            if (_signedOut) throw new InvalidOperationException("Copilot is signed out. Sign in before sending requests.");
+            if (_signedOut) throw new OpenAIAuthenticationRequiredException("Copilot is signed out. Sign in before sending requests.");
             if (_options.AuthStore is not null)
                 _bundle = await _options.AuthStore.GetAsync(Provider, _options.AccountId ?? _selectedAccountId, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
@@ -94,7 +95,7 @@ public sealed class CopilotNativeAuthentication : IDisposable {
                 return ValidateToken(_bundle.AccessToken);
             }
             if (_options.GetEnvironmentToken() is { } ambientToken) return ValidateToken(ambientToken);
-            throw new InvalidOperationException("Copilot authentication is required. Supply a GitHub credential, a token provider, or sign in using a registered GitHub app.");
+            throw new OpenAIAuthenticationRequiredException("Copilot authentication is required. Supply a GitHub credential, a token provider, or sign in using a registered GitHub app.");
         } finally { _gate.Release(); }
     }
 
@@ -186,6 +187,8 @@ public sealed class CopilotNativeAuthentication : IDisposable {
         request.Headers.UserAgent.ParseAdd("IntelligenceX/0.1.1");
         using var response = await TaskCancellation.WaitAsync(_http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token),
             deadline.Token, abandoned => abandoned.Dispose()).ConfigureAwait(false);
+        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            throw new OpenAIAuthenticationRequiredException("GitHub no longer accepts this sign-in. Sign in again.");
         if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"GitHub identity request failed (HTTP {(int)response.StatusCode}).");
         var json = await ResponseBudgetStream.ReadTextAsync(response.Content, 65_536, deadline.Token).ConfigureAwait(false);
         var obj = JsonLite.Parse(json)?.AsObject() ?? throw new InvalidOperationException("Invalid GitHub identity response.");

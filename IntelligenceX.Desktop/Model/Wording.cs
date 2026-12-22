@@ -27,7 +27,7 @@ internal static class Wording {
 
     /// <summary>The fold row under the requests, or null when there is no backlog.</summary>
     public static string? OlderLine(DeskSnapshot desk) => Backlog(desk) == 0 ? null
-        : desk.NeedsNotListed == 0 ? desk.Older.Count + " more, " + (desk.Older.Count == 1 ? "" : "all ") + "older than a week" : Backlog(desk) + " more are waiting";
+        : desk.NeedsNotListed == 0 ? Count(desk.Older.Count, "older request") : Backlog(desk) + " more are waiting";
 
     public static string? IdleLine(DeskSnapshot desk) => desk.Idle switch {
         0 => null, 1 => "1 more session is open but idle", var count => count + " more sessions are open but idle"

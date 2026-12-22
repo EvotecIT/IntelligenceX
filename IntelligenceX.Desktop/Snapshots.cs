@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using IntelligenceX.Chat.Client;
 using IntelligenceX.Desktop.Chat;
 using IntelligenceX.Desktop.Model;
 using IntelligenceX.Desktop.Sources;
@@ -41,14 +42,25 @@ internal static class Snapshots {
     }
 
     private static async Task Chat(string folder, ThemeVariant theme) {
-        async Task Page(string name, bool signedIn, string? question) {
-            var chat = new ChatDesk(new SampleChat(signedIn), new ChatStore(null), run => Dispatcher.UIThread.Post(run), _ => { });
+        // LM Studio runs and Ollama doesn't; ChatGPT was used before.
+        var around = new ChatSurroundings(server => Task.FromResult(server == LocalModelServers.LmStudioBaseUrl), provider => Task.FromResult(provider is ChatProvider.ChatGpt));
+        async Task Page(string name, ChatProvider? provider, SampleChat service, Func<ChatDesk, Task>? then = null, Action<MainWindow>? show = null) {
+            var chat = new ChatDesk(service, new ChatStore(null), run => Dispatcher.UIThread.Post(run), _ => { }, provider is { } known ? new(known) : null, null, around);
             chat.Apply(UseCase.All);
             await chat.ConnectAsync();
-            if (question is not null) await chat.AskAsync(question);
-            await Draw(new MainWindow(Desk("typical", new(), chat), UseCase.All) { RequestedThemeVariant = theme }, Path.Combine(folder, "chat-" + name + "-" + theme + ".png"));
+            if (then is not null) await then(chat);
+            var window = new MainWindow(Desk("typical", new(), chat), UseCase.All) { RequestedThemeVariant = theme };
+            show?.Invoke(window);
+            await Draw(window, Path.Combine(folder, "chat-" + name + "-" + theme + ".png"));
         }
-        await Task.WhenAll(Page("start", true, null), Page("sign-in", false, null), Page("answer", true, "Is replication healthy on contoso.com?"));
+        await Task.WhenAll(
+            Page("choose", null, new()),
+            Page("start", ChatProvider.ChatGpt, new()),
+            Page("sign-in", ChatProvider.ChatGpt, new(false)),
+            Page("code", ChatProvider.Copilot, new(false, "WDJB-MJHT"), chat => { chat.SignIn.Execute(null); return Task.CompletedTask; }),
+            Page("expired", ChatProvider.ChatGpt, new(expires: true), async chat => { await chat.AskAsync("Is replication healthy on contoso.com?"); await chat.AskAsync("And in the branch office?"); }),
+            Page("settings", ChatProvider.ChatGpt, new(), null, window => window.OpenSettings()),
+            Page("answer", ChatProvider.ChatGpt, new(), chat => chat.AskAsync("Is replication healthy on contoso.com?")));
     }
 
     private static DeskViewModel Desk(string day, DeskSettings settings, ChatDesk? chat = null) {

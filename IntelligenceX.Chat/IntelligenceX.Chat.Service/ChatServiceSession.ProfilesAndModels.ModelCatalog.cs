@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -70,7 +72,11 @@ internal sealed partial class ChatServiceSession {
                 Kind = ChatServiceMessageKind.Response,
                 RequestId = request.RequestId,
                 Error = $"Failed to list models: {ex.Message}",
-                Code = "models_failed"
+                Code = ex switch {
+                    OpenAIAuthenticationRequiredException => "not_authenticated",
+                    HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } => "access_denied",
+                    _ => "models_failed"
+                }
             }, cancellationToken).ConfigureAwait(false);
         }
     }

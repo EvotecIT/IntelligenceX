@@ -187,8 +187,9 @@ internal sealed partial class ChatServiceSession {
     }
 
     private string? BuildTurnInstructionsWithRuntimeIdentity(string resolvedModel) {
-        var baseInstructions = (_instructions ?? string.Empty).Trim();
         var model = (resolvedModel ?? string.Empty).Trim();
+        var compact = HasSmallLocalContext(model);
+        var baseInstructions = ((compact ? LoadInstructions(_options, "HostSystemPrompt.Compact.md") : null) ?? _instructions ?? string.Empty).Trim();
         if (model.Length == 0) {
             return baseInstructions.Length == 0 ? null : baseInstructions;
         }
@@ -201,8 +202,10 @@ internal sealed partial class ChatServiceSession {
         if (_options.OpenAITransport == OpenAITransportKind.CompatibleHttp && !string.IsNullOrWhiteSpace(_options.OpenAIBaseUrl)) {
             runtimeIdentity.AppendLine("endpoint: " + _options.OpenAIBaseUrl!.Trim());
         }
-        AppendRuntimeCapabilityHandshake(runtimeIdentity);
-        AppendDeferredDescriptorPreviewToolPromptBlock(runtimeIdentity);
+        if (!compact) {
+            AppendRuntimeCapabilityHandshake(runtimeIdentity);
+            AppendDeferredDescriptorPreviewToolPromptBlock(runtimeIdentity);
+        }
         runtimeIdentity.AppendLine("When asked about the current model or runtime, use the exact active model value above. Do not guess.");
 
         var runtimeIdentityText = runtimeIdentity.ToString().Trim();
@@ -315,6 +318,10 @@ internal sealed partial class ChatServiceSession {
     }
 
     private long? ResolveEffectiveModelContextLength(string? selectedModel) {
+        if (ResolveLocalContextTokens(selectedModel) is { } local) {
+            return local;
+        }
+
         ModelListResult? modelList = null;
         lock (_modelListCacheLock) {
             modelList = _modelListCache?.Result;

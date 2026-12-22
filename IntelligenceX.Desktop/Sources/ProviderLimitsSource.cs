@@ -8,7 +8,29 @@ internal sealed class ProviderLimitsSource(ProviderLimitSnapshotService service,
     : PolledSource(ProviderLimitSnapshotService.MaximumRecommendedReadingAge) {
     protected override async Task<DeskPart> ReadAsync(CancellationToken token) {
         var snapshots = await service.FetchAsync(providers, token).ConfigureAwait(false);
-        return new() { Limits = snapshots.Values.SelectMany(Project).ToArray() };
+        return Read(snapshots.Values, DateTimeOffset.UtcNow);
+    }
+
+    private readonly Dictionary<string, (LimitItem[] Limits, DateTimeOffset AtUtc)> _readings = [];
+
+    /// <summary>
+    /// A provider that can't be read reports nothing at all. One that was read before keeps its limits for a while and is named; one that
+    /// never was, such as a provider without a sign-in on this PC, stays out.
+    /// </summary>
+    internal DeskPart Read(IEnumerable<ProviderLimitSnapshot> snapshots, DateTimeOffset now) {
+        var limits = new List<LimitItem>();
+        var failed = new List<string>();
+        foreach (var snapshot in snapshots) {
+            var read = Project(snapshot).ToArray();
+            if (read.Length > 0) _readings[snapshot.ProviderId] = (read, now);
+            else if (_readings.TryGetValue(snapshot.ProviderId, out var last)) {
+                failed.Add(Providers.Name(snapshot.ProviderId));
+                DeskLog.Write("Limits not read from " + snapshot.ProviderId + ": " + snapshot.DetailMessage);
+                read = last.Limits.Select(limit => now - last.AtUtc < Readings.KeepFor ? Readings.Current(limit, now) : limit with { UsedPercent = null, ResetsAtUtc = null }).ToArray();
+            }
+            limits.AddRange(read);
+        }
+        return new() { Limits = limits, Problem = failed.Count == 0 ? null : string.Join(" and ", failed) + " didn't share limits this time. The last known ones are shown for an hour." };
     }
 
     internal static IEnumerable<LimitItem> Project(ProviderLimitSnapshot snapshot) {

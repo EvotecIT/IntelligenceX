@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client;
 using IntelligenceX.Chat.Client.Launch;
 using System;
 using System.Collections.Generic;
@@ -11,8 +12,8 @@ internal static class ChatServiceLaunchProfileMapper {
     private const string NativeTransport = "native";
     private const string CompatibleHttpTransport = "compatible-http";
     private const string CopilotNativeTransport = "copilot-native";
-    public const string DefaultOllamaBaseUrl = "http://127.0.0.1:11434";
-    public const string DefaultLmStudioBaseUrl = "http://127.0.0.1:1234/v1";
+    public const string DefaultOllamaBaseUrl = LocalModelServers.OllamaBaseUrl;
+    public const string DefaultLmStudioBaseUrl = LocalModelServers.LmStudioBaseUrl;
 
     /// <summary>
     /// Creates service launch options from the persisted desktop profile state.

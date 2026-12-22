@@ -28,6 +28,8 @@ internal sealed record WorkItem(string Key, string Agent, bool Working) {
 internal sealed record LimitItem(string Key, string Name, double? UsedPercent) {
     public TimeSpan? Window { get; init; }
     public DateTimeOffset? ResetsAtUtc { get; init; }
+    /// <summary>When the provider said so, if that isn't now.</summary>
+    public DateTimeOffset? ObservedAtUtc { get; init; }
 }
 
 internal sealed record MachineItem(string Id, MachineHealth Health) {

@@ -14,7 +14,8 @@ internal static class DeskMerge {
         var limits = known.SelectMany(part => part.Limits).DistinctBy(limit => limit.Key, StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(limit => limit.UsedPercent ?? -1).ToArray();
         var machines = known.SelectMany(part => part.Machines).GroupBy(machine => machine.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(group => group.First() with { IsThisPc = group.Any(machine => machine.IsThisPc) })
+            // The sources see different sides of a machine, so the worst of what they say stands.
+            .Select(group => group.MaxBy(machine => machine.Health)! with { IsThisPc = group.Any(machine => machine.IsThisPc) })
             .OrderByDescending(machine => machine.IsThisPc).ThenBy(machine => machine.Id, StringComparer.OrdinalIgnoreCase).ToArray();
         bool IsFresh(NeedItem need) => need.SinceUtc is not { } since || now - since <= freshFor;
         return new(now, known.Length > 0, needs.Where(IsFresh).ToArray(), needs.Where(need => !IsFresh(need)).ToArray(),

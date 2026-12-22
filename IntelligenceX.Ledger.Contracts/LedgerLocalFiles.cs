@@ -19,7 +19,7 @@ public static class LedgerLocalFiles {
             try {
                 if (!File.Exists(path) || new FileInfo(path).Length > 65_536) continue;
                 using var json = JsonDocument.Parse(File.ReadAllText(path));
-                if (json.RootElement.TryGetProperty("machineId", out var id) && id.ValueKind == JsonValueKind.String) return id.GetString();
+                if (json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("machineId", out var id) && id.ValueKind == JsonValueKind.String) return id.GetString();
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         }
         return null;

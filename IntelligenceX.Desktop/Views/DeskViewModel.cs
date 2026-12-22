@@ -14,7 +14,21 @@ internal sealed class Command(Action run) : ICommand {
 
 internal sealed record AnswerRow(string Text, ICommand Pick);
 
-internal sealed record NeedRow(NeedItem Item, string Meta, IReadOnlyList<AnswerRow> Answers, ICommand Open, bool Divided) {
+/// <summary>One request. The row stays the same while its request does, so a button on it keeps the focus as the age next to it moves.</summary>
+internal sealed class NeedRow(NeedItem item, IReadOnlyList<AnswerRow> answers, ICommand open) : Bindable {
+    public NeedItem Item => item;
+    public IReadOnlyList<AnswerRow> Answers => answers;
+    public ICommand Open => open;
+    public string Meta { get; private set; } = "";
+    public bool Divided { get; private set; }
+
+    public NeedRow With(string meta, bool divided) {
+        if ((meta, divided) != (Meta, Divided)) { (Meta, Divided) = (meta, divided); Notify(); }
+        return this;
+    }
+
+    public bool Shows(NeedItem other) => item with { Answers = [] } == other with { Answers = [] } && item.Answers.SequenceEqual(other.Answers);
+
     public string Mark => Item.Kind switch { NeedKind.Question => "?", NeedKind.Ready => "✓", _ => "!" };
     public bool IsBad => Item.Kind == NeedKind.Problem;
     public bool IsWarn => Item.Kind == NeedKind.Decision;
@@ -92,10 +106,12 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
     public void Apply(DeskSnapshot desk) {
         _desk = desk;
         var needs = desk.Fresh.Select(Need).ToArray();
+        var older = desk.Older.Select((item, index) => Need(item, index + 1)).ToArray();
+        _rows = needs.Concat(older).ToDictionary(row => row.Item.Key);
         var limits = desk.Limits.Select(Limit).ToArray();
         Replace(Needs, needs);
         Replace(GlanceNeeds, needs.Take(_settings.GlanceNeeds));
-        Replace(Older, desk.Older.Select((item, index) => Need(item, index + 1)));
+        Replace(Older, older);
         Replace(Work, desk.Working.Select(item => new WorkRow(item.Title ?? item.Project ?? "Untitled session", item.Title is null ? null : item.Project,
             item.Agent, item.Machine, item.SinceUtc is { } since ? Wording.Elapsed(since, desk.AtUtc) : "")));
         Replace(Limits, limits.Take(_settings.GlanceLimits));
@@ -106,9 +122,13 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
         Notify();
     }
 
-    private NeedRow Need(NeedItem item, int index) => new(item, item.SinceUtc is { } since ? item.Meta + " · " + Wording.Ago(since, _desk.AtUtc) : item.Meta,
-        item.Answers.Select(text => new AnswerRow(text, new Command(() => _ = answer(item, text)))).ToArray(),
-        new Command(() => { if (item.Url is { } url) openLink(url); }), index > 0);
+    private Dictionary<string, NeedRow> _rows = [];
+
+    private NeedRow Need(NeedItem item, int index) {
+        var row = _rows.TryGetValue(item.Key, out var known) && known.Shows(item) ? known
+            : new NeedRow(item, item.Answers.Select(text => new AnswerRow(text, new Command(() => _ = answer(item, text)))).ToArray(), new Command(() => { if (item.Url is { } url) openLink(url); }));
+        return row.With(item.SinceUtc is { } since ? item.Meta + " · " + Wording.Ago(since, _desk.AtUtc) : item.Meta, index > 0);
+    }
 
     private LimitRow Limit(LimitItem item) => new(item.Name, item.UsedPercent, Wording.Percent(item.UsedPercent), Wording.LimitLine(item, _desk.AtUtc),
         Wording.LimitShort(item, _desk.AtUtc), item.UsedPercent >= _settings.WarnPercent && item.UsedPercent < _settings.BadPercent, item.UsedPercent >= _settings.BadPercent);

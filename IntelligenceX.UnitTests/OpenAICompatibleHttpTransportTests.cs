@@ -43,6 +43,23 @@ public sealed class OpenAICompatibleHttpTransportTests {
         Assert.Equal("Basic " + expectedToken, auth);
     }
 
+    [Theory]
+    [InlineData("""{"error":{"code":400,"message":"too long","type":"exceed_context_size_error","n_ctx":8192}}""")]
+    [InlineData("""{"error":{"message":"too long","code":"context_length_exceeded"}}""")]
+    [InlineData("""{"error":"Error in iterating prediction stream: request (89410 tokens) exceeds the available context size (8192 tokens), try increasing it"}""")]
+    public async Task RequestLongerThanTheModelsContext_SaysSo(string answer) {
+        using var http = new HttpClient(new StubHandler().RespondJson(HttpStatusCode.BadRequest, answer));
+        using var transport = new OpenAICompatibleHttpTransport(new OpenAICompatibleHttpOptions {
+            BaseUrl = "http://127.0.0.1:1234", AllowInsecureHttp = true, Streaming = false
+        }, http);
+        var thread = await transport.StartThreadAsync("local-model", null, null, null, CancellationToken.None);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => transport.StartTurnAsync(
+            thread.Id, ChatInput.FromText("hello"), new ChatOptions { Model = "local-model" }, null, null, null, CancellationToken.None));
+
+        Assert.Contains("larger context", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ListModelsAsync_NoneAuthMode_DoesNotSendAuthorizationHeader() {
         var handler = new StubHandler()

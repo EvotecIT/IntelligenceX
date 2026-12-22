@@ -10,7 +10,7 @@ internal sealed class DeskHub(IReadOnlyList<IDeskSource> sources, TimeSpan fresh
     private readonly Lock _gate = new();
     private Task _running = Task.CompletedTask;
 
-    /// <summary>Raised on a background thread.</summary>
+    /// <summary>Raised on a background thread, one snapshot after the other. A handler only passes it on.</summary>
     public event Action<DeskSnapshot>? Changed;
 
     public void Start() => _running = Task.WhenAll(sources.Select((source, index) => Task.Run(() => RunAsync(source, index))));
@@ -42,12 +42,11 @@ internal sealed class DeskHub(IReadOnlyList<IDeskSource> sources, TimeSpan fresh
     }
 
     private void Publish(DeskPart? part, int index) {
-        DeskSnapshot snapshot;
         lock (_gate) {
             if (part is not null) _parts[index] = part;
-            snapshot = DeskMerge.Merge(_parts, _time.GetUtcNow(), freshFor);
+            // Handed out before the next one can be made, so an older snapshot never arrives after a newer one.
+            Changed?.Invoke(DeskMerge.Merge(_parts, _time.GetUtcNow(), freshFor));
         }
-        Changed?.Invoke(snapshot);
     }
 
     public async ValueTask DisposeAsync() {

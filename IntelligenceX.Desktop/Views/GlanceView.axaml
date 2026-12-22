@@ -3,6 +3,9 @@
              x:Class="IntelligenceX.Desktop.Views.GlanceView" x:DataType="views:DeskViewModel" x:ClassModifier="internal" Width="440">
   <StackPanel>
     <DockPanel Margin="20,18,20,10">
+      <Button Name="CloseButton" DockPanel.Dock="Right" Classes="ix small" Padding="9,0" Margin="10,0,0,0" VerticalAlignment="Center" IsVisible="False" AutomationProperties.Name="Close" ToolTip.Tip="Close">
+        <Path Classes="glyph" Data="M0,0 L9,9 M9,0 L0,9" Width="9" Height="9" Stroke="{DynamicResource Ink2}" />
+      </Button>
       <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding WorkingText}" VerticalAlignment="Bottom" Margin="10,0,0,4" />
       <TextBlock Classes="answer cut" Text="{Binding Headline}" />
     </DockPanel>

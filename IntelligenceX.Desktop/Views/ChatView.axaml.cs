@@ -3,6 +3,7 @@ using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using IntelligenceX.Desktop.Chat;
@@ -23,6 +24,7 @@ internal sealed partial class ChatView : UserControl {
         InitializeComponent();
         Question.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
         Scroll.ScrollChanged += OnScrolled;
+        SendButton.Click += (_, _) => _atEnd = true;
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
@@ -46,7 +48,10 @@ internal sealed partial class ChatView : UserControl {
     private void Arrange() {
         if (_chat is null) return;
         Page.RowDefinitions[1].Height = _chat.IsOpen ? GridLength.Star : new(0);
-        Page.RowDefinitions[3].Height = _chat.IsOpen ? new(0) : GridLength.Star;
+        Page.RowDefinitions[5].Height = _chat.IsOpen ? new(0) : GridLength.Star;
+        // Under the question box on the start page, above it in a chat.
+        Grid.SetRow(Cards, _chat.IsOpen ? 2 : 4);
+        Cards.Margin = _chat.IsOpen ? new(40, 0, 40, 12) : new(40, 0, 40, 24);
         if (_shown == _chat.Current) return;
         _shown = _chat.Current;
         _atEnd = true;
@@ -66,6 +71,18 @@ internal sealed partial class ChatView : UserControl {
     }
 
     private void OnDelete(object? sender, RoutedEventArgs e) { _chat?.Delete.Execute(null); Remove.Flyout?.Hide(); }
+
+    private void OnModel(object? sender, RoutedEventArgs e) { if (sender is Control { DataContext: ModelRow model }) model.Pick.Execute(null); ModelButton.Flyout?.Hide(); }
+
+    private void OnProvider(object? sender, RoutedEventArgs e) { ModelButton.Flyout?.Hide(); _chat?.Change.Execute(null); }
+
+    /// <summary>Puts the code on the clipboard and opens the page that asks for it. The code stays on screen when copying fails.</summary>
+    private async void OnCode(object? sender, RoutedEventArgs e) {
+        if (_chat is not { HasCode: true } chat) return;
+        try { if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(chat.Code); }
+        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Code not copied: " + error.Message); }
+        chat.OpenCodePage.Execute(null);
+    }
 
     private void OnRun(object? sender, RoutedEventArgs e) { if (sender is Control { DataContext: ChatAction action }) _ = _chat?.RunAsync(action); }
 

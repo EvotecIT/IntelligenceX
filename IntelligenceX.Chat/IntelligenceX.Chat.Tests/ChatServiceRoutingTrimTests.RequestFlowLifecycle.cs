@@ -368,6 +368,54 @@ public sealed partial class ChatServiceRoutingTrimTests {
             "Canceled queued request should complete its original client wait with a terminal frame.");
     }
 
+    [Fact]
+    public async Task HandleChatRequestAsync_KeepsConversationsApart_AndRestoresOneWhoseThreadIsGone() {
+        using var server = new DeterministicCompatibleHttpServer(index => BuildTextOnlyCompletion("Reply " + index));
+        var session = new ChatServiceSession(CreateCompatibleHttpServiceOptions(server.BaseUrl), Stream.Null);
+        using var client = await ConnectCompatibleClientAsync(server.BaseUrl);
+        using var capture = new SynchronizedCaptureStream();
+        using var writer = new StreamWriter(capture, Encoding.UTF8, 1024, leaveOpen: true) { AutoFlush = true };
+        ChatEarlierTurn[] earlier = [new("Który serwer?", "DC04")];
+
+        async Task<(string Body, string Thread)> AskAsync(string id, string text, bool fresh = false, string? thread = null, ChatEarlierTurn[]? turns = null) {
+            await InvokeHandleChatRequestAsync(session, client, writer, new ChatRequest {
+                RequestId = id, Text = text, NewThread = fresh, ThreadId = thread, EarlierTurns = turns,
+                Options = new ChatRequestOptions { MaxToolRounds = 1, PlanExecuteReviewLoop = false, MaxReviewPasses = 0, ModelHeartbeatSeconds = 0 }
+            }, CancellationToken.None);
+            await WaitForRequestStatusAsync(capture, id, ChatStatusCodes.Done, TimeSpan.FromSeconds(10));
+            using var body = JsonDocument.Parse(server.GetChatRequestBody(server.ChatCompletionRequestCount - 1));
+            var messages = string.Join("\n", body.RootElement.GetProperty("messages").EnumerateArray().Select(static message => message.GetProperty("content").ToString()));
+            return (messages, session.ActiveThreadIdForTesting!);
+        }
+
+        var first = await AskAsync("one", "alpha-marker", fresh: true);
+        var second = await AskAsync("two", "beta-marker", fresh: true);
+        Assert.NotEqual(first.Thread, second.Thread);
+        Assert.DoesNotContain("alpha-marker", second.Body, StringComparison.Ordinal);
+
+        // The thread is there, so what it holds is not sent twice.
+        var again = await AskAsync("three", "gamma-marker", thread: first.Thread, turns: earlier);
+        Assert.Contains("alpha-marker", again.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Który serwer?", again.Body, StringComparison.Ordinal);
+
+        var restored = await AskAsync("four", "delta-marker", thread: "gone-after-restart", turns: earlier);
+        Assert.Contains("Który serwer?", restored.Body, StringComparison.Ordinal);
+        Assert.Contains("DC04", restored.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("beta-marker", restored.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PrependEarlierTurns_KeepsTheLatestThatFit() {
+        var turns = Enumerable.Range(1, 40).Select(static index => new ChatEarlierTurn("Frage " + index + ".", new string('x', 1_000))).ToArray();
+        var large = ChatServiceSession.PrependEarlierTurns(turns, "Und jetzt?", localContextTokens: null);
+        var small = ChatServiceSession.PrependEarlierTurns(turns, "Und jetzt?", localContextTokens: 8_192);
+        Assert.Contains("Frage 40.", small, StringComparison.Ordinal);
+        Assert.DoesNotContain("Frage 1.", large, StringComparison.Ordinal);
+        Assert.True(small.Length < 5_000 && large.Length < 25_000);
+        Assert.EndsWith("Und jetzt?", small, StringComparison.Ordinal);
+        Assert.Equal("Und jetzt?", ChatServiceSession.PrependEarlierTurns([], "Und jetzt?", null));
+    }
+
     private static async Task InvokeHandleChatRequestAsync(
         ChatServiceSession session,
         IntelligenceXClient client,

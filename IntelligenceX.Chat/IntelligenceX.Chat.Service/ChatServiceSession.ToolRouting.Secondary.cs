@@ -27,7 +27,7 @@ namespace IntelligenceX.Chat.Service;
 internal sealed partial class ChatServiceSession {
 
     private async Task<IReadOnlyList<ToolDefinition>> TrySelectToolsViaModelPlannerAsync(IntelligenceXClient client, string activeThreadId, string requestText,
-        IReadOnlyList<ToolDefinition> definitions, int limit, CancellationToken cancellationToken) {
+        IReadOnlyList<ToolDefinition> definitions, int limit, CancellationToken cancellationToken, string? model = null, bool namesOnly = false) {
         if (string.IsNullOrWhiteSpace(activeThreadId)
             || string.IsNullOrWhiteSpace(requestText)
             || definitions.Count == 0
@@ -39,18 +39,22 @@ internal sealed partial class ChatServiceSession {
         Exception? plannerFailure = null;
         Exception? restoreFailure = null;
         try {
-            var plannerPrompt = BuildModelPlannerPrompt(requestText, definitions, limit);
+            var plannerModel = string.IsNullOrWhiteSpace(model) ? _options.Model : model;
+            var plannerPrompt = namesOnly
+                ? BuildToolNamesPlannerPrompt(requestText, definitions, limit, plannerModel)
+                : BuildModelPlannerPrompt(requestText, definitions, limit);
             if (plannerPrompt.Length == 0) {
                 return Array.Empty<ToolDefinition>();
             }
 
             var plannerOptions = new ChatOptions {
-                Model = _options.Model,
+                Model = plannerModel,
                 Tools = null,
                 ToolChoice = ToolChoice.None,
                 ParallelToolCalls = false,
                 Temperature = 0,
-                ReasoningEffort = ReasoningEffort.Minimal,
+                // A model on this PC would otherwise think for longer than it takes to answer.
+                ReasoningEffort = namesOnly ? ReasoningEffort.None : ReasoningEffort.Minimal,
                 ReasoningSummary = ReasoningSummary.Off,
                 TextVerbosity = TextVerbosity.Low,
                 Instructions = """
@@ -66,9 +70,21 @@ internal sealed partial class ChatServiceSession {
                     """
             };
 
+            if (namesOnly) {
+                // Earlier picks would fill a small context, and this one doesn't need them.
+                ForgetPlannerThreadContext(activeThreadId);
+            }
+
             _ = await EnsurePlannerThreadAsync(client, activeThreadId, plannerOptions.Model, cancellationToken).ConfigureAwait(false);
 
-            var turn = await client.ChatAsync(ChatInput.FromText(plannerPrompt), plannerOptions, cancellationToken).ConfigureAwait(false);
+            TurnInfo turn;
+            // The choice is for the service only and must not appear in the answer.
+            Interlocked.Increment(ref _assistantDeltaSuppressionDepth);
+            try {
+                turn = await client.ChatAsync(ChatInput.FromText(plannerPrompt), plannerOptions, cancellationToken).ConfigureAwait(false);
+            } finally {
+                Interlocked.Decrement(ref _assistantDeltaSuppressionDepth);
+            }
             var plannerText = EasyChatResult.FromTurn(turn).Text ?? string.Empty;
             selected = ParsePlannerSelectedDefinitions(plannerText, definitions, limit);
         } catch (OperationCanceledException) {

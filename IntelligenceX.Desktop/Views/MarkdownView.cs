@@ -39,11 +39,14 @@ internal sealed class MarkdownView : StackPanel {
         _later.Start();
     }
 
+    // A line such as "Note: this is slow" is a sentence in an answer, not a definition list.
+    private static readonly MarkdownReaderOptions Reading = new() { DefinitionLists = false };
+
     private void Draw() {
         if (_drawn == Text) return;
         _drawn = Text ?? "";
         Children.Clear();
-        Add(this, MarkdownNativeDocument.Parse(_drawn).Blocks);
+        Add(this, MarkdownNativeDocument.Parse(_drawn, Reading).Blocks);
     }
 
     private void Add(Panel panel, IEnumerable<MarkdownNativeBlock> blocks) { foreach (var block in blocks) panel.Children.Add(Block(block)); }
@@ -65,7 +68,7 @@ internal sealed class MarkdownView : StackPanel {
         MarkdownNativeThematicBreakBlock => Styled(new Border { Height = 1 }, Border.BackgroundProperty, "Hairline"),
         MarkdownNativeImageBlock image => Plain(image.PlainAlt is { Length: > 0 } name ? name : "Picture"),
         MarkdownNativeOtherBlock other => Plain(other.Markdown),
-        _ => Plain(block.SourceBlock?.ToString() ?? "")
+        _ => Plain(block.SourceBlock.RenderMarkdown())
     };
 
     private StackPanel Titled(string? title, string fallback, IEnumerable<MarkdownNativeBlock> children) {

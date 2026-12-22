@@ -54,7 +54,7 @@ On first launch, IX Chat will:
    - **Use ChatGPT Runtime** (native)
    - **Use Copilot Subscription** (`copilot-native`)
    - **Use LM Studio Runtime** (compatible-http)
-4. Complete browser sign-in for ChatGPT. For native Copilot, set `COPILOT_GITHUB_TOKEN` for the service to a GitHub credential with Copilot access, then restart the service.
+4. Complete browser sign-in for ChatGPT. For native Copilot, set `COPILOT_GITHUB_TOKEN` for the service to a GitHub credential with Copilot access, then restart the service. IX Desktop can sign in to GitHub with a short code instead.
 5. For compatible-http providers, configure base URL/API key in **Show Advanced Runtime** if needed
 6. Click **Refresh Models** and verify the active runtime badge
 

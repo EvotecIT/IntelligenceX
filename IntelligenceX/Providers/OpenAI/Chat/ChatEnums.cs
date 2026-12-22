@@ -35,7 +35,9 @@ public enum ReasoningEffort {
     /// </summary>
     Ultra,
     /// <summary>Extended effort for models that advertise persistent reasoning.</summary>
-    Persistent
+    Persistent,
+    /// <summary>No reasoning, for models that can answer without it.</summary>
+    None
 }
 
 /// <summary>
@@ -128,6 +130,7 @@ internal static class ChatEnumExtensions {
             ReasoningEffort.Max => "max",
             ReasoningEffort.Ultra => "ultra",
             ReasoningEffort.Persistent => "persistent",
+            ReasoningEffort.None => "none",
             _ => "medium"
         };
     }

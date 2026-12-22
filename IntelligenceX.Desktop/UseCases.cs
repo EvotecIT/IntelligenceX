@@ -38,5 +38,5 @@ internal sealed record UseCase(string Id, string Name, IReadOnlyList<PageInfo> P
 
     /// <summary>The sidebar: chat first, then what the uses add, then what every use shares.</summary>
     public static IReadOnlyList<PageInfo> Sidebar(IEnumerable<UseCase> uses) =>
-        [new("New chat", "IconChat", () => new ChatView()), .. uses.SelectMany(use => use.Pages), new("Usage", "IconUsage"), new("Settings", "IconSettings")];
+        [new("New chat", "IconChat", () => new ChatView()), .. uses.SelectMany(use => use.Pages), new("Usage", "IconUsage"), new("Settings", "IconSettings", () => new SettingsView())];
 }

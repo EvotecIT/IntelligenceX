@@ -14,6 +14,7 @@ using IntelligenceX.Chat.Service;
 using IntelligenceX.Chat.Tooling;
 using IntelligenceX.Json;
 using IntelligenceX.OpenAI;
+using IntelligenceX.OpenAI.AppServer.Models;
 using IntelligenceX.OpenAI.CompatibleHttp;
 using IntelligenceX.Tools;
 using Xunit;
@@ -1922,6 +1923,9 @@ public sealed partial class ChatServiceRoutingTrimTests {
             DisabledPackIds = { "testimox", "officeimo" }
         };
         var session = new ChatServiceSession(serviceOptions, Stream.Null);
+        // A small local context leaves the skills out, so this model has room for them.
+        session.SetModelsForTesting(new ModelInfo("mock-local-model", "mock-local-model", "mock-local-model", string.Empty, [], null, false,
+            new JsonObject(), null, maxContextLength: 131_072, loadedContextLength: 131_072));
         session.SetCapabilitySnapshotContextForTesting(
             new[] {
                 new ToolPackAvailabilityInfo {

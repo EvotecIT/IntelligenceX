@@ -248,22 +248,22 @@ public sealed partial class MainWindow : Window {
     }
 
     private async Task<LocalRuntimeDetectionSnapshot> ProbeLocalRuntimeAvailabilityAsync() {
-        var lmStudioTask = ProbeModelsEndpointWithTimeoutAsync(DefaultLmStudioBaseUrl, TimeSpan.FromSeconds(3));
-        var ollamaTask = ProbeModelsEndpointWithTimeoutAsync(DefaultOllamaBaseUrl, TimeSpan.FromSeconds(3));
+        var lmStudioTask = LocalModelServers.ProbeAsync(DefaultLmStudioBaseUrl);
+        var ollamaTask = LocalModelServers.ProbeAsync(DefaultOllamaBaseUrl);
         await Task.WhenAll(lmStudioTask, ollamaTask).ConfigureAwait(false);
         var lmStudio = lmStudioTask.Result;
         var ollama = ollamaTask.Result;
 
-        if (lmStudio == ModelsProbeAvailability.Available) {
+        if (lmStudio == ModelServerState.Available) {
             return new LocalRuntimeDetectionSnapshot(
                 LmStudioAvailable: true,
-                OllamaAvailable: ollama == ModelsProbeAvailability.Available,
+                OllamaAvailable: ollama == ModelServerState.Available,
                 DetectedName: "LM Studio",
                 DetectedBaseUrl: DefaultLmStudioBaseUrl,
                 Warning: null);
         }
 
-        if (ollama == ModelsProbeAvailability.Available) {
+        if (ollama == ModelServerState.Available) {
             return new LocalRuntimeDetectionSnapshot(
                 LmStudioAvailable: false,
                 OllamaAvailable: true,
@@ -279,9 +279,8 @@ public sealed partial class MainWindow : Window {
             if (configuredBaseUrl.Length > 0
                 && !string.Equals(configuredBaseUrl, DefaultLmStudioBaseUrl, StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(configuredBaseUrl, DefaultOllamaBaseUrl, StringComparison.OrdinalIgnoreCase)) {
-                var configuredAvailability = await ProbeModelsEndpointWithTimeoutAsync(configuredBaseUrl, TimeSpan.FromSeconds(3))
-                    .ConfigureAwait(false);
-                if (IsConfiguredCompatibleEndpointDetected(configuredAvailability)) {
+                var configuredAvailability = await LocalModelServers.ProbeAsync(configuredBaseUrl).ConfigureAwait(false);
+                if (LocalModelServers.Answers(configuredAvailability)) {
                     return new LocalRuntimeDetectionSnapshot(
                         LmStudioAvailable: false,
                         OllamaAvailable: false,
@@ -300,12 +299,6 @@ public sealed partial class MainWindow : Window {
             Warning: "No local runtime detected on localhost ports 1234 or 11434.");
     }
 
-    private static async Task<ModelsProbeAvailability> ProbeModelsEndpointWithTimeoutAsync(string baseUrl, TimeSpan timeout) {
-        var boundedTimeout = timeout <= TimeSpan.Zero ? TimeSpan.FromSeconds(1) : timeout;
-        using var cts = new CancellationTokenSource(boundedTimeout);
-        return await ProbeModelsEndpointAsync(baseUrl, cts.Token).ConfigureAwait(false);
-    }
-
     private void ApplyLocalRuntimeDetectionSnapshot(LocalRuntimeDetectionSnapshot snapshot) {
         _localRuntimeDetectionRan = true;
         _localRuntimeLmStudioAvailable = snapshot.LmStudioAvailable;
@@ -313,68 +306,6 @@ public sealed partial class MainWindow : Window {
         _localRuntimeDetectedName = snapshot.DetectedName;
         _localRuntimeDetectedBaseUrl = snapshot.DetectedBaseUrl;
         _localRuntimeDetectionWarning = snapshot.Warning;
-    }
-
-    internal static bool IsConfiguredCompatibleEndpointDetected(ModelsProbeAvailability availability) {
-        return availability == ModelsProbeAvailability.Available
-               || availability == ModelsProbeAvailability.ReachableAuthRequired;
-    }
-
-    private static async Task<ModelsProbeAvailability> ProbeModelsEndpointAsync(string baseUrl, CancellationToken cancellationToken) {
-        var probeUrl = BuildModelsProbeUrl(baseUrl);
-        using var handler = new HttpClientHandler {
-            UseProxy = false
-        };
-        using var client = new HttpClient(handler) {
-            Timeout = TimeSpan.FromSeconds(2)
-        };
-
-        try {
-            using var request = new HttpRequestMessage(HttpMethod.Get, probeUrl);
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            return ClassifyModelsProbeResponse(response.StatusCode);
-        } catch {
-            return ModelsProbeAvailability.Unavailable;
-        }
-    }
-
-    internal static ModelsProbeAvailability ClassifyModelsProbeResponse(HttpStatusCode statusCode) {
-        if ((int)statusCode >= 200 && (int)statusCode <= 299) {
-            return ModelsProbeAvailability.Available;
-        }
-
-        if (statusCode == HttpStatusCode.Unauthorized || statusCode == HttpStatusCode.Forbidden) {
-            return ModelsProbeAvailability.ReachableAuthRequired;
-        }
-
-        return ModelsProbeAvailability.Unavailable;
-    }
-
-    private static string BuildModelsProbeUrl(string baseUrl) {
-        var normalized = (baseUrl ?? string.Empty).Trim();
-        if (normalized.Length == 0) {
-            return "http://127.0.0.1:11434/v1/models";
-        }
-
-        if (!Uri.TryCreate(normalized, UriKind.Absolute, out var uri)) {
-            return normalized;
-        }
-
-        var path = uri.AbsolutePath ?? string.Empty;
-        if (!path.EndsWith("/", StringComparison.Ordinal)) {
-            path += "/";
-        }
-
-        if (!path.Contains("/v1/", StringComparison.OrdinalIgnoreCase)) {
-            path += "v1/";
-        }
-
-        var builder = new UriBuilder(uri) {
-            Path = path + "models",
-            Query = string.Empty
-        };
-
-        return builder.Uri.ToString();
     }
 
     private static string DescribeRuntimeFromBaseUrl(string baseUrl) {
