@@ -1,3 +1,5 @@
+using IntelligenceX.Chat.Client.Launch;
+using IntelligenceX.Chat.Client;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -17,7 +19,7 @@ namespace IntelligenceX.Chat.App.Native;
 /// Native WinUI chat shell used by the rebuild path.
 /// </summary>
 internal sealed partial class NativeChatWindow : Window {
-    private readonly NativeChatServiceRuntime _runtime;
+    private readonly ChatServiceRuntime _runtime;
     private readonly NativeConversationStateStore _conversationStore;
     private readonly NativeChatViewModel _viewModel;
     private TextBox _composer = null!;
@@ -60,12 +62,15 @@ internal sealed partial class NativeChatWindow : Window {
 
     public NativeChatWindow() {
         Title = IntelligenceX.Desktop.DesktopBuildIdentity.DisplayName("IX Chat");
-        var profileName = ChatServiceLaunchProfileMapper.NormalizeProfileName(
+        var profileName = ChatServiceLaunchProfileOptions.NormalizeProfileName(
             Environment.GetEnvironmentVariable("IXCHAT_PROFILE"));
         _conversationStore = new NativeConversationStateStore(profileName: profileName);
-        _runtime = new NativeChatServiceRuntime(
+        _runtime = new ChatServiceRuntime(
             Environment.GetEnvironmentVariable("IXCHAT_SERVICE_PIPE"),
-            _conversationStore.CreateServiceLaunchProfileOptions);
+            _conversationStore.CreateServiceLaunchProfileOptions,
+            StartupLog.Write) {
+            Detached = ChatAppLaunchModeResolver.IsTruthy(Environment.GetEnvironmentVariable("IXCHAT_DETACHED_SERVICE"))
+        };
         _runtime.MetadataInvalidated += OnRuntimeMetadataInvalidated;
         _viewModel = new NativeChatViewModel(
             _runtime,
@@ -298,7 +303,7 @@ internal sealed partial class NativeChatWindow : Window {
         await Windows.System.Launcher.LaunchUriAsync(uri);
     }
 
-    private async Task<string?> PromptForLoginInputAsync(NativeLoginPrompt prompt) {
+    private async Task<string?> PromptForLoginInputAsync(ChatLoginPrompt prompt) {
         var input = new TextBox {
             AcceptsReturn = false,
             PlaceholderText = "Paste the redirect URL or code",

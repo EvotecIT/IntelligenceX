@@ -36,8 +36,8 @@ public sealed class AdEveryoneIncludesAnonymousPolicyTool : ActiveDirectoryToolB
         bool Truncated,
         string TargetDn,
         uint? EffectiveValue,
-        bool Enabled,
-        bool Disabled,
+        bool? Enabled,
+        bool? Disabled,
         IReadOnlyList<PolicyAttribution> Attribution);
 
     /// <summary>

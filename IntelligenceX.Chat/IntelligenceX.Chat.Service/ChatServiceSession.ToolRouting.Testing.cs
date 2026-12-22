@@ -8,6 +8,7 @@ using IntelligenceX.Chat.Abstractions.Policy;
 using IntelligenceX.Chat.Abstractions.Protocol;
 using IntelligenceX.Chat.Tooling;
 using IntelligenceX.Json;
+using IntelligenceX.OpenAI.AppServer.Models;
 using IntelligenceX.OpenAI.Chat;
 using IntelligenceX.OpenAI.ToolCalling;
 using IntelligenceX.Tools;
@@ -107,6 +108,12 @@ internal sealed partial class ChatServiceSession {
         ArgumentNullException.ThrowIfNull(requestText);
         options = new ChatOptions();
         return ExpandToFullToolAvailabilityForPromptExposure(requestText, fullDefinitions, options);
+    }
+
+    internal void SetModelsForTesting(params ModelInfo[] models) {
+        lock (_modelListCacheLock) {
+            _modelListCache = new ModelListCacheEntry("test", DateTime.UtcNow.AddMinutes(5), new ModelListResult(models, null, new JsonObject(), null));
+        }
     }
 
     internal ChatOptions CopyChatOptionsWithPromptAwareToolOrderingForTesting(ChatOptions options, string promptText) {

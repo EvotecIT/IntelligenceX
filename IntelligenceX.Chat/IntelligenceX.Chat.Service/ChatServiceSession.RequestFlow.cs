@@ -929,7 +929,7 @@ internal sealed partial class ChatServiceSession {
 
             if (queuePosition > 1) {
                 var queueThreadHint = acceptedThreadHint;
-                if (string.IsNullOrWhiteSpace(queueThreadHint)) {
+                if (string.IsNullOrWhiteSpace(queueThreadHint) && !request.NewThread) {
                     queueThreadHint = ResolveRecoveredThreadAlias(GetActiveThreadIdSnapshot()) ?? string.Empty;
                 }
 
@@ -1005,7 +1005,8 @@ internal sealed partial class ChatServiceSession {
         var client = run.Client;
 
         var requestThreadId = ResolveRecoveredThreadAlias(request.ThreadId);
-        var routedActiveThreadId = ResolveRecoveredThreadAlias(GetActiveThreadIdSnapshot());
+        // A conversation of its own has nothing to do with the thread that happens to be active.
+        var routedActiveThreadId = request.NewThread ? string.Empty : ResolveRecoveredThreadAlias(GetActiveThreadIdSnapshot());
         var preflightThreadId = !string.IsNullOrWhiteSpace(requestThreadId)
             ? requestThreadId
             : !string.IsNullOrWhiteSpace(routedActiveThreadId)
@@ -1032,10 +1033,11 @@ internal sealed partial class ChatServiceSession {
 
             try {
                 var ensureThreadStopwatch = Stopwatch.StartNew();
-                var activeThreadId = await EnsureThreadAsync(client, requestThreadId, routedActiveThreadId, request.Options?.Model, run.Cts.Token)
+                var (activeThreadId, startedThread) = await EnsureThreadAsync(client, requestThreadId, routedActiveThreadId, request.Options?.Model, run.Cts.Token)
                     .ConfigureAwait(false);
                 ensureThreadMs = Math.Max(0L, ensureThreadStopwatch.ElapsedMilliseconds);
                 run.ThreadId = activeThreadId;
+                run.LacksHistory = startedThread || !HoldsHistory(client, activeThreadId);
                 SetActiveThreadId(activeThreadId);
 
                 var normalizedActiveThreadId = (activeThreadId ?? string.Empty).Trim();
@@ -1094,7 +1096,7 @@ internal sealed partial class ChatServiceSession {
                 await WriteAsync(writer, new ErrorMessage {
                     Kind = ChatServiceMessageKind.Response,
                     RequestId = request.RequestId,
-                    Error = "Not authenticated. Run ChatGPT login in a client that can persist ~/.intelligencex/auth.json, then reconnect.",
+                    Error = "Not signed in, or the sign-in has expired. Sign in and ask again.",
                     Code = "not_authenticated"
                 }, CancellationToken.None).ConfigureAwait(false);
                 return;
@@ -1210,7 +1212,7 @@ internal sealed partial class ChatServiceSession {
                 turnResponse = new ErrorMessage {
                     Kind = ChatServiceMessageKind.Response,
                     RequestId = request.RequestId,
-                    Error = "Not authenticated. Run ChatGPT login in a client that can persist ~/.intelligencex/auth.json, then reconnect.",
+                    Error = "Not signed in, or the sign-in has expired. Sign in and ask again.",
                     Code = "not_authenticated"
                 };
             } catch (OperationCanceledException) when (run.Cts.IsCancellationRequested && !sessionCancellationToken.IsCancellationRequested) {
@@ -1461,7 +1463,7 @@ internal sealed partial class ChatServiceSession {
 
     private string ResolveQueueStatusThreadHint(ChatRun run) {
         var threadHint = ResolveRecoveredThreadAlias(run.Request.ThreadId);
-        if (!string.IsNullOrWhiteSpace(threadHint)) {
+        if (!string.IsNullOrWhiteSpace(threadHint) || run.Request.NewThread) {
             return threadHint;
         }
 
@@ -1575,6 +1577,8 @@ internal sealed partial class ChatServiceSession {
         return exceptionCancellationToken.CanBeCanceled
                && exceptionCancellationToken.IsCancellationRequested;
     }
+
+    internal string? ActiveThreadIdForTesting => GetActiveThreadIdSnapshot();
 
     private string? GetActiveThreadIdSnapshot() {
         lock (_chatRunLock) {

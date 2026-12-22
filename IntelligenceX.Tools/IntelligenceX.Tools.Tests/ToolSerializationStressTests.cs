@@ -1,4 +1,3 @@
-using System.DirectoryServices.ActiveDirectory;
 using System.Text.Json;
 using ADPlayground.Replication;
 using IntelligenceX.Tools.ADPlayground;
@@ -161,10 +160,9 @@ public sealed class ToolSerializationStressTests {
     public void AdReplicationConnectionsPayload_WithManyMappedRows_ShouldSerialize() {
         var rows = new List<object>(320);
         for (var i = 0; i < 320; i++) {
-            var schedule = new ActiveDirectorySchedule();
             var raw = new bool[7, 24, 4];
             raw[i % 7, i % 24, i % 4] = true;
-            schedule.RawSchedule = raw;
+            var schedule = new ADReplicationSchedule(raw);
 
             var connection = new SiteConnectionInfo(
                 Name: $"CN=Conn-{i:000}",
@@ -172,14 +170,14 @@ public sealed class ToolSerializationStressTests {
                 SourceServer: $"DC{i:000}",
                 SourceSite: $"Site-{i % 8:00}",
                 DestinationServer: $"DC{i + 1:000}",
-                Transport: ActiveDirectoryTransportType.Rpc,
+                Transport: ADReplicationTransportType.Rpc,
                 Enabled: true,
                 GeneratedByKcc: true,
                 ReciprocalReplicationEnabled: i % 2 == 0,
-                ChangeNotificationStatus: NotificationStatus.IntraSiteOnly,
+                ChangeNotificationStatus: ADReplicationNotificationStatus.IntraSiteOnly,
                 DataCompressionEnabled: true,
                 ReplicationScheduleOwnedByUser: false,
-                ReplicationSpan: ReplicationSpan.InterSite,
+                ReplicationSpan: ADReplicationSpan.InterSite,
                 ReplicationSchedule: schedule);
 
             rows.Add(ConnectionsExplorer.ProjectSerializableRow(connection));

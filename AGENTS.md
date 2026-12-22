@@ -16,6 +16,10 @@ tool packs, a CLI, a .NET library, a PowerShell module and a Swift package.
 - `IntelligenceX.Tools/`: tool packs. See `IntelligenceX.Tools/AGENTS.md`.
 - `IntelligenceX.Engines/`, `IntelligenceX.Storage.SQLite/`, `IntelligenceX.Ledger*/`,
   `IntelligenceX.Tray/`: engines, SQLite storage, ledger and its MCP server, tray app.
+- `IntelligenceX.Desktop/`: IX Desktop (Avalonia), which replaces the Chat app and the trays.
+  `UseCases.cs` lists what it can be used for; each use brings its own pages, tool packs and
+  first questions. Chat runs `IntelligenceX.Chat.Service` through `IntelligenceX.Chat.Client`.
+  `--sample typical` shows made-up data, `--render <folder>` draws every surface to PNG.
 - `IntelligenceX.PowerShell/` and `Module/`: binary cmdlets and the module build.
 - `Swift/` and `Package.swift`: Swift package (`swift test`).
 - `Analysis/Catalog/` and `Analysis/Packs/`: static-analysis rule catalog and packs.

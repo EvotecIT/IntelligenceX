@@ -429,6 +429,18 @@ internal sealed partial class ServiceOptions : IToolRuntimePolicySettings, ITool
                 options.StateDbPath = value;
                 continue;
             }
+            if (arg is "--state-folder") {
+                if (!TryConsume(args, ref i, out var value, out error)) {
+                    return options;
+                }
+                var folder = Path.Combine(ChatStatePaths.GetDefaultDirectory(), value!);
+                if (!ChatStatePaths.IsDirectChildPath(ChatStatePaths.GetDefaultDirectory(), folder)) {
+                    error = "--state-folder takes a single folder name.";
+                    return options;
+                }
+                options.PendingActionsStorePath = Path.Combine(folder, "pending-actions.json");
+                continue;
+            }
             if (arg is "--no-state-db") {
                 options.NoStateDb = true;
                 continue;
@@ -863,6 +875,7 @@ internal sealed partial class ServiceOptions : IToolRuntimePolicySettings, ITool
         Console.WriteLine("  --openai-allow-insecure-http-non-loopback  Allow http:// base URLs for non-loopback hosts (dangerous).");
         Console.WriteLine("  --profile <NAME>        Load a saved service profile or built-in preset (for example: plugin-only).");
         Console.WriteLine("  --save-profile <NAME>   Save the effective options as a named profile (SQLite-backed).");
+        Console.WriteLine("  --state-folder <NAME>   Keep session state in its own folder, for a second service on the same PC.");
         Console.WriteLine("  --state-db <PATH>       Override the SQLite state DB path (defaults to LocalAppData).");
         Console.WriteLine("  --no-state-db           Disable SQLite state storage (saved profiles unavailable; built-in presets still available).");
         Console.WriteLine("  --allow-root <PATH>     Allow filesystem/evtx operations under PATH (repeatable).");

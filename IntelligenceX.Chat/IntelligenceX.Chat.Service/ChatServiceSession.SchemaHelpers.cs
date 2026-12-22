@@ -257,30 +257,30 @@ internal sealed partial class ChatServiceSession {
         return value;
     }
 
-    private static async Task<string> EnsureThreadAsync(IntelligenceXClient client, string? requestThreadId, string? activeThreadId, string? model,
+    private static async Task<(string ThreadId, bool Started)> EnsureThreadAsync(IntelligenceXClient client, string? requestThreadId, string? activeThreadId, string? model,
         CancellationToken cancellationToken) {
         var normalizedModel = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
         if (!string.IsNullOrWhiteSpace(requestThreadId)) {
             var normalizedRequestThreadId = requestThreadId.Trim();
             try {
                 await client.UseThreadAsync(normalizedRequestThreadId, cancellationToken).ConfigureAwait(false);
-                return normalizedRequestThreadId;
+                return (normalizedRequestThreadId, false);
             } catch (Exception ex) when (ShouldRecoverMissingTransportThread(ex)) {
                 var recoveredThread = await client.StartNewThreadAsync(normalizedModel, cancellationToken: cancellationToken).ConfigureAwait(false);
-                return recoveredThread.Id;
+                return (recoveredThread.Id, true);
             }
         }
         if (string.IsNullOrWhiteSpace(activeThreadId)) {
             var thread = await client.StartNewThreadAsync(normalizedModel, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return thread.Id;
+            return (thread.Id, true);
         }
         var normalizedActiveThreadId = activeThreadId.Trim();
         try {
             await client.UseThreadAsync(normalizedActiveThreadId, cancellationToken).ConfigureAwait(false);
-            return normalizedActiveThreadId;
+            return (normalizedActiveThreadId, false);
         } catch (Exception ex) when (ShouldRecoverMissingTransportThread(ex)) {
             var recoveredThread = await client.StartNewThreadAsync(normalizedModel, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return recoveredThread.Id;
+            return (recoveredThread.Id, true);
         }
     }
 

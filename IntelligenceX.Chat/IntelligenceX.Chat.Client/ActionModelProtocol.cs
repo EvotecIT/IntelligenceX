@@ -4,9 +4,12 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace IntelligenceX.Chat.App;
+namespace IntelligenceX.Chat.Client;
 
-internal sealed record AssistantPendingAction(string Id, string Title, string Request, string Reply);
+internal sealed record AssistantPendingAction(string Id, string Title, string Request, string Reply) {
+    /// <summary>Whether the assistant said the action changes something; null when it did not say.</summary>
+    public bool? Mutating { get; init; }
+}
 
 internal static class ActionModelProtocol {
     private const string ActionHeader = "[Action]";
@@ -16,7 +19,7 @@ internal static class ActionModelProtocol {
     private const string DomainIntentChoiceMarker = "ix:domain-intent-choice:v1";
     private const int MaxActionParsingChars = 64 * 1024;
     private static readonly Regex LooseActionBlockRegex = new(
-        @"(?is)(?:^|\n)\s*id\s*:?\s*(?<id>[^\r\n]+)\s*\r?\n\s*title\s*:?\s*(?<title>[^\r\n]*)\s*\r?\n\s*request\s*:?\s*(?<request>.*?)\r?\n\s*reply\s*:?\s*(?<reply>[^\r\n]+)",
+        @"(?is)(?:^|\n)\s*id\s*:?\s*(?<id>[^\r\n]+)\s*\r?\n\s*title\s*:?\s*(?<title>[^\r\n]*)\s*\r?\n\s*request\s*:?\s*(?<request>.*?)(?:\r?\n\s*mutating\s*:?\s*(?<mutating>\S*)[^\S\r\n]*)?\r?\n\s*reply\s*:?\s*(?<reply>[^\r\n]+)",
         RegexOptions.CultureInvariant);
 
     public static bool TryStripAndExtractPendingActions(
@@ -76,6 +79,7 @@ internal static class ActionModelProtocol {
             var id = string.Empty;
             var title = string.Empty;
             var reply = string.Empty;
+            bool? mutating = null;
             var requestBuilder = new StringBuilder();
             var sawRequest = false;
             var endExclusive = markerIndex + 1;
@@ -117,6 +121,10 @@ internal static class ActionModelProtocol {
                     }
                     continue;
                 }
+                if (TryReadField(trimmedCurrent, "mutating", out field)) {
+                    mutating = bool.TryParse(field, out var changes) ? changes : null;
+                    continue;
+                }
                 if (TryReadField(trimmedCurrent, "reply", out field)) {
                     reply = field;
                     continue;
@@ -146,7 +154,7 @@ internal static class ActionModelProtocol {
                     Id: id,
                     Title: title,
                     Request: request,
-                    Reply: reply));
+                    Reply: reply) { Mutating = mutating });
             }
 
             i = Math.Max(i, endExclusive - 1);
@@ -202,6 +210,42 @@ internal static class ActionModelProtocol {
             .Select(g => g.First())
             .ToArray();
         return true;
+    }
+
+    /// <summary>
+    /// The part of an answer that is still coming in that a person should read: everything before the first action block. An example of
+    /// one inside a code fence is part of the answer.
+    /// </summary>
+    internal static string BeforeActions(string text) {
+        if (!text.Contains(ActionHeader, StringComparison.OrdinalIgnoreCase) && !text.Contains(ActionMarker, StringComparison.OrdinalIgnoreCase)) {
+            return text;
+        }
+
+        var inFence = false;
+        // Where a header stands that only blank lines have followed so far.
+        var header = -1;
+        for (var start = 0; start < text.Length;) {
+            var next = text.IndexOf('\n', start);
+            var line = text[start..(next < 0 ? text.Length : next)].Trim();
+            if (IsFenceBoundary(line)) {
+                inFence = !inFence;
+                header = -1;
+            } else if (!inFence && string.Equals(line, ActionMarker, StringComparison.OrdinalIgnoreCase)) {
+                return text[..(header < 0 ? start : header)].TrimEnd();
+            } else if (!inFence && string.Equals(line, ActionHeader, StringComparison.OrdinalIgnoreCase)) {
+                header = start;
+            } else if (line.Length > 0) {
+                header = -1;
+            }
+
+            if (next < 0) {
+                break;
+            }
+
+            start = next + 1;
+        }
+
+        return header < 0 ? text : text[..header].TrimEnd();
     }
 
     private static bool IsFenceBoundary(string line) =>
@@ -384,7 +428,7 @@ internal static class ActionModelProtocol {
                 continue;
             }
 
-            extracted.Add(new AssistantPendingAction(id, title, request, reply));
+            extracted.Add(new AssistantPendingAction(id, title, request, reply) { Mutating = bool.TryParse(match.Groups["mutating"].Value, out var changes) ? changes : null });
             removeRanges.Add((match.Index, match.Index + match.Length));
         }
 

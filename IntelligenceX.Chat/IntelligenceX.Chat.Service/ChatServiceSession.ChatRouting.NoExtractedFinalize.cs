@@ -121,7 +121,7 @@ internal sealed partial class ChatServiceSession {
                     } else {
                     hostStructuredNextActionReplayUsed = true;
                     if (fullToolDefs.Length > 0 && toolDefs.Count != fullToolDefs.Length) {
-                        toolDefs = ExpandToFullToolAvailabilityForPromptExposure(routedUserRequest, fullToolDefs, options);
+                        toolDefs = ExpandToFullToolAvailabilityForPromptExposure(routedUserRequest, fullToolDefs, options, hostStructuredNextActionCall.Name);
                         usedContinuationSubset = false;
                         RememberWeightedToolSubset(threadId, toolDefs, originalToolCount);
                     }
@@ -242,8 +242,9 @@ internal sealed partial class ChatServiceSession {
                     }
                 }
 
+                var answeredInSmallContext = toolOutputs.Count > 0 && !string.IsNullOrWhiteSpace(text) && HasSmallLocalContext(resolvedModel);
                 var finalizeContinuationDecision = ResolveNoExtractedFinalizeContinuationDecision(
-                    structuredNextActionRetryUsed: structuredNextActionRetryUsed,
+                    structuredNextActionRetryUsed: structuredNextActionRetryUsed || answeredInSmallContext,
                     structuredNextActionToolDefs: structuredNextActionToolDefs,
                     toolCalls: toolCalls,
                     toolOutputs: toolOutputs,
@@ -255,14 +256,14 @@ internal sealed partial class ChatServiceSession {
                     activeToolDefinitions: toolDefs,
                     toolsAvailable: fullToolDefs.Length > 0 || toolDefs.Count > 0,
                     assistantDraftToolCalls: extracted.Count,
-                    toolProgressRecoveryUsed: toolProgressRecoveryUsed);
+                    toolProgressRecoveryUsed: toolProgressRecoveryUsed || answeredInSmallContext);
                 if (finalizeContinuationDecision.Kind == NoExtractedFinalizeContinuationDecisionKind.StructuredNextActionRetry) {
                     structuredNextActionRetryUsed = true;
 
                     if (finalizeContinuationDecision.ExpandToFullToolAvailability
                         && fullToolDefs.Length > 0
                         && toolDefs.Count != fullToolDefs.Length) {
-                        toolDefs = ExpandToFullToolAvailabilityForPromptExposure(routedUserRequest, fullToolDefs, options);
+                        toolDefs = ExpandToFullToolAvailabilityForPromptExposure(routedUserRequest, fullToolDefs, options, structuredNextToolName);
                         usedContinuationSubset = false;
                         RememberWeightedToolSubset(threadId, toolDefs, originalToolCount);
                     }
@@ -338,7 +339,7 @@ internal sealed partial class ChatServiceSession {
                     if (finalizeContinuationDecision.ExpandToFullToolAvailability
                         && fullToolDefs.Length > 0
                         && toolDefs.Count != fullToolDefs.Length) {
-                        toolDefs = ExpandToFullToolAvailabilityForPromptExposure(routedUserRequest, fullToolDefs, options);
+                        toolDefs = ExpandToFullToolAvailabilityForPromptExposure(routedUserRequest, fullToolDefs, options, structuredNextToolName);
                         usedContinuationSubset = false;
                         RememberWeightedToolSubset(threadId, toolDefs, originalToolCount);
                     }

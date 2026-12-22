@@ -1,4 +1,5 @@
 using System.Net;
+using IntelligenceX.OpenAI;
 using IntelligenceX.Copilot.Native;
 using IntelligenceX.OpenAI.Auth;
 using Xunit;
@@ -41,7 +42,7 @@ public sealed class CopilotNativeAuthenticationTests {
         Assert.Equal("stored-token", await auth.GetAccessTokenAsync());
         await Assert.ThrowsAsync<NotSupportedException>(() => auth.LogoutAsync());
         Assert.Equal("stored-token", (await store.GetAsync("copilot"))!.AccessToken);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => auth.GetAccessTokenAsync());
+        await Assert.ThrowsAsync<OpenAIAuthenticationRequiredException>(() => auth.GetAccessTokenAsync());
     }
 
     // Implements the pre-existing custom-store contract without an account-removal member.
@@ -90,7 +91,7 @@ public sealed class CopilotNativeAuthenticationTests {
         Assert.Equal("explicit", await auth.GetAccessTokenAsync());
         await auth.LogoutAsync();
         Assert.Equal("unrelated", store.Bundle?.AccessToken);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => auth.GetAccessTokenAsync());
+        await Assert.ThrowsAsync<OpenAIAuthenticationRequiredException>(() => auth.GetAccessTokenAsync());
     }
 
     [Fact]
@@ -115,8 +116,8 @@ public sealed class CopilotNativeAuthenticationTests {
             Assert.Equal("host-rotated", await first.GetAccessTokenAsync());
             await new FileAuthBundleStore(path).SaveAsync(new("copilot", "other-account", "", null) { AccountId = "99" });
             await second.LogoutAsync();
-            await Assert.ThrowsAsync<InvalidOperationException>(() => first.GetAccessTokenAsync());
-            await Assert.ThrowsAsync<InvalidOperationException>(() => first.GetAccessTokenAsync());
+            await Assert.ThrowsAsync<OpenAIAuthenticationRequiredException>(() => first.GetAccessTokenAsync());
+            await Assert.ThrowsAsync<OpenAIAuthenticationRequiredException>(() => first.GetAccessTokenAsync());
             await first.LogoutAsync();
             Assert.Equal("other-account", (await new FileAuthBundleStore(path).GetAsync("copilot", "99"))!.AccessToken);
         } finally { if (File.Exists(path)) File.Delete(path); }
@@ -141,7 +142,7 @@ public sealed class CopilotNativeAuthenticationTests {
             store.Complete.TrySetResult(true);
             await logout.WaitAsync(TimeSpan.FromSeconds(2));
             Assert.Null(store.Bundle);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => auth.GetAccessTokenAsync());
+            await Assert.ThrowsAsync<OpenAIAuthenticationRequiredException>(() => auth.GetAccessTokenAsync());
         } finally { store.Complete.TrySetResult(true); }
     }
 
@@ -160,7 +161,7 @@ public sealed class CopilotNativeAuthenticationTests {
             var logout = auth.LogoutAsync();
             Assert.Same(logout, await Task.WhenAny(logout, Task.Delay(2000)));
             await Assert.ThrowsAsync<TimeoutException>(() => logout);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => auth.GetAccessTokenAsync());
+            await Assert.ThrowsAsync<OpenAIAuthenticationRequiredException>(() => auth.GetAccessTokenAsync());
             store.Complete.TrySetResult(true);
             // Retry removal after the non-cooperative write has completed; it cannot race past this logout.
             await auth.LogoutAsync();
@@ -259,14 +260,14 @@ public sealed class CopilotNativeAuthenticationTests {
             Assert.Null(await store.GetAsync("copilot", "42"));
             Assert.Equal("second", (await store.GetAsync("copilot", "99"))!.AccessToken);
             Assert.Equal("chatgpt", (await store.GetAsync("openai-codex", "chat"))!.AccessToken);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => auth.GetAccessTokenAsync());
+            await Assert.ThrowsAsync<OpenAIAuthenticationRequiredException>(() => auth.GetAccessTokenAsync());
         } finally { if (File.Exists(path)) File.Delete(path); }
     }
 
     [Fact]
     public async Task ExplicitStoreDoesNotFallBackToAmbientCredentials() {
         using var auth = new CopilotNativeAuthentication(new() { AuthStore = new Store(null) });
-        await Assert.ThrowsAsync<InvalidOperationException>(() => auth.GetAccessTokenAsync());
+        await Assert.ThrowsAsync<OpenAIAuthenticationRequiredException>(() => auth.GetAccessTokenAsync());
     }
 
     private sealed class Store(AuthBundle? initial) : IRemovableAuthBundleStore {

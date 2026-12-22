@@ -15,7 +15,9 @@
       "IntelligenceX.Ledger.Hook\\IntelligenceX.Ledger.Hook.csproj",
       "IntelligenceX.Ledger.Mcp\\IntelligenceX.Ledger.Mcp.csproj",
       "IntelligenceX.Ledger.Tests\\IntelligenceX.Ledger.Tests.csproj",
-      "IntelligenceX.Ledger.Tray\\IntelligenceX.Ledger.Tray.csproj"
+      "IntelligenceX.Ledger.Tray\\IntelligenceX.Ledger.Tray.csproj",
+      "IntelligenceX.Desktop\\IntelligenceX.Desktop.csproj",
+      "IntelligenceX.Desktop.Tests\\IntelligenceX.Desktop.Tests.csproj"
     ]
   }
 }

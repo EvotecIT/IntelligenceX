@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client;
 using IntelligenceX.Chat.App;
 using Xunit;
 
@@ -35,6 +36,22 @@ public sealed class ActionModelProtocolTests {
         Assert.Equal("I can retry this with safer defaults.", visible);
     }
 
+    /// <summary>Verifies that the optional mutating field is read, and that it stays unknown when the model left it out.</summary>
+    [Theory]
+    [InlineData("mutating: true\n", true)]
+    [InlineData("mutating: false\n", false)]
+    [InlineData("", null)]
+    public void TryStripAndExtractPendingActions_ReadsWhetherTheActionChangesSomething(string field, bool? expected) {
+        var text = "[Action]\nix:action:v1\nid: act_sync\ntitle: Replicate now\nrequest: Pull changes on DC04.\n" + field + "reply: /act act_sync";
+
+        Assert.True(ActionModelProtocol.TryStripAndExtractPendingActions(text, out var actions, out _));
+
+        var action = Assert.Single(actions);
+        Assert.Equal(expected, action.Mutating);
+        Assert.Equal("Pull changes on DC04.", action.Request);
+        Assert.Equal("/act act_sync", action.Reply);
+    }
+
     /// <summary>
     /// Ensures loose action blocks without the [Action]/marker envelope are still stripped and captured.
     /// </summary>
@@ -61,6 +78,21 @@ public sealed class ActionModelProtocolTests {
         var visible = ActionModelProtocol.MergeVisibleTextWithPendingActions(cleaned, actions);
         Assert.Contains("Run fresh AD replication summary now", visible, StringComparison.Ordinal);
         Assert.Contains("/act act_repl_now", visible, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Ensures a loose action block still says whether it changes something, and that other values stay unknown.
+    /// </summary>
+    [Theory]
+    [InlineData("mutating: true\n", true)]
+    [InlineData("mutating\nfalse\n", false)]
+    [InlineData("mutating: maybe\n", null)]
+    [InlineData("", null)]
+    public void TryStripAndExtractPendingActions_KeepsMutabilityOfLooseBlock(string line, bool? expected) {
+        Assert.True(ActionModelProtocol.TryStripAndExtractPendingActions("id: one\ntitle: Sync\nrequest: Pull changes.\n" + line + "reply: /act one", out var actions, out _));
+
+        var action = Assert.Single(actions);
+        Assert.Equal(("Pull changes.", expected), (action.Request, action.Mutating));
     }
 
     /// <summary>

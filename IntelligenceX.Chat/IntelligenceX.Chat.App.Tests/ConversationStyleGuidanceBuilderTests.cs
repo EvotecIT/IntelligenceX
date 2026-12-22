@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client;
 using System;
 using IntelligenceX.Chat.App;
 using Xunit;

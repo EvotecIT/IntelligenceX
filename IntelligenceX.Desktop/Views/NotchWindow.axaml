@@ -1,0 +1,50 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:IntelligenceX.Desktop.Views" xmlns:look="using:IntelligenceX.Desktop.Look"
+        x:Class="IntelligenceX.Desktop.Views.NotchWindow" x:DataType="views:DeskViewModel" x:ClassModifier="internal"
+        Title="IntelligenceX notch" RequestedThemeVariant="Dark" WindowDecorations="None" CanResize="False" ShowInTaskbar="False" ShowActivated="False"
+        Topmost="True" Background="Transparent" TransparencyLevelHint="Transparent" WindowStartupLocation="Manual">
+  <Window.Styles>
+    <!-- The surface is darker here, so the tracks step up to stay visible. -->
+    <Style Selector="Border#Pill look|Ring"><Setter Property="Track" Value="{DynamicResource HairlineStrong}" /></Style>
+    <Style Selector="Border#Pill look|Spinner"><Setter Property="Track" Value="{DynamicResource HairlineStrong}" /></Style>
+  </Window.Styles>
+  <Border Name="Shell" Background="{DynamicResource NotchFill}" BorderBrush="{DynamicResource NotchEdge}" ClipToBounds="False" BoxShadow="0 12 24 0 #59000000">
+    <Panel ClipToBounds="True">
+      <views:RevealHost Name="Reveal">
+        <views:GlanceView Name="Glance" />
+      </views:RevealHost>
+      <Border Name="Pill" Background="Transparent" Cursor="Hand" AutomationProperties.Name="{Binding NotchLabel}">
+        <Panel HorizontalAlignment="Center" VerticalAlignment="Center">
+          <StackPanel Name="Summary" IsVisible="{Binding ShowsSummary}">
+            <Border Background="{DynamicResource Warn}" CornerRadius="11" MinWidth="22" Height="22" Padding="6,0" IsVisible="{Binding HasNeeds}" HorizontalAlignment="Center">
+              <TextBlock Text="{Binding NeedCount}" Foreground="{DynamicResource OnAccent}" FontSize="13" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel Classes="fact" IsVisible="{Binding HasWork}">
+              <look:Spinner Still="True" Width="18" Height="18" Thickness="2.5" />
+              <TextBlock Classes="strong" Text="{Binding WorkingCount}" FontSize="13" />
+            </StackPanel>
+            <StackPanel Classes="fact" DataContext="{Binding Tightest}" IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}">
+              <look:Ring Width="18" Height="18" Thickness="3" Percent="{Binding Percent}" Classes.warn="{Binding IsWarn}" Classes.bad="{Binding IsBad}" />
+              <TextBlock Classes="strong" Text="{Binding Value}" FontSize="13" />
+            </StackPanel>
+            <look:Ring Name="Idle" Width="18" Height="18" Thickness="3" Percent="67" />
+          </StackPanel>
+          <StackPanel Name="Rings" IsVisible="{Binding ShowsRings}" Spacing="8">
+            <ItemsControl ItemsSource="{Binding NotchRings}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Name="RingLine" Spacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="views:LimitRow">
+                  <Panel Width="28" Height="28">
+                    <look:Ring Thickness="3" Percent="{Binding Percent}" Classes.warn="{Binding IsWarn}" Classes.bad="{Binding IsBad}" />
+                    <TextBlock Text="{Binding Number}" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Panel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="second strong" Text="{Binding RingsLeftOver}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </StackPanel>
+        </Panel>
+      </Border>
+    </Panel>
+  </Border>
+</Window>

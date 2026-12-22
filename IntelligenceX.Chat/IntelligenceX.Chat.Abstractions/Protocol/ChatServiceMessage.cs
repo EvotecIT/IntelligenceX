@@ -246,6 +246,10 @@ public sealed record ChatGptLoginUrlMessage : ChatServiceMessage {
     /// OAuth authorization URL.
     /// </summary>
     public required string Url { get; init; }
+    /// <summary>
+    /// Short code to type on that page, when the provider asks for one.
+    /// </summary>
+    public string? UserCode { get; init; }
 }
 
 /// <summary>

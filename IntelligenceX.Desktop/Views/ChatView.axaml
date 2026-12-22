@@ -1,0 +1,234 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:IntelligenceX.Desktop.Views" xmlns:chat="using:IntelligenceX.Desktop.Chat" xmlns:look="using:IntelligenceX.Desktop.Look"
+             x:Class="IntelligenceX.Desktop.Views.ChatView" x:DataType="views:DeskViewModel" x:ClassModifier="internal">
+  <Grid Name="Page" DataContext="{Binding Chat}" x:DataType="chat:ChatDesk" RowDefinitions="Auto,0,Auto,Auto,Auto,*">
+
+    <!-- A chat: its name on top, the conversation in the middle. -->
+    <DockPanel IsVisible="{Binding IsOpen}" MaxWidth="840" Margin="40,0,40,8" MinHeight="32">
+      <Button Name="Remove" DockPanel.Dock="Right" Classes="ix small" Content="Delete chat" IsVisible="{Binding !RunsHere}">
+        <Button.Flyout>
+          <Flyout Placement="BottomEdgeAlignedRight">
+            <StackPanel Spacing="12" Margin="4" MaxWidth="260">
+              <TextBlock Text="Delete this chat? You can't undo this." TextWrapping="Wrap" />
+              <Button Classes="ix main" Content="Delete" Click="OnDelete" />
+            </StackPanel>
+          </Flyout>
+        </Button.Flyout>
+      </Button>
+      <TextBlock DockPanel.Dock="Bottom" Classes="caption attention" Text="New messages in this chat aren't being saved. It is too long, or its folder can't be written." IsVisible="{Binding Current.IsUnsaved, FallbackValue=False}" TextWrapping="Wrap" Margin="0,2,0,0" />
+      <TextBlock DockPanel.Dock="Bottom" Classes="caption" Text="{Binding Unseen}" IsVisible="{Binding HasUnseen}" TextWrapping="Wrap" Margin="0,2,0,0" />
+      <TextBlock Classes="heading cut" Text="{Binding Current.Title, FallbackValue=''}" VerticalAlignment="Center" />
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" Name="Scroll" IsVisible="{Binding IsOpen}" HorizontalScrollBarVisibility="Disabled">
+      <ItemsControl ItemsSource="{Binding Current.Turns, FallbackValue={x:Null}}" MaxWidth="840" Margin="40,8,40,24">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="28" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="chat:ChatTurn">
+            <StackPanel Spacing="14">
+              <Border Background="{DynamicResource Selected}" CornerRadius="16,16,4,16" Padding="16,10" HorizontalAlignment="Right" Margin="80,0,0,0">
+                <SelectableTextBlock Text="{Binding Question}" TextWrapping="Wrap" LineHeight="20" />
+              </Border>
+              <StackPanel IsVisible="{Binding HasStepLine}">
+                <ToggleButton Name="More" Classes="steps" IsEnabled="{Binding HasSteps}">
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <look:Spinner Width="14" Height="14" Thickness="2" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" />
+                    <TextBlock Classes="second" FontSize="13" Text="{Binding StepLine}" VerticalAlignment="Center" />
+                    <Path Classes="chevron" Data="M1,1 L5,5 L9,1" IsVisible="{Binding HasSteps}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </ToggleButton>
+                <ItemsControl ItemsSource="{Binding Steps}" IsVisible="{Binding #More.IsChecked}" Margin="4,6,0,0">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="chat:ChatStep">
+                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" MinHeight="28">
+                        <Ellipse Classes="dot" Classes.good="{Binding IsDone}" Classes.bad="{Binding IsFailed}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                          <TextBlock Classes="second" FontSize="13" Text="{Binding Name}" />
+                          <TextBlock Classes="caption" Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Classes="caption" Text="{Binding Time}" VerticalAlignment="Center" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+              <views:MarkdownView Text="{Binding Answer}" IsVisible="{Binding HasAnswer}" Open="{Binding $parent[views:ChatView].Links}" />
+              <TextBlock Classes="caption" Text="Stopped" IsVisible="{Binding IsStopped}" />
+              <Border Classes="tile" Padding="20,16" IsVisible="{Binding HasError}">
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="strong" Text="No answer" />
+                  <SelectableTextBlock Text="{Binding Error}" Foreground="{DynamicResource Ink2}" TextWrapping="Wrap" LineHeight="20" />
+                </StackPanel>
+              </Border>
+              <ItemsControl ItemsSource="{Binding Actions}" IsVisible="{Binding HasActions}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="12" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="chat:ChatAction">
+                    <Border Classes="tile ask" Classes.changes="{Binding Changes}" Padding="20,16">
+                      <StackPanel>
+                        <TextBlock Classes="heading" Text="{Binding Title}" TextWrapping="Wrap" />
+                        <TextBlock Classes="second" Text="{Binding Request}" TextWrapping="Wrap" LineHeight="20" Margin="0,4,0,0" />
+                        <TextBlock Classes="caption attention" Text="This changes something. Tools that can make changes are on for this answer only." IsVisible="{Binding Changes}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,14,0,0">
+                          <Button Classes="ix main" Content="Run it" Click="OnRun" />
+                          <Button Classes="ix" Content="Not now" Click="OnNotNow" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+
+    <!-- The start page sits around the question box. -->
+    <TextBlock IsVisible="{Binding ShowsStart}" Classes="headline" Text="What should we look at?" Margin="44,24,40,16" MaxWidth="840" />
+    <Border Name="Box" Grid.Row="3" Classes="tile" IsVisible="{Binding IsAsking}" CornerRadius="20" MaxWidth="840" Margin="40,0,40,24" Padding="4,4,12,12">
+      <StackPanel>
+        <TextBox Name="Question" Classes="question" Text="{Binding Draft}" PlaceholderText="Ask a question or describe a problem" PlaceholderForeground="{DynamicResource Muted}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" MaxHeight="200"
+                 AutomationProperties.Name="Question" />
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10" Margin="16,4,0,0">
+          <Ellipse Classes="dot" Classes.good="{Binding IsReady}" Classes.warn="{Binding NeedsSignIn}" Classes.bad="{Binding HasFailed}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Classes="second cut" FontSize="13" Text="{Binding Line}" VerticalAlignment="Center" />
+          <Button Grid.Column="2" Name="ModelButton" Classes="ix small quiet" AutomationProperties.Name="Model" ToolTip.Tip="Model and provider">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Classes="caption" Text="{Binding Provider}" VerticalAlignment="Center" />
+              <TextBlock Classes="caption cut" Foreground="{DynamicResource Ink}" Text="{Binding Model}" MaxWidth="220" VerticalAlignment="Center" />
+              <Path Classes="chevron" Data="M1,1 L5,5 L9,1" VerticalAlignment="Center" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="TopEdgeAlignedRight">
+                <StackPanel Width="300">
+                  <TextBlock Classes="caption" Text="{Binding Provider, StringFormat='Models from {0}'}" IsVisible="{Binding HasModels}" Margin="8,4,8,6" />
+                  <TextBlock Classes="caption" Text="The models show here once chat is ready." IsVisible="{Binding !HasModels}" TextWrapping="Wrap" Margin="8,4,8,6" />
+                  <ScrollViewer MaxHeight="300" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Models}" IsEnabled="{Binding !IsRunning}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="chat:ModelRow">
+                          <Button Classes="ix row starter" Padding="8,7" Click="OnModel">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                              <StackPanel>
+                                <TextBlock Classes="cut" FontSize="13" Text="{Binding Name}" ToolTip.Tip="{Binding Name}" />
+                                <TextBlock Classes="caption attention" Text="{Binding Note}" IsVisible="{Binding HasNote}" />
+                              </StackPanel>
+                              <Path Grid.Column="1" Classes="glyph check" Data="M1,5 L5,9 L12,1" IsVisible="{Binding IsCurrent}" VerticalAlignment="Center" />
+                            </Grid>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                  <Rectangle Height="1" Fill="{DynamicResource Hairline}" Margin="8,6" />
+                  <Button Classes="ix row starter" Padding="8,7" Click="OnProvider" IsEnabled="{Binding !IsRunning}"><TextBlock FontSize="13" Text="Change provider" /></Button>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Panel Grid.Column="3">
+            <Button Name="SendButton" Classes="ix main round" Command="{Binding Send}" IsEnabled="{Binding CanSend}" IsVisible="{Binding !IsRunning}" AutomationProperties.Name="Send" ToolTip.Tip="Send (Enter)">
+              <Path Data="M6,14 V0 M0,6 L6,0 L12,6" Classes="glyph" Width="14" Height="16" Stretch="Uniform" />
+            </Button>
+            <Button Classes="ix main round" Command="{Binding Stop}" IsVisible="{Binding IsRunning}" AutomationProperties.Name="Stop" ToolTip.Tip="Stop">
+              <Rectangle Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="{DynamicResource OnAccent}" />
+            </Button>
+          </Panel>
+        </Grid>
+      </StackPanel>
+    </Border>
+
+    <ScrollViewer Grid.Row="5" IsVisible="{Binding IsPicking}" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel MaxWidth="840" Margin="40,24,40,32">
+        <DockPanel Margin="4,0,0,0">
+          <Button DockPanel.Dock="Right" Classes="ix" Content="Back" Command="{Binding Back}" IsVisible="{Binding CanGoBack}" VerticalAlignment="Top" />
+          <TextBlock Classes="headline" Text="Choose how IX thinks" />
+        </DockPanel>
+        <TextBlock Classes="second" FontSize="15" LineHeight="22" Text="IX reads your systems with its tools. A model you pick here writes the answers. You can change it at any time." TextWrapping="Wrap" MaxWidth="620" HorizontalAlignment="Left" Margin="4,4,0,20" />
+        <views:ProviderView DataContext="{Binding Setup}" />
+      </StackPanel>
+    </ScrollViewer>
+
+    <!-- What signing in, the check or a problem asks for. The code behind puts it next to the question box. -->
+    <Panel Name="Cards" Grid.Row="4" MaxWidth="840" IsVisible="{Binding ShowsCard}">
+      <Border Classes="tile ask" Padding="20,16" IsVisible="{Binding NeedsSignIn}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+          <StackPanel>
+            <TextBlock Classes="heading" Text="Sign in to start" />
+            <TextBlock Classes="second" Text="{Binding SignInText}" TextWrapping="Wrap" LineHeight="20" Margin="0,4,0,0" />
+            <ScrollViewer MaxHeight="120" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasProblem}" Margin="0,8,0,0">
+              <TextBlock Classes="caption attention" Text="{Binding Problem}" TextWrapping="Wrap" />
+            </ScrollViewer>
+          </StackPanel>
+          <Button Grid.Column="1" Classes="ix main" Content="{Binding SignInButton}" Command="{Binding SignIn}" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+      <Border Classes="tile ask" Padding="20,16" IsVisible="{Binding IsSigningIn}">
+        <StackPanel Spacing="12">
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Classes="ix small" Content="Cancel" Command="{Binding Stop}" />
+            <TextBlock Classes="heading" Text="Finish signing in with your browser" VerticalAlignment="Center" />
+          </DockPanel>
+          <StackPanel IsVisible="{Binding HasCode}" Spacing="12">
+            <TextBlock Classes="second" Text="Type this code on GitHub's page. Use the account that has the Copilot plan." TextWrapping="Wrap" />
+            <SelectableTextBlock Name="CodeText" Classes="code" Text="{Binding Code}" AutomationProperties.Name="Sign-in code" />
+            <Button Classes="ix main" Content="Copy the code and open GitHub" Click="OnCode" />
+          </StackPanel>
+          <StackPanel IsVisible="{Binding AsksForInput}" Spacing="8">
+            <TextBlock Classes="second" Text="{Binding Prompt}" TextWrapping="Wrap" />
+            <TextBox Classes="field" Text="{Binding Input}" AutomationProperties.Name="Sign-in answer" />
+            <Button Classes="ix main" Content="Continue" Command="{Binding Answer}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+      <Border Classes="tile ask" Padding="20,16" IsVisible="{Binding IsChecking}">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+          <look:Spinner Width="20" Height="20" Thickness="2.5" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1">
+            <TextBlock Classes="heading" Text="{Binding Provider, StringFormat='Checking that {0} answers'}" />
+            <TextBlock Classes="second" Text="{Binding CheckText}" TextWrapping="Wrap" LineHeight="20" Margin="0,4,0,0" />
+          </StackPanel>
+          <Button Grid.Column="2" Classes="ix" Content="Change provider" Command="{Binding Change}" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+      <Border Classes="tile ask" Padding="20,16" IsVisible="{Binding HasFailed}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+          <StackPanel>
+            <TextBlock Classes="heading" Text="{Binding FailedTitle}" />
+            <ScrollViewer MaxHeight="120" HorizontalScrollBarVisibility="Disabled" Margin="0,4,0,0">
+              <SelectableTextBlock Text="{Binding Problem}" Foreground="{DynamicResource Ink2}" TextWrapping="Wrap" LineHeight="20" />
+            </ScrollViewer>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Button Classes="ix" Content="Change provider" Command="{Binding Change}" />
+            <Button Classes="ix" Content="Use another account" Command="{Binding SignIn}" IsVisible="{Binding CanSignInAgain}" />
+            <Button Classes="ix main" Content="Try again" Command="{Binding Connect}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Panel>
+
+    <ScrollViewer Name="Start" Grid.Row="5" IsVisible="{Binding ShowsStart}" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel MaxWidth="840" Margin="40,0,40,32" Spacing="24">
+        <ItemsControl ItemsSource="{Binding Starters}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" ColumnSpacing="24" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="chat:StarterGroup">
+              <StackPanel>
+                <TextBlock Classes="heading" Text="{Binding Name}" TextWrapping="Wrap" Margin="12,0" />
+                <TextBlock Classes="caption" Text="{Binding Packs}" TextWrapping="Wrap" MinHeight="16" Margin="12,2,12,8" />
+                <ItemsControl ItemsSource="{Binding Questions}" IsEnabled="{Binding Available}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="chat:StarterRow">
+                      <Button Classes="ix row starter" Command="{Binding Ask}"><TextBlock Classes="second" Text="{Binding Text}" TextWrapping="Wrap" /></Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

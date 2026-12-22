@@ -20,7 +20,7 @@ internal sealed partial class NativeChatViewModel : INotifyPropertyChanged {
     private static readonly TimeSpan SignInCheckTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan InteractiveSignInTimeout = TimeSpan.FromSeconds(190);
 
-    private readonly INativeChatRuntime _runtime;
+    private readonly IChatRuntime _runtime;
     private readonly INativeConversationStore? _conversationStore;
     private readonly Func<NativeConversation, ChatRequestOptions?>? _requestOptionsProvider;
     private readonly Func<SessionPolicyDto?>? _sessionPolicyProvider;
@@ -43,7 +43,7 @@ internal sealed partial class NativeChatViewModel : INotifyPropertyChanged {
     private CancellationTokenSource? _activeTurnCts;
 
     public NativeChatViewModel(
-        INativeChatRuntime runtime,
+        IChatRuntime runtime,
         Action<Action>? dispatch = null,
         INativeConversationStore? conversationStore = null,
         Func<NativeConversation, ChatRequestOptions?>? requestOptionsProvider = null,
@@ -79,7 +79,7 @@ internal sealed partial class NativeChatViewModel : INotifyPropertyChanged {
 
     public Func<Uri, Task> OpenLoginUrlAsync { get; init; } = _ => Task.CompletedTask;
 
-    public Func<NativeLoginPrompt, Task<string?>> PromptForLoginInputAsync { get; init; } = _ => Task.FromResult<string?>(null);
+    public Func<ChatLoginPrompt, Task<string?>> PromptForLoginInputAsync { get; init; } = _ => Task.FromResult<string?>(null);
 
     public string Draft {
         get => _draft;
@@ -385,17 +385,17 @@ internal sealed partial class NativeChatViewModel : INotifyPropertyChanged {
         return true;
     }
 
-    public async Task<NativeLoginResult> CheckSignInAsync(CancellationToken cancellationToken = default) {
+    public async Task<ChatLoginResult> CheckSignInAsync(CancellationToken cancellationToken = default) {
         if (!_isConversationStateLoaded) {
-            return new NativeLoginResult(false, null, "Sign-in cannot be checked while profile state is still loading.");
+            return new ChatLoginResult(false, null, "Sign-in cannot be checked while profile state is still loading.");
         }
 
         if (IsTurnBusy) {
-            return new NativeLoginResult(false, null, "Sign-in cannot be checked while a chat turn is running or starting.");
+            return new ChatLoginResult(false, null, "Sign-in cannot be checked while a chat turn is running or starting.");
         }
 
         if (IsCheckingSignIn) {
-            return new NativeLoginResult(false, null, "Sign-in check is already running.");
+            return new ChatLoginResult(false, null, "Sign-in check is already running.");
         }
 
         RunOnUi(() => IsCheckingSignIn = true);
@@ -408,12 +408,12 @@ internal sealed partial class NativeChatViewModel : INotifyPropertyChanged {
         } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
             throw;
         } catch (OperationCanceledException) {
-            var result = new NativeLoginResult(false, null, "Sign-in check timed out.");
+            var result = new ChatLoginResult(false, null, "Sign-in check timed out.");
             ApplyLoginResult(result);
             return result;
         } catch (Exception ex) {
             StartupLog.Write("Native sign-in check failed: " + ex);
-            var result = new NativeLoginResult(false, null, ex.Message);
+            var result = new ChatLoginResult(false, null, ex.Message);
             ApplyLoginResult(result);
             return result;
         } finally {
@@ -421,17 +421,17 @@ internal sealed partial class NativeChatViewModel : INotifyPropertyChanged {
         }
     }
 
-    public async Task<NativeLoginResult> StartSignInAsync(CancellationToken cancellationToken = default) {
+    public async Task<ChatLoginResult> StartSignInAsync(CancellationToken cancellationToken = default) {
         if (!_isConversationStateLoaded) {
-            return new NativeLoginResult(false, null, "Sign-in cannot start while profile state is still loading.");
+            return new ChatLoginResult(false, null, "Sign-in cannot start while profile state is still loading.");
         }
 
         if (IsTurnBusy) {
-            return new NativeLoginResult(false, null, "Sign-in cannot start while a chat turn is running or starting.");
+            return new ChatLoginResult(false, null, "Sign-in cannot start while a chat turn is running or starting.");
         }
 
         if (IsCheckingSignIn) {
-            return new NativeLoginResult(false, null, "Sign-in is already running.");
+            return new ChatLoginResult(false, null, "Sign-in is already running.");
         }
 
         RunOnUi(() => IsCheckingSignIn = true);
@@ -439,7 +439,7 @@ internal sealed partial class NativeChatViewModel : INotifyPropertyChanged {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(InteractiveSignInTimeout);
             var result = await _runtime.StartLoginAsync(
-                    new NativeLoginCallbacks {
+                    new ChatLoginCallbacks {
                         Status = SetRuntimeStatusAsync,
                         OpenUrl = uri => RunOnUiAsync(() => OpenLoginUrlAsync(uri)),
                         PromptForInput = prompt => RunOnUiAsync(() => PromptForLoginInputAsync(prompt))
@@ -468,12 +468,12 @@ internal sealed partial class NativeChatViewModel : INotifyPropertyChanged {
         } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
             throw;
         } catch (OperationCanceledException) {
-            var result = new NativeLoginResult(false, null, "Sign-in timed out.");
+            var result = new ChatLoginResult(false, null, "Sign-in timed out.");
             ApplyLoginResult(result);
             return result;
         } catch (Exception ex) {
             StartupLog.Write("Native sign-in failed: " + ex);
-            var result = new NativeLoginResult(false, null, ex.Message);
+            var result = new ChatLoginResult(false, null, ex.Message);
             ApplyLoginResult(result);
             return result;
         } finally {
@@ -879,7 +879,7 @@ internal sealed partial class NativeChatViewModel : INotifyPropertyChanged {
         }
     }
 
-    private void ApplyLoginResult(NativeLoginResult result) {
+    private void ApplyLoginResult(ChatLoginResult result) {
         RunOnUi(() => {
             if (result.IsAuthenticated) {
                 SignInText = string.IsNullOrWhiteSpace(result.AccountId)

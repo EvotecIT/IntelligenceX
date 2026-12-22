@@ -5,9 +5,10 @@ namespace IntelligenceX.Chat.Client;
 /// <summary>
 /// Builds one assistant draft from incremental or snapshot-style stream fragments.
 /// </summary>
-public sealed class ChatTurnTextAccumulator {
-    private const int MaxBufferedChars = 64 * 1024;
-    private const int TrimmedBufferChars = 48 * 1024;
+/// <param name="maxBufferedChars">Longest draft to keep. One that grows past it loses its beginning.</param>
+public sealed class ChatTurnTextAccumulator(int maxBufferedChars = ChatTurnTextAccumulator.DefaultMaxBufferedChars) {
+    /// <summary>Longest draft that is kept unless the caller asks for more.</summary>
+    public const int DefaultMaxBufferedChars = 64 * 1024;
     private const int SnapshotOverlapCandidateThresholdChars = 6;
 
     private readonly object _sync = new();
@@ -172,10 +173,10 @@ public sealed class ChatTurnTextAccumulator {
     }
 
     private void TrimBufferIfNeededLocked() {
-        if (_buffer.Length <= MaxBufferedChars) {
+        if (_buffer.Length <= maxBufferedChars) {
             return;
         }
 
-        _buffer.Remove(0, _buffer.Length - TrimmedBufferChars);
+        _buffer.Remove(0, _buffer.Length - maxBufferedChars / 4 * 3);
     }
 }

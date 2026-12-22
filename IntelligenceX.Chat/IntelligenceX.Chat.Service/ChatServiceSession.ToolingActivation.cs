@@ -638,6 +638,16 @@ internal sealed partial class ChatServiceSession {
         return int.MaxValue;
     }
 
+    /// <summary>
+    /// Only a tool named in the request narrows it to one pack. Words the request shares with descriptions don't: they favor the packs
+    /// with the most tools, and mean nothing in another language.
+    /// </summary>
+    internal static bool NamesATool(string requestText, IReadOnlyList<ToolDefinition> definitions) {
+        var request = ExtractPrimaryUserRequest(requestText);
+        return definitions.Any(definition => definition.Name.Contains('_', StringComparison.Ordinal)
+            && request.Contains(definition.Name, StringComparison.OrdinalIgnoreCase));
+    }
+
     private bool TryApplyDeferredActivatedPackToolScope(
         string requestText,
         ChatRequestOptions? options,
@@ -653,6 +663,7 @@ internal sealed partial class ChatServiceSession {
         scopedPackIds = null;
 
         if (definitions is not { Count: > 1 }
+            || !NamesATool(requestText, definitions)
             || !ShouldAttemptDeferredChatPackActivation(
                 isChatRequest: true,
                 startupToolingBootstrapStarted: false,
@@ -707,6 +718,7 @@ internal sealed partial class ChatServiceSession {
 
         if (activeDefinitions is not { Count: > 1 }
             || recentCalls is not { Count: > 0 }
+            || !NamesATool(requestText, activeDefinitions)
             || hasExplicitToolEnableSelectors
             || continuationContractDetected
             || executionContractApplies

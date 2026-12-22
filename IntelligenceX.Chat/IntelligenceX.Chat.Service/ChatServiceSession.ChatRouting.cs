@@ -212,6 +212,11 @@ internal sealed partial class ChatServiceSession {
             }
         }
 
+        // Choosing the tools can already ask the model, so the time for the turn starts here.
+        var turnTimeoutSeconds = request.Options?.TurnTimeoutSeconds ?? _options.TurnTimeoutSeconds;
+        using var turnCts = CreateTimeoutCts(cancellationToken, turnTimeoutSeconds);
+        var turnToken = turnCts?.Token ?? cancellationToken;
+        using var turnTimeoutRegistration = RegisterTurnTimeoutCancellationMarker(turnCts, cancellationToken, run);
         var usedContinuationSubset = false;
         if (weightedToolRouting && toolDefs.Count > 0) {
             if (!executionContractApplies) {
@@ -234,7 +239,8 @@ internal sealed partial class ChatServiceSession {
                             toolDefs,
                             routedUserRequest,
                             maxCandidateTools,
-                            cancellationToken)
+                            selectedModel,
+                            turnToken)
                         .ConfigureAwait(false);
                     weightedSubsetSelectionMs = Math.Max(0L, weightedSubsetStopwatch.ElapsedMilliseconds);
                     toolDefs = routed.Definitions;
@@ -251,18 +257,27 @@ internal sealed partial class ChatServiceSession {
             }
             RememberWeightedToolSubset(threadId, toolDefs, originalToolCount);
         }
+        if (ExceedsLocalContext(toolDefs, selectedModel)) {
+            // Turns that would keep every tool, such as an approved action, still have to fit.
+            toolDefs = await PickToolsForLocalContextAsync(
+                    client,
+                    threadId,
+                    toolDefs,
+                    routedUserRequest,
+                    ResolveMaxCandidateToolsLimit(maxCandidateTools, toolDefs.Count),
+                    selectedModel,
+                    turnToken)
+                .ConfigureAwait(false);
+        }
+        var chosenTools = toolDefs;
 
         var (parallelTools, allowMutatingParallel, parallelToolMode) =
             ResolveParallelToolExecutionMode(request.Options, _options.ParallelTools, _options.AllowMutatingParallelToolCalls);
         var requestedMaxRounds = Math.Max(1, request.Options?.MaxToolRounds ?? _options.MaxToolRounds);
         var maxRounds = ResolveMaxToolRounds(request.Options, _options.MaxToolRounds);
-        var turnTimeoutSeconds = request.Options?.TurnTimeoutSeconds ?? _options.TurnTimeoutSeconds;
         var toolTimeoutSeconds = request.Options?.ToolTimeoutSeconds ?? _options.ToolTimeoutSeconds;
-        using var turnCts = CreateTimeoutCts(cancellationToken, turnTimeoutSeconds);
-        var turnToken = turnCts?.Token ?? cancellationToken;
-        using var turnTimeoutRegistration = RegisterTurnTimeoutCancellationMarker(turnCts, cancellationToken, run);
         var planExecuteReviewLoop = request.Options?.PlanExecuteReviewLoop ?? false;
-        var maxReviewPasses = ResolveMaxReviewPasses(request.Options);
+        var maxReviewPasses = HasSmallLocalContext(selectedModel) ? 0 : ResolveMaxReviewPasses(request.Options);
         var modelHeartbeatSeconds = ResolveModelHeartbeatSeconds(request.Options);
         var requestedReviewPasses = request.Options?.MaxReviewPasses;
         var requestedModelHeartbeatSeconds = request.Options?.ModelHeartbeatSeconds;
@@ -506,6 +521,8 @@ internal sealed partial class ChatServiceSession {
         var resolveModelStopwatch = Stopwatch.StartNew();
         var resolvedModel = await ResolveTurnModelAsync(client, request, turnToken).ConfigureAwait(false);
         resolveModelMs = Math.Max(0L, resolveModelStopwatch.ElapsedMilliseconds);
+        // The domain filters above start from all tools again.
+        toolDefs = KeepToolsWithinLocalContext(toolDefs, chosenTools, routedUserRequest, resolvedModel, addMore: false);
         toolDefs = OrderToolDefinitionsForPromptExposure(toolDefs, request.Text ?? string.Empty);
 
         var options = new ChatOptions {
@@ -575,6 +592,9 @@ internal sealed partial class ChatServiceSession {
                 firstTurnInputText = continuationContractEnvelope;
             }
         }
+        if (run.LacksHistory) {
+            firstTurnInputText = PrependEarlierTurns(request.EarlierTurns, firstTurnInputText, ResolveLocalContextTokens(selectedModel));
+        }
 
         TurnInfo turn = await RunModelPhaseWithProgressAsync(
                 client,
@@ -589,6 +609,8 @@ internal sealed partial class ChatServiceSession {
                 heartbeatLabel: planExecuteReviewLoop ? "Planning next steps" : "Reasoning",
                 heartbeatSeconds: modelHeartbeatSeconds)
             .ConfigureAwait(false);
+        // Only now does the provider have the question and what was said before it.
+        RememberHistoryIsHeld(client, threadId);
         var reviewPassesUsed = 0;
         var executionNudgeUsed = false;
         var toolReceiptCorrectionUsed = false;
@@ -949,7 +971,7 @@ internal sealed partial class ChatServiceSession {
                         currentVisibleDefinitions: toolDefs,
                         out var postRoundScopedToolDefs,
                         out var postRoundScopedPackIds)) {
-                    toolDefs = postRoundScopedToolDefs;
+                    toolDefs = KeepToolsWithinLocalContext(postRoundScopedToolDefs, toolDefs, routedUserRequest, resolvedModel);
                     options.Tools = toolDefs;
                     options.ToolChoice = ToolChoice.Auto;
                     mutatingToolHints = BuildMutatingToolHintsByName(toolDefs);

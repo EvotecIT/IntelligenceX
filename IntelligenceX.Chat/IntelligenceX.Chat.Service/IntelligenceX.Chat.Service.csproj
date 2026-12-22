@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <None Include="..\\Docs\\HostSystemPrompt.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\\Docs\\HostSystemPrompt.Compact.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <Target Name="EnsureIntelligenceXProjectReferenceResolved" BeforeTargets="PrepareForBuild" Condition="'$(IntelligenceXProjectReferencePath)' == ''">

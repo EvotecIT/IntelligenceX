@@ -34,8 +34,8 @@ public sealed class AdTimeServiceConfigurationTool : ActiveDirectoryToolBase, IT
         bool ConfiguredAttributionOnly,
         int Scanned,
         bool Truncated,
-        bool PdcAcceptable,
-        bool NonPdcAcceptable,
+        bool? PdcAcceptable,
+        bool? NonPdcAcceptable,
         TimeServiceEffectivePolicyService.TimeServiceEffectivePolicyView? Pdc,
         TimeServiceEffectivePolicyService.TimeServiceEffectivePolicyView? NonPdc,
         IReadOnlyList<PolicyAttribution> Attribution);
@@ -77,8 +77,8 @@ public sealed class AdTimeServiceConfigurationTool : ActiveDirectoryToolBase, IT
                 NonPdc: view.NonPdc,
                 Attribution: rows),
             additionalMetaMutate: static (meta, _, view, _) => {
-                meta.Add("pdc_acceptable", view.PdcAcceptable);
-                meta.Add("non_pdc_acceptable", view.NonPdcAcceptable);
+                meta.Add("pdc_acceptable", view.PdcAcceptable is { } pdcAcceptable ? JsonValue.From(pdcAcceptable) : JsonValue.Null);
+                meta.Add("non_pdc_acceptable", view.NonPdcAcceptable is { } nonPdcAcceptable ? JsonValue.From(nonPdcAcceptable) : JsonValue.Null);
             }
             );
     }

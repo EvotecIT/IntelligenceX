@@ -34,7 +34,9 @@ public sealed class AdLsaProtectionPolicyTool : ActiveDirectoryToolBase, ITool {
         bool ConfiguredAttributionOnly,
         int Scanned,
         bool Truncated,
-        bool? Enabled,
+        bool? Protected,
+        string State,
+        string Reason,
         IReadOnlyList<PolicyAttribution> Attribution);
 
     /// <summary>
@@ -68,7 +70,9 @@ public sealed class AdLsaProtectionPolicyTool : ActiveDirectoryToolBase, ITool {
                 ConfiguredAttributionOnly: request.ConfiguredAttributionOnly,
                 Scanned: scanned,
                 Truncated: truncated,
-                Enabled: view.Enabled,
+                Protected: view.Protected,
+                State: view.State.ToString(),
+                Reason: view.Reason,
                 Attribution: rows)
             );
     }

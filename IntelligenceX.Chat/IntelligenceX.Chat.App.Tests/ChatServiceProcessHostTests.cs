@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client.Launch;
 using System.IO;
 using System.Threading.Tasks;
 using IntelligenceX.Chat.Abstractions.Protocol;

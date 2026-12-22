@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.DirectoryServices.ActiveDirectory;
 using System.Text.Json;
 using ADPlayground.Replication;
 using IntelligenceX.Json;
@@ -12,12 +11,11 @@ namespace IntelligenceX.Tools.Tests;
 public sealed class AdReplicationConnectionsToolSerializationTests {
     [Fact]
     public void CreateScheduleSnapshot_FlattensScheduleToSerializableView() {
-        var schedule = new ActiveDirectorySchedule();
         var raw = new bool[7, 24, 4];
         raw[0, 0, 0] = true;
         raw[0, 0, 1] = true;
         raw[2, 5, 3] = true;
-        schedule.RawSchedule = raw;
+        var schedule = new ADReplicationSchedule(raw);
 
         var view = ConnectionsExplorer.CreateScheduleSnapshot(schedule);
 
@@ -39,10 +37,9 @@ public sealed class AdReplicationConnectionsToolSerializationTests {
 
     [Fact]
     public void CreateScheduleSnapshot_UsesReadOnlyCollections() {
-        var schedule = new ActiveDirectorySchedule();
         var raw = new bool[7, 24, 4];
         raw[0, 0, 0] = true;
-        schedule.RawSchedule = raw;
+        var schedule = new ADReplicationSchedule(raw);
 
         var view = ConnectionsExplorer.CreateScheduleSnapshot(schedule);
         Assert.NotNull(view);
@@ -58,11 +55,10 @@ public sealed class AdReplicationConnectionsToolSerializationTests {
     }
 
     [Fact]
-    public void ProjectSerializableRow_ReplacesUnsupportedSchedulePayload() {
-        var schedule = new ActiveDirectorySchedule();
+    public void ProjectSerializableRow_KeepsRawScheduleOutOfTheRow() {
         var raw = new bool[7, 24, 4];
         raw[1, 7, 2] = true;
-        schedule.RawSchedule = raw;
+        var schedule = new ADReplicationSchedule(raw);
 
         var connection = new SiteConnectionInfo(
             Name: "CN=Conn-01",
@@ -70,17 +66,15 @@ public sealed class AdReplicationConnectionsToolSerializationTests {
             SourceServer: "DC01",
             SourceSite: "Branch-Site-Name",
             DestinationServer: "DC02",
-            Transport: ActiveDirectoryTransportType.Rpc,
+            Transport: ADReplicationTransportType.Rpc,
             Enabled: true,
             GeneratedByKcc: true,
             ReciprocalReplicationEnabled: false,
-            ChangeNotificationStatus: NotificationStatus.IntraSiteOnly,
+            ChangeNotificationStatus: ADReplicationNotificationStatus.IntraSiteOnly,
             DataCompressionEnabled: true,
             ReplicationScheduleOwnedByUser: false,
-            ReplicationSpan: ReplicationSpan.InterSite,
+            ReplicationSpan: ADReplicationSpan.InterSite,
             ReplicationSchedule: schedule);
-
-        Assert.Throws<NotSupportedException>(() => JsonSerializer.Serialize(connection));
 
         var row = ConnectionsExplorer.ProjectSerializableRow(connection);
         var rowJson = JsonSerializer.Serialize(row);
@@ -91,8 +85,7 @@ public sealed class AdReplicationConnectionsToolSerializationTests {
 
     [Fact]
     public void BuildTopologyArtifacts_EmitsGraphAndMermaidVisuals() {
-        var schedule = new ActiveDirectorySchedule();
-        schedule.RawSchedule = new bool[7, 24, 4];
+        var schedule = new ADReplicationSchedule(new bool[7, 24, 4]);
 
         var connections = new[] {
             new SiteConnectionInfo(
@@ -101,14 +94,14 @@ public sealed class AdReplicationConnectionsToolSerializationTests {
                 SourceServer: "DC01.ad.evotec.xyz",
                 SourceSite: "Branch-Site-Name",
                 DestinationServer: "DC02.ad.evotec.xyz",
-                Transport: ActiveDirectoryTransportType.Rpc,
+                Transport: ADReplicationTransportType.Rpc,
                 Enabled: true,
                 GeneratedByKcc: true,
                 ReciprocalReplicationEnabled: false,
-                ChangeNotificationStatus: NotificationStatus.IntraSiteOnly,
+                ChangeNotificationStatus: ADReplicationNotificationStatus.IntraSiteOnly,
                 DataCompressionEnabled: true,
                 ReplicationScheduleOwnedByUser: false,
-                ReplicationSpan: ReplicationSpan.InterSite,
+                ReplicationSpan: ADReplicationSpan.InterSite,
                 ReplicationSchedule: schedule),
             new SiteConnectionInfo(
                 Name: "CN=Conn-02",
@@ -116,14 +109,14 @@ public sealed class AdReplicationConnectionsToolSerializationTests {
                 SourceServer: "DC02.ad.evotec.xyz",
                 SourceSite: "Default-First-Site-Name",
                 DestinationServer: "DC03.ad.evotec.xyz",
-                Transport: ActiveDirectoryTransportType.Rpc,
+                Transport: ADReplicationTransportType.Rpc,
                 Enabled: true,
                 GeneratedByKcc: false,
                 ReciprocalReplicationEnabled: false,
-                ChangeNotificationStatus: NotificationStatus.IntraSiteOnly,
+                ChangeNotificationStatus: ADReplicationNotificationStatus.IntraSiteOnly,
                 DataCompressionEnabled: true,
                 ReplicationScheduleOwnedByUser: false,
-                ReplicationSpan: ReplicationSpan.InterSite,
+                ReplicationSpan: ADReplicationSpan.InterSite,
                 ReplicationSchedule: schedule)
         };
 
@@ -142,8 +135,7 @@ public sealed class AdReplicationConnectionsToolSerializationTests {
 
     [Fact]
     public void BuildTopologyArtifacts_UsesUniqueEdgeIdsAcrossTransports() {
-        var schedule = new ActiveDirectorySchedule();
-        schedule.RawSchedule = new bool[7, 24, 4];
+        var schedule = new ADReplicationSchedule(new bool[7, 24, 4]);
 
         var connections = new[] {
             new SiteConnectionInfo(
@@ -152,14 +144,14 @@ public sealed class AdReplicationConnectionsToolSerializationTests {
                 SourceServer: "DC01.ad.evotec.xyz",
                 SourceSite: "Branch-Site-Name",
                 DestinationServer: "DC02.ad.evotec.xyz",
-                Transport: ActiveDirectoryTransportType.Rpc,
+                Transport: ADReplicationTransportType.Rpc,
                 Enabled: true,
                 GeneratedByKcc: true,
                 ReciprocalReplicationEnabled: false,
-                ChangeNotificationStatus: NotificationStatus.IntraSiteOnly,
+                ChangeNotificationStatus: ADReplicationNotificationStatus.IntraSiteOnly,
                 DataCompressionEnabled: true,
                 ReplicationScheduleOwnedByUser: false,
-                ReplicationSpan: ReplicationSpan.InterSite,
+                ReplicationSpan: ADReplicationSpan.InterSite,
                 ReplicationSchedule: schedule),
             new SiteConnectionInfo(
                 Name: "CN=Conn-Smtp",
@@ -167,14 +159,14 @@ public sealed class AdReplicationConnectionsToolSerializationTests {
                 SourceServer: "DC01.ad.evotec.xyz",
                 SourceSite: "Branch-Site-Name",
                 DestinationServer: "DC02.ad.evotec.xyz",
-                Transport: ActiveDirectoryTransportType.Smtp,
+                Transport: ADReplicationTransportType.Smtp,
                 Enabled: true,
                 GeneratedByKcc: false,
                 ReciprocalReplicationEnabled: false,
-                ChangeNotificationStatus: NotificationStatus.IntraSiteOnly,
+                ChangeNotificationStatus: ADReplicationNotificationStatus.IntraSiteOnly,
                 DataCompressionEnabled: true,
                 ReplicationScheduleOwnedByUser: false,
-                ReplicationSpan: ReplicationSpan.InterSite,
+                ReplicationSpan: ADReplicationSpan.InterSite,
                 ReplicationSchedule: schedule)
         };
 

@@ -34,7 +34,10 @@ public sealed class AdNetSessionHardeningPolicyTool : ActiveDirectoryToolBase, I
         bool ConfiguredAttributionOnly,
         int Scanned,
         bool Truncated,
-        int? SrvsvcSessionInfo,
+        bool Configured,
+        bool? SessionEnumerationRestricted,
+        bool? AllowsBroadSessionEnumeration,
+        string? UncertainReason,
         IReadOnlyList<PolicyAttribution> Attribution);
 
     /// <summary>
@@ -68,7 +71,10 @@ public sealed class AdNetSessionHardeningPolicyTool : ActiveDirectoryToolBase, I
                 ConfiguredAttributionOnly: request.ConfiguredAttributionOnly,
                 Scanned: scanned,
                 Truncated: truncated,
-                SrvsvcSessionInfo: view.SrvsvcSessionInfo,
+                Configured: view.Configured,
+                SessionEnumerationRestricted: view.SessionEnumerationRestricted,
+                AllowsBroadSessionEnumeration: view.AllowsBroadSessionEnumeration,
+                UncertainReason: view.UncertainReason,
                 Attribution: rows)
             );
     }

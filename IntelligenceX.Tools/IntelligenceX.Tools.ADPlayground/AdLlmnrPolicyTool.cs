@@ -32,7 +32,7 @@ public sealed class AdLlmnrPolicyTool : ActiveDirectoryToolBase, ITool {
         int Scanned,
         bool Truncated,
         uint? EffectiveValue,
-        bool LlmnrDisabled,
+        bool? LlmnrDisabled,
         IReadOnlyList<PolicyAttribution> Attribution);
 
     /// <summary>

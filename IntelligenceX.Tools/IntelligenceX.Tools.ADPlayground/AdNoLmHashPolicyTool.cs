@@ -36,7 +36,7 @@ public sealed class AdNoLmHashPolicyTool : ActiveDirectoryToolBase, ITool {
         bool Truncated,
         string TargetDn,
         uint? EffectiveValue,
-        bool Disabled,
+        bool? Disabled,
         IReadOnlyList<PolicyAttribution> Attribution);
 
     /// <summary>

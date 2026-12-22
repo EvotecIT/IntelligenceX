@@ -138,7 +138,10 @@ public sealed class OAuthLoginService {
         using var response = await _httpClient.PostAsync(url, content, cancellationToken).ConfigureAwait(false);
         var responseText = await ReadAsStringAsync(response.Content, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) {
-            throw new InvalidOperationException($"OAuth token request failed ({(int)response.StatusCode}): {responseText}");
+            var message = $"OAuth token request failed ({(int)response.StatusCode}): {responseText}";
+            // A refused refresh token can't be repaired by trying again: only a new sign-in helps.
+            var refused = body["grant_type"] == "refresh_token" && (int)response.StatusCode is (400 or 401);
+            throw refused ? new OpenAIAuthenticationRequiredException(message) : new InvalidOperationException(message);
         }
         var value = JsonLite.Parse(responseText);
         var obj = value?.AsObject();

@@ -27,7 +27,7 @@ namespace IntelligenceX.Chat.Service;
 
 internal sealed partial class ChatServiceSession {
     private async Task HandleEnsureLoginAsync(IntelligenceXClient? client, StreamWriter writer, EnsureLoginRequest request, CancellationToken cancellationToken) {
-        if (_options.OpenAITransport != OpenAITransportKind.Native) {
+        if (_options.OpenAITransport is not (OpenAITransportKind.Native or OpenAITransportKind.CopilotNative)) {
             await WriteAsync(writer, new LoginStatusMessage {
                 Kind = ChatServiceMessageKind.Response,
                 RequestId = request.RequestId,
@@ -41,7 +41,7 @@ internal sealed partial class ChatServiceSession {
             await WriteAsync(writer, new ErrorMessage {
                 Kind = ChatServiceMessageKind.Response,
                 RequestId = request.RequestId,
-                Error = "Native runtime client is not connected.",
+                Error = "The provider client is not connected.",
                 Code = "ensure_login_failed"
             }, cancellationToken).ConfigureAwait(false);
             return;
@@ -51,14 +51,15 @@ internal sealed partial class ChatServiceSession {
             await WriteAsync(writer, new ErrorMessage {
                 Kind = ChatServiceMessageKind.Response,
                 RequestId = request.RequestId,
-                Error = "Use chatgpt_login_start to run an interactive ChatGPT OAuth login in the service.",
+                Error = "Use chatgpt_login_start to run an interactive login in the service.",
                 Code = "use_chatgpt_login_start"
             }, cancellationToken).ConfigureAwait(false);
             return;
         }
         try {
-            var account = await client.GetAccountAsync(cancellationToken).ConfigureAwait(false);
-            var accountId = account.AccountId;
+            var accountId = _options.OpenAITransport == OpenAITransportKind.CopilotNative
+                ? await ReadCopilotAccountIdAsync(client, cancellationToken).ConfigureAwait(false)
+                : (await client.GetAccountAsync(cancellationToken).ConfigureAwait(false)).AccountId;
             var nativeUsage = await TryGetNativeUsageSnapshotAsync(accountId, cancellationToken).ConfigureAwait(false);
             await WriteAsync(writer, new LoginStatusMessage {
                 Kind = ChatServiceMessageKind.Response,
@@ -83,6 +84,24 @@ internal sealed partial class ChatServiceSession {
             }, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// Copilot answers with a valid credential even while GitHub's account page doesn't, so only a missing or rejected one counts as
+    /// signed out.
+    /// </summary>
+    private async Task<string?> ReadCopilotAccountIdAsync(IntelligenceXClient client, CancellationToken cancellationToken) {
+        _ = await _copilot.GetTokenAsync(cancellationToken).ConfigureAwait(false);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(CopilotAccountTimeout);
+        try {
+            return (await client.GetAccountAsync(limit.Token).ConfigureAwait(false)).AccountId;
+        } catch (Exception ex) when (ex is not OpenAIAuthenticationRequiredException && !cancellationToken.IsCancellationRequested) {
+            Trace.TraceWarning($"Copilot account not read: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static readonly TimeSpan CopilotAccountTimeout = TimeSpan.FromSeconds(10);
 
     private async Task<NativeUsageSnapshotDto?> TryGetNativeUsageSnapshotAsync(string? accountId, CancellationToken cancellationToken) {
         if (_options.OpenAITransport != OpenAITransportKind.Native) {
@@ -258,17 +277,18 @@ internal sealed partial class ChatServiceSession {
 
     private async Task HandleStartChatGptLoginAsync(IntelligenceXClient? client, StreamWriter writer, StartChatGptLoginRequest request,
         CancellationToken cancellationToken) {
-        if (_options.OpenAITransport != OpenAITransportKind.Native) {
+        var copilot = _options.OpenAITransport == OpenAITransportKind.CopilotNative;
+        if (!copilot && _options.OpenAITransport != OpenAITransportKind.Native) {
             await WriteAsync(writer, new ErrorMessage {
                 Kind = ChatServiceMessageKind.Response,
                 RequestId = request.RequestId,
-                Error = "ChatGPT sign-in is only available for native runtime transport.",
+                Error = "Sign-in is only available for the ChatGPT and GitHub Copilot runtimes.",
                 Code = "login_not_supported_for_transport"
             }, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        if (client is null) {
+        if (!copilot && client is null) {
             await WriteAsync(writer, new ErrorMessage {
                 Kind = ChatServiceMessageKind.Response,
                 RequestId = request.RequestId,
@@ -320,20 +340,26 @@ internal sealed partial class ChatServiceSession {
         // Run in the background so the session can continue to process prompt responses.
         flow.Task = Task.Run(async () => {
             try {
-                await client.LoginChatGptAndWaitAsync(
-                        onUrl: url => {
-                            _ = WriteAsync(writer, new ChatGptLoginUrlMessage {
-                                Kind = ChatServiceMessageKind.Event,
-                                RequestId = flow.RequestId,
-                                LoginId = flow.LoginId,
-                                Url = url
-                            }, CancellationToken.None);
-                        },
-                        onPrompt: prompt => OnLoginPromptAsync(writer, flow, prompt),
-                        useLocalListener: request.UseLocalListener,
-                        timeout: TimeSpan.FromSeconds(request.TimeoutSeconds),
-                        cancellationToken: flow.Cts.Token)
-                    .ConfigureAwait(false);
+                void ShowPage(string url, string? code) => _ = WriteAsync(writer, new ChatGptLoginUrlMessage {
+                    Kind = ChatServiceMessageKind.Event,
+                    RequestId = flow.RequestId,
+                    LoginId = flow.LoginId,
+                    Url = url,
+                    UserCode = code
+                }, CancellationToken.None);
+
+                if (copilot) {
+                    flow.Cts.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
+                    await _copilot.LoginAsync(code => ShowPage(code.VerificationUri.AbsoluteUri, code.UserCode), flow.Cts.Token).ConfigureAwait(false);
+                } else {
+                    await client!.LoginChatGptAndWaitAsync(
+                            onUrl: url => ShowPage(url, null),
+                            onPrompt: prompt => OnLoginPromptAsync(writer, flow, prompt),
+                            useLocalListener: request.UseLocalListener,
+                            timeout: TimeSpan.FromSeconds(request.TimeoutSeconds),
+                            cancellationToken: flow.Cts.Token)
+                        .ConfigureAwait(false);
+                }
 
                 InvalidateModelListCache();
                 await WriteAsync(writer, new ChatGptLoginCompletedMessage {

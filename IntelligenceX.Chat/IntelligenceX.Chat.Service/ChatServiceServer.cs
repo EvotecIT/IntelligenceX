@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Threading;
@@ -18,7 +19,41 @@ internal sealed class ChatServiceServer {
         _backgroundSchedulerControlState = new ChatServiceBackgroundSchedulerControlState(_options);
     }
 
+    /// <summary>
+    /// Serves clients until canceled. A service that belongs to an app also stops when that app is gone, however it ended.
+    /// </summary>
     public async Task RunAsync(CancellationToken cancellationToken) {
+        if (!_options.ExitOnDisconnect || _options.ParentProcessId is not { } parentProcessId) {
+            await ServeAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var parentGone = StopWithParentAsync(parentProcessId, lifetime);
+        try {
+            await ServeAsync(lifetime.Token).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
+            Console.WriteLine("The app that started this service has closed.");
+        } finally {
+            await lifetime.CancelAsync().ConfigureAwait(false);
+            await parentGone.ConfigureAwait(false);
+        }
+    }
+
+    private static async Task StopWithParentAsync(int parentProcessId, CancellationTokenSource lifetime) {
+        try {
+            using var parent = Process.GetProcessById(parentProcessId);
+            await parent.WaitForExitAsync(lifetime.Token).ConfigureAwait(false);
+        } catch (ArgumentException) {
+            // It ended before the service was ready.
+        } catch (OperationCanceledException) {
+            return;
+        }
+
+        await lifetime.CancelAsync().ConfigureAwait(false);
+    }
+
+    private async Task ServeAsync(CancellationToken cancellationToken) {
         Console.WriteLine("IntelligenceX Chat Service (Named Pipes)");
         Console.WriteLine($"Pipe: {_options.PipeName}");
         Console.WriteLine($"Model: {_options.Model}");

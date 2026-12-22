@@ -1,3 +1,5 @@
+using IntelligenceX.Chat.Client;
+using IntelligenceX.Chat.Client.Launch;
 using System.Threading.Tasks;
 using IntelligenceX.Chat.Abstractions.Policy;
 using IntelligenceX.Chat.Abstractions.Protocol;
@@ -26,7 +28,7 @@ public sealed class ChatServiceLaunchProfileMapperTests {
         bool expected) {
         Assert.Equal(
             expected,
-            NativeChatServiceRuntime.ResolveDetachedServiceOwnership(
+            ChatServiceRuntime.ResolveDetachedServiceOwnership(
                 currentlyOwned,
                 launched,
                 detachedServiceMode));
@@ -44,7 +46,7 @@ public sealed class ChatServiceLaunchProfileMapperTests {
         bool expected) {
         Assert.Equal(
             expected,
-            NativeChatServiceRuntime.ShouldSynchronizeSelectedProfile(serviceLaunchedWithProfileOptions));
+            ChatServiceRuntime.ShouldSynchronizeSelectedProfile(serviceLaunchedWithProfileOptions));
     }
 
     /// <summary>
@@ -218,7 +220,7 @@ public sealed class ChatServiceLaunchProfileMapperTests {
     [Fact]
     public async Task NativeRuntime_CreateServiceProcessStartOptions_UsesLateBoundProfile() {
         var current = new ChatServiceLaunchProfileOptions { LoadProfileName = "first" };
-        await using var runtime = new NativeChatServiceRuntime(
+        await using var runtime = new ChatServiceRuntime(
             "intelligencex.chat.tests",
             () => current);
 

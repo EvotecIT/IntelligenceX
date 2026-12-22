@@ -736,9 +736,18 @@ public sealed record CancelChatRequest : ChatServiceRequest {
 /// </summary>
 public sealed record ChatRequest : ChatServiceRequest {
     /// <summary>
-    /// Optional thread id. When omitted, the service will create a new thread.
+    /// Optional thread id. When omitted, the service continues the session's active thread, or creates one when there is none.
     /// </summary>
     public string? ThreadId { get; init; }
+    /// <summary>
+    /// Starts a thread of its own when <see cref="ThreadId"/> is omitted, instead of continuing the active one.
+    /// </summary>
+    public bool NewThread { get; init; }
+    /// <summary>
+    /// Optional earlier turns of the conversation, oldest first. The model gets them only when its thread holds nothing of the
+    /// conversation, for example because the service was restarted.
+    /// </summary>
+    public ChatEarlierTurn[]? EarlierTurns { get; init; }
     /// <summary>
     /// Prompt text.
     /// </summary>
@@ -748,6 +757,13 @@ public sealed record ChatRequest : ChatServiceRequest {
     /// </summary>
     public ChatRequestOptions? Options { get; init; }
 }
+
+/// <summary>
+/// One earlier question and what was answered.
+/// </summary>
+/// <param name="Question">What the person asked.</param>
+/// <param name="Answer">The answer, or empty text when there was none.</param>
+public sealed record ChatEarlierTurn(string Question, string Answer);
 
 /// <summary>
 /// Options controlling chat behavior and tool execution.

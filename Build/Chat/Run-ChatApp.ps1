@@ -1,11 +1,15 @@
-# One-command local WinUI chat app startup (build-root entrypoint).
+# One-command local startup of an app that uses the chat service: the WinUI chat app, or IX Desktop.
 
 [CmdletBinding()] param(
     [ValidateSet('Debug', 'Release')]
     [string] $Configuration = 'Release',
     [switch] $NoBuild,
     [switch] $IncludePrivateToolPacks,
-    [string] $TestimoXRoot
+    [string] $TestimoXRoot,
+    [ValidateSet('Chat.App', 'Desktop')]
+    [string] $App = 'Chat.App',
+    [string[]] $AppArguments = @(),
+    [switch] $BuildOnly
 )
 
 Set-StrictMode -Version Latest
@@ -15,7 +19,19 @@ function Write-Header($text) { Write-Host "`n=== $text ===" -ForegroundColor Cya
 function Write-Step($text)   { Write-Host "[+] $text" -ForegroundColor Yellow }
 
 function Stop-IfRunning {
-    param([string[]] $Names)
+    param(
+        [string[]] $Names,
+        # Leaves a process alone when this app started it.
+        [string] $NotStartedBy
+    )
+
+    $kept = @()
+    if ($NotStartedBy) {
+        $parents = @(Get-Process -Name $NotStartedBy -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+        if ($parents.Count -gt 0) {
+            $kept = @(Get-CimInstance Win32_Process | Where-Object { $parents -contains $_.ParentProcessId } | ForEach-Object { $_.ProcessId })
+        }
+    }
 
     foreach ($name in $Names) {
         $procs = Get-Process -Name $name -ErrorAction SilentlyContinue
@@ -24,6 +40,10 @@ function Stop-IfRunning {
         }
 
         foreach ($p in $procs) {
+            if ($kept -contains $p.Id) {
+                continue
+            }
+
             try {
                 Stop-Process -Id $p.Id -Force -ErrorAction Stop
             } catch {
@@ -47,7 +67,7 @@ function Resolve-ChatAppServiceOutputPath {
         return $null
     }
 
-    $appOutputCandidates = Get-ChildItem $binRoot -Filter 'IntelligenceX.Chat.App.dll' -File -Recurse -ErrorAction SilentlyContinue |
+    $appOutputCandidates = Get-ChildItem $binRoot -Filter ((Split-Path -Leaf $AppProjectPath) -replace '\.csproj$', '.dll') -File -Recurse -ErrorAction SilentlyContinue |
         ForEach-Object {
             $pathSegments = $_.DirectoryName -split '[\\/]'
             [pscustomobject]@{
@@ -195,7 +215,7 @@ function Resolve-ChatPrivateToolPackState {
     }
 }
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
-$appProject = Join-Path $repoRoot 'IntelligenceX.Chat\IntelligenceX.Chat.App\IntelligenceX.Chat.App.csproj'
+$appProject = Join-Path $repoRoot $(if ($App -eq 'Desktop') { 'IntelligenceX.Desktop\IntelligenceX.Desktop.csproj' } else { 'IntelligenceX.Chat\IntelligenceX.Chat.App\IntelligenceX.Chat.App.csproj' })
 $resolvedOfficeImoRoot = $null
 . (Join-Path $repoRoot 'Build\Internal\Publish-ChatBundledToolProjects.ps1')
 . (Join-Path $repoRoot 'Build\Internal\Resolve-TestimoXRoot.ps1')
@@ -209,7 +229,12 @@ if (-not (Test-Path $appProject)) {
 }
 
 # Prevent file lock issues during build/run.
-Stop-IfRunning -Names @('IntelligenceX.Chat.App', 'IntelligenceX.Chat.Service')
+if ($App -eq 'Desktop') {
+    # Its service runs from a copy and stops with the app, so another app's service is left alone.
+    Stop-IfRunning -Names @('IntelligenceX.Desktop')
+} else {
+    Stop-IfRunning -Names @('IntelligenceX.Chat.App', 'IntelligenceX.Chat.Service') -NotStartedBy 'IntelligenceX.Desktop'
+}
 
 $privateToolPackState = Resolve-ChatPrivateToolPackState `
     -RepoRoot $repoRoot `
@@ -240,7 +265,7 @@ if ($effectiveIncludePrivateToolPacks) {
     }
 }
 
-Write-Header 'Run Chat App'
+Write-Header "Run $App"
 Write-Step "Configuration: $Configuration"
 Write-Step "Project: $appProject"
 if ($resolvedOfficeImoRoot) {
@@ -300,8 +325,16 @@ try {
         -IncludePrivateToolPacks:$effectiveIncludePrivateToolPacks `
         -TestimoXRoot $effectiveTestimoXRoot
 
+    if ($BuildOnly) {
+        return
+    }
+
     if (-not $dotnetRunArgs.Contains('--no-build')) {
         $dotnetRunArgs += '--no-build'
+    }
+
+    if ($AppArguments.Count -gt 0) {
+        $dotnetRunArgs += @('--') + $AppArguments
     }
 
     & dotnet @dotnetRunArgs

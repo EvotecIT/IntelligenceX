@@ -35,7 +35,7 @@ public sealed class AdKdcProxyPolicyTool : ActiveDirectoryToolBase, ITool {
         int Scanned,
         bool Truncated,
         string TargetDn,
-        bool EnabledPolicy,
+        bool? EnabledPolicy,
         string? AttributionTopWriters,
         IReadOnlyList<object> Values,
         IReadOnlyList<PolicyAttribution> Attribution);

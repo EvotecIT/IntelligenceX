@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client.Launch;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1159,7 +1160,7 @@ public sealed partial class MainWindow : Window {
     }
 
     private async Task LoadProfileStateAsync(string profileName, bool render) {
-        var normalized = ChatServiceLaunchProfileMapper.NormalizeProfileName(profileName);
+        var normalized = ChatServiceLaunchProfileOptions.NormalizeProfileName(profileName);
         var loaded = await _stateStore.GetAsync(normalized, CancellationToken.None).ConfigureAwait(false);
         var previousTransport = _localProviderTransport;
 

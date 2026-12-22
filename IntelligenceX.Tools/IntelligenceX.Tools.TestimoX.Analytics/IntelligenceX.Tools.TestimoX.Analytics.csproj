@@ -22,4 +22,8 @@
   <ItemGroup>
     <ProjectReference Include="$(TestimoXRoot)ADPlayground.Monitoring\ADPlayground.Monitoring.csproj" Condition="Exists('$(TestimoXRoot)ADPlayground.Monitoring\ADPlayground.Monitoring.csproj')" />
   </ItemGroup>
+  <ItemGroup Condition="'$(TestimoXRoot)' != ''">
+    <!-- The engines ask for an older version than the mail library they bring, which NuGet reports as a downgrade. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
+  </ItemGroup>
 </Project>

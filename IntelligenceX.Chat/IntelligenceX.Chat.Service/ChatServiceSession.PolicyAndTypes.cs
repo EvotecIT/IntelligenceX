@@ -188,12 +188,12 @@ internal sealed partial class ChatServiceSession {
         return ToolPackBootstrap.NormalizePackId(descriptorId);
     }
 
-    private static string? LoadInstructions(ServiceOptions options) {
+    private static string? LoadInstructions(ServiceOptions options, string bundledFile = "HostSystemPrompt.md") {
         string? path = null;
         if (!string.IsNullOrWhiteSpace(options.InstructionsFile)) {
             path = options.InstructionsFile.Trim();
         } else {
-            path = Path.Combine(AppContext.BaseDirectory, "HostSystemPrompt.md");
+            path = Path.Combine(AppContext.BaseDirectory, bundledFile);
         }
 
         string? instructions = null;
@@ -232,6 +232,8 @@ internal sealed partial class ChatServiceSession {
 
         public string ChatRequestId { get; }
         public string? ThreadId { get; set; }
+        /// <summary>The provider's thread holds nothing of the conversation so far.</summary>
+        public bool LacksHistory { get; set; }
         public CancellationTokenSource Cts { get; }
         public Task? Task { get; set; }
         public bool IsCompleted { get; private set; }

@@ -661,7 +661,7 @@ public sealed class NativeChatViewModelTests {
     public async Task CheckSignInAsync_UpdatesSignInText() {
         var model = new NativeChatViewModel(
             new ScriptedRuntime(_ => Task.FromResult(CreateTurnResult("", null))) {
-                EnsureLoginHandler = _ => Task.FromResult(new NativeLoginResult(true, "user@example.com"))
+                EnsureLoginHandler = _ => Task.FromResult(new ChatLoginResult(true, "user@example.com"))
             });
 
         var result = await model.CheckSignInAsync();
@@ -705,7 +705,7 @@ public sealed class NativeChatViewModelTests {
     public async Task CheckSignInAsync_ReportsRequiredAuthenticationState() {
         var model = new NativeChatViewModel(
             new ScriptedRuntime(_ => Task.FromResult(CreateTurnResult("", null))) {
-                EnsureLoginHandler = _ => Task.FromResult(new NativeLoginResult(false, null))
+                EnsureLoginHandler = _ => Task.FromResult(new ChatLoginResult(false, null))
             });
 
         var result = await model.CheckSignInAsync();
@@ -725,7 +725,7 @@ public sealed class NativeChatViewModelTests {
     public async Task CheckSignInAsync_ReportsFailedAuthenticationState() {
         var model = new NativeChatViewModel(
             new ScriptedRuntime(_ => Task.FromResult(CreateTurnResult("", null))) {
-                EnsureLoginHandler = _ => Task.FromResult(new NativeLoginResult(false, null, "device code expired"))
+                EnsureLoginHandler = _ => Task.FromResult(new ChatLoginResult(false, null, "device code expired"))
             });
 
         var result = await model.CheckSignInAsync();
@@ -745,12 +745,12 @@ public sealed class NativeChatViewModelTests {
     [Fact]
     public async Task StartSignInAsync_UsesLoginCallbacksAndUpdatesState() {
         Uri? opened = null;
-        NativeLoginPrompt? prompt = null;
+        ChatLoginPrompt? prompt = null;
         var runtime = new ScriptedRuntime(_ => Task.FromResult(CreateTurnResult("", null))) {
             StartLoginHandler = callbacks => {
                 _ = callbacks.OpenUrl(new Uri("https://example.test/login"));
-                _ = callbacks.PromptForInput(new NativeLoginPrompt("login-1", "prompt-1", "Paste code"));
-                return Task.FromResult(new NativeLoginResult(true, null));
+                _ = callbacks.PromptForInput(new ChatLoginPrompt("login-1", "prompt-1", "Paste code"));
+                return Task.FromResult(new ChatLoginResult(true, null));
             }
         };
         var model = new NativeChatViewModel(runtime) {
@@ -779,10 +779,10 @@ public sealed class NativeChatViewModelTests {
     public async Task StartSignInAsync_ReprobesAccountIdentityAfterOAuthCompletion() {
         var checks = 0;
         var runtime = new ScriptedRuntime(_ => Task.FromResult(CreateTurnResult("", null))) {
-            StartLoginHandler = _ => Task.FromResult(new NativeLoginResult(true, null)),
+            StartLoginHandler = _ => Task.FromResult(new ChatLoginResult(true, null)),
             EnsureLoginHandler = _ => {
                 checks++;
-                return Task.FromResult(new NativeLoginResult(true, "account-123"));
+                return Task.FromResult(new ChatLoginResult(true, "account-123"));
             }
         };
         var model = new NativeChatViewModel(runtime);
@@ -798,7 +798,7 @@ public sealed class NativeChatViewModelTests {
     [Fact]
     public async Task StartSignInAsync_KeepsSuccessfulLoginWhenIdentityProbeFails() {
         var runtime = new ScriptedRuntime(_ => Task.FromResult(CreateTurnResult("", null))) {
-            StartLoginHandler = _ => Task.FromResult(new NativeLoginResult(true, null)),
+            StartLoginHandler = _ => Task.FromResult(new ChatLoginResult(true, null)),
             EnsureLoginHandler = _ => throw new InvalidOperationException("probe unavailable")
         };
         var model = new NativeChatViewModel(runtime);
@@ -1081,7 +1081,7 @@ public sealed class NativeChatViewModelTests {
         Assert.Equal(NativeAuthenticationState.SignedIn, model.AuthenticationState);
     }
 
-    private sealed class ScriptedRuntime : INativeChatRuntime {
+    private sealed class ScriptedRuntime : IChatRuntime {
         private readonly Func<TestTurnUpdates, Task<ChatTurnRunResult>> _handler;
 
         public ScriptedRuntime(Func<TestTurnUpdates, Task<ChatTurnRunResult>> handler) {
@@ -1090,11 +1090,11 @@ public sealed class NativeChatViewModelTests {
 
         public List<ChatRequest> Requests { get; } = new();
 
-        public Func<Func<string, Task>, Task<NativeLoginResult>> EnsureLoginHandler { get; init; } =
-            _ => Task.FromResult(new NativeLoginResult(true, null));
+        public Func<Func<string, Task>, Task<ChatLoginResult>> EnsureLoginHandler { get; init; } =
+            _ => Task.FromResult(new ChatLoginResult(true, null));
 
-        public Func<NativeLoginCallbacks, Task<NativeLoginResult>> StartLoginHandler { get; init; } =
-            _ => Task.FromResult(new NativeLoginResult(false, null));
+        public Func<ChatLoginCallbacks, Task<ChatLoginResult>> StartLoginHandler { get; init; } =
+            _ => Task.FromResult(new ChatLoginResult(false, null));
 
         public async Task<ChatTurnRunResult> RunTurnAsync(
             ChatRequest request,
@@ -1110,15 +1110,15 @@ public sealed class NativeChatViewModelTests {
             return Task.CompletedTask;
         }
 
-        public Task<NativeLoginResult> EnsureLoginAsync(
+        public Task<ChatLoginResult> EnsureLoginAsync(
             Func<string, Task> status,
             CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
             return EnsureLoginHandler(status);
         }
 
-        public Task<NativeLoginResult> StartLoginAsync(
-            NativeLoginCallbacks callbacks,
+        public Task<ChatLoginResult> StartLoginAsync(
+            ChatLoginCallbacks callbacks,
             CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
             return StartLoginHandler(callbacks);
@@ -1265,7 +1265,7 @@ public sealed class NativeChatViewModelTests {
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class CancelableRuntime : INativeChatRuntime {
+    private sealed class CancelableRuntime : IChatRuntime {
         public List<ChatRequest> Requests { get; } = new();
 
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1288,15 +1288,15 @@ public sealed class NativeChatViewModelTests {
             return Task.CompletedTask;
         }
 
-        public Task<NativeLoginResult> EnsureLoginAsync(
+        public Task<ChatLoginResult> EnsureLoginAsync(
             Func<string, Task> status,
             CancellationToken cancellationToken) =>
-            Task.FromResult(new NativeLoginResult(true, null));
+            Task.FromResult(new ChatLoginResult(true, null));
 
-        public Task<NativeLoginResult> StartLoginAsync(
-            NativeLoginCallbacks callbacks,
+        public Task<ChatLoginResult> StartLoginAsync(
+            ChatLoginCallbacks callbacks,
             CancellationToken cancellationToken) =>
-            Task.FromResult(new NativeLoginResult(false, null));
+            Task.FromResult(new ChatLoginResult(false, null));
     }
 
     private sealed class TestTurnUpdates {

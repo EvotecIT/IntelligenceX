@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client.Launch;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -29,12 +30,6 @@ using Windows.Graphics;
 namespace IntelligenceX.Chat.App;
 
 public sealed partial class MainWindow : Window {
-    internal enum ModelsProbeAvailability {
-        Unavailable = 0,
-        Available = 1,
-        ReachableAuthRequired = 2
-    }
-
     private sealed record LocalRuntimeDetectionSnapshot(
         bool LmStudioAvailable,
         bool OllamaAvailable,
@@ -763,7 +758,7 @@ public sealed partial class MainWindow : Window {
 
     private ChatServiceLaunchProfileOptions CaptureCurrentServiceLaunchProfileOptions() {
         CaptureLocalProviderSettingsIntoAppState();
-        _appState.ProfileName = ChatServiceLaunchProfileMapper.NormalizeProfileName(_appProfileName);
+        _appState.ProfileName = ChatServiceLaunchProfileOptions.NormalizeProfileName(_appProfileName);
         return ChatServiceLaunchProfileMapper.Create(
             _appState,
             BuildRuntimePackTogglesFromSessionPolicy());

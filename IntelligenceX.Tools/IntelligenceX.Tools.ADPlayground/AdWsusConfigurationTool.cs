@@ -90,8 +90,8 @@ public sealed class AdWsusConfigurationTool : ActiveDirectoryToolBase, ITool {
                 meta.Add("include_diagnostics", includeDiagnostics);
                 meta.Add("endpoint_count", view.Endpoints.All.Count);
                 meta.Add("non_https_count", view.Endpoints.NonHttps.Count);
-                meta.Add("pinning_disabled", view.Pinning.PinningDisabled);
-                meta.Add("proxy_compliant", view.Proxy.Compliant);
+                meta.Add("pinning_disabled", view.Pinning.PinningDisabled is { } pinningDisabled ? JsonValue.From(pinningDisabled) : JsonValue.Null);
+                meta.Add("proxy_compliant", view.Proxy.Compliant is { } proxyCompliant ? JsonValue.From(proxyCompliant) : JsonValue.Null);
                 meta.Add("wsus_configured", view.Hygiene.WsUsConfigured);
                 meta.Add("diagnostic_count", view.Diagnostics.Count);
             });
