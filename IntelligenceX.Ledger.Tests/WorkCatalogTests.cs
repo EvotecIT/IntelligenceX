@@ -242,6 +242,73 @@ public sealed class WorkCatalogTests {
     }
 
     [Fact]
+    public void MergedWorkIsListedAfterRequestsThatStillWait() {
+        const string merged = "https://github.com/Sample/Project/pull/1", open = "https://github.com/Sample/Project/pull/2",
+            closed = "https://github.com/Sample/Project/pull/3", reference = "https://github.com/Sample/Project/pull/4";
+        Guid asking = Guid.NewGuid(), limited = Guid.NewGuid(), silent = Guid.NewGuid();
+        CatalogBoardItem Held(long id, string? links = merged, string? agent = null) =>
+            Item(id, "Waiting for owner", agent is null ? null : "codex:" + agent, links) with { NextActor = "Human decision" };
+        var lastKnown = Session(silent, "needs-you", "question");
+        var issue = Issue(9);
+        var catalog = new WorkCatalogSnapshot {
+            CapturedAtUtc = Now, Issues = [issue],
+            Board = [
+                Held(1), // Merged.
+                Held(2) with { ContentType = "PullRequest", ContentUrl = merged, ContentState = "merged", PullRequestLinks = null }, // Merged.
+                Held(3, agent: limited.ToString()), // A usage limit isn't a question: merged.
+                Held(4, agent: silent.ToString()), // Nor is the last verdict of a silent reporter: merged.
+                Held(10, open),
+                Held(11, open) with { ContentType = "PullRequest", ContentUrl = merged, ContentState = "merged" }, // Another linked PR is open.
+                Held(12, closed) with { ContentType = "Issue", ContentUrl = issue.Url, ContentState = "open" }, // Only a reference merged.
+                Held(13, agent: asking.ToString()),
+                Item(14, "Active", "codex:" + asking, merged), // Nobody is named, but the session asks.
+                Held(15) with { HoldReason = "Sign-off" },
+                Item(16, links: merged) with { HoldReason = "Sign-off" },
+                Item(20, "Waiting for owner", links: merged) with { NextActor = "Collaborator", HoldReason = "Sign-off" }, // Someone else's step.
+                Item(21, links: merged) // No hold.
+            ],
+            IssueReferences = new(StringComparer.Ordinal) { [issue.Key] = [reference] },
+            PullStates = new(StringComparer.OrdinalIgnoreCase) {
+                [merged] = new("merged", Now, Now), [open] = new("open", Now, Now), [closed] = new("closed", Now, Now), [reference] = new("merged", Now, Now)
+            }
+        };
+        var view = Dashboard(catalog, [], Session(asking, "needs-you", "question"), Session(limited, "needs-you", "usage-limit"),
+            lastKnown with { Current = lastKnown.Current! with { LastKnown = true } });
+
+        Assert.Equal([10, 11, 12, 13, 14, 15, 16], view.Attention.Where(card => !card.Merged).Select(Number).Order());
+        Assert.Equal([1, 2, 3, 4], view.Attention.Skip(7).Where(card => card.Merged).Select(Number).Order());
+        Assert.Equal((7, 7, 4), (view.Metrics["waitingOnOwner"], view.Metrics["unread"], view.Metrics["waitingAfterMerge"]));
+        static int Number(OwnerCard card) => int.Parse(card.Id["board:".Length..]);
+    }
+
+    [Theory]
+    [InlineData("Human decision", true)]
+    [InlineData("Sign-off", false)]
+    public void ResponseFromBeforeTheMergeDoesNotCarryOver(string hold, bool merged) {
+        const string url = "https://github.com/Sample/Project/pull/1";
+        WorkCatalogSnapshot Catalog(string state) => new() {
+            CapturedAtUtc = Now, Board = [Item(1, links: url) with { HoldReason = hold }],
+            PullStates = new(StringComparer.OrdinalIgnoreCase) { [url] = new(state, Now, Now) }
+        };
+        var before = Assert.Single(Dashboard(Catalog("open"), []).Attention);
+        var snoozed = OwnerTopics.Respond(before, new(before.Id, before.Revision, "snoozed", "tablet", Now.AddDays(1)), Now)!;
+
+        var after = Dashboard(Catalog("merged"), [snoozed]);
+
+        var card = Assert.Single(after.Attention);
+        Assert.Equal((merged, null), (card.Merged, card.Receipt));
+        Assert.Equal(merged ? 0 : 1, after.Metrics["waitingOnOwner"]);
+    }
+
+    private static OwnerDashboard Dashboard(WorkCatalogSnapshot catalog, OwnerCard[] saved, params LedgerItem[] sessions) {
+        var settings = Settings with { Board = Settings.Board! with { AcceptanceMarkers = ["Sign-off"] } };
+        var board = catalog.Board.ToDictionary(item => "board:" + item.Id);
+        var rows = new TaskReconciler(settings, ["machine-a"]).Reconcile(catalog with { BoardReadAtUtc = Now }, sessions, [], Now)
+            .Where(row => board.ContainsKey(row.Id)).Select(row => OwnerService.WithBoardContext(row, board[row.Id], settings.Board!)).ToArray();
+        return OwnerProjection.Build(new(Now, Now, [], rows, [], false), saved, Now, null, []);
+    }
+
+    [Fact]
     public void CompletedBoardWorkRetainsOnlyVisibleRecentObservedMerges() {
         var state = new CatalogPullState("merged", Now, Now) { MergedAtUtc = Now.AddDays(-3) };
         const string url = "https://github.com/Sample/Project/pull/42";

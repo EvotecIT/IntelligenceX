@@ -19,7 +19,7 @@ even when a linked PR merged. When every linked PR is finished and at least
 one merged, the card has `merged: true`, is listed after open requests and is
 counted in `waitingAfterMerge` instead of `waitingOnOwner` and `unread`.
 A hold marked with one of the board's `acceptanceMarkers` (`Acceptance` by
-default) or a question from the assigned session still counts as waiting.
+default) or a current question from the assigned session still counts as waiting.
 Check the original board item before acting on an old hold. Use `work_reconcile` for agent handoffs, missing owners and
 detailed evidence. Merged references are candidates for verification.
 

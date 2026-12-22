@@ -165,48 +165,6 @@ public sealed class OwnerLifecycleTests : IDisposable {
     }
 
     [Fact]
-    public void MergedWorkStaysListedAfterOpenRequestsWithoutCountingAsWaiting() {
-        var config = new WorkBoardSettings { Organization = "org", ProjectNumber = 1, StatusFieldId = 1, AgentFieldId = 2, MachineFieldId = 3 };
-        var item = new CatalogBoardItem(1, "DraftIssue", "Review", null, null, Now, false) {
-            Status = "Waiting for owner", NextActor = "Przemek", HoldReason = "Human decision"
-        };
-        TaskVerdictRow Row(string id, string reason, int minutes = 0) => new() { Id = id, Title = id, Repo = "org/project", Source = "board",
-            Verdict = TaskVerdicts.DoneClosable, Reason = reason, UpdatedAtUtc = Now.AddMinutes(minutes) };
-        var merged = OwnerService.WithBoardContext(Row("board:merged", "pull-requests-merged", 5), item, config);
-        var linked = OwnerService.WithBoardContext(Row("board:linked", "pull-request-merged-board-open", 4), item, config);
-        var open = OwnerService.WithBoardContext(Row("board:open", "board-waiting-for-you"), item, config);
-        // A merge doesn't answer an acceptance step, a question being asked now, or a task it only refers to.
-        var acceptance = OwnerService.WithBoardContext(Row("board:acceptance", "pull-requests-merged"), item with { HoldReason = "Acceptance" }, config);
-        var question = OwnerService.WithBoardContext(Row("board:question", "pull-requests-merged") with { SessionVerdict = "needs-you" }, item, config);
-        var reference = OwnerService.WithBoardContext(Row("board:reference", "referencing-pull-requests-merged"), item, config);
-
-        var view = OwnerProjection.Build(Empty with { Tasks = [merged, linked, open, acceptance, question, reference] }, [], Now, null, []);
-
-        Assert.Equal(["board:merged", "board:linked"], view.Attention.Skip(4).Select(card => card.Id));
-        Assert.All(view.Attention.Skip(4), card => Assert.True(card.Merged));
-        Assert.All(view.Attention.Take(4), card => Assert.False(card.Merged));
-        Assert.Equal(4, view.Metrics["waitingOnOwner"]);
-        Assert.Equal(4, view.Metrics["unread"]);
-        Assert.Equal(2, view.Metrics["waitingAfterMerge"]);
-    }
-
-    [Fact]
-    public void ReceiptFromBeforeTheMergeDoesNotKeepTheRequestOpen() {
-        var config = new WorkBoardSettings { Organization = "org", ProjectNumber = 1, StatusFieldId = 1, AgentFieldId = 2, MachineFieldId = 3 };
-        var item = new CatalogBoardItem(1, "DraftIssue", "Review", null, null, Now, false) { Status = "Waiting for owner" };
-        var task = new TaskVerdictRow { Id = "board:1", Title = "Review", Repo = "org/project", Source = "board",
-            Verdict = TaskVerdicts.WaitingOnYou, Reason = "board-waiting-for-you", UpdatedAtUtc = Now };
-        var before = OwnerProjection.Board(OwnerService.WithBoardContext(task, item, config));
-        var seen = OwnerTopics.Respond(before, new(before.Id, before.Revision, "displayed", "strip"), Now)!;
-        var after = OwnerService.WithBoardContext(task with { Verdict = TaskVerdicts.DoneClosable, Reason = "pull-requests-merged" }, item, config);
-
-        var view = OwnerProjection.Build(Empty with { Tasks = [after] }, [seen], Now, null, []);
-
-        Assert.True(Assert.Single(view.Attention).Merged);
-        Assert.Equal(0, view.Metrics["waitingOnOwner"]);
-    }
-
-    [Fact]
     public async Task DisplayAndTopicCredentialsAreSeparateEvenOnAlternateRouteCasing() {
         var owner = new string('o', 32);
         var topic = new string('t', 32);

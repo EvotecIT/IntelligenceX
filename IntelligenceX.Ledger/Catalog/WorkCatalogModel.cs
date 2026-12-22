@@ -53,6 +53,13 @@ public sealed record WorkBoardSettings {
     /// <summary>Next-actor or hold-reason values that ask a person to accept the result, which a merge doesn't settle.</summary>
     public string[] AcceptanceMarkers { get; init; } = ["Acceptance"];
 
+    /// <summary>The hold asks a person to accept the result. A named actor decides; the hold reason counts when that
+    /// actor is a person or nobody is named.</summary>
+    internal bool AwaitsAcceptance(CatalogBoardItem item) => Has(AcceptanceMarkers, item.NextActor) ||
+        Has(AcceptanceMarkers, item.HoldReason) && (string.IsNullOrWhiteSpace(item.NextActor) || Has(WaitingMarkers, item.NextActor));
+
+    private static bool Has(string[] markers, string? value) => markers.Contains(value, StringComparer.OrdinalIgnoreCase);
+
     internal long[] FieldIds() => new long?[] { StatusFieldId, AgentFieldId, MachineFieldId, WorkRepoFieldId, BranchFieldId,
         PullRequestFieldId, NextActorFieldId, HoldReasonFieldId }.OfType<long>().Distinct().ToArray();
 }
