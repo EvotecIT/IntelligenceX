@@ -290,6 +290,8 @@ internal static partial class Program {
                 var expectedTargets = ReadExpectedAdMonitoringTargets(toolCall);
                 var targets = new List<string>();
                 var rowSummaries = new List<string>();
+                // Totals and discovery failures do not name a requested host, so the target filter must not see them.
+                var generalSummaries = new List<string>();
                 string? overallStatus = null;
                 string? completedUtc = null;
 
@@ -309,7 +311,7 @@ internal static partial class Program {
                             }
 
                             if (!IsAdMonitoringCoverageRow(child, isPki)) {
-                                rowSummaries.Add(rowSummary);
+                                generalSummaries.Add(rowSummary);
                                 continue;
                             }
 
@@ -336,8 +338,8 @@ internal static partial class Program {
                         }
 
                         if (!IsAdMonitoringCoverageRow(row, isPki)) {
-                            if (rowSummaries.Count == 0) {
-                                rowSummaries.Add(rowSummary);
+                            if (rowSummaries.Count == 0 && generalSummaries.Count == 0) {
+                                generalSummaries.Add(rowSummary);
                             }
 
                             continue;
@@ -412,7 +414,7 @@ internal static partial class Program {
                     dedupedTargets = filteredTargets;
                 }
 
-                if (dedupedTargets.Count == 0 && (!isPki || rowSummaries.Count == 0)) {
+                if (dedupedTargets.Count == 0 && (!isPki || (rowSummaries.Count == 0 && generalSummaries.Count == 0))) {
                     return false;
                 }
 
@@ -432,7 +434,7 @@ internal static partial class Program {
                         .Append(completedUtc);
                 }
 
-                if (rowSummaries.Count > 0) {
+                if (rowSummaries.Count > 0 || generalSummaries.Count > 0) {
                     var uniqueSummaries = DeduplicateStringList(rowSummaries);
                     if (expectedTargets.Count > 0) {
                         var filteredSummaries = new List<string>(uniqueSummaries.Count);
@@ -453,6 +455,7 @@ internal static partial class Program {
                         uniqueSummaries = filteredSummaries;
                     }
 
+                    uniqueSummaries.InsertRange(0, generalSummaries);
                     summaryBuilder.Append("; ")
                         .Append(string.Join(", ", uniqueSummaries));
                 }
