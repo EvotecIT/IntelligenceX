@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>net10.0</TargetFrameworks>
     <AssemblyName>IntelligenceX.Tools.Email</AssemblyName>
     <PackageId>IntelligenceX.Tools.Email</PackageId>
     <Authors>Przemyslaw Klys</Authors>
@@ -17,8 +17,6 @@
     <!-- Prefer local Mailozaurr sources; fall back to package for CI/consumers. -->
     <ProjectReference Include="$(MailozaurrRoot)$(IxToolsMailozaurrProjectMarker)"
                       Condition="Exists('$(MailozaurrRoot)$(IxToolsMailozaurrProjectMarker)')" />
-    <!-- Mailozaurr 3.1.1 is the last package with .NET 8 assets. -->
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" Condition="'$(TargetFramework)' == 'net8.0'" />
     <PackageReference Include="Mailozaurr" Version="$(MailozaurrNuGetVersion)"
                       Condition="!Exists('$(MailozaurrRoot)$(IxToolsMailozaurrProjectMarker)')" />
   </ItemGroup>
