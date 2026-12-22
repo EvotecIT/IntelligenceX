@@ -290,6 +290,7 @@ public class SystemAdMonitoringParityTests {
     [Theory]
     [InlineData("discovery_fallback", "none", "requires at least one CA")]
     [InlineData("domain_controller", "dc01.example.test", "does not support domain_controller")]
+    [InlineData("discovery_fallback", "current_domain", "does not support discovery_fallback=current_domain")]
     public async Task AdMonitoringProbeRunTool_PkiWithUnusableScope_ShouldFailFast(string argument, string value, string expected) {
         var tool = new AdMonitoringProbeRunTool(new ActiveDirectoryToolOptions());
 
@@ -300,6 +301,23 @@ public class SystemAdMonitoringParityTests {
         using var document = JsonDocument.Parse(json);
         Assert.Equal("invalid_argument", document.RootElement.GetProperty("error_code").GetString());
         Assert.Contains(expected, document.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("include_domains")]
+    [InlineData("exclude_domains")]
+    [InlineData("include_domain_controllers")]
+    [InlineData("exclude_domain_controllers")]
+    public async Task AdMonitoringProbeRunTool_PkiWithDiscoveryFilter_ShouldFailInsteadOfIgnoringIt(string filter) {
+        var tool = new AdMonitoringProbeRunTool(new ActiveDirectoryToolOptions());
+
+        var json = await tool.InvokeAsync(
+            new JsonObject().Add("probe_kind", "pki").Add(filter, new JsonArray().Add("one.example.test")),
+            CancellationToken.None);
+
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal("invalid_argument", document.RootElement.GetProperty("error_code").GetString());
+        Assert.Contains("does not support " + filter, document.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
     }
 
     [Theory]

@@ -14,6 +14,8 @@
     <!-- Packages by default, so OfficeIMO versions match the other packs in a bundle.
          UseLocalOfficeImoProjects=true builds the readers from the OfficeIMO checkout instead. -->
     <OfficeImoReaderFromSource Condition="'$(UseLocalOfficeImoProjects)' == 'true' and '$(OfficeImoRepoRoot)' != ''">true</OfficeImoReaderFromSource>
+    <!-- A root passed on the command line is a global property, so Directory.Build.props cannot normalize it. -->
+    <OfficeImoReaderSourceRoot Condition="'$(OfficeImoReaderFromSource)' == 'true'">$([MSBuild]::EnsureTrailingSlash('$(OfficeImoRepoRoot)'))</OfficeImoReaderSourceRoot>
     <OfficeImoReaderAvailable Condition="'$(OfficeImoReaderFromSource)' == 'true' OR '$(OfficeImoReaderNuGetVersion)' != ''">true</OfficeImoReaderAvailable>
     <DefineConstants Condition="'$(OfficeImoReaderAvailable)' == 'true'">$(DefineConstants);OFFICEIMO_ENABLED</DefineConstants>
     <DefineConstants Condition="'$(OfficeImoReaderAvailable)' != 'true'">$(DefineConstants);OFFICEIMO_DISABLED</DefineConstants>
@@ -29,11 +31,11 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(OfficeImoReaderFromSource)' == 'true'">
-    <ProjectReference Include="$(OfficeImoRepoRoot)OfficeIMO.Reader.Excel\OfficeIMO.Reader.Excel.csproj" />
-    <ProjectReference Include="$(OfficeImoRepoRoot)OfficeIMO.Reader.Markdown\OfficeIMO.Reader.Markdown.csproj" />
-    <ProjectReference Include="$(OfficeImoRepoRoot)OfficeIMO.Reader.Pdf\OfficeIMO.Reader.Pdf.csproj" />
-    <ProjectReference Include="$(OfficeImoRepoRoot)OfficeIMO.Reader.PowerPoint\OfficeIMO.Reader.PowerPoint.csproj" />
-    <ProjectReference Include="$(OfficeImoRepoRoot)OfficeIMO.Reader.Word\OfficeIMO.Reader.Word.csproj" />
+    <ProjectReference Include="$(OfficeImoReaderSourceRoot)OfficeIMO.Reader.Excel\OfficeIMO.Reader.Excel.csproj" />
+    <ProjectReference Include="$(OfficeImoReaderSourceRoot)OfficeIMO.Reader.Markdown\OfficeIMO.Reader.Markdown.csproj" />
+    <ProjectReference Include="$(OfficeImoReaderSourceRoot)OfficeIMO.Reader.Pdf\OfficeIMO.Reader.Pdf.csproj" />
+    <ProjectReference Include="$(OfficeImoReaderSourceRoot)OfficeIMO.Reader.PowerPoint\OfficeIMO.Reader.PowerPoint.csproj" />
+    <ProjectReference Include="$(OfficeImoReaderSourceRoot)OfficeIMO.Reader.Word\OfficeIMO.Reader.Word.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(OfficeImoReaderFromSource)' != 'true' AND '$(OfficeImoReaderNuGetVersion)' != ''">
