@@ -30,6 +30,8 @@ internal sealed record LimitItem(string Key, string Name, double? UsedPercent) {
     public DateTimeOffset? ResetsAtUtc { get; init; }
     /// <summary>When the provider said so, if that isn't now.</summary>
     public DateTimeOffset? ObservedAtUtc { get; init; }
+    /// <summary>The account's other windows. One of them takes over when this one starts again.</summary>
+    public IReadOnlyList<LimitItem> Others { get; init; } = [];
 }
 
 internal sealed record MachineItem(string Id, MachineHealth Health) {

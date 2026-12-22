@@ -40,7 +40,7 @@ internal sealed class MarkdownView : StackPanel {
     }
 
     // A line such as "Note: this is slow" is a sentence in an answer, not a definition list.
-    private static readonly MarkdownReaderOptions Reading = new() { DefinitionLists = false };
+    private static readonly MarkdownLoadOptions Reading = new() { DefinitionLists = false };
 
     private void Draw() {
         if (_drawn == Text) return;

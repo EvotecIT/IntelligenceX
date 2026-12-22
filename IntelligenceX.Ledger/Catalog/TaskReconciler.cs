@@ -9,6 +9,11 @@ namespace IntelligenceX.Ledger.Catalog;
 /// without applying any.
 /// </summary>
 internal sealed class TaskReconciler(WorkCatalogSettings settings, IReadOnlyCollection<string> machines) {
+    /// <summary>Evidence that the assigned session is asking for a person now.</summary>
+    internal const string CurrentQuestion = "session-asks-now";
+    /// <summary>Evidence prefix: every linked PR is finished and at least one merged.</summary>
+    internal const string AllMerged = "pull-requests-merged:";
+
     internal sealed record Worktree(string Repo, RepositorySession Session);
 
     internal TaskVerdictRow[] Reconcile(WorkCatalogSnapshot catalog, IReadOnlyCollection<LedgerItem> items,
@@ -96,6 +101,8 @@ internal sealed class TaskReconciler(WorkCatalogSettings settings, IReadOnlyColl
         var assigned = claimed ? SessionFor(item, context, draft) : null;
         if (assigned?.Current is { Value: "needs-you" } question && assigned.Session?.Archived != true) {
             draft.Evidence.Add("attention-episode:" + question.EpisodeId + ":" + question.SinceUtc.ToString("O"));
+            // A usage limit isn't a question, and a silent reporter's last verdict isn't current.
+            if (question is { LastKnown: false } && question.ReasonCode != "usage-limit") draft.Evidence.Add(CurrentQuestion);
             row = row with { SessionItemId = assigned.Id, SessionVerdict = question.Value };
         }
         if (item.Archived) return Finish(row, V.Archived, "board-item-archived", draft, null, null);
@@ -104,12 +111,15 @@ internal sealed class TaskReconciler(WorkCatalogSettings settings, IReadOnlyColl
             return done ? Finish(row, V.Archived, "issue-closed", draft, null, null)
                 : Finish(row, V.DoneClosable, "issue-closed-board-open", draft, null, markDone);
         }
+        // A PR the task links to itself finishes it. One that only refers to its issue may not.
+        var viaReferences = issue is not null && !WorkCatalogReader.PullRequestLinks(item.PullRequestLinks).Any(url => State(url, context) == "merged");
         // The PR's own current state wins over the board's copy of it; the copy counts only from a fresh board read.
         var contentState = item.ContentType == "PullRequest" && item.ContentUrl is { } prUrl
             ? State(prUrl, context) switch { "merged" => "merged", "closed" => "closed", "open" => "open", _ => boardFresh ? item.ContentState : null }
             : null;
         if (contentState is "merged" or "closed") {
             draft.Evidence.Add("pull-request-" + contentState);
+            if (!done) PullRequestsDone(links, context, draft, viaReferences); // Names any other linked PR that isn't finished.
             return done ? Finish(row, V.Archived, "pull-request-" + contentState, draft, null, null)
                 : Finish(row, V.DoneClosable, "pull-request-" + contentState + "-board-open", draft, null, markDone);
         }
@@ -118,9 +128,9 @@ internal sealed class TaskReconciler(WorkCatalogSettings settings, IReadOnlyColl
             ? Finish(row, V.DoneClosable, "board-done-issue-open", draft, item.ContentUrl, null)
             : Finish(row, V.Archived, "board-done", draft, null, null);
         if (!draft.Missing.Contains("pull-request-links-capped") && !draft.Missing.Contains("issue-references-unconfirmed") &&
-            PullRequestsDone(links, context, draft, viaReferences: issue is not null && WorkCatalogReader.PullRequestLinks(item.PullRequestLinks).Count() == 0) is { } merged)
+            PullRequestsDone(links, context, draft, viaReferences) is { } merged)
             return Finish(row, V.DoneClosable, merged, draft, issueOpen ? item.ContentUrl : null, markDone);
-        if (status is not null && board.WaitingStatuses.Contains(status, StringComparer.OrdinalIgnoreCase) ||
+        if (status is not null && board.WaitingStatuses.Contains(status, StringComparer.OrdinalIgnoreCase) || board.AwaitsAcceptance(item) ||
             item.NextActor is { } actor && board.WaitingMarkers.Contains(actor, StringComparer.OrdinalIgnoreCase) ||
             item.HoldReason is { } hold && board.WaitingMarkers.Contains(hold, StringComparer.OrdinalIgnoreCase)) {
             draft.Evidence.Add("board-waiting:" + (item.NextActor ?? item.HoldReason ?? status));
@@ -176,7 +186,7 @@ internal sealed class TaskReconciler(WorkCatalogSettings settings, IReadOnlyColl
         foreach (var url in links.Where((_, index) => states[index] is not ("open" or "merged" or "closed")))
             draft.Missing.Add("pull-request-state:" + url);
         if (states.Any(state => state is not ("merged" or "closed")) || !states.Contains("merged")) return null;
-        draft.Evidence.Add("pull-requests-merged:" + states.Count(state => state == "merged") + "/" + states.Length);
+        draft.Evidence.Add(AllMerged + states.Count(state => state == "merged") + "/" + states.Length);
         if (viaReferences) draft.Missing.Add("completion-criteria-unverified"); // A referencing PR may not finish the task.
         return viaReferences ? "referencing-pull-requests-merged" : "pull-requests-merged";
     }

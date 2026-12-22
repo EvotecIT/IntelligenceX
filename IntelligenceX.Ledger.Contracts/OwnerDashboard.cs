@@ -24,6 +24,10 @@ public sealed record OwnerCard(string Id, string Revision, string Title, string 
     public string? GoalId { get; init; }
     public string? RequestId { get; init; }
     public string[] PullRequests { get; init; } = [];
+    /// <summary>Every linked pull request is finished and at least one merged, yet the board still names a person.
+    /// The card stays listed after open requests and is not counted as waiting. Worked out for each read, never stored.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Merged { get; init; }
     public string[] Steps { get; init; } = [];
     public string[] Evidence { get; init; } = [];
 }
