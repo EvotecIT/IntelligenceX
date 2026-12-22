@@ -334,10 +334,18 @@ public sealed partial class AdMonitoringProbeRunTool {
                     ("system_metrics_summary", "Inspect same-host runtime pressure after sync-service failures."));
                 break;
             case PkiProbeKind:
+                if (primaryTarget.Length > 0) {
+                    // The service list is capped, so ask for CertSvc by name.
+                    nextActions.Add(ToolChainingHints.NextAction(
+                        tool: "system_service_list",
+                        reason: "Inspect the CertSvc service on the same CA host.",
+                        suggestedArguments: ToolChainingHints.Map(("computer_name", primaryTarget), ("name_contains", "CertSvc")),
+                        mutating: false));
+                }
+
                 AddSingleHostSystemActions(
                     nextActions,
                     primaryTarget,
-                    ("system_service_list", "Inspect the CertSvc service on the same CA host."),
                     ("system_certificate_posture", "Inspect same-host certificate stores after CA certificate or chain findings."));
                 break;
             case SqlServerProbeKind:
