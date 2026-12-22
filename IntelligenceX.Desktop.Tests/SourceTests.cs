@@ -63,22 +63,73 @@ public class SourceTests {
 
     [Fact]
     public void A_missed_check_keeps_the_last_reading_until_it_is_old_or_reset() {
-        var readings = new Dictionary<string, (LimitItem, DateTimeOffset)>();
+        var readings = new Readings();
+        double? Take(LimitItem limit, DateTimeOffset now) => Assert.Single(readings.Take([limit], now)).UsedPercent;
         var missing = new LimitItem("a", "A", null);
-        LedgerSource.Steady(readings, new("a", "A", 51) { ResetsAtUtc = Now.AddMinutes(30) }, Now);
-        Assert.Equal(51, LedgerSource.Steady(readings, missing, Now.AddMinutes(20)).UsedPercent);
-        Assert.Null(LedgerSource.Steady(readings, missing, Now.AddMinutes(40)).UsedPercent);
-        LedgerSource.Steady(readings, new("a", "A", 5), Now);
-        Assert.Null(LedgerSource.Steady(readings, missing, Now.AddHours(2)).UsedPercent);
+        Take(new("a", "A", 51) { ResetsAtUtc = Now.AddMinutes(30) }, Now);
+        Assert.Equal(51, Take(missing, Now.AddMinutes(20)));
+        Assert.Null(Take(missing, Now.AddMinutes(40)));
+        Take(new("a", "A", 5), Now);
+        Assert.Equal(5, Take(missing, Now.AddMinutes(50)));
+        // Keeping it at the last check doesn't start another hour.
+        Assert.Null(Take(missing, Now.AddMinutes(70)));
     }
 
     [Fact]
     public void A_reading_that_is_repeated_grows_old_and_ends_with_its_window() {
-        var readings = new Dictionary<string, (LimitItem, DateTimeOffset)>();
         var said = new LimitItem("a", "A", 51) { ObservedAtUtc = Now, ResetsAtUtc = Now.AddHours(5) };
-        Assert.Equal(51, LedgerSource.Steady(readings, said, Now.AddHours(4)).UsedPercent);
-        Assert.Null(LedgerSource.Steady(readings, said, Now.AddHours(6)).UsedPercent);
-        Assert.Null(LedgerSource.Steady(readings, said with { ResetsAtUtc = null }, Now.AddDays(2)).UsedPercent);
+        Assert.Equal(51, Readings.Current(said, Now.AddHours(4)).UsedPercent);
+        Assert.Null(Readings.Current(said, Now.AddHours(6)).UsedPercent);
+        Assert.Null(Readings.Current(said with { ResetsAtUtc = null }, Now.AddDays(2)).UsedPercent);
+    }
+
+    [Fact]
+    public void Another_window_takes_over_when_the_tightest_starts_again() {
+        var part = new DeskPart { Limits = [new("a", "A", 90) { ResetsAtUtc = Now.AddMinutes(1), Others = [new("a", "A", 50) { ResetsAtUtc = Now.AddDays(1) }] }] };
+        double? Shown(DateTimeOffset now) => Assert.Single(DeskMerge.Merge([part], now, TimeSpan.FromDays(1)).Limits).UsedPercent;
+        Assert.Equal([90, 50, null], [Shown(Now), Shown(Now.AddMinutes(2)), Shown(Now.AddDays(2))]);
+    }
+
+    [Fact]
+    public async Task Limits_run_out_while_a_source_can_not_be_reached() {
+        var clock = new Clock();
+        await using var source = new Failing(clock);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var seen = new List<(double?, double?, string?)>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => source.RunAsync(part => {
+            seen.Add((part.Limits[0].UsedPercent, part.Limits[1].UsedPercent, part.Problem));
+            clock.Now += TimeSpan.FromMinutes(25);
+            if (seen.Count == 4) stop.Cancel();
+        }, stop.Token));
+        Assert.Equal([(90, 40, null), (90, 40, "Away"), (null, 40, "Away"), (null, null, "Away")], seen);
+    }
+
+    private sealed class Clock : TimeProvider {
+        public DateTimeOffset Now = SourceTests.Now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Failing(Clock clock) : PolledSource(TimeSpan.FromMilliseconds(1), clock) {
+        private bool _read;
+        protected override Task<DeskPart> ReadAsync(CancellationToken token) {
+            if (_read) throw new IOException("away");
+            _read = true;
+            return Task.FromResult(new DeskPart {
+            Limits = [new("a", "A", 90) { ResetsAtUtc = SourceTests.Now.AddMinutes(40) }, new("b", "B", 40)] });
+        }
+        protected override string Explain(Exception error) => "Away";
+    }
+
+    [Fact]
+    public async Task An_account_that_misses_a_check_keeps_its_reading_beside_one_that_does_not() {
+        await using var source = new ProviderLimitsSource(null!, []);
+        var readings = new Readings();
+        ProviderLimitSnapshot Snapshot(params ProviderLimitWindow[] home) => new("claude", "Claude", "test", null, null, [], null, null, Now, [
+            new("team", null, "team", [new("week", "Week", 64, null)], null, null, Now), new("home", null, "home", home, null, null, Now)]);
+        readings.Take(source.Read([Snapshot(new ProviderLimitWindow("week", "Week", 30, null))]).Limits, Now);
+        var missed = source.Read([Snapshot()]);
+        Assert.Equal([64d, 30d], readings.Take(missed.Limits, Now.AddMinutes(10)).Select(limit => limit.UsedPercent));
+        Assert.NotNull(missed.Problem);
     }
 
     [Fact]
@@ -87,12 +138,13 @@ public class SourceTests {
         ProviderLimitSnapshot Snapshot(string id, params ProviderLimitWindow[] windows) => new(id, id, "test", null, null, windows, null, null, Now);
         ProviderLimitSnapshot[] read = [Snapshot("copilot", new ProviderLimitWindow("month", "Month", 40, null)), Snapshot("claude")], failed = [Snapshot("copilot"), Snapshot("claude")];
 
-        var first = source.Read(read, Now);
-        Assert.Equal((40d, (string?)null), (Assert.Single(first.Limits).UsedPercent, first.Problem));
-        var missed = source.Read(failed, Now.AddMinutes(10));
-        Assert.Equal(40, Assert.Single(missed.Limits).UsedPercent);
+        var readings = new Readings();
+        double? Shown(DeskPart part, int minutes) => Assert.Single(readings.Take(part.Limits, Now.AddMinutes(minutes))).UsedPercent;
+        var first = source.Read(read);
+        Assert.Equal((40d, (string?)null), (Shown(first, 0), first.Problem));
+        var missed = source.Read(failed);
+        Assert.Equal((40d, null), (Shown(missed, 10), Shown(missed, 120)));
         Assert.StartsWith("GitHub Copilot didn't", missed.Problem);
-        Assert.Null(Assert.Single(source.Read(failed, Now.AddHours(2)).Limits).UsedPercent);
     }
 
     [Theory]

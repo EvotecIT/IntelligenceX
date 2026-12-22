@@ -202,6 +202,13 @@ public sealed partial class FileAuthBundleStore : IRemovableAuthBundleStore {
 #endif
     }
 
+    private const int MaxReplaceAttempts = 6;
+    private const int ReplaceRetryDelayMs = 50;
+
+    // Another program, such as a virus scanner, has the file open. With these codes Windows leaves both files as they were.
+    private static bool IsBrieflyHeld(IOException error) =>
+        error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070497);
+
     private static async Task WriteAllTextAsync(string path, string content, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         var stagedPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -212,8 +219,15 @@ public sealed partial class FileAuthBundleStore : IRemovableAuthBundleStore {
                 await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            if (File.Exists(path)) File.Replace(stagedPath, path, null);
-            else File.Move(stagedPath, path);
+            for (var attempt = 1; ; attempt++) {
+                try {
+                    if (File.Exists(path)) File.Replace(stagedPath, path, null);
+                    else File.Move(stagedPath, path);
+                    return;
+                } catch (IOException ex) when (attempt < MaxReplaceAttempts && IsBrieflyHeld(ex)) {
+                    await Task.Delay(ReplaceRetryDelayMs * attempt, cancellationToken).ConfigureAwait(false);
+                }
+            }
         } finally {
             if (File.Exists(stagedPath)) File.Delete(stagedPath);
         }

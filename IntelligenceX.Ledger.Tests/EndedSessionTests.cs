@@ -206,5 +206,8 @@ public sealed class EndedSessionTests {
     private static LedgerRuntime Runtime(LedgerStore store, string root) => new(store, new() {
         DataDirectory = root, ReadToken = new('r', 32), WriteToken = new('w', 32),
         ExpectedReporters = new() { ["synthetic-machine"] = ["synthetic-reporter"] }
-    });
+    }) {
+        // These tests are about the current view, however slow the computer is.
+        FreshViewWait = TimeSpan.FromMinutes(1)
+    };
 }

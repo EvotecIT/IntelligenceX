@@ -4,6 +4,16 @@ using Xunit;
 namespace IntelligenceX.Desktop.Tests;
 
 public sealed class ChatChoiceTests {
+    [Fact]
+    public void Another_data_folder_keeps_the_service_state_apart() {
+        Assert.Equal("desktop", DeskPaths.Default().ServiceState);
+        string one = new DeskPaths("/data/one").ServiceState, two = new DeskPaths("/data/two").ServiceState;
+        Assert.NotEqual(one, two);
+        Assert.Matches("^desktop-[0-9a-f]{12}$", one);
+        Assert.Equal("desktop", new DeskPaths(DeskPaths.Default().Directory + Path.DirectorySeparatorChar).ServiceState);
+        Assert.Equal(OperatingSystem.IsWindows(), one == new DeskPaths("/data/ONE").ServiceState);
+    }
+
     [Theory]
     [InlineData("127.0.0.1:8080", "http://127.0.0.1:8080")]
     [InlineData(" http://localhost:1234/v1/ ", "http://localhost:1234/v1")]

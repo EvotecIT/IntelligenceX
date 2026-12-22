@@ -155,8 +155,36 @@ public sealed class ChatDeskTests : IDisposable {
         Assert.Equal(gets ? ["First", "Second"] : ["Second"], _service.Asked[^1].EarlierTurns!.Select(turn => turn.Question));
     }
 
+    [Theory]
+    [InlineData("https://MODELS.example.com/Team/v1/", true)]
+    [InlineData("https://models.example.com/team/v1", false)]
+    [InlineData("https://models.example.com:8443/Team/v1", false)]
+    public void A_server_only_sees_what_it_was_asked_itself(string server, bool same) =>
+        Assert.Equal(same, new ChatChoice(ChatProvider.Local, server).MaySee(new ChatChoice(ChatProvider.Local, "https://models.example.com/Team/v1").Source));
+
     [Fact]
     public async Task The_sample_service_passes_the_check() => Assert.NotEmpty((await new SampleChat().RunTurnAsync(new() { RequestId = "1", Text = "Ready?" }, null, default)).Response.Text);
+
+    [Fact]
+    public async Task An_approval_that_could_not_be_sent_is_offered_again() {
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, Approval.Replace("MUTATING", "mutating: true\n")));
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("Fix it");
+        var first = _desk.Current!.Turns[0];
+        var (action, tools) = (Assert.Single(first.Actions), _service.ToolDefinitions);
+        _service.ToolDefinitions = null;
+        for (var attempt = 0; attempt < 2; attempt++) {
+            await _desk.RunAsync(action);
+            Assert.Single(_service.Asked);
+            Assert.Equal(action, Assert.Single(_desk.Current.Turns.SelectMany(turn => turn.Actions)));
+            Assert.True(_desk.Current.Waits);
+        }
+        _service.ToolDefinitions = tools;
+        _service.Turn = (_, _, _) => throw new InvalidOperationException("Lost");
+        await _desk.RunAsync(action);
+        // This time it may have run, so it isn't offered again.
+        Assert.Empty(_desk.Current.Turns.SelectMany(turn => turn.Actions));
+    }
 
     [Fact]
     public async Task A_stopped_answer_keeps_its_beginning_and_an_example_of_an_action() {

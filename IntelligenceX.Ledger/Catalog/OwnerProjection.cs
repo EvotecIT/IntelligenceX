@@ -6,7 +6,8 @@ namespace IntelligenceX.Ledger.Catalog;
 internal static class OwnerProjection {
     internal static OwnerCard Board(TaskVerdictRow task) {
         var waiting = task.Verdict == V.WaitingOnYou;
-        var action = waiting ? "Review the outstanding request in its original project." : task.Verdict switch {
+        var merged = waiting && task.Reason == OwnerService.WaitingAfterMerge;
+        var action = merged ? "The linked work has merged. Close the card if nothing is left." : waiting ? "Review the outstanding request in its original project." : task.Verdict switch {
             V.DoneClosable => "Verify acceptance before closing.",
             V.NeedsReplacement => "Reconcile the previous assignment.",
             V.Stale => "Check the last result and remaining dependencies.",
@@ -17,7 +18,7 @@ internal static class OwnerProjection {
             episode = task.Evidence.FirstOrDefault(e => e.StartsWith("attention-episode:", StringComparison.Ordinal)) });
         return new(task.Id, version, task.Title, task.Repo ?? "", waiting ? "decision" : "task",
             waiting ? "waiting" : task.Verdict, task.BoardStatus ?? task.Reason,
-            task.Url, task.UpdatedAtUtc, null, action, 0, 0) { PullRequests = task.PullRequests };
+            task.Url, task.UpdatedAtUtc, null, action, 0, 0) { PullRequests = task.PullRequests, Merged = merged };
     }
 
     internal static OwnerDashboard Build(WorkReconcileView catalog, OwnerCard[] saved, DateTimeOffset now,
@@ -30,7 +31,7 @@ internal static class OwnerProjection {
         // The current directory may now resolve a project that was unqualified at receipt time.
         OwnerCard WithReceipt(OwnerCard card) =>
             byId.TryGetValue(card.Id, out var savedCard) && card.Revision == savedCard.Revision
-                ? savedCard with { Repo = card.Repo } : card;
+                ? savedCard with { Repo = card.Repo, Merged = card.Merged } : card;
         // A stored discussion receipt alone never keeps an escalation visible.
         var explicitTopics = saved.Where(c => OwnerTopics.ValidId(c.Id))
             .Concat((discussions ?? []).Select(WithReceipt)).ToArray();
@@ -41,7 +42,8 @@ internal static class OwnerProjection {
             .Select(WithReceipt);
         var all = explicitTopics.Where(c => Match(c.Repo)).Concat(board).Select(c => OwnerTopics.Current(c, now))
             .OrderByDescending(c => c.UpdatedAtUtc).ThenBy(c => c.Id, StringComparer.Ordinal).ToArray();
-        var attention = all.Where(OwnerTopics.Attention).OrderBy(c => c.Receipt is "answered" or "acknowledged" or "snoozed").ToArray();
+        var attention = all.Where(OwnerTopics.Attention).OrderBy(c => c.Merged)
+            .ThenBy(c => c.Receipt is "answered" or "acknowledged" or "snoozed").ToArray();
         // Addressed agent issues belong to reconciliation, not the owner's portfolio.
         bool StaleGoal(OwnerCard card) => card.Status == "active" &&
             (card.GoalId != null || card.Kind == "initiative") && card.UpdatedAtUtc <= now.AddDays(-14);
@@ -59,12 +61,13 @@ internal static class OwnerProjection {
         var metrics = new Dictionary<string, int> {
             ["staleGoals"] = roadmap.Count(StaleGoal),
             ["milestonesMissingEvidence"] = roadmap.Count(MissingEvidence),
-            ["waitingOnOwner"] = attention.Count(c => c.Receipt is null or "displayed"),
+            ["waitingOnOwner"] = attention.Count(c => !c.Merged && c.Receipt is null or "displayed"),
+            ["waitingAfterMerge"] = attention.Count(c => c.Merged),
             ["activeTopics"] = all.Count(c => c.Status == "active"),
             ["needsReplacement"] = all.Count(c => c.Status == V.NeedsReplacement),
             ["stale"] = all.Count(c => c.Status == V.Stale),
             ["pendingVerification"] = all.Count(c => c.Status == V.DoneClosable),
-            ["unread"] = attention.Count(c => c.Receipt == null),
+            ["unread"] = attention.Count(c => !c.Merged && c.Receipt == null),
             ["completed"] = all.Count(c => c.Status == "completed"),
             ["recentMerges"] = outcomes.Count(c => c.Kind == "merge")
         };

@@ -85,7 +85,7 @@ internal sealed partial class App : Application {
         ChatDesk chat;
         if (Options.Sample is not null) chat = new ChatDesk(new SampleChat(), new ChatStore(null), Ui, OpenLink, new(ChatProvider.ChatGpt));
         else {
-            _service = new ChatServiceRuntime("intelligencex.desktop." + Environment.ProcessId, () => _settings.Choice()?.Launch(), DeskLog.Write) { StateFolder = "desktop" };
+            _service = new ChatServiceRuntime("intelligencex.desktop." + Environment.ProcessId, () => _settings.Choice()?.Launch(), DeskLog.Write) { StateFolder = Options.Paths.ServiceState };
             chat = new ChatDesk(_service, new ChatStore(Options.Paths.Chats), Ui, OpenLink, _settings.Choice(), Keep, new(ServerAnswers, HasSignIn));
             _service.MetadataInvalidated += chat.Lost;
         }

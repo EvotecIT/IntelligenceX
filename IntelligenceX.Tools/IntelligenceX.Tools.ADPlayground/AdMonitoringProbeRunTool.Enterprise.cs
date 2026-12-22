@@ -55,6 +55,17 @@ public sealed partial class AdMonitoringProbeRunTool {
             return "pki does not support domain_controller; use domain_name or forest_name to choose the forest, or list CAs in targets as host\\CA name.";
         }
 
+        if (normalizedKind == PkiProbeKind && FindUnsupportedPkiScope(arguments, includeTrusts, discoveryFallback) is { } unsupportedScope) {
+            return $"pki does not support {unsupportedScope}; enterprise CAs are registered for the whole forest. Use domain_name or forest_name to choose the forest, or list CAs in targets as host\\CA name.";
+        }
+
+        if (normalizedKind == PkiProbeKind
+            && !string.IsNullOrWhiteSpace(domainName)
+            && !string.IsNullOrWhiteSpace(forestName)
+            && !string.Equals(domainName.TrimEnd('.'), forestName.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)) {
+            return "pki accepts either domain_name or forest_name, because either one selects the forest to search.";
+        }
+
         if (!IsEngineOwnedTargetResolutionProbe(normalizedKind) || resolvedTargets.Count > 0) {
             return null;
         }
@@ -208,6 +219,21 @@ public sealed partial class AdMonitoringProbeRunTool {
         definition.Retries = retries;
         definition.RetryDelay = retryDelay;
         return definition;
+    }
+
+    /// <summary>The first discovery setting in the request that CA discovery cannot apply, or null.</summary>
+    private static string? FindUnsupportedPkiScope(JsonObject? arguments, bool includeTrusts, DirectoryDiscoveryFallback discoveryFallback) {
+        foreach (var name in new[] { "include_domains", "exclude_domains", "include_domain_controllers", "exclude_domain_controllers" }) {
+            if (ToolArgs.ReadDistinctStringArray(arguments?.GetArray(name)).Count > 0) {
+                return name;
+            }
+        }
+
+        if (includeTrusts) {
+            return "include_trusts";
+        }
+
+        return discoveryFallback == DirectoryDiscoveryFallback.CurrentDomain ? "discovery_fallback=current_domain" : null;
     }
 
     private static bool ShouldDiscoverAuthorities(
