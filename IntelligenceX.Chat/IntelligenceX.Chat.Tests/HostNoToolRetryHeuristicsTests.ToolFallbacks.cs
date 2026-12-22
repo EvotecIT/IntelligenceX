@@ -970,6 +970,32 @@ Continue that failure-signature collection across all remaining non-AD0 DCs in t
         Assert.DoesNotContain("DC target", text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("directory: Unknown; the CAs could not be listed.", false)]
+    public void BuildNoTextReplFallbackTextForTesting_KeepsFailedCaDiscoveryVisible(string draft, bool recovered) {
+        var calls = new[] { BuildToolCall("call_1", "ad_monitoring_probe_run", """{"probe_kind":"pki"}""") };
+        var outputs = new[] {
+            new ToolOutput("call_1", """{"ok":true,"probe_kind":"pki","probe_result":{"target":"0 CAs","status":"Unknown","children":[{"target":"directory","status":"Unknown","error":"Not enough access","metadata":{"Check":"discovery"}}]},"result_rows":[{"target":"0 CAs","status":"Unknown"}]}""")
+        };
+
+        var text = InvokeBuildNoTextReplFallbackTextForTesting(
+            assistantDraft: draft,
+            toolCalls: calls,
+            toolOutputs: outputs,
+            model: "gpt-test",
+            transport: OpenAITransportKind.Native,
+            baseUrl: null);
+
+        if (recovered) {
+            Assert.Contains("Coverage: 0 distinct CA target(s).", text, StringComparison.Ordinal);
+            Assert.Contains("directory=Unknown (Not enough access)", text, StringComparison.Ordinal);
+        } else {
+            Assert.Contains(draft, text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Recovered AD monitoring", text, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void BuildNoTextReplFallbackTextForTesting_DoesNotReportRequestedCaAsReadWhenNoCaResultExists() {
         var calls = new[] {

@@ -303,6 +303,19 @@ public class SystemAdMonitoringParityTests {
         Assert.Contains(expected, document.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AdMonitoringProbeRunTool_PkiWithDifferentDomainAndForest_ShouldFailFast() {
+        var tool = new AdMonitoringProbeRunTool(new ActiveDirectoryToolOptions());
+
+        var json = await tool.InvokeAsync(
+            new JsonObject().Add("probe_kind", "pki").Add("domain_name", "one.example.test").Add("forest_name", "other.example.test"),
+            CancellationToken.None);
+
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal("invalid_argument", document.RootElement.GetProperty("error_code").GetString());
+        Assert.Contains("either domain_name or forest_name", document.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("include_domains")]
     [InlineData("exclude_domains")]

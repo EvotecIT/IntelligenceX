@@ -187,7 +187,8 @@ internal static partial class Program {
                 }
             }
 
-            if (entries.Count == 0 || distinctTargets.Count == 0) {
+            // A PKI entry without targets means CA discovery failed, which is the finding.
+            if (entries.Count == 0 || (distinctTargets.Count == 0 && !entries.Exists(static entry => IsPkiProbeKind(entry.ProbeKind)))) {
                 return false;
             }
 
@@ -282,8 +283,12 @@ internal static partial class Program {
 
                     if (probeResult.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array) {
                         foreach (var child in children.EnumerateArray()) {
-                            if (!IsAdMonitoringCoverageRow(child, isPki)
-                                || !TryBuildAdMonitoringRowSummary(child, out var target, out var rowSummary)) {
+                            if (!TryBuildAdMonitoringRowSummary(child, out var target, out var rowSummary)) {
+                                continue;
+                            }
+
+                            if (!IsAdMonitoringCoverageRow(child, isPki)) {
+                                rowSummaries.Add(rowSummary);
                                 continue;
                             }
 
@@ -375,7 +380,7 @@ internal static partial class Program {
                     dedupedTargets = filteredTargets;
                 }
 
-                if (dedupedTargets.Count == 0) {
+                if (dedupedTargets.Count == 0 && (!isPki || rowSummaries.Count == 0)) {
                     return false;
                 }
 
@@ -1513,8 +1518,14 @@ internal static partial class Program {
                         }
 
                         if (probeResult.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array) {
+                            // When no CA was read, a draft can still name the row that explains why.
+                            var hasCoverageRows = false;
                             foreach (var child in children.EnumerateArray()) {
-                                if (IsAdMonitoringCoverageRow(child, isPki) && TryGetJsonString(child, "target", out var childTarget)) {
+                                hasCoverageRows |= IsAdMonitoringCoverageRow(child, isPki);
+                            }
+
+                            foreach (var child in children.EnumerateArray()) {
+                                if ((!hasCoverageRows || IsAdMonitoringCoverageRow(child, isPki)) && TryGetJsonString(child, "target", out var childTarget)) {
                                     var normalizedTarget = NormalizeNoTextCoverageTarget(childTarget);
                                     if (normalizedTarget.Length > 0
                                         && (expectedTargets.Count == 0 || expectedTargets.Contains(normalizedTarget))) {

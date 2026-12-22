@@ -59,6 +59,13 @@ public sealed partial class AdMonitoringProbeRunTool {
             return $"pki does not support {unsupportedScope}; enterprise CAs are registered for the whole forest. Use domain_name or forest_name to choose the forest, or list CAs in targets as host\\CA name.";
         }
 
+        if (normalizedKind == PkiProbeKind
+            && !string.IsNullOrWhiteSpace(domainName)
+            && !string.IsNullOrWhiteSpace(forestName)
+            && !string.Equals(domainName.TrimEnd('.'), forestName.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)) {
+            return "pki accepts either domain_name or forest_name, because either one selects the forest to search.";
+        }
+
         if (!IsEngineOwnedTargetResolutionProbe(normalizedKind) || resolvedTargets.Count > 0) {
             return null;
         }
