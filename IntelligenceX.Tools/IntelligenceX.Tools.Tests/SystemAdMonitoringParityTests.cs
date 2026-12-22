@@ -805,6 +805,27 @@ public class SystemAdMonitoringParityTests {
     }
 
     [Fact]
+    public void AdMonitoringProbeRun_ChainContract_ShouldAskForCertSvcByNameAfterPkiFindings() {
+        var chain = Assert.IsType<ToolChainContractModel>(BuildMonitoringProbeChainContractMethod.Invoke(
+            null,
+            new object?[] {
+                "pki",
+                null,
+                null,
+                new ProbeResult { Status = ProbeStatus.Down, Target = "ca01.contoso.com" },
+                new[] { "ca01.contoso.com" },
+                "contoso.com",
+                string.Empty,
+                false,
+                DirectoryDiscoveryFallback.CurrentDomain
+            }));
+
+        var serviceAction = Assert.Single(chain.NextActions, static action => string.Equals(action.Tool, "system_service_list", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("ca01.contoso.com", serviceAction.SuggestedArguments["computer_name"]);
+        Assert.Equal("CertSvc", serviceAction.SuggestedArguments["name_contains"]);
+    }
+
+    [Fact]
     public void AdMonitoringProbeRun_ChainContract_ShouldPromoteWindowsUpdateHostFollowUps() {
         var chain = Assert.IsType<ToolChainContractModel>(BuildMonitoringProbeChainContractMethod.Invoke(
             null,
