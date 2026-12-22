@@ -141,10 +141,10 @@ public sealed partial class OfficeImoReadTool : OfficeImoToolBase, ITool {
             .AddExcelHandler(new ReaderExcelOptions {
                 SheetName = excelSheetName,
                 A1Range = excelA1Range,
-                HeadersInFirstRow = excelHeadersInFirstRow,
+                HasHeaderRow = excelHeadersInFirstRow,
                 ChunkRows = maxTableRows
             })
-            .AddPowerPointHandler(new ReaderPowerPointOptions { IncludeNotes = includePptNotes })
+            .AddPowerPointHandler(new ReaderPowerPointOptions { IncludeSpeakerNotes = includePptNotes })
             .AddMarkdownHandler(new ReaderMarkdownOptions { ChunkByHeadings = markdownChunkByHeadings })
             .AddPdfHandler()
             .Build();
@@ -202,7 +202,7 @@ public sealed partial class OfficeImoReadTool : OfficeImoToolBase, ITool {
                 SourceId = source.SourceId,
                 SourceHash = source.SourceHash,
                 SourceLastWriteUtc = source.SourceLastWriteUtc,
-                SourceLengthBytes = source.SourceLengthBytes,
+                SourceLengthBytes = source.SourceLength,
                 Parsed = source.Parsed,
                 ChunksProduced = source.ChunksProduced,
                 TokenEstimateTotal = source.TokenEstimateTotal
@@ -274,7 +274,7 @@ public sealed partial class OfficeImoReadTool : OfficeImoToolBase, ITool {
             SourceHash = chunk.SourceHash,
             ChunkHash = chunk.ChunkHash,
             SourceLastWriteUtc = chunk.SourceLastWriteUtc,
-            SourceLengthBytes = chunk.SourceLengthBytes,
+            SourceLengthBytes = chunk.SourceLength,
             TokenEstimate = chunk.TokenEstimate
         };
     }
@@ -293,7 +293,7 @@ public sealed partial class OfficeImoReadTool : OfficeImoToolBase, ITool {
             Sheet = location.Sheet,
             A1Range = location.A1Range,
             Slide = location.Slide,
-            Page = location.Page
+            Page = location.PageNumber
         };
     }
 

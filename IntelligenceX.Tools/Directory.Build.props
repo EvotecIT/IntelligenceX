@@ -40,7 +40,7 @@
     <MailozaurrNuGetVersion Condition="'$(MailozaurrNuGetVersion)'=='' and '$(TargetFramework)'=='net8.0'">3.1.1</MailozaurrNuGetVersion>
     <MailozaurrNuGetVersion Condition="'$(MailozaurrNuGetVersion)'==''">3.1.5</MailozaurrNuGetVersion>
     <EventViewerXNuGetVersion Condition="'$(EventViewerXNuGetVersion)'==''">4.2.2</EventViewerXNuGetVersion>
-    <OfficeImoReaderNuGetVersion Condition="'$(OfficeImoReaderNuGetVersion)'==''">3.6.0</OfficeImoReaderNuGetVersion>
+    <OfficeImoReaderNuGetVersion Condition="'$(OfficeImoReaderNuGetVersion)'==''">4.0.1</OfficeImoReaderNuGetVersion>
     <DnsClientXNuGetVersion Condition="'$(DnsClientXNuGetVersion)'==''">2.3.3</DnsClientXNuGetVersion>
     <OfficeImoRepoRootInput>$(OfficeImoRepoRoot)</OfficeImoRepoRootInput>
     <OfficeImoRepoRootInputNormalized Condition="'$(OfficeImoRepoRootInput)' != ''">$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath('$(OfficeImoRepoRootInput)\\'))))</OfficeImoRepoRootInputNormalized>
