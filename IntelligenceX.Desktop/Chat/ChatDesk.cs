@@ -347,6 +347,9 @@ internal sealed class ChatDesk : Bindable {
         var chat = Current ?? new Conversation();
         // What another provider was told stays there.
         var earlier = chat.Turns.Where(said => Choice!.MaySee(said.Source)).TakeLast(EarlierTurns).Select(turn => new ChatEarlierTurn(turn.Question, turn.Answer)).ToArray();
+        var offer = chat.Turns.LastOrDefault();
+        ChatAction[] offered = [.. offer?.Actions ?? []];
+        var sent = false;
         var turn = chat.Ask(question, Choice!.Source);
         Chats.Remove(chat);
         Chats.Insert(0, chat);
@@ -371,6 +374,7 @@ internal sealed class ChatDesk : Bindable {
             };
             ValueTask Update(ChatTurnUpdate update, CancellationToken _) { _ui(() => turn.Apply(update, Name)); return ValueTask.CompletedTask; }
             ChatTurnRunResult result;
+            sent = true;
             try { result = await _runtime.RunTurnAsync(request, Update, stop.Token); }
             catch (Exception error) when (!stop.IsCancellationRequested && chat.ThreadId is not null && ChatThreadRecoveryHeuristics.IsMissingTransportThreadError(error)) {
                 chat.ThreadId = null;
@@ -389,6 +393,7 @@ internal sealed class ChatDesk : Bindable {
             DeskLog.Write("Answer failed: " + error);
             turn.End(AnswerState.Failed, await ExplainAsync(error, error.Message));
         }
+        if (!sent) offer?.OfferAgain(offered);
         chat.Changed();
         // In the queue before the chat can be deleted, so a deleted chat is not written again.
         var last = SaveAsync(chat);

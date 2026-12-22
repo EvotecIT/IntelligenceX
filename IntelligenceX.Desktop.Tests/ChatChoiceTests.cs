@@ -10,6 +10,8 @@ public sealed class ChatChoiceTests {
         string one = new DeskPaths("/data/one").ServiceState, two = new DeskPaths("/data/two").ServiceState;
         Assert.NotEqual(one, two);
         Assert.Matches("^desktop-[0-9a-f]{12}$", one);
+        Assert.Equal("desktop", new DeskPaths(DeskPaths.Default().Directory + Path.DirectorySeparatorChar).ServiceState);
+        Assert.Equal(OperatingSystem.IsWindows(), one == new DeskPaths("/data/ONE").ServiceState);
     }
 
     [Theory]

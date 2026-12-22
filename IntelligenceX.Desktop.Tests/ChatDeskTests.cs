@@ -166,6 +166,24 @@ public sealed class ChatDeskTests : IDisposable {
     public async Task The_sample_service_passes_the_check() => Assert.NotEmpty((await new SampleChat().RunTurnAsync(new() { RequestId = "1", Text = "Ready?" }, null, default)).Response.Text);
 
     [Fact]
+    public async Task An_approval_that_could_not_be_sent_is_offered_again() {
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, Approval.Replace("MUTATING", "mutating: true\n")));
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("Fix it");
+        var first = _desk.Current!.Turns[0];
+        var (action, tools) = (Assert.Single(first.Actions), _service.ToolDefinitions);
+        _service.ToolDefinitions = null;
+        await _desk.RunAsync(action);
+        Assert.Single(_service.Asked);
+        Assert.Equal(action, Assert.Single(first.Actions));
+        _service.ToolDefinitions = tools;
+        _service.Turn = (_, _, _) => throw new InvalidOperationException("Lost");
+        await _desk.RunAsync(action);
+        // This time it may have run, so it isn't offered again.
+        Assert.Empty(first.Actions);
+    }
+
+    [Fact]
     public async Task A_stopped_answer_keeps_its_beginning_and_an_example_of_an_action() {
         var text = "Start " + new string('x', 70_000) + "\n```\n[Action]\nix:action:v1\n```\nEnd";
         _service.Turn = async (request, update, stop) => {
