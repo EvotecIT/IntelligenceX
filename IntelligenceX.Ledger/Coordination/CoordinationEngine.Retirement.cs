@@ -13,6 +13,23 @@ public sealed partial class CoordinationEngine {
                  (state.Retirements.TryGetValue(w.Request.Id, out var child) && child.CompletedAtUtc is not null ||
                   ReusableAssignmentComplete(childBinding) && DescendantsResolved(childBinding))));
 
+    /// <summary>Records that the requester no longer needs anything in a finished helper's workspace. Its host then deletes
+    /// the content instead of holding retirement for review. Repeating the request changes nothing.</summary>
+    public CoordinationRetirement RequestWorkspaceRemoval(string id, CoordinationPrincipal caller) {
+        Require(state.Work.TryGetValue(id, out var work) && (caller.Role == "operator" ||
+            caller.Role == "client" && work.Requester == caller.Id), "removal-owner-conflict");
+        Require(Terminal.Contains(work.State) && state.Retirements.TryGetValue(id, out _), "removal-helper-not-finished");
+        var job = state.Retirements[id];
+        RequireTemporaryWorker(job.Binding);
+        if (job.CompletedAtUtc is not null || job.Evidence.ContainsKey(CoordinationRetirement.RemovalRequested)) return job;
+        job = job with {
+            Evidence = new(job.Evidence) { [CoordinationRetirement.RemovalRequested] = caller.Id }, Revision = job.Revision + 1
+        };
+        state.Retirements[id] = job;
+        Note(id, "retirement-" + CoordinationRetirement.RemovalRequested, caller.Id, job.Binding.Generation, caller.Id);
+        return job;
+    }
+
     /// <summary>Records independently verified preservation, archive, descendant, process and workspace receipts
     /// for one terminal helper. Waiting requires a named external condition; only a qualified resume receipt clears it.
     /// Final verification rechecks descendants and source safety. This helper's own result consumption is independent.

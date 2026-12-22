@@ -83,5 +83,10 @@ internal static partial class CoordinationEndpoints {
             CoordinationValidation.Require(id == receipt.Binding.RequestId, "retirement-request-conflict");
             return Results.Ok(await store.ExecuteAsync((engine, _) => engine.Retire(receipt, Caller(http)), DateTimeOffset.UtcNow, ct));
         });
+        app.MapPost(Prefix + "/requests/{id}/workspace/remove", async (string id, CoordinationWorkspaceRemoval removal,
+            HttpContext http, CancellationToken ct) => {
+            CoordinationValidation.Require(removal.DiscardContent, "removal-not-confirmed");
+            return Results.Ok(await store.ExecuteAsync((engine, _) => engine.RequestWorkspaceRemoval(id, Caller(http)), DateTimeOffset.UtcNow, ct));
+        });
     }
 }

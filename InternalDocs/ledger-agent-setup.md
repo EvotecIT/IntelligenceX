@@ -437,6 +437,14 @@ A Codex helper that still has input coming, such as a CI wake it registered for 
 PR watch or a result for it, isn't archived: the retirement waits as `helper-input-pending` (visible in
 `request_status`) and goes on once that input has been delivered or closed.
 
+A helper that leaves files in its workspace, such as a checkout, keeps them: its retirement waits as
+`workspace-content-review`. Save anything still needed, then call `workspace_delete` with the request ID and
+`apply: true`. The owning agent deletes the workspace whatever it holds, including unpushed commits, uncommitted
+changes, read-only files and links (never what a link points to). It only deletes the folder the Ledger created for
+that request, and waits if someone reopened the archived Codex chat. A file still open on Windows, or a
+volume mounted inside, shows as `workspace-removal-blocked` and the agent keeps retrying. `request_status` shows `completedAtUtc` once the workspace is gone.
+The writer and the owning machine's agent both need a version with this request; an older agent keeps waiting.
+
 For a Codex helper created outside the Ledger, first verify that the requester received and accepted its
 result, no follow-up remains, and the operator authorized retirement. On the owning machine run
 
@@ -528,8 +536,9 @@ IntelligenceX.Ledger cleanup cancel --id <ticket-uuid>
 ```
 
 Commands use the installed agent config by default and accept `--config <agent.json>`. The agent only removes
-directories it allocates for this purpose. It holds a ticket if it finds Git data or a symlink or junction.
-Use the worktree opt-in for linked Git checkouts. Archive observation of previously registered scratch paths
+directories it allocates for this purpose, and deletes them whatever they hold: Git data, read-only files and pipes
+included. A symlink or junction is removed without touching its target. A volume mounted inside the directory holds
+the ticket. Push or copy anything worth keeping first. Archive observation of previously registered scratch paths
 continues to report whether those paths remain.
 
 ### Manage scratch from Codex or Claude

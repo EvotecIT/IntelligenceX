@@ -653,21 +653,76 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
-    public void ScratchCleanupRetainsGitDataAndCanBeCancelled() {
+    public void QueuedScratchDeletionCanBeCancelled() {
         var store = new ScratchCleanupStore(ScratchSettings());
         var ticket = store.Allocate();
-        var marker = Path.Combine(Directory.CreateDirectory(Path.Combine(ticket.Path, "repository")).FullName, ".git");
-        File.WriteAllText(marker, "gitdir: other data");
-        var sentinel = Path.Combine(ticket.Path, "preserve");
-        File.WriteAllText(sentinel, "still here");
         store.Apply(ticket.Id, "delete");
-        store.Sweep(CancellationToken.None);
-        var held = store.Apply(ticket.Id, "status");
-        Assert.Equal("held", held.State);
-        Assert.Equal("git-checkout-present", held.Reason);
-        Assert.Equal("still here", File.ReadAllText(sentinel));
-        Assert.True(File.Exists(marker));
         Assert.Equal("cancelled", store.Apply(ticket.Id, "cancel").State);
+        store.Sweep(CancellationToken.None);
+        Assert.True(Directory.Exists(ticket.Path));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RequestedRemovalDeletesAnyContentButNothingOutside(bool workspace) {
+        var outside = CreateDirectory("outside");
+        var kept = Path.Combine(outside, "keep.txt");
+        File.WriteAllText(kept, "still here");
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = workspace ? null : store.Allocate();
+        var target = ticket?.Path ?? CreateDirectory(AgentService.WorkspaceName("help", 1));
+
+        // A real checkout: Git writes its objects read-only.
+        var checkout = Directory.CreateDirectory(Path.Combine(target, "repository")).FullName;
+        File.WriteAllText(Path.Combine(checkout, "work.txt"), "never pushed");
+        foreach (var args in new[] { new[] { "init" }, ["add", "work.txt"] })
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(checkout, args, CancellationToken.None, TimeSpan.FromSeconds(15)));
+        var deep = target;
+        for (var i = 0; i < 70; i++) deep = Path.Combine(deep, "d");
+        Directory.CreateDirectory(deep);
+        var readOnly = Directory.CreateDirectory(Path.Combine(target, "cache")).FullName;
+        var readOnlyFile = Path.Combine(readOnly, "package");
+        File.WriteAllText(readOnlyFile, "cached");
+        File.SetAttributes(readOnlyFile, FileAttributes.ReadOnly);
+        try {
+            Directory.CreateSymbolicLink(Path.Combine(target, "folder-link"), outside);
+            File.CreateSymbolicLink(Path.Combine(target, "file-link"), kept);
+        } catch (Exception error) when (OperatingSystem.IsWindows() && error is IOException or UnauthorizedAccessException) { }
+        if (!OperatingSystem.IsWindows()) {
+            using var pipe = System.Diagnostics.Process.Start("mkfifo", Path.Combine(target, "pipe"))!;
+            await pipe.WaitForExitAsync();
+            Assert.Equal(0, pipe.ExitCode);
+            File.SetUnixFileMode(readOnly, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            if (workspace) File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        }
+
+        if (ticket is null) {
+            Assert.Throws<InvalidDataException>(() => AgentService.EmptyWorkspace(outside, "help", 1, CancellationToken.None));
+            AgentService.EmptyWorkspace(target, "help", 1, CancellationToken.None);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(target));
+
+            // Another request's workspace found at this path stays; this request's marker stays for the next attempt.
+            var marker = Path.Combine(target, AgentService.WorkspaceMarker);
+            var left = Path.Combine(target, "left.txt");
+            File.WriteAllText(left, "");
+            File.WriteAllText(marker, """{"requestId":"other","generation":1,"grantId":"g"}""");
+            Assert.Throws<InvalidDataException>(() => AgentService.EmptyWorkspace(target, "help", 1, CancellationToken.None));
+            Assert.True(File.Exists(left));
+            File.WriteAllText(marker, """{"requestId":"help","generation":1,"grantId":"g"}""");
+            AgentService.EmptyWorkspace(target, "help", 1, CancellationToken.None);
+            Assert.Equal([marker], Directory.EnumerateFileSystemEntries(target));
+            File.SetAttributes(marker, FileAttributes.ReadOnly);
+            AgentService.DeleteEmptyWorkspace(target);
+            Assert.False(Directory.Exists(target));
+        } else {
+            store.Apply(ticket.Id, "delete");
+            store.Sweep(CancellationToken.None);
+            var outcome = store.Apply(ticket.Id, "status");
+            Assert.True(outcome.State == "deleted", outcome.State + ": " + outcome.Reason);
+            Assert.False(Directory.Exists(target));
+        }
+        Assert.Equal("still here", File.ReadAllText(kept));
     }
 
     [Fact]

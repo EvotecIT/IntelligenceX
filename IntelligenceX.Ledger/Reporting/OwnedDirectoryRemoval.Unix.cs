@@ -5,17 +5,16 @@ using Microsoft.Win32.SafeHandles;
 
 namespace IntelligenceX.Ledger.Reporting;
 
-internal static partial class ScratchDirectoryRemoval {
+internal static partial class OwnedDirectoryRemoval {
     private static bool Darwin => OperatingSystem.IsMacOS();
     private static int NoFollow => Darwin ? 0x100 : 0x20000;
     private static int DirectoryFlags => NoFollow | (Darwin ? 0x1100000 : 0x90000);
     private static int AtRemoveDirectory => Darwin ? 0x80 : 0x200;
     private const int NoEntry = 2;
+    private const int OwnerAccess = 0x1C0; // 0700
     private const byte DirectoryEntry = 4;
-    private const byte RegularEntry = 8;
-    private const byte LinkEntry = 10;
 
-    private static void ApplyUnix(string path, Guid id, string marker, bool finalizing, CancellationToken token) {
+    private static void ApplyUnix(string path, Guid? id, string marker, bool finalizing, Action<Stream>? verify, CancellationToken token) {
         using var root = UnixHandle(OpenAt(Darwin ? -2 : -100, "/", DirectoryFlags));
         var parents = new Stack<SafeFileHandle>();
         try {
@@ -29,9 +28,19 @@ internal static partial class ScratchDirectoryRemoval {
             var mount = UnixMountIdentity(directory);
             if (mount != UnixMountIdentity(parent)) throw new InvalidDataException("mounted-scratch-content");
             var identity = OpenAt(Descriptor(directory), marker, NoFollow | (Darwin ? 0x1000004 : 0x80800));
+            if (id is not { } expected) {
+                if (identity >= 0) {
+                    using var stream = new FileStream(UnixHandle(identity), FileAccess.Read);
+                    verify?.Invoke(stream);
+                } else if (Marshal.GetLastPInvokeError() != NoEntry) {
+                    throw UnixError();
+                }
+                RemoveUnixContents(directory, mount, marker, token, 0);
+                return;
+            }
             if (identity >= 0) {
                 using var stream = new FileStream(UnixHandle(identity), FileAccess.Read);
-                VerifyMarker(stream, id);
+                VerifyMarker(stream, expected);
             } else if (!finalizing || Marshal.GetLastPInvokeError() != NoEntry) {
                 throw new InvalidDataException("scratch-identity-changed");
             }
@@ -50,21 +59,19 @@ internal static partial class ScratchDirectoryRemoval {
 
     private static void RemoveUnixContents(SafeFileHandle directory, long mount, string marker, CancellationToken token, int depth) {
         if (depth > MaximumDepth) throw new InvalidDataException("directory-too-deep");
-        var entries = UnixEntries(directory);
-        CheckEntries(entries.Select(entry => entry.Name));
-        foreach (var (name, type) in entries) {
+        // Package caches make folders read-only. If this fails, removing an entry reports the reason.
+        _ = ChangeMode(Descriptor(directory), OwnerAccess);
+        foreach (var (name, type) in UnixEntries(directory)) {
             token.ThrowIfCancellationRequested();
             if (depth == 0 && name == marker) continue;
-            if (type == RegularEntry) {
-                // unlinkat removes the directory entry itself if it became a link after enumeration.
-                Unlink(directory, name, 0);
-            } else if (type == DirectoryEntry) {
+            if (type == DirectoryEntry) {
                 using var child = UnixHandle(OpenAt(Descriptor(directory), name, DirectoryFlags));
                 if (UnixMountIdentity(child) != mount) throw new InvalidDataException("mounted-scratch-content");
                 RemoveUnixContents(child, mount, marker, token, depth + 1);
                 Unlink(directory, name, AtRemoveDirectory);
             } else {
-                throw new InvalidDataException(type == LinkEntry ? "linked-content" : "unsupported-scratch-entry");
+                // unlinkat removes the entry itself, never a link's target, and refuses a directory.
+                Unlink(directory, name, 0);
             }
         }
     }
@@ -136,6 +143,8 @@ internal static partial class ScratchDirectoryRemoval {
     private static extern int OpenAt(int parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int flags);
     [DllImport("libc", EntryPoint = "unlinkat", SetLastError = true)]
     private static extern int UnlinkAt(int parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int flags);
+    [DllImport("libc", EntryPoint = "fchmod")]
+    private static extern int ChangeMode(int fd, int mode);
     [DllImport("libc", EntryPoint = "dup", SetLastError = true)]
     private static extern int Duplicate(int fd);
     [DllImport("libc", EntryPoint = "close")]

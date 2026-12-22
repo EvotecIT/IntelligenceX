@@ -410,6 +410,12 @@ internal sealed partial class AgentService {
     private CoordinationWorker HelperWorker(CoordinationWork work, string threadId) => new(work.Provider + "-" + threadId, _machineId,
         work.Provider!, true, null, DateTimeOffset.UtcNow, threadId, WorkspaceId(work), work.Request.Checkpoint, _bootId, TemporaryWorker: true);
 
+    /// <summary>The file in each workspace that names the request it was created for.</summary>
+    internal const string WorkspaceMarker = ".ix-ledger-workspace.json";
+
+    /// <summary>The folder name of one request's workspace.</summary>
+    internal static string WorkspaceName(string requestId, long generation) => LocalFiles.Hash(requestId, generation)[..24];
+
     private static string WorkspaceId(CoordinationWork work) => "ledger-workspace-" + LocalFiles.Hash(work.Request.Id, work.Generation)[..40];
 
     /// <summary>Creates (once) and runs one helper thread for an admitted creation grant, through questions and answers,
@@ -421,7 +427,7 @@ internal sealed partial class AgentService {
         var grant = work.GrantId!;
         var record = RunRecord.Load(_settings.StateDirectory, id, work.Generation) ?? new RunRecord {
             RequestId = id, Generation = work.Generation, GrantId = grant,
-            Workspace = Path.Combine(_settings.WorkspaceRoot, LocalFiles.Hash(id, work.Generation)[..24])
+            Workspace = Path.Combine(_settings.WorkspaceRoot, WorkspaceName(id, work.Generation))
         }.Save(_settings.StateDirectory);
         if (record.GrantId != grant || record.Phase == "done") return;
         using var run = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -431,7 +437,7 @@ internal sealed partial class AgentService {
         try {
             stop = run.Token;
             Directory.CreateDirectory(record.Workspace);
-            var marker = Path.Combine(record.Workspace, ".ix-ledger-workspace.json");
+            var marker = Path.Combine(record.Workspace, WorkspaceMarker);
             if (!File.Exists(marker)) LocalFiles.WriteAtomic(marker, JsonSerializer.Serialize(new { requestId = id, generation = work.Generation, grantId = grant }));
             var claude = work.Provider == "claude";
             var receipt = new ExecutionReceipt(grant, work.Generation, _bootId, work.Provider + "-" + LocalFiles.Hash(id, work.Generation, grant)[..40]);

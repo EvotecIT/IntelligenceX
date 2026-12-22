@@ -510,6 +510,10 @@ public sealed class CoordinationHttpTests {
                 await target.RetireAsync(new(binding, stage, "proof-" + stage, Dirty: false, Unpublished: false), token);
             await target.RetireAsync(new(binding, "waiting", "protected-checkout-proof", WaitingOn: "protected-primary"), token);
             Assert.Equal("protected-primary", (await requester.RequestAsync("help", token)).Retirement!.WaitingOn);
+            await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() => other.RemoveWorkspaceAsync("help", token));
+            await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => new CoordinationTools(requester).DeleteWorkspace("help", token: token));
+            await new CoordinationTools(requester).DeleteWorkspace("help", apply: true, token);
+            Assert.True((await target.RetirementsAsync(token)).Items.Single().Evidence.ContainsKey(CoordinationRetirement.RemovalRequested));
             Assert.Equal(0, (await requester.CoordinationStatusAsync("sample", token)).Machines.Single(m => m.Id == "target-host").Used.AgentSlots);
             await target.RetireAsync(new(binding, "resume", "workspace-release-event", WaitingOn: "protected-primary"), token);
             foreach (var stage in new[] { "archived", "workspace-released", "verified" })
@@ -956,8 +960,10 @@ public sealed class CoordinationHttpTests {
             }
             await run(endpoint, settings, deadline.Token);
         } finally {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync(); await Task.WhenAll(stdout, stderr);
+            // Windows refuses to end a child that is already exiting; the wait below still needs the service itself to end.
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (AggregateException) when (OperatingSystem.IsWindows()) { }
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); await Task.WhenAll(stdout, stderr);
             await LedgerTestPaths.DeleteServedDirectoryAsync(directory);
         }
     }

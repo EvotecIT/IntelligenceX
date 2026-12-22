@@ -75,6 +75,11 @@ public sealed partial class LedgerReadClient {
         PostAsync("requests/" + Uri.EscapeDataString(receipt.Binding.RequestId) + "/retirement", receipt,
             LedgerReadJson.Default.CoordinationRetirementReceipt, LedgerReadJson.Default.CoordinationRetirement, token);
 
+    /// <summary>Asks the owning machine to delete a finished helper's workspace with everything in it.</summary>
+    public Task<CoordinationRetirement> RemoveWorkspaceAsync(string id, CancellationToken token = default) =>
+        PostAsync("requests/" + Uri.EscapeDataString(id) + "/workspace/remove", new(true),
+            LedgerReadJson.Default.CoordinationWorkspaceRemoval, LedgerReadJson.Default.CoordinationRetirement, token);
+
     private static string RequestRoute(string id) => "api/coordination/v1/requests/" + Uri.EscapeDataString(id);
 
     private Task<CoordinationResultOutbox> ResultCommandAsync<T>(string id, string action, T command,

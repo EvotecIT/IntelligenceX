@@ -114,14 +114,14 @@ internal sealed partial class ScratchCleanupStore {
     }
 
     private static (long Bytes, DateTimeOffset Latest) Measure(ScratchTicket ticket, ref int remaining, CancellationToken token) {
-        CheckDirectory(ticket.Path, 0);
+        CheckDirectory(ticket.Path);
         VerifyMarker(ticket.Path, ticket.Id);
         long bytes = 0;
         var last = ticket.CreatedUtc ?? DateTimeOffset.MinValue;
         var pending = new Stack<(string Path, int Depth)>();
         pending.Push((ticket.Path, 0));
         while (pending.TryPop(out var dir)) {
-            CheckDirectory(dir.Path, dir.Depth);
+            CheckDirectory(dir.Path);
             var folder = new DirectoryInfo(dir.Path);
             if (folder.LastWriteTimeUtc > last) last = folder.LastWriteTimeUtc;
             foreach (var entry in folder.EnumerateFileSystemInfos()) {
