@@ -4,9 +4,12 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace IntelligenceX.Chat.App;
+namespace IntelligenceX.Chat.Client;
 
-internal sealed record AssistantPendingAction(string Id, string Title, string Request, string Reply);
+internal sealed record AssistantPendingAction(string Id, string Title, string Request, string Reply) {
+    /// <summary>Whether the assistant said the action changes something; null when it did not say.</summary>
+    public bool? Mutating { get; init; }
+}
 
 internal static class ActionModelProtocol {
     private const string ActionHeader = "[Action]";
@@ -76,6 +79,7 @@ internal static class ActionModelProtocol {
             var id = string.Empty;
             var title = string.Empty;
             var reply = string.Empty;
+            bool? mutating = null;
             var requestBuilder = new StringBuilder();
             var sawRequest = false;
             var endExclusive = markerIndex + 1;
@@ -117,6 +121,10 @@ internal static class ActionModelProtocol {
                     }
                     continue;
                 }
+                if (TryReadField(trimmedCurrent, "mutating", out field)) {
+                    mutating = bool.TryParse(field, out var changes) ? changes : null;
+                    continue;
+                }
                 if (TryReadField(trimmedCurrent, "reply", out field)) {
                     reply = field;
                     continue;
@@ -146,7 +154,7 @@ internal static class ActionModelProtocol {
                     Id: id,
                     Title: title,
                     Request: request,
-                    Reply: reply));
+                    Reply: reply) { Mutating = mutating });
             }
 
             i = Math.Max(i, endExclusive - 1);

@@ -540,9 +540,10 @@ public sealed class AdUserLifecycleTool : ActiveDirectoryToolBase, ITool {
         }
 
         var provisioningHelper = new ProvisioningHelper();
-        using var createdEntry = provisioningHelper.CreateUser(request.SamAccountName!, request.OrganizationalUnit!, createOptions);
-        var distinguishedName = createdEntry.GetDistinguishedName()
-                                ?? BuildPredictedDistinguishedName(request.CommonName, request.SamAccountName!, request.OrganizationalUnit!);
+        var createdEntry = provisioningHelper.CreateUser(request.SamAccountName!, request.OrganizationalUnit!, createOptions);
+        var distinguishedName = createdEntry.DistinguishedName is { Length: > 0 } created
+            ? created
+            : BuildPredictedDistinguishedName(request.CommonName, request.SamAccountName!, request.OrganizationalUnit!);
         var domainName = string.IsNullOrWhiteSpace(request.DomainName)
             ? InferDomainNameFromDistinguishedName(distinguishedName)
             : request.DomainName!;

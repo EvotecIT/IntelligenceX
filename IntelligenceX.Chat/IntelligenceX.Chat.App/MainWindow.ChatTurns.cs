@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client.Launch;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -288,7 +289,7 @@ public sealed partial class MainWindow : Window {
             return;
         }
 
-        var desiredProfile = ChatServiceLaunchProfileMapper.NormalizeProfileName(_appProfileName);
+        var desiredProfile = ChatServiceLaunchProfileOptions.NormalizeProfileName(_appProfileName);
         var profiles = await client.ListProfilesAsync(cancellationToken).ConfigureAwait(false);
         var profileChanged = !string.Equals(profiles.ActiveProfile, desiredProfile, StringComparison.OrdinalIgnoreCase);
         if (profileChanged) {

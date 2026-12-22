@@ -1,3 +1,5 @@
+using IntelligenceX.Chat.Client;
+using IntelligenceX.Chat.Client.Launch;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -62,13 +64,13 @@ internal sealed partial class NativeConversationStateStore : INativeConversation
     internal string ActiveProfileName => _profileName;
 
     public NativeConversationStateStore(string? databasePath = null, string profileName = "default") {
-        _profileName = ChatServiceLaunchProfileMapper.NormalizeProfileName(profileName);
+        _profileName = ChatServiceLaunchProfileOptions.NormalizeProfileName(profileName);
         _stateStore = new ChatAppStateStore(
             string.IsNullOrWhiteSpace(databasePath) ? ChatAppStateStore.GetDefaultDbPath() : databasePath);
     }
 
     internal bool SelectProfile(string? profileName) {
-        var normalized = ChatServiceLaunchProfileMapper.NormalizeProfileName(profileName);
+        var normalized = ChatServiceLaunchProfileOptions.NormalizeProfileName(profileName);
         if (string.Equals(_profileName, normalized, StringComparison.OrdinalIgnoreCase)) {
             _pendingProfileName = null;
             return false;

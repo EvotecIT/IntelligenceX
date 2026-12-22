@@ -8,7 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace IntelligenceX.Chat.App.Launch;
+namespace IntelligenceX.Chat.Client.Launch;
 
 /// <summary>
 /// Creates immutable, content-addressed runtime copies of the packaged chat service.

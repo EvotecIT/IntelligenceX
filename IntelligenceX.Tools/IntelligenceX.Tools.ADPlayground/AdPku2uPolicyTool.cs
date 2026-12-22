@@ -35,7 +35,7 @@ public sealed class AdPku2uPolicyTool : ActiveDirectoryToolBase, ITool {
         int Scanned,
         bool Truncated,
         uint? EffectiveValue,
-        bool Disabled,
+        bool? Disabled,
         IReadOnlyList<PolicyAttribution> Attribution);
 
     /// <summary>

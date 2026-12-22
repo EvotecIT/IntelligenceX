@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The IntelligenceX desktop app: the notch, the glance panel and the main window, fed by pluggable sources. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationManifest Condition="'$(OS)' == 'Windows_NT'">app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\IntelligenceX.Tray\Resources\tray-icon.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+    <PackageReference Include="OfficeIMO.Markdown" Version="3.4.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\IntelligenceX\IntelligenceX.csproj" />
+    <ProjectReference Include="..\IntelligenceX.Storage.SQLite\IntelligenceX.Storage.SQLite.csproj" />
+    <ProjectReference Include="..\IntelligenceX.Ledger.Contracts\IntelligenceX.Ledger.Contracts.csproj" />
+    <ProjectReference Include="..\IntelligenceX.Chat\IntelligenceX.Chat.Client\IntelligenceX.Chat.Client.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="IntelligenceX.Desktop.Tests" />
+  </ItemGroup>
+</Project>

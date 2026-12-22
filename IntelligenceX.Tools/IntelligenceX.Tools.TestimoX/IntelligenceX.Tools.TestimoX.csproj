@@ -23,4 +23,8 @@
     <!-- Engine-first: TestimoX provides rule discovery/execution orchestration and typed outputs. -->
     <ProjectReference Include="$(TestimoXRoot)TestimoX\\TestimoX.csproj" Condition="Exists('$(TestimoXRoot)TestimoX\\TestimoX.csproj')" />
   </ItemGroup>
+  <ItemGroup Condition="'$(TestimoXRoot)' != ''">
+    <!-- The engines ask for an older version than the mail library they bring, which NuGet reports as a downgrade. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
+  </ItemGroup>
 </Project>

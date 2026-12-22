@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.Security;
 using System.Text;
 using System.Text.Json;
+using IntelligenceX.Ledger.Contracts;
 using Microsoft.Win32;
 
 namespace IntelligenceX.Ledger.Tray;
@@ -11,8 +12,8 @@ namespace IntelligenceX.Ledger.Tray;
 internal sealed class TrayPaths {
     public TrayPaths(string? ledgerDirectory = null, string? clientConfig = null) {
         // Absolute, since the login entry keeps these and starts without this working folder.
-        LedgerDirectory = Path.GetFullPath(ledgerDirectory ?? DefaultLedgerDirectory());
-        ClientConfig = Path.GetFullPath(clientConfig ?? Path.Combine(LedgerDirectory, "client.json"));
+        LedgerDirectory = Path.GetFullPath(ledgerDirectory ?? LedgerLocalFiles.DefaultDirectory());
+        ClientConfig = Path.GetFullPath(clientConfig ?? LedgerLocalFiles.ClientConfig(LedgerDirectory));
         Directory = Path.Combine(LedgerDirectory, "ledger-tray");
     }
 
@@ -22,24 +23,8 @@ internal sealed class TrayPaths {
     public string SettingsFile => Path.Combine(Directory, "settings.json");
     public string LogFile => Path.Combine(Directory, "ledger-tray.log");
 
-    /// <summary>The Ledger folder the installers use: %LOCALAPPDATA%\IntelligenceX\Ledger on Windows and
-    /// ~/.local/share/intelligencex-ledger on a Mac.</summary>
-    public static string DefaultLedgerDirectory() => OperatingSystem.IsWindows()
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IntelligenceX", "Ledger")
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share", "intelligencex-ledger");
-
     /// <summary>This machine's Ledger name, from the reporter's settings beside the read settings.</summary>
-    public string? MachineId() {
-        foreach (var name in new[] { "reporter.json", "mac-reporter.json", "agent.json" }) {
-            var path = Path.Combine(LedgerDirectory, name);
-            try {
-                if (!File.Exists(path) || new FileInfo(path).Length > 65_536) continue;
-                using var json = JsonDocument.Parse(File.ReadAllText(path));
-                if (json.RootElement.TryGetProperty("machineId", out var id) && id.ValueKind == JsonValueKind.String) return id.GetString();
-            } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
-        }
-        return null;
-    }
+    public string? MachineId() => LedgerLocalFiles.MachineId(LedgerDirectory);
 }
 
 /// <summary>The tray's own settings: whether to notify. Everything else comes from the Ledger.</summary>

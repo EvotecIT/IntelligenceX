@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client;
 using System.IO.Pipes;
 using System.Text.Json;
 using IntelligenceX.Chat.Abstractions.Policy;
@@ -61,7 +62,7 @@ public sealed class NativeRuntimeAuthenticationEvidenceTests {
             catch (IOException) when (!pipe.IsConnected) { }
             catch (ObjectDisposedException) { }
         }, token);
-        var runtime = new NativeChatServiceRuntime(pipeName);
+        var runtime = new ChatServiceRuntime(pipeName);
         var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         runtime.MetadataInvalidated += () => disconnected.TrySetResult();
         try {

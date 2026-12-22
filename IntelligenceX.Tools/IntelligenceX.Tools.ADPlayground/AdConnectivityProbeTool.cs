@@ -1,3 +1,4 @@
+using ADPlayground.LdapEngine;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -109,7 +110,7 @@ public sealed class AdConnectivityProbeTool : ActiveDirectoryToolBase, ITool {
 
         DomainInfoQueryResult info;
         try {
-            info = DomainInfoService.Query(searchContext.DomainController, cancellationToken);
+            info = RootDseService.QueryDomainInfo(searchContext.DomainController, cancellationToken);
         } catch (Exception ex) {
             return Task.FromResult(ToolResultV2.Error(
                 errorCode: "probe_failed",

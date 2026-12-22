@@ -40,6 +40,18 @@
       "Example": "pwsh ./Build/Run-Project.ps1 -Target Chat.Service -AllowRoot C:\\Support\\GitHub"
     },
     {
+      "Name": "Desktop",
+      "Kind": "Script",
+      "Path": "Build/Chat/Run-Desktop.ps1",
+      "Framework": "net10.0",
+      "PassConfiguration": true,
+      "PassNoBuild": true,
+      "PassIncludePrivateToolPacks": true,
+      "PassTestimoXRoot": true,
+      "Description": "IX Desktop: chat with the tool packs, the notch, the tray panel and the Agents page.",
+      "Example": "pwsh ./Build/Run-Project.ps1 -Target Desktop"
+    },
+    {
       "Name": "Tray",
       "Kind": "Project",
       "ProjectPath": "IntelligenceX.Tray/IntelligenceX.Tray.csproj",

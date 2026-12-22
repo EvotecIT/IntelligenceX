@@ -34,8 +34,8 @@ public sealed class AdClientServerAuthPostureTool : ActiveDirectoryToolBase, ITo
         bool ConfiguredAttributionOnly,
         int Scanned,
         bool Truncated,
-        bool LdapSigningRequired,
-        bool LdapChannelBindingEnabled,
+        bool? LdapSigningRequired,
+        bool? LdapChannelBindingEnabled,
         bool? SmbSigningServerRequired,
         bool? SmbSigningClientRequired,
         int? LmCompatibilityLevel,
@@ -99,8 +99,8 @@ public sealed class AdClientServerAuthPostureTool : ActiveDirectoryToolBase, ITo
                 SmbNtlmDetails: view.SmbNtlmDetails,
                 Attribution: rows),
             additionalMetaMutate: static (meta, _, view, _) => {
-                meta.Add("ldap_signing_required", view.LdapSigningRequired);
-                meta.Add("ldap_channel_binding_enabled", view.LdapChannelBindingEnabled);
+                meta.Add("ldap_signing_required", view.LdapSigningRequired is { } ldapSigningRequired ? JsonValue.From(ldapSigningRequired) : JsonValue.Null);
+                meta.Add("ldap_channel_binding_enabled", view.LdapChannelBindingEnabled is { } ldapChannelBindingEnabled ? JsonValue.From(ldapChannelBindingEnabled) : JsonValue.Null);
             }
             );
     }

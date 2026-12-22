@@ -1,3 +1,4 @@
+using ADPlayground.LdapEngine;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -102,7 +103,7 @@ public sealed class AdEnvironmentDiscoverTool : ActiveDirectoryToolBase, ITool {
 
         DomainInfoQueryResult info;
         try {
-            info = DomainInfoService.Query(context.DomainController, cancellationToken);
+            info = RootDseService.QueryDomainInfo(context.DomainController, cancellationToken);
         } catch (Exception ex) {
             var message = SanitizeErrorMessage(ex.Message, "AD RootDSE query failed after context discovery.");
             return Task.FromResult(ToolResponse.Error(

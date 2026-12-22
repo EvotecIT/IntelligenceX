@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -149,7 +150,7 @@ internal sealed partial class NativeChatWindow {
     }
 
     private async Task CheckSignInFromNativeAsync() {
-        NativeLoginResult login;
+        ChatLoginResult login;
         try {
             login = await _viewModel.CheckSignInAsync(_lifetimeCts.Token).ConfigureAwait(true);
         } catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested) {
@@ -219,7 +220,7 @@ internal sealed partial class NativeChatWindow {
     private async Task StartSignInFromNativeAsync() {
         var signInTask = _viewModel.StartSignInAsync(_lifetimeCts.Token);
         _interactiveSignInTask = signInTask;
-        NativeLoginResult login;
+        ChatLoginResult login;
         try {
             login = await signInTask.ConfigureAwait(true);
         } catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested) {

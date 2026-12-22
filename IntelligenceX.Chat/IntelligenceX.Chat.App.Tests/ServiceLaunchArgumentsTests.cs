@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client.Launch;
 using System;
 using System.Collections.Generic;
 using System.IO;

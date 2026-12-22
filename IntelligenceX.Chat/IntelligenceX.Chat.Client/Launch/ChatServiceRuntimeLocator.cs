@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace IntelligenceX.Chat.App.Launch;
+namespace IntelligenceX.Chat.Client.Launch;
 
 /// <summary>
 /// Locates the packaged chat service and its optional runtime extension roots.

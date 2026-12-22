@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using IntelligenceX.Chat.Abstractions.Protocol;
 
-namespace IntelligenceX.Chat.App.Launch;
+namespace IntelligenceX.Chat.Client.Launch;
 
 /// <summary>
 /// Owns the lifecycle of the local chat service process used by desktop shells.
@@ -120,7 +120,8 @@ internal sealed class ChatServiceProcessHost : IDisposable {
                 options.ProfileOptions,
                 pluginPaths,
                 builtInToolProbePaths,
-                ChatServiceRuntimeLocator.ShouldEnableWorkspaceBuiltInToolOutputProbing(builtInToolProbePaths));
+                ChatServiceRuntimeLocator.ShouldEnableWorkspaceBuiltInToolOutputProbing(builtInToolProbePaths),
+                options.StateFolder);
             var startInfo = CreateStartInfo(
                 serviceDirectory,
                 executablePath,
@@ -292,6 +293,7 @@ internal sealed class ChatServiceProcessStartOptions {
     public ChatServiceLaunchProfileOptions? ProfileOptions { get; init; }
     public string? ServiceSourceDirectory { get; init; }
     public string? AppBaseDirectory { get; init; }
+    public string? StateFolder { get; init; }
     public TimeSpan StartupExitProbeDelay { get; init; }
 }
 

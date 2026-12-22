@@ -38,7 +38,7 @@ public sealed class AdTerminalServicesTimeoutPolicyTool : ActiveDirectoryToolBas
         uint? MaxDisconnectionTimeMs,
         string? MaxIdleTime,
         string? MaxDisconnectionTime,
-        int ConfiguredCount,
+        int? ConfiguredCount,
         IReadOnlyList<PolicyAttribution> Attribution);
 
     /// <summary>

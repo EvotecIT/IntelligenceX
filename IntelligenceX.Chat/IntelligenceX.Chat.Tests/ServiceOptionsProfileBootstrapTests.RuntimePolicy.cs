@@ -40,6 +40,20 @@ public sealed partial class ServiceOptionsProfileBootstrapTests {
         Assert.Equal("C:/temp/auth-profiles.json", options.AuthenticationProfilePath);
     }
 
+    /// <summary>Verifies that a second service can keep its state apart, and only inside the state directory.</summary>
+    [Theory]
+    [InlineData("desktop", true)]
+    [InlineData("..", false)]
+    [InlineData("one/two", false)]
+    public void Parse_KeepsStateInItsOwnFolderInsideTheStateDirectory(string folder, bool accepted) {
+        var options = ServiceOptions.Parse(new[] { "--state-folder", folder }, out var error);
+
+        Assert.Equal(accepted, string.IsNullOrWhiteSpace(error));
+        if (accepted) {
+            Assert.Equal(folder, Path.GetFileName(Path.GetDirectoryName(options.PendingActionsStorePath)));
+        }
+    }
+
     [Theory]
     [InlineData("bearer", OpenAICompatibleHttpAuthMode.Bearer)]
     [InlineData("token", OpenAICompatibleHttpAuthMode.Bearer)]

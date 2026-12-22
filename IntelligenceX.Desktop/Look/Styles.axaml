@@ -1,0 +1,219 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:look="using:IntelligenceX.Desktop.Look">
+  <Style Selector="Window">
+    <Setter Property="FontFamily" Value="{StaticResource TextFont}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="Background" Value="{DynamicResource Canvas}" />
+  </Style>
+
+  <!-- Type ramp -->
+  <Style Selector=":is(TextBlock).headline">
+    <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+    <Setter Property="FontSize" Value="44" />
+    <Setter Property="LineHeight" Value="56" />
+    <Setter Property="FontWeight" Value="Light" />
+    <Setter Property="ClipToBounds" Value="False" />
+  </Style>
+  <Style Selector=":is(TextBlock).answer">
+    <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+    <Setter Property="FontSize" Value="24" />
+    <Setter Property="LineHeight" Value="30" />
+    <Setter Property="ClipToBounds" Value="False" />
+  </Style>
+  <Style Selector=":is(TextBlock).heading">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector=":is(TextBlock).strong"><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector=":is(TextBlock).second"><Setter Property="Foreground" Value="{DynamicResource Ink2}" /></Style>
+  <Style Selector=":is(TextBlock).caption">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="LineHeight" Value="16" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+  <!-- After the captions, so these win over them. Values set inside a data template lose to any style. -->
+  <Style Selector=":is(TextBlock).tiny"><Setter Property="FontSize" Value="11" /></Style>
+  <Style Selector=":is(TextBlock).attention"><Setter Property="Foreground" Value="{DynamicResource WarnInk}" /></Style>
+  <Style Selector=":is(TextBlock).cut"><Setter Property="TextTrimming" Value="CharacterEllipsis" /></Style>
+
+  <Style Selector="Border.tile">
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Hairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource TileRadius}" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+
+  <!-- Buttons: one template, so hover and focus look the same everywhere. -->
+  <Style Selector="Button.ix">
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="Background" Value="{DynamicResource Raised}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource ControlRadius}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="RenderTransform" Value="{x:Null}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <ContentPresenter Name="PART_ContentPresenter" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                          BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}"
+                          Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}"
+                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Button.ix.small"><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="12,0" /></Style>
+  <Style Selector="Button.ix:pointerover"><Setter Property="Background" Value="{DynamicResource Pressed}" /></Style>
+  <Style Selector="Button.ix:focus-visible"><Setter Property="BorderBrush" Value="{DynamicResource Accent}" /></Style>
+  <Style Selector="Button.ix.row">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="Button.ix.row:pointerover"><Setter Property="Background" Value="{DynamicResource Raised}" /></Style>
+  <Style Selector="Button.ix.row:focus-visible"><Setter Property="Background" Value="{DynamicResource Raised}" /></Style>
+
+  <Style Selector="Button.ix:disabled"><Setter Property="Opacity" Value="0.45" /></Style>
+  <Style Selector="Button.ix.main">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.ix.main:pointerover"><Setter Property="Background" Value="{DynamicResource AccentInk}" /></Style>
+  <Style Selector="Button.ix.main:focus-visible"><Setter Property="BorderBrush" Value="{DynamicResource Ink}" /></Style>
+  <Style Selector="Button.ix.round">
+    <Setter Property="Width" Value="36" />
+    <Setter Property="Height" Value="36" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="18" />
+  </Style>
+  <Style Selector="Button.ix.starter">
+    <Setter Property="Height" Value="NaN" />
+    <Setter Property="Padding" Value="12,7" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="CornerRadius" Value="{StaticResource ControlRadius}" />
+  </Style>
+  <Style Selector="Path.glyph, Path.chevron">
+    <Setter Property="Stroke" Value="{DynamicResource OnAccent}" />
+    <Setter Property="StrokeThickness" Value="2" />
+    <Setter Property="StrokeLineCap" Value="Round" />
+    <Setter Property="StrokeJoin" Value="Round" />
+  </Style>
+  <Style Selector="Path.chevron"><Setter Property="Stroke" Value="{DynamicResource Muted}" /><Setter Property="StrokeThickness" Value="1.5" /></Style>
+  <Style Selector="Button.link">
+    <Setter Property="Foreground" Value="{DynamicResource AccentInk}" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template"><ControlTemplate><ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" Background="Transparent" /></ControlTemplate></Setter>
+  </Style>
+  <Style Selector="Button.link:pointerover, Button.link:focus-visible"><Setter Property="Foreground" Value="{DynamicResource Ink}" /></Style>
+  <Style Selector="ToggleButton.steps">
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate><Border Name="Back" Background="Transparent" CornerRadius="{StaticResource ControlRadius}" Padding="4,4,8,4"><ContentPresenter Content="{TemplateBinding Content}" /></Border></ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ToggleButton.steps:pointerover /template/ Border#Back, ToggleButton.steps:focus-visible /template/ Border#Back"><Setter Property="Background" Value="{DynamicResource Raised}" /></Style>
+  <Style Selector="ToggleButton.steps:checked Path.chevron"><Setter Property="RenderTransform" Value="rotate(180deg)" /></Style>
+  <Style Selector="Border.ask"><Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" /></Style>
+  <Style Selector="Border.ask.changes"><Setter Property="BorderBrush" Value="{DynamicResource Warn}" /></Style>
+  <!-- The question box draws its own frame, so the field inside it has none. -->
+  <Style Selector="TextBox.question">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="Padding" Value="16,14,16,6" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="TextBox.question /template/ Border#PART_BorderElement, TextBox.question:focus /template/ Border#PART_BorderElement, TextBox.question:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Border.tile:focus-within"><Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" /></Style>
+
+  <!-- Sidebar entries -->
+  <Style Selector="ListBox.nav">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="ListBox.nav ListBoxItem">
+    <Setter Property="Height" Value="36" />
+    <Setter Property="Margin" Value="0,0,0,2" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink2}" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <ContentPresenter Name="PART_ContentPresenter" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}"
+                          Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" VerticalContentAlignment="Center" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ListBox.nav.small ListBoxItem"><Setter Property="Height" Value="32" /></Style>
+  <Style Selector="ListBox.nav ListBoxItem:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Raised}" /></Style>
+  <Style Selector="ListBox.nav ListBoxItem:selected">
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="ListBox.nav ListBoxItem:selected /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Selected}" /></Style>
+  <Style Selector="ListBox.nav ListBoxItem:focus-visible /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Pressed}" /></Style>
+  <Style Selector="Path.icon">
+    <Setter Property="Width" Value="24" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="StrokeThickness" Value="1.7" />
+    <Setter Property="StrokeLineCap" Value="Round" />
+    <Setter Property="StrokeJoin" Value="Round" />
+    <Setter Property="Stroke" Value="{Binding $parent[ListBoxItem].Foreground}" />
+    <Setter Property="RenderTransform" Value="scale(0.8)" />
+  </Style>
+
+  <!-- Limits: the ring changes colour as it fills up. -->
+  <Style Selector="look|Ring">
+    <Setter Property="Track" Value="{DynamicResource Track}" />
+    <Setter Property="Fill" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="look|Ring.warn"><Setter Property="Fill" Value="{DynamicResource Warn}" /></Style>
+  <Style Selector="look|Ring.bad"><Setter Property="Fill" Value="{DynamicResource Bad}" /></Style>
+  <Style Selector="look|Spinner">
+    <Setter Property="Track" Value="{DynamicResource Track}" />
+    <Setter Property="Fill" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <!-- Badges and dots carry the kind of request; the wording carries the meaning. -->
+  <Style Selector="Border.badge">
+    <Setter Property="Width" Value="32" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Background" Value="{DynamicResource AccentWash}" />
+  </Style>
+  <Style Selector="Border.badge TextBlock">
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentInk}" />
+  </Style>
+  <Style Selector="Border.badge.good"><Setter Property="Background" Value="{DynamicResource GoodWash}" /></Style>
+  <Style Selector="Border.badge.good TextBlock"><Setter Property="Foreground" Value="{DynamicResource GoodInk}" /></Style>
+  <Style Selector="Border.badge.warn"><Setter Property="Background" Value="{DynamicResource WarnWash}" /></Style>
+  <Style Selector="Border.badge.warn TextBlock"><Setter Property="Foreground" Value="{DynamicResource WarnInk}" /></Style>
+  <Style Selector="Border.badge.bad"><Setter Property="Background" Value="{DynamicResource BadWash}" /></Style>
+  <Style Selector="Border.badge.bad TextBlock"><Setter Property="Foreground" Value="{DynamicResource BadInk}" /></Style>
+  <Style Selector="Ellipse.dot">
+    <Setter Property="Width" Value="8" />
+    <Setter Property="Height" Value="8" />
+    <Setter Property="Fill" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Ellipse.dot.good"><Setter Property="Fill" Value="{DynamicResource Good}" /></Style>
+  <Style Selector="Ellipse.dot.warn"><Setter Property="Fill" Value="{DynamicResource Warn}" /></Style>
+  <Style Selector="Ellipse.dot.bad"><Setter Property="Fill" Value="{DynamicResource Bad}" /></Style>
+</Styles>

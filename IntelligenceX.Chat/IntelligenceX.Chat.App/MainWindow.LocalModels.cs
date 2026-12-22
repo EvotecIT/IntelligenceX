@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client.Launch;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -763,7 +764,7 @@ public sealed partial class MainWindow : Window {
 
     private ChatServiceLaunchProfileOptions CaptureCurrentServiceLaunchProfileOptions() {
         CaptureLocalProviderSettingsIntoAppState();
-        _appState.ProfileName = ChatServiceLaunchProfileMapper.NormalizeProfileName(_appProfileName);
+        _appState.ProfileName = ChatServiceLaunchProfileOptions.NormalizeProfileName(_appProfileName);
         return ChatServiceLaunchProfileMapper.Create(
             _appState,
             BuildRuntimePackTogglesFromSessionPolicy());

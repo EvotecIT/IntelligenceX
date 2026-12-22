@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client.Launch;
 using System;
 using System.Collections.Generic;
 
@@ -7,20 +8,11 @@ namespace IntelligenceX.Chat.App.Launch;
 /// Maps persisted desktop profile state to the local service launch contract.
 /// </summary>
 internal static class ChatServiceLaunchProfileMapper {
-    private const string DefaultProfileName = "default";
     private const string NativeTransport = "native";
     private const string CompatibleHttpTransport = "compatible-http";
     private const string CopilotNativeTransport = "copilot-native";
     public const string DefaultOllamaBaseUrl = "http://127.0.0.1:11434";
     public const string DefaultLmStudioBaseUrl = "http://127.0.0.1:1234/v1";
-
-    /// <summary>
-    /// Normalizes the desktop profile name shared by every application shell.
-    /// </summary>
-    public static string NormalizeProfileName(string? value) {
-        var normalized = (value ?? string.Empty).Trim();
-        return normalized.Length == 0 ? DefaultProfileName : normalized;
-    }
 
     /// <summary>
     /// Creates service launch options from the persisted desktop profile state.
@@ -31,7 +23,7 @@ internal static class ChatServiceLaunchProfileMapper {
         bool bootstrapMissingProfile = false) {
         ArgumentNullException.ThrowIfNull(state);
 
-        var profileName = NormalizeProfileName(state.ProfileName);
+        var profileName = ChatServiceLaunchProfileOptions.NormalizeProfileName(state.ProfileName);
         var model = NormalizeOptional(state.LocalProviderModel);
         var transport = NormalizeTransport(state.LocalProviderTransport);
         var baseUrl = NormalizeBaseUrl(state.LocalProviderBaseUrl, transport, state.LocalProviderTransport);

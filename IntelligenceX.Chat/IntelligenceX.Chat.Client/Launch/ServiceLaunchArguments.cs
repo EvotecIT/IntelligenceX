@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using IntelligenceX.Chat.Abstractions.Policy;
 
-namespace IntelligenceX.Chat.App.Launch;
+namespace IntelligenceX.Chat.Client.Launch;
 
 /// <summary>
 /// Declares one tool-pack enablement override for a local service launch.
@@ -14,6 +14,13 @@ internal sealed record ChatServicePackToggle(string PackId, bool Enabled);
 /// Carries profile and runtime overrides applied when the local service starts.
 /// </summary>
 internal sealed class ChatServiceLaunchProfileOptions {
+    /// <summary>The profile used when none is named.</summary>
+    public const string DefaultProfileName = "default";
+
+    /// <summary>Normalizes the desktop profile name shared by every application shell.</summary>
+    public static string NormalizeProfileName(string? value) =>
+        (value ?? string.Empty).Trim() is { Length: > 0 } name ? name : DefaultProfileName;
+
     public string? LoadProfileName { get; init; }
     public bool ApplyRuntimeOverrides { get; init; } = true;
     public bool BootstrapMissingProfile { get; init; }
@@ -64,6 +71,7 @@ internal static class ServiceLaunchArguments {
     /// <param name="additionalPluginPaths">Optional runtime-managed plugin roots passed as repeatable --plugin-path args.</param>
     /// <param name="additionalBuiltInToolProbePaths">Optional built-in tool assembly probe roots passed as repeatable --built-in-tool-probe-path args.</param>
     /// <param name="enableWorkspaceBuiltInToolOutputProbing">Whether workspace project output probing should be enabled for the launched service.</param>
+    /// <param name="stateFolder">Optional folder name that keeps this service's session state apart from another one's.</param>
     /// <returns>Ordered argument vector.</returns>
     public static IReadOnlyList<string> Build(
         string pipeName,
@@ -72,7 +80,8 @@ internal static class ServiceLaunchArguments {
         ChatServiceLaunchProfileOptions? profileOptions = null,
         IReadOnlyList<string>? additionalPluginPaths = null,
         IReadOnlyList<string>? additionalBuiltInToolProbePaths = null,
-        bool enableWorkspaceBuiltInToolOutputProbing = false) {
+        bool enableWorkspaceBuiltInToolOutputProbing = false,
+        string? stateFolder = null) {
         var normalizedPipe = (pipeName ?? string.Empty).Trim();
         if (normalizedPipe.Length == 0) {
             throw new ArgumentException("Pipe name cannot be empty.", nameof(pipeName));
@@ -82,6 +91,7 @@ internal static class ServiceLaunchArguments {
             "--pipe",
             normalizedPipe
         };
+        AddKeyValueArg(args, "--state-folder", stateFolder);
 
         if (!detachedServiceMode) {
             args.Add("--exit-on-disconnect");

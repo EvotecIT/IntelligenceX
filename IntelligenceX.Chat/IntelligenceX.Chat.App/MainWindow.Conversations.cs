@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client.Launch;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -650,7 +651,7 @@ public sealed partial class MainWindow : Window {
     }
 
     private async Task SwitchProfileAsync(string profileName) {
-        var normalized = ChatServiceLaunchProfileMapper.NormalizeProfileName(profileName);
+        var normalized = ChatServiceLaunchProfileOptions.NormalizeProfileName(profileName);
         if (string.Equals(normalized, _appProfileName, StringComparison.OrdinalIgnoreCase)) {
             await PublishOptionsStateAsync().ConfigureAwait(false);
             return;

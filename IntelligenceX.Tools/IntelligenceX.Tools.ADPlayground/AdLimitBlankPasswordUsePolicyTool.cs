@@ -35,7 +35,7 @@ public sealed class AdLimitBlankPasswordUsePolicyTool : ActiveDirectoryToolBase,
         int Scanned,
         bool Truncated,
         uint? EffectiveValue,
-        bool Enabled,
+        bool? Enabled,
         IReadOnlyList<PolicyAttribution> Attribution);
 
     /// <summary>

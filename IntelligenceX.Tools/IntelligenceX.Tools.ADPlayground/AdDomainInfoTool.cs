@@ -1,3 +1,4 @@
+using ADPlayground.LdapEngine;
 using System.Threading;
 using System.Threading.Tasks;
 using ADPlayground.Helpers;
@@ -47,7 +48,7 @@ public sealed class AdDomainInfoTool : ActiveDirectoryToolBase, ITool {
         cancellationToken.ThrowIfCancellationRequested();
 
         var domainController = context.Request.DomainController ?? Options.DomainController;
-        var result = DomainInfoService.Query(domainController, cancellationToken);
+        var result = RootDseService.QueryDomainInfo(domainController, cancellationToken);
 
         var model = new {
             result.DomainController,

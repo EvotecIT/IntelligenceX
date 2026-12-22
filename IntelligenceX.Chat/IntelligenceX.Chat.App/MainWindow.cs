@@ -1,3 +1,4 @@
+using IntelligenceX.Chat.Client.Launch;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -732,7 +733,7 @@ public sealed partial class MainWindow : Window {
     /// </summary>
     internal MainWindow(bool openOptionsOnLaunch, string? pipeName, string? profileName) {
         StartupLog.Write("MainWindow.ctor enter");
-        _appProfileName = ChatServiceLaunchProfileMapper.NormalizeProfileName(
+        _appProfileName = ChatServiceLaunchProfileOptions.NormalizeProfileName(
             profileName ?? Environment.GetEnvironmentVariable("IXCHAT_PROFILE"));
         _pipeName = string.IsNullOrWhiteSpace(pipeName) ? "intelligencex.chat" : pipeName.Trim();
         _optionsPanelOpenRequested = openOptionsOnLaunch ? 1 : 0;
