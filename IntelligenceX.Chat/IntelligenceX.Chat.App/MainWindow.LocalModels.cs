@@ -30,12 +30,6 @@ using Windows.Graphics;
 namespace IntelligenceX.Chat.App;
 
 public sealed partial class MainWindow : Window {
-    internal enum ModelsProbeAvailability {
-        Unavailable = 0,
-        Available = 1,
-        ReachableAuthRequired = 2
-    }
-
     private sealed record LocalRuntimeDetectionSnapshot(
         bool LmStudioAvailable,
         bool OllamaAvailable,

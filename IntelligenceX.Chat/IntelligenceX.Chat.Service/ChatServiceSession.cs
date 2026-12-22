@@ -143,6 +143,7 @@ internal sealed partial class ChatServiceSession {
     private Task? _startupToolingBootstrapTask;
 
     private readonly object _loginLock = new();
+    private readonly CopilotAccess _copilot = new();
     private LoginFlow? _login;
     private readonly object _chatRunLock = new();
     private ChatRun? _activeChat;
@@ -684,7 +685,7 @@ internal sealed partial class ChatServiceSession {
 
                     case EnsureLoginRequest login: {
                             IntelligenceXClient? loginClient = null;
-                            if (_options.OpenAITransport == OpenAITransportKind.Native) {
+                            if (_options.OpenAITransport is OpenAITransportKind.Native or OpenAITransportKind.CopilotNative) {
                                 try {
                                     loginClient = await GetOrConnectClientAsync().ConfigureAwait(false);
                                 } catch (Exception ex) {
@@ -835,6 +836,7 @@ internal sealed partial class ChatServiceSession {
             await CancelActiveChatIfAnyAsync().ConfigureAwait(false);
             CancelLoginIfActive();
             await DisposeClientAsync(client).ConfigureAwait(false);
+            _copilot.Dispose();
             ResetConnectedRuntimeSkillInventory();
         }
     }

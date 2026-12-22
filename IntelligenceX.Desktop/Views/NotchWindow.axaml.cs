@@ -41,6 +41,7 @@ internal sealed partial class NotchWindow : Window {
             Reveal.Transitions = [new DoubleTransition { Property = OpacityProperty, Duration = Travel * 0.7 }];
         }
         Glance.OpenRequested += () => { SetOpen(false); OpenRequested?.Invoke(); };
+        Glance.CloseRequested += () => SetOpen(false);
         Shell.PointerEntered += (_, _) => After(OpenAfter, () => SetOpen(true));
         Shell.PointerExited += (_, _) => { if (!_pinned) After(CloseAfter, () => SetOpen(false)); };
         // A click keeps the panel open until the next one; hovering alone lets it go again.
@@ -82,6 +83,8 @@ internal sealed partial class NotchWindow : Window {
         Shell.BorderThickness = top ? new(1, 0, 1, 1) : left ? new(0, 1, 1, 1) : new(1, 1, 0, 1);
         Reveal.Top = top ? Thin : 0;
         Reveal.Anchor = top ? 0.5 : left ? 0 : 1;
+        // At the top the strip stays above the open panel and closes it. At the sides the panel takes its place.
+        Glance.CanClose = !top;
         Pill.VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Stretch;
         Pill.Height = top ? Thin : double.NaN;
         Summary.Orientation = Rings.Orientation = line;

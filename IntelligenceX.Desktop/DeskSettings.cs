@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using IntelligenceX.Chat.Client.Launch;
+using IntelligenceX.Desktop.Chat;
 
 namespace IntelligenceX.Desktop;
 
@@ -30,11 +30,11 @@ internal sealed record DeskSettings {
     /// <summary>Ledger read settings; empty uses the installed ones when they exist.</summary>
     public string? LedgerConfig { get; init; }
 
-    /// <summary>Chat profile of the service to use; empty keeps the service's own defaults.</summary>
-    public string? ChatProfile { get; init; }
-    /// <summary>Model to ask for; empty leaves the choice to the service.</summary>
+    /// <summary>Where chat gets its answers. Empty until someone picks a provider.</summary>
+    public ChatProvider? ChatProvider { get; init; }
+    /// <summary>Model to ask for; empty picks one the provider offers.</summary>
     public string? ChatModel { get; init; }
-    /// <summary>Address of a model server that speaks the OpenAI protocol, such as a local one. Empty uses the ChatGPT sign-in.</summary>
+    /// <summary>Address of a model server that speaks the OpenAI protocol, for <see cref="Chat.ChatProvider.Local"/>.</summary>
     public string? ChatServer { get; init; }
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
@@ -54,13 +54,14 @@ internal sealed record DeskSettings {
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { DeskLog.Write("Settings not saved: " + error.Message); }
     }
 
-    /// <summary>What to start the chat service with, or null to leave everything to its own defaults.</summary>
-    public ChatServiceLaunchProfileOptions? ChatService() => ChatProfile is null && ChatModel is null && ChatServer is null ? null : new() {
-        LoadProfileName = ChatProfile, Model = ChatModel, OpenAIBaseUrl = ChatServer,
-        OpenAITransport = ChatServer is null ? null : "compatible-http", OpenAIAuthMode = ChatServer is null ? null : "none",
-        // Only a model server on this PC may be reached without encryption.
-        OpenAIAllowInsecureHttp = Uri.TryCreate(ChatServer, UriKind.Absolute, out var server) && server is { Scheme: "http", IsLoopback: true } ? true : null
+    /// <summary>What was picked for chat, or null when nothing usable was.</summary>
+    public ChatChoice? Choice() => (ChatProvider, ChatServer) switch {
+        (Chat.ChatProvider.Local or null, { Length: > 0 } server) => ChatChoice.ReadAddress(server).Address is { } address ? new(Chat.ChatProvider.Local, address, ChatModel) : null,
+        (Chat.ChatProvider.Local or null, _) => null,
+        ({ } provider, _) => new(provider, null, ChatModel)
     };
+
+    public DeskSettings With(ChatChoice choice) => this with { ChatProvider = choice.Provider, ChatServer = choice.Server, ChatModel = choice.Model };
 
     /// <summary>Keeps a hand-edited file from producing a layout that can't be drawn.</summary>
     private DeskSettings Bounded() => this with {

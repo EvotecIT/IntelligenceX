@@ -1,3 +1,5 @@
+using IntelligenceX.Authentication.GitHub;
+
 namespace IntelligenceX.Cli.Setup;
 
 /// <summary>
@@ -9,7 +11,7 @@ public static class IntelligenceXDefaults {
     /// This is the official IntelligenceX Review app.
     /// The Client ID is public (not a secret) and is safe to embed in source.
     /// </summary>
-    public const string GitHubClientId = "Iv23li0wcHDzWa25HKz3";
+    public const string GitHubClientId = IntelligenceXGitHubApp.ClientId;
 
     /// <summary>
     /// Default GitHub App name shown during setup.
@@ -24,7 +26,7 @@ public static class IntelligenceXDefaults {
     /// <summary>
     /// Environment variable to override the default GitHub Client ID.
     /// </summary>
-    public const string GitHubClientIdEnvVar = "INTELLIGENCEX_GITHUB_CLIENT_ID";
+    public const string GitHubClientIdEnvVar = IntelligenceXGitHubApp.ClientIdVariable;
 
     /// <summary>
     /// Default OAuth scopes for GitHub authentication.
@@ -39,10 +41,7 @@ public static class IntelligenceXDefaults {
     /// <summary>
     /// Gets the effective GitHub Client ID, checking environment variable first.
     /// </summary>
-    public static string GetEffectiveGitHubClientId() {
-        var envValue = System.Environment.GetEnvironmentVariable(GitHubClientIdEnvVar);
-        return string.IsNullOrWhiteSpace(envValue) ? GitHubClientId : envValue;
-    }
+    public static string GetEffectiveGitHubClientId() => IntelligenceXGitHubApp.GetClientId();
 
     /// <summary>
     /// Returns true if the default Client ID is being used (not overridden).

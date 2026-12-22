@@ -15,8 +15,13 @@ public sealed class ChatDeskTests : IDisposable {
     public ChatDeskTests() => _desk = Desk();
     public void Dispose() { if (Directory.Exists(_folder)) Directory.Delete(_folder, true); }
 
-    private ChatDesk Desk() {
-        var desk = new ChatDesk(_service, new ChatStore(_folder), run => run(), _ => { });
+    private readonly List<ChatChoice> _kept = [];
+    private readonly HashSet<string> _running = [];
+
+    private ChatDesk Desk() => Desk(new(ChatProvider.ChatGpt));
+
+    private ChatDesk Desk(ChatChoice? choice) {
+        var desk = new ChatDesk(_service, new ChatStore(_folder), run => run(), _ => { }, choice, _kept.Add, new(server => Task.FromResult(_running.Contains(server)), provider => Task.FromResult(provider is ChatProvider.ChatGpt)));
         desk.Apply(UseCase.All);
         return desk;
     }
@@ -83,6 +88,27 @@ public sealed class ChatDeskTests : IDisposable {
     }
 
     [Fact]
+    public async Task What_the_model_writes_after_its_tools_replaces_the_draft_before_them() {
+        var seen = new List<string>();
+        _service.Turn = async (request, update, _) => {
+            await update(Asked(request, ChatStatusCodes.Thinking));
+            await update(Delta(request, "Let me check."));
+            await update(Asked(request, ChatStatusCodes.PhaseExecute));
+            seen.Add(_desk.Current!.Turns[0].Answer);
+            await update(Delta(request, "Two"));
+            await update(Delta(request, " servers"));
+            seen.Add(_desk.Current.Turns[0].Answer);
+            return Answer(request, "Two servers.");
+        };
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("How many?");
+        Assert.Equal(["Let me check.", "Two servers"], seen);
+
+        static ChatTurnUpdate Asked(ChatRequest request, string status) => ChatTurnUpdate.FromMessage(new ChatStatusMessage { Kind = ChatServiceMessageKind.Event, RequestId = request.RequestId, ThreadId = "t", Status = status })!;
+        static ChatTurnUpdate Delta(ChatRequest request, string text) => ChatTurnUpdate.FromMessage(new ChatDeltaMessage { Kind = ChatServiceMessageKind.Event, RequestId = request.RequestId, ThreadId = "t", Text = text })!;
+    }
+
+    [Fact]
     public async Task Stop_keeps_what_was_written_and_tells_the_service() {
         _service.Turn = async (request, update, stop) => {
             await update(ChatTurnUpdate.FromMessage(new ChatDeltaMessage { Kind = ChatServiceMessageKind.Event, RequestId = request.RequestId, ThreadId = "t", Text = "Half" })!);
@@ -101,10 +127,79 @@ public sealed class ChatDeskTests : IDisposable {
     public async Task A_conversation_the_service_forgot_is_started_again_once() {
         await _desk.ConnectAsync();
         await _desk.AskAsync("First");
+        Assert.True(_service.Asked[0] is { ThreadId: null, NewThread: true, EarlierTurns: null });
         _service.Turn = (request, _, _) => request.ThreadId is null ? Task.FromResult(Answer(request, "Back", "t2")) : throw new InvalidOperationException("Transport thread not found.");
         await _desk.AskAsync("Second");
         Assert.Equal("Back", _desk.Current!.Turns[1].Answer);
         Assert.Equal("t2", _desk.Current.ThreadId);
+        Assert.True(_service.Asked[^1].NewThread);
+        Assert.Equal([new ChatEarlierTurn("First", "Answer")], _service.Asked[^1].EarlierTurns!);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("http://127.0.0.1:1234/v1", true)]
+    [InlineData("https://models.example.com/v1", false)]
+    public async Task Another_provider_gets_earlier_messages_only_on_this_pc(string? server, bool gets) {
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("First");
+        _service.Models = [Model("m")];
+        var next = Desk(server is null ? new(ChatProvider.Copilot) : new(ChatProvider.Local, server));
+        await next.LoadAsync();
+        await next.ConnectAsync();
+        next.Open(next.Chats[0]);
+        Assert.Equal(!gets, next.HasUnseen);
+        await next.AskAsync("Second");
+        Assert.Equal(gets, _service.Asked[^1].EarlierTurns is not null);
+        await next.AskAsync("Third");
+        Assert.Equal(gets ? ["First", "Second"] : ["Second"], _service.Asked[^1].EarlierTurns!.Select(turn => turn.Question));
+    }
+
+    [Fact]
+    public async Task The_sample_service_passes_the_check() => Assert.NotEmpty((await new SampleChat().RunTurnAsync(new() { RequestId = "1", Text = "Ready?" }, null, default)).Response.Text);
+
+    [Fact]
+    public async Task A_stopped_answer_keeps_its_beginning_and_an_example_of_an_action() {
+        var text = "Start " + new string('x', 70_000) + "\n```\n[Action]\nix:action:v1\n```\nEnd";
+        _service.Turn = async (request, update, stop) => {
+            foreach (var part in new[] { text, "\n[Action]\nix:action:v1\nid: one" })
+                await update(ChatTurnUpdate.FromMessage(new ChatDeltaMessage { Kind = ChatServiceMessageKind.Event, RequestId = request.RequestId, ThreadId = "t", Text = part })!);
+            _desk.Stop.Execute(null);
+            await Task.Delay(Timeout.Infinite, stop);
+            return Answer(request, "never");
+        };
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("Long question");
+        Assert.Equal(text, _desk.Current!.Turns[0].Answer);
+    }
+
+    [Fact]
+    public async Task A_chat_that_is_too_long_to_read_again_keeps_its_last_good_copy_and_says_so() {
+        var desk = new ChatDesk(_service, new ChatStore(_folder, 2_000), run => run(), _ => { }, new(ChatProvider.ChatGpt));
+        await desk.ConnectAsync();
+        await desk.AskAsync("Short");
+        Assert.False(desk.Current!.IsUnsaved);
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, new string('x', 3_000)));
+        await desk.AskAsync("Long");
+        Assert.True(desk.Current.IsUnsaved);
+        // The question was written before its answer turned out too long.
+        Assert.Equal(["Short", "Long"], Assert.Single(await new ChatStore(_folder, 2_000).LoadAsync()).Turns.Select(turn => turn.Question));
+    }
+
+    [Fact]
+    public async Task Stopping_a_sign_in_also_ends_its_question() {
+        _service.SignedIn = false;
+        await _desk.ConnectAsync();
+        Task<string?>? asked = null;
+        _service.Login = async (callbacks, stop) => {
+            asked = callbacks.PromptForInput!(new("login", "prompt", "Paste the address"));
+            await Task.Delay(Timeout.Infinite, stop);
+            return new(false, null);
+        };
+        _desk.SignIn.Execute(null);
+        Assert.True(_desk.AsksForInput && _desk.ShowsCard);
+        _desk.Stop.Execute(null);
+        Assert.Null(await asked!.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [Fact]
@@ -147,6 +242,137 @@ public sealed class ChatDeskTests : IDisposable {
         Assert.True(chat.Turns[0].Actions[0].Changes);
     }
 
+    [Fact]
+    public async Task Nothing_starts_before_a_provider_is_picked() {
+        _running.Add(LocalModelServers.OllamaBaseUrl);
+        var desk = Desk(null);
+        await desk.ConnectAsync();
+        Assert.True(desk.IsPicking);
+        Assert.False(desk.CanGoBack);
+        Assert.Equal(0, _service.Logins);
+        Assert.Equal([true, false], desk.Setup.Accounts.Select(row => row.IsGood));
+        Assert.Equal([false, true], desk.Setup.Servers.Select(row => row.CanUse));
+        Assert.Equal([true, false], desk.Setup.Servers.Select(row => row.CanGet));
+    }
+
+    [Fact]
+    public async Task A_picked_provider_is_saved_and_checked_without_tools_and_leaves_no_chat() {
+        _service.Models = [Model("embed", type: "embeddings"), Model("small"), Model("big", state: "loaded")];
+        var desk = Desk(null);
+        await desk.UseAsync(new(ChatProvider.Local, LocalModelServers.OllamaBaseUrl));
+        Assert.True(desk.IsReady);
+        Assert.Equal(1, _service.Restarts);
+        Assert.Equal(new ChatChoice(ChatProvider.Local, LocalModelServers.OllamaBaseUrl, "big"), _kept[^1]);
+        Assert.Equal(["small", "big"], desk.Models.Select(row => row.Name));
+        var check = Assert.Single(_service.Asked).Options!;
+        Assert.Equal("big", check.Model);
+        Assert.Equal(["ad_replication_summary", "ad_reset"], check.DisabledTools!);
+        Assert.False(desk.HasChats);
+        await desk.AskAsync("Hello");
+        Assert.Equal("big", _service.Asked[1].Options!.Model);
+    }
+
+    [Fact]
+    public async Task A_model_that_was_picked_before_is_kept_while_it_is_offered() {
+        _service.Models = [Model("one", isDefault: true), Model("two")];
+        var kept = Desk(new(ChatProvider.Copilot, null, "two"));
+        await kept.ConnectAsync();
+        Assert.Equal("two", kept.Model);
+        Assert.Empty(_service.Asked);
+        var gone = Desk(new(ChatProvider.Copilot, null, "three"));
+        await gone.ConnectAsync();
+        Assert.Equal("one", gone.Model);
+        gone.Models[1].Pick.Execute(null);
+        Assert.Equal("two", _kept[^1].Model);
+        Assert.True(gone.Models[1].IsCurrent);
+    }
+
+    [Fact]
+    public async Task A_model_without_tools_says_so_and_gets_none() {
+        _service.Models = [Model("talker", can: ["completion"]), Model("worker", can: ["completion", "tools"])];
+        var desk = Desk(new(ChatProvider.Local, LocalModelServers.OllamaBaseUrl));
+        await desk.ConnectAsync();
+        Assert.Contains("can't use tools", desk.Line);
+        Assert.Equal([true, false], desk.Models.Select(row => row.HasNote));
+        await desk.AskAsync("Hello");
+        Assert.Equal(["ad_replication_summary", "ad_reset"], _service.Asked[0].Options!.DisabledTools!);
+        desk.Models[1].Pick.Execute(null);
+        await desk.AskAsync("Hello");
+        Assert.Equal(["ad_reset"], _service.Asked[1].Options!.DisabledTools!);
+    }
+
+    [Theory]
+    [InlineData("models_failed", false, "Ollama isn't running.")]
+    [InlineData("models_failed", true, "raw")]
+    [InlineData("access_denied", true, "Ollama asks for a key")]
+    public async Task A_local_server_problem_says_what_to_do(string code, bool running, string expected) {
+        if (running) _running.Add(LocalModelServers.OllamaBaseUrl);
+        _service.ModelsError = new ChatServiceRequestException("raw", code);
+        var desk = Desk(new(ChatProvider.Local, LocalModelServers.OllamaBaseUrl));
+        await desk.ConnectAsync();
+        Assert.True(desk.HasFailed);
+        Assert.StartsWith(expected, desk.Problem);
+        Assert.False(desk.CanSignInAgain);
+    }
+
+    [Fact]
+    public async Task A_server_that_stops_later_is_named_in_the_chat() {
+        _service.Models = [Model("one")];
+        var desk = Desk(new(ChatProvider.Local, LocalModelServers.OllamaBaseUrl));
+        await desk.ConnectAsync();
+        _service.Turn = (_, _, _) => throw new ChatServiceRequestException("raw", "chat_failed");
+        await desk.AskAsync("Hello");
+        Assert.StartsWith("Ollama isn't running.", desk.Current!.Turns[0].Error);
+    }
+
+    [Fact]
+    public async Task Copilot_shows_its_code_then_checks_and_a_refused_plan_is_explained() {
+        _service.SignedIn = false;
+        _service.Code = "WDJB-MJHT";
+        var desk = Desk(null);
+        await desk.UseAsync(new(ChatProvider.Copilot));
+        Assert.True(desk.NeedsSignIn);
+        var seen = new List<string>();
+        desk.PropertyChanged += (_, _) => { if (desk.HasCode) seen.Add(desk.Code); };
+        _service.ModelsError = new ChatServiceRequestException("raw", "access_denied");
+        desk.SignIn.Execute(null);
+        Assert.Contains("WDJB-MJHT", seen);
+        Assert.False(desk.HasCode);
+        Assert.True(desk.CanSignInAgain);
+        Assert.Contains("Copilot plan", desk.Problem);
+        (_service.ModelsError, _service.Models) = (null, [Model("one")]);
+        await desk.ConnectAsync();
+        Assert.True(desk.IsReady);
+        Assert.Single(_service.Asked);
+    }
+
+    [Fact]
+    public async Task An_expired_sign_in_leads_back_to_signing_in() {
+        _service.ModelsError = new ChatServiceRequestException("raw", "not_authenticated");
+        await _desk.ConnectAsync();
+        Assert.True(_desk.NeedsSignIn);
+    }
+
+    [Fact]
+    public async Task Another_provider_can_be_picked_while_the_first_one_is_checked() {
+        _service.Models = [Model("one")];
+        _service.Turn = async (request, _, stop) => { await Task.Delay(Timeout.Infinite, stop); return Answer(request, "never"); };
+        var desk = Desk(null);
+        var first = desk.UseAsync(new(ChatProvider.Copilot));
+        Assert.True(desk.IsChecking);
+        desk.Change.Execute(null);
+        Assert.True(desk.IsPicking && desk.CanGoBack);
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, "ready"));
+        await desk.UseAsync(new(ChatProvider.Local, LocalModelServers.OllamaBaseUrl));
+        await first;
+        Assert.True(desk.IsReady);
+        Assert.Equal("Ollama", desk.Provider);
+        Assert.Equal(_service.Asked[0].RequestId, _service.Canceled);
+    }
+
+    private static ModelInfoDto Model(string name, string? type = null, string? state = null, bool isDefault = false, string[]? can = null) =>
+        new() { Id = name, Model = name, ModelType = type, RuntimeState = state, IsDefault = isDefault, Capabilities = can ?? [] };
+
     private static ChatTurnUpdate Status(ChatRequest request, string status) => ChatTurnUpdate.FromMessage(new ChatStatusMessage {
         Kind = ChatServiceMessageKind.Event, RequestId = request.RequestId, ThreadId = "t", Status = status, ToolName = "ad_replication_summary", ToolCallId = "1", DurationMs = 100 })!;
 
@@ -156,7 +382,11 @@ public sealed class ChatDeskTests : IDisposable {
     private sealed class FakeService : IChatServiceRuntime {
         public bool SignedIn = true;
         public Exception? Broken;
-        public string? Canceled;
+        public string? Canceled, Code;
+        public int Logins, Restarts;
+        public Exception? ModelsError;
+        public Func<ChatLoginCallbacks, CancellationToken, Task<ChatLoginResult>>? Login;
+        public IReadOnlyList<ModelInfoDto> Models = [];
         public List<ChatRequest> Asked { get; } = [];
         public Func<ChatRequest, Func<ChatTurnUpdate, ValueTask>, CancellationToken, Task<ChatTurnRunResult>> Turn = (request, _, _) => Task.FromResult(Answer(request, "Answer"));
 
@@ -168,8 +398,17 @@ public sealed class ChatDeskTests : IDisposable {
             new() { Name = "ad_replication_summary", Description = "", DisplayName = "Replication summary" }, new() { Name = "ad_reset", Description = "", IsWriteCapable = true }];
 
         public Task EnsureRequestMetadataAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task<ChatLoginResult> EnsureLoginAsync(Func<string, Task> status, CancellationToken cancellationToken) => Broken is { } error ? Task.FromException<ChatLoginResult>(error) : Task.FromResult(new ChatLoginResult(SignedIn, null));
-        public Task<ChatLoginResult> StartLoginAsync(ChatLoginCallbacks callbacks, CancellationToken cancellationToken) => Task.FromResult(new ChatLoginResult(SignedIn = true, null));
+        public Task<ChatLoginResult> EnsureLoginAsync(Func<string, Task> status, CancellationToken cancellationToken) {
+            Logins++;
+            return Broken is { } error ? Task.FromException<ChatLoginResult>(error) : Task.FromResult(new ChatLoginResult(SignedIn, null));
+        }
+        public Task<IReadOnlyList<ModelInfoDto>> ListModelsAsync(CancellationToken cancellationToken) => ModelsError is { } error ? Task.FromException<IReadOnlyList<ModelInfoDto>>(error) : Task.FromResult(Models);
+        public Task RestartAsync(CancellationToken cancellationToken) { Restarts++; return Task.CompletedTask; }
+        public async Task<ChatLoginResult> StartLoginAsync(ChatLoginCallbacks callbacks, CancellationToken cancellationToken) {
+            if (Login is { } login) return await login(callbacks, cancellationToken);
+            if (Code is not null) await callbacks.ShowCode!(Code, new("https://github.com/login/device"));
+            return new(SignedIn = true, null);
+        }
         public Task CancelTurnAsync(string requestId, CancellationToken cancellationToken) { Canceled = requestId; return Task.CompletedTask; }
         public Task<ChatTurnRunResult> RunTurnAsync(ChatRequest request, Func<ChatTurnUpdate, CancellationToken, ValueTask>? onUpdate, CancellationToken cancellationToken) {
             Asked.Add(request);

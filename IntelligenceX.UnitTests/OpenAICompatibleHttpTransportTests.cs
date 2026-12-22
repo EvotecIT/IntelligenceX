@@ -43,6 +43,48 @@ public sealed class OpenAICompatibleHttpTransportTests {
         Assert.Equal("Basic " + expectedToken, auth);
     }
 
+    [Theory]
+    [InlineData("""{"error":{"code":400,"message":"too long","type":"exceed_context_size_error","n_ctx":8192}}""")]
+    [InlineData("""{"error":{"message":"too long","code":"context_length_exceeded"}}""")]
+    [InlineData("""{"error":"Error in iterating prediction stream: request (89410 tokens) exceeds the available context size (8192 tokens), try increasing it"}""")]
+    public async Task RequestLongerThanTheModelsContext_SaysSo(string answer) {
+        using var http = new HttpClient(new StubHandler().RespondJson(HttpStatusCode.BadRequest, answer));
+        using var transport = new OpenAICompatibleHttpTransport(new OpenAICompatibleHttpOptions {
+            BaseUrl = "http://127.0.0.1:1234", AllowInsecureHttp = true, Streaming = false
+        }, http);
+        var thread = await transport.StartThreadAsync("local-model", null, null, null, CancellationToken.None);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => transport.StartTurnAsync(
+            thread.Id, ChatInput.FromText("hello"), new ChatOptions { Model = "local-model" }, null, null, null, CancellationToken.None));
+
+        Assert.Contains("larger context", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RejectionThatNeverFinishes_StillReportsItsStatus() {
+        using var http = new HttpClient(new StalledRejection());
+        using var transport = new OpenAICompatibleHttpTransport(new OpenAICompatibleHttpOptions {
+            BaseUrl = "http://127.0.0.1:1234", AllowInsecureHttp = true, Streaming = false
+        }, http);
+        var thread = await transport.StartThreadAsync("local-model", null, null, null, CancellationToken.None);
+
+        var turn = transport.StartTurnAsync(thread.Id, ChatInput.FromText("hello"), new ChatOptions { Model = "local-model" }, null, null, null, CancellationToken.None);
+
+        Assert.Same(turn, await Task.WhenAny(turn, Task.Delay(TimeSpan.FromSeconds(30))));
+        await Assert.ThrowsAsync<HttpRequestException>(() => turn);
+    }
+
+    private sealed class StalledRejection : HttpMessageHandler {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StreamContent(new Stalled()) });
+
+        private sealed class Stalled : System.IO.MemoryStream {
+            public override bool CanSeek => false;
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => new TaskCompletionSource<int>().Task;
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => new(new TaskCompletionSource<int>().Task);
+        }
+    }
+
     [Fact]
     public async Task ListModelsAsync_NoneAuthMode_DoesNotSendAuthorizationHeader() {
         var handler = new StubHandler()

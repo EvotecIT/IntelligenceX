@@ -311,7 +311,7 @@ internal sealed partial class ChatServiceSession {
         return string.Empty;
     }
 
-    private static string AppendTurnCompletionNotice(string text, TurnInfo turn) {
+    internal static string AppendTurnCompletionNotice(string text, TurnInfo turn) {
         var status = (turn.Status ?? string.Empty).Trim();
         if (status.Length == 0 || string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase)) {
             return text;
@@ -321,7 +321,9 @@ internal sealed partial class ChatServiceSession {
         var details = reason.Length == 0
             ? $"status '{status}'"
             : $"status '{status}' (reason: {reason})";
-        var notice = $"Partial response: model returned {details}. Share your next step to resume.";
+        var notice = reason is "length" or "max_tokens" or "max_output_tokens"
+            ? "Partial response: the model ran out of room before it finished. Ask for less at once, or load the model with a larger context."
+            : $"Partial response: the model stopped with {details}.";
 
         var body = (text ?? string.Empty).TrimEnd();
         if (body.Length == 0) {
@@ -354,7 +356,7 @@ internal sealed partial class ChatServiceSession {
         try {
             var response = turn.Raw.GetObject("response");
             if (response is null) {
-                return string.Empty;
+                return (turn.Raw.GetString("finish_reason") ?? string.Empty).Trim();
             }
 
             var incompleteDetails = response.GetObject("incomplete_details");
@@ -508,6 +510,7 @@ internal sealed partial class ChatServiceSession {
         IReadOnlyList<ToolDefinition> definitions,
         string requestText,
         int? maxCandidateTools,
+        string? model,
         CancellationToken cancellationToken) {
         if (definitions.Count <= 12) {
             return (definitions, new List<ToolRoutingInsight>());
@@ -523,9 +526,15 @@ internal sealed partial class ChatServiceSession {
             return (definitions, new List<ToolRoutingInsight>());
         }
 
+        if (ExceedsLocalContext(definitions, model)) {
+            var picked = await PickToolsForLocalContextAsync(client, threadId, definitions, requestText, limit, model, cancellationToken)
+                .ConfigureAwait(false);
+            return (picked, BuildModelRoutingInsights(picked, plannedCount: picked.Count));
+        }
+
         var plannerRequestText = BuildPlannerContextAugmentedRequest(threadId, requestText, definitions);
         var plannerCandidates = BuildModelPlannerCandidates(definitions, plannerRequestText, limit, _toolOrchestrationCatalog);
-        var planned = await TrySelectToolsViaModelPlannerAsync(client, threadId, plannerRequestText, plannerCandidates, limit, cancellationToken)
+        var planned = await TrySelectToolsViaModelPlannerAsync(client, threadId, plannerRequestText, plannerCandidates, limit, cancellationToken, model)
             .ConfigureAwait(false);
         if (planned.Count > 0) {
             var selected = EnsureMinimumToolSelection(userRequest, definitions, planned, limit);
@@ -1291,11 +1300,15 @@ internal sealed partial class ChatServiceSession {
     private IReadOnlyList<ToolDefinition> ExpandToFullToolAvailabilityForPromptExposure(
         string requestText,
         IReadOnlyList<ToolDefinition> fullDefinitions,
-        ChatOptions options) {
+        ChatOptions options,
+        string? neededToolName = null) {
         ArgumentNullException.ThrowIfNull(fullDefinitions);
         ArgumentNullException.ThrowIfNull(options);
 
-        var orderedDefinitions = OrderToolDefinitionsForPromptExposure(fullDefinitions, requestText);
+        var needed = fullDefinitions.Where(definition => string.Equals(definition.Name, neededToolName, StringComparison.OrdinalIgnoreCase));
+        var orderedDefinitions = OrderToolDefinitionsForPromptExposure(
+            KeepToolsWithinLocalContext(fullDefinitions, needed.Concat(options.Tools ?? []), requestText, options.Model),
+            requestText);
         options.Tools = orderedDefinitions.Count == 0 ? null : orderedDefinitions;
         options.ToolChoice = orderedDefinitions.Count == 0 ? null : ToolChoice.Auto;
         return orderedDefinitions;

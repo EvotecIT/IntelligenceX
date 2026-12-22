@@ -75,6 +75,13 @@ public sealed class ChatSchemaRecoveryFallbackTests {
     }
 
     [Fact]
+    public void ServiceShouldRetryWithoutTools_KeepsToolsWhenALocalModelRunsOutOfContext() {
+        var ex = new InvalidOperationException("This chat is longer than the model can read at once. Start a new chat, or load the model with a larger context.");
+
+        Assert.False(InvokeShouldRetry(ServiceShouldRetryWithoutToolsMethod, ex, BuildOptionsWithTools()));
+    }
+
+    [Fact]
     public void ServiceShouldRetryWithoutTools_DoesNotRetryOnStructuredNativeNonRetryableError() {
         var options = BuildOptionsWithTools();
         var ex = new InvalidOperationException("request failed");

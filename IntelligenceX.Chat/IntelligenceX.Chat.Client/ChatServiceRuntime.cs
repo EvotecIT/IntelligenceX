@@ -15,7 +15,7 @@ namespace IntelligenceX.Chat.Client;
 /// </summary>
 internal sealed class ChatServiceRuntime : IChatServiceRuntime, IAsyncDisposable {
     private const string DefaultPipeName = "intelligencex.chat";
-    private const int LoginTimeoutSeconds = 180;
+    private const int LoginTimeoutSeconds = 600;
     private const int ConnectRetryCount = 8;
     private static readonly TimeSpan InitialConnectProbeTimeout = TimeSpan.FromMilliseconds(750);
     private static readonly TimeSpan ConnectAttemptTimeout = TimeSpan.FromSeconds(2);
@@ -212,8 +212,16 @@ internal sealed class ChatServiceRuntime : IChatServiceRuntime, IAsyncDisposable
                 switch (message) {
                     case ChatGptLoginUrlMessage url when IsCurrentLogin(url.LoginId, loginId):
                         if (Uri.TryCreate(url.Url, UriKind.Absolute, out var uri)) {
-                            await callbacks.Status("Complete sign-in in your browser...").ConfigureAwait(false);
-                            await callbacks.OpenUrl(uri).ConfigureAwait(false);
+                            var code = url.UserCode?.Trim();
+                            await callbacks.Status(string.IsNullOrEmpty(code)
+                                    ? "Complete sign-in in your browser..."
+                                    : "Enter the code " + code + " in your browser...")
+                                .ConfigureAwait(false);
+                            if (!string.IsNullOrEmpty(code) && callbacks.ShowCode is { } showCode) {
+                                await showCode(code, uri).ConfigureAwait(false);
+                            } else {
+                                await callbacks.OpenUrl(uri).ConfigureAwait(false);
+                            }
                         }
                         break;
                     case ChatGptLoginPromptMessage prompt when IsCurrentLogin(prompt.LoginId, loginId):
@@ -285,13 +293,27 @@ internal sealed class ChatServiceRuntime : IChatServiceRuntime, IAsyncDisposable
         _metadataLock.Dispose();
     }
 
+    public async Task<IReadOnlyList<ModelInfoDto>> ListModelsAsync(CancellationToken cancellationToken) {
+        var client = (await EnsureConnectedAsync(_ => Task.CompletedTask, cancellationToken).ConfigureAwait(false)).Client;
+        return (await client.ListModelsAsync(forceRefresh: true, cancellationToken).ConfigureAwait(false)).Models;
+    }
+
+    public Task RestartAsync(CancellationToken cancellationToken) => ReleaseClientAsync(() => {
+        _processHost.Stop(terminateProcess: true);
+    }, cancellationToken);
+
     /// <summary>Hands the single-client service pipe to the shared settings window without stopping the service.</summary>
-    internal async Task ReleaseClientForSettingsAsync(CancellationToken cancellationToken) {
+    internal Task ReleaseClientForSettingsAsync(CancellationToken cancellationToken) => ReleaseClientAsync(() => {
+        Volatile.Write(ref _settingsOwnsPipe, 1);
+        MetadataInvalidated?.Invoke();
+    }, cancellationToken);
+
+    /// <summary>Lets go of the connection while nothing else can open one, and runs <paramref name="then"/> before that ends.</summary>
+    private async Task ReleaseClientAsync(Action then, CancellationToken cancellationToken) {
         await _metadataLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
             await _connectLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try {
-                Volatile.Write(ref _settingsOwnsPipe, 1);
                 ChatServiceClient? client;
                 lock (_connectionStateLock) {
                     client = _client;
@@ -299,7 +321,7 @@ internal sealed class ChatServiceRuntime : IChatServiceRuntime, IAsyncDisposable
                     _turnRunner = null;
                     Volatile.Write(ref _metadata, null);
                 }
-                MetadataInvalidated?.Invoke();
+                then();
                 if (client is not null) {
                     client.Disconnected -= OnClientDisconnected;
                     await client.DisposeAsync().ConfigureAwait(false);

@@ -14,7 +14,7 @@ internal sealed partial class ChatServiceSession {
     private const int MaxPendingActionAssistantContextChars = 4096;
     private const int MaxFallbackChoiceActionTitleChars = 96;
     private static readonly Regex LooseActionBlockRegex = new(
-        @"(?is)(?:^|\n)\s*id\s*:?\s*(?<id>[^\r\n]+)\s*\r?\n\s*title\s*:?\s*(?<title>[^\r\n]*)\s*\r?\n\s*request\s*:?\s*(?<request>.*?)\r?\n\s*reply\s*:?\s*(?<reply>[^\r\n]+)",
+        @"(?is)(?:^|\n)\s*id\s*:?\s*(?<id>[^\r\n]+)\s*\r?\n\s*title\s*:?\s*(?<title>[^\r\n]*)\s*\r?\n\s*request\s*:?\s*(?<request>.*?)(?:\r?\n\s*mutating\s*:?\s*(?<mutating>\S*)[^\S\r\n]*)?\r?\n\s*reply\s*:?\s*(?<reply>[^\r\n]+)",
         RegexOptions.CultureInvariant);
     private static readonly char[] PendingActionConfirmationDisqualifierPunctuation = new[] { ':', ';', '\uFF1A', '\uFF1B' }; // ： ；
     private static readonly char[] PendingActionConfirmationStructuredDisqualifierChars =

@@ -577,7 +577,7 @@ public sealed partial class MainWindow : Window {
                 baseUrl = _localProviderBaseUrl ?? string.Empty,
                 isApplying = Volatile.Read(ref _localProviderApplyInFlight) != 0,
                 modelsEndpoint = string.Equals(_localProviderTransport, TransportCompatibleHttp, StringComparison.OrdinalIgnoreCase)
-                    ? BuildModelsProbeUrl(_localProviderBaseUrl ?? string.Empty)
+                    ? LocalModelServers.ModelsUrl(_localProviderBaseUrl ?? string.Empty)
                     : string.Empty,
                 model = _localProviderModel,
                 openAIAuthMode = _localProviderOpenAIAuthMode,

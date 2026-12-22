@@ -20,6 +20,9 @@ internal sealed class ChatLoginCallbacks {
 
     public Func<Uri, Task> OpenUrl { get; init; } = _ => Task.CompletedTask;
 
+    /// <summary>Shows a short code to type on the sign-in page. Without it the page opens and the code goes to <see cref="Status"/>.</summary>
+    public Func<string, Uri, Task>? ShowCode { get; init; }
+
     public Func<ChatLoginPrompt, Task<string?>> PromptForInput { get; init; } = _ => Task.FromResult<string?>(null);
 }
 
@@ -54,4 +57,10 @@ internal interface IChatServiceRuntime : IChatRuntime {
     IReadOnlyList<ToolDefinitionDto>? ToolDefinitions { get; }
 
     Task EnsureRequestMetadataAsync(CancellationToken cancellationToken);
+
+    /// <summary>Asks the provider which models there are.</summary>
+    Task<IReadOnlyList<ModelInfoDto>> ListModelsAsync(CancellationToken cancellationToken);
+
+    /// <summary>Stops the service this shell started, so the next request starts it with the current options.</summary>
+    Task RestartAsync(CancellationToken cancellationToken);
 }

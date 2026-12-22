@@ -9,7 +9,9 @@ using Avalonia.Threading;
 using IntelligenceX.Desktop.Look;
 using IntelligenceX.Desktop.Model;
 using IntelligenceX.Chat.Client;
+using IntelligenceX.Copilot.Native;
 using IntelligenceX.Desktop.Chat;
+using IntelligenceX.OpenAI.Auth;
 using IntelligenceX.Desktop.Sources;
 using IntelligenceX.Desktop.Views;
 
@@ -81,15 +83,26 @@ internal sealed partial class App : Application {
     private ChatDesk CreateChat() {
         void Ui(Action run) => Dispatcher.UIThread.Post(run);
         ChatDesk chat;
-        if (Options.Sample is not null) chat = new ChatDesk(new SampleChat(), new ChatStore(null), Ui, OpenLink);
+        if (Options.Sample is not null) chat = new ChatDesk(new SampleChat(), new ChatStore(null), Ui, OpenLink, new(ChatProvider.ChatGpt));
         else {
-            _service = new ChatServiceRuntime("intelligencex.desktop." + Environment.ProcessId, () => _settings.ChatService(), DeskLog.Write) { StateFolder = "desktop" };
-            chat = new ChatDesk(_service, new ChatStore(Options.Paths.Chats), Ui, OpenLink, _settings.ChatModel);
+            _service = new ChatServiceRuntime("intelligencex.desktop." + Environment.ProcessId, () => _settings.Choice()?.Launch(), DeskLog.Write) { StateFolder = "desktop" };
+            chat = new ChatDesk(_service, new ChatStore(Options.Paths.Chats), Ui, OpenLink, _settings.Choice(), Keep, new(ServerAnswers, HasSignIn));
             _service.MetadataInvalidated += chat.Lost;
         }
         chat.Apply(UseCase.On(_settings));
         _ = chat.LoadAsync();
         return chat;
+    }
+
+    /// <summary>Saves the provider or model someone picked. Nothing else has to follow it.</summary>
+    private void Keep(ChatChoice choice) { _settings = _settings.With(choice); _settings.Save(Options.Paths.Settings); }
+
+    private static async Task<bool> ServerAnswers(string address) => LocalModelServers.Answers(await LocalModelServers.ProbeAsync(address));
+
+    /// <summary>Whether a sign-in was saved on this PC. Only the service finds out if it still works.</summary>
+    private static async Task<bool> HasSignIn(ChatProvider provider) {
+        try { return await new FileAuthBundleStore().GetAsync(provider is ChatProvider.Copilot ? CopilotNativeAuthentication.Provider : OpenAICodexDefaults.Provider) is not null; }
+        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Saved sign-ins not read: " + error.Message); return false; }
     }
 
     /// <summary>Stops the sources and the chat service, and lets them finish writing.</summary>
@@ -106,12 +119,23 @@ internal sealed partial class App : Application {
         BuildMenu();
         if (uses) { _window?.Show(UseCase.On(next)); _chat?.Apply(UseCase.On(next)); }
         if (!sources) return;
+        await (_replacing = ReplaceHubAsync(_replacing, uses));
+    }
+
+    private Task _replacing = Task.CompletedTask;
+    private bool _stopping;
+
+    /// <summary>One change at a time: a second one waits, so no replaced hub keeps running unseen.</summary>
+    private async Task ReplaceHubAsync(Task before, bool clear) {
+        await before.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
         var old = _hub;
         _hub = null;
-        if (old is not null) await old.DisposeAsync();
+        // Whatever goes wrong with the old one, the new one still starts.
+        try { if (old is not null) await old.DisposeAsync(); }
+        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Sources not stopped cleanly: " + error); }
         // Nothing from a use that was switched off stays on screen.
-        if (uses) _desk.Apply(DeskSnapshot.Starting);
-        StartHub();
+        if (clear) _desk.Apply(DeskSnapshot.Starting);
+        if (!_stopping) StartHub();
     }
 
     private void ShowNotch() {
@@ -162,8 +186,8 @@ internal sealed partial class App : Application {
         NativeMenuItem Edge(string text, NotchEdge edge) => Item(text, () => _ = ChangeAsync(_settings with { Edge = edge }), _settings.Edge == edge);
         NativeMenuItem Look(string text, NotchStyle style) => Item(text, () => _ = ChangeAsync(_settings with { Style = style }), _settings.Style == style);
         NativeMenuItem Use(UseCase use) {
-            var on = !_settings.Off.Contains(use.Id);
-            return Item(use.Name, () => _ = ChangeAsync(_settings with { Off = on ? [.. _settings.Off, use.Id] : _settings.Off.Where(id => id != use.Id).ToArray() }), on);
+            var on = !_settings.Off.Contains(use.Id, StringComparer.OrdinalIgnoreCase);
+            return Item(use.Name, () => _ = ChangeAsync(_settings with { Off = on ? [.. _settings.Off, use.Id] : _settings.Off.Where(id => !string.Equals(id, use.Id, StringComparison.OrdinalIgnoreCase)).ToArray() }), on);
         }
         var main = new NativeMenu();
         main.Items.Add(Item("Open IntelligenceX", ShowWindow));
@@ -180,6 +204,7 @@ internal sealed partial class App : Application {
     }
 
     private void Quit() {
+        _stopping = true;
         _clock?.Stop();
         if (_tray is not null) _tray.IsVisible = false;
         (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown(Environment.ExitCode);

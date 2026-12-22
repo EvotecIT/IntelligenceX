@@ -5,7 +5,6 @@ namespace IntelligenceX.Desktop.Sources;
 
 /// <summary>What a Ledger adds: the other machines, decisions waiting on the person, and account usage. Read only.</summary>
 internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine) : PolledSource(TimeSpan.FromSeconds(60)) {
-    private static readonly TimeSpan KeepReadingFor = TimeSpan.FromHours(1);
     private readonly Dictionary<string, (LimitItem Limit, DateTimeOffset AtUtc)> _readings = [];
 
     protected override async Task<DeskPart> ReadAsync(CancellationToken token) {
@@ -19,8 +18,9 @@ internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine)
 
     /// <summary>A provider that misses one check keeps its last reading for an hour, unless its window has reset since.</summary>
     internal static LimitItem Steady(Dictionary<string, (LimitItem Limit, DateTimeOffset AtUtc)> readings, LimitItem limit, DateTimeOffset now) {
-        if (limit.UsedPercent is not null) readings[limit.Key] = (limit, now);
-        else if (readings.TryGetValue(limit.Key, out var last) && now - last.AtUtc < KeepReadingFor && !(last.Limit.ResetsAtUtc <= now)) return last.Limit;
+        limit = Readings.Current(limit, now);
+        if (limit.UsedPercent is not null) readings[limit.Key] = (limit, limit.ObservedAtUtc ?? now);
+        else if (readings.TryGetValue(limit.Key, out var last) && now - last.AtUtc < Readings.KeepFor && Readings.Current(last.Limit, now) is { UsedPercent: not null } kept) return kept;
         return limit;
     }
 
@@ -33,10 +33,11 @@ internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine)
             Work = sessions.Select(row => new WorkItem(SessionKey(row.Item), Providers.Name(row.Item.Provider), row.Item.Verdict == "working") {
                 Title = row.Label, Project = Repository(row.Item), Machine = row.Item.MachineId, SinceUtc = row.Item.SinceUtc
             }).ToArray(),
-            IdleNotListed = Math.Max(0, (work.OpenCount ?? 0) - sessions.Length),
+            // The open sessions come beside the current work, and only they are part of the count.
+            IdleNotListed = Math.Max(0, (work.OpenCount ?? 0) - sessions.Count(row => row.Open)),
             Needs = [.. signIns.Select(SignIn), .. sessions.Select(Session).OfType<NeedItem>(), .. dashboard.Attention.Select(Card)],
             NeedsNotListed = Math.Max(0, waiting - dashboard.Attention.Length),
-            Limits = budget.Accounts.Select(account => Limit(account, thisMachine)).ToArray(),
+            Limits = budget.Accounts.Select(account => Limit(account, thisMachine, work.AsOfUtc)).ToArray(),
             Machines = work.Machines.Select(machine => new MachineItem(machine.Id,
                 machine.State != "healthy" ? MachineHealth.Warn : signIns.Any(item => item.MachineId == machine.Id) ? MachineHealth.Bad : MachineHealth.Good) {
                 IsThisPc = machine.Id == thisMachine,
@@ -76,15 +77,15 @@ internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine)
         SinceUtc = card.UpdatedAtUtc, Url = card.Url, Action = card.Url is null ? null : "Open"
     };
 
-    /// <summary>The window closest to running out stands for the account.</summary>
-    private static LimitItem Limit(AccountLimit account, string? thisMachine) {
+    /// <summary>The window closest to running out stands for the account. One that has started again since no longer counts.</summary>
+    private static LimitItem Limit(AccountLimit account, string? thisMachine, DateTimeOffset now) {
         var name = Providers.Name(account.Provider) + (account.Machine is null || account.Machine == thisMachine ? "" : " · " + account.Machine);
         var key = "ledger:" + account.Provider + ":" + account.Machine;
-        return account.ShortUsedPercent is { } used && used >= (account.UsedPercent ?? 0)
-            ? new(key, name, used) { ResetsAtUtc = account.ShortResetsAtUtc }
-            : new(key, name, account.UsedPercent) {
-                Window = account.WindowMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null, ResetsAtUtc = account.ResetsAtUtc
-            };
+        var tight = Readings.Current(new(key, name, account.ShortUsedPercent) { ResetsAtUtc = account.ShortResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc }, now);
+        var wide = Readings.Current(new(key, name, account.UsedPercent) {
+            Window = account.WindowMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null, ResetsAtUtc = account.ResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc
+        }, now);
+        return tight.UsedPercent is { } used && used >= (wide.UsedPercent ?? 0) ? tight : wide;
     }
 
     protected override string Explain(Exception error) => "The Ledger can't be reached. Other machines show what was last known.";

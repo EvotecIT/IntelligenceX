@@ -5,7 +5,7 @@ using IntelligenceX.Chat.Client;
 namespace IntelligenceX.Desktop.Chat;
 
 /// <summary>A made-up chat service for <c>--sample</c> and the pictures. It talks to nothing.</summary>
-internal sealed class SampleChat(bool signedIn = true) : IChatServiceRuntime {
+internal sealed class SampleChat(bool signedIn = true, string? code = null, bool expires = false) : IChatServiceRuntime {
     private const string Text = """
         ## One link is broken. The rest is fine.
 
@@ -43,12 +43,21 @@ internal sealed class SampleChat(bool signedIn = true) : IChatServiceRuntime {
 
     public Task EnsureRequestMetadataAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task<ChatLoginResult> EnsureLoginAsync(Func<string, Task> status, CancellationToken cancellationToken) => Task.FromResult(new ChatLoginResult(signedIn, null));
-    public Task<ChatLoginResult> StartLoginAsync(ChatLoginCallbacks callbacks, CancellationToken cancellationToken) => Task.FromResult(new ChatLoginResult(true, null));
+    public async Task<ChatLoginResult> StartLoginAsync(ChatLoginCallbacks callbacks, CancellationToken cancellationToken) {
+        if (code is null) return new(true, null);
+        await callbacks.ShowCode!(code, new("https://github.com/login/device"));
+        await Task.Delay(Timeout.Infinite, cancellationToken);
+        return new(true, null);
+    }
+    public Task<IReadOnlyList<ModelInfoDto>> ListModelsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ModelInfoDto>>([
+        new() { Id = "sample", Model = "sample model", DisplayName = "Sample model", IsDefault = true }, new() { Id = "small", Model = "small sample", DisplayName = "Small sample", Capabilities = ["vision"] }]);
+    public Task RestartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task CancelTurnAsync(string requestId, CancellationToken cancellationToken) => Task.CompletedTask;
 
     public async Task<ChatTurnRunResult> RunTurnAsync(ChatRequest request, Func<ChatTurnUpdate, CancellationToken, ValueTask>? onUpdate, CancellationToken cancellationToken) {
+        if (expires && request.EarlierTurns is not null) { signedIn = false; throw new ChatServiceRequestException("The sign-in has expired.", "not_authenticated"); }
         ToolCallDto[] calls = [new() { CallId = "1", Name = "ad_replication_summary", ArgumentsJson = "{}" }, new() { CallId = "2", Name = "eventlog_live_query", ArgumentsJson = "{}" }];
-        async Task Say(ChatServiceMessage message, int wait) { await onUpdate!(ChatTurnUpdate.FromMessage(message)!, cancellationToken); await Task.Delay(wait, cancellationToken); }
+        async Task Say(ChatServiceMessage message, int wait) { if (onUpdate is null) return; await onUpdate(ChatTurnUpdate.FromMessage(message)!, cancellationToken); await Task.Delay(wait, cancellationToken); }
         foreach (var call in calls) {
             ChatStatusMessage Status(string status) => new() { Kind = ChatServiceMessageKind.Event, RequestId = request.RequestId, ThreadId = "sample", Status = status, ToolName = call.Name, ToolCallId = call.CallId, DurationMs = 1200 };
             await Say(Status(ChatStatusCodes.ToolRunning), 900);

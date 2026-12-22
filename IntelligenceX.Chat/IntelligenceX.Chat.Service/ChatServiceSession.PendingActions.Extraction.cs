@@ -216,7 +216,7 @@ internal sealed partial class ChatServiceSession {
                 Id: id,
                 Title: title,
                 Request: request,
-                Mutability: ActionMutability.Unknown));
+                Mutability: ResolveActionMutabilityFromNullableBoolean(TryParseProtocolBoolean(match.Groups["mutating"].Value, out var changes) ? changes : null)));
         }
 
         if (actions.Count > 1) {

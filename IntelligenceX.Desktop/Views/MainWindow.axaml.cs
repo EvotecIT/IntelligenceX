@@ -37,11 +37,13 @@ internal sealed partial class MainWindow : Window {
         Pages.SelectionChanged += (_, _) => Pick();
         Chats.SelectionChanged += (_, _) => {
             if (_following || Chats.SelectedItem is not Conversation chat) return;
+            Body.Content = _pages[0].View;
             desk.Chat?.Open(chat);
         };
         if (desk.Chat is { } chats) {
             chats.PropertyChanged += Follow;
-            Closed += (_, _) => chats.PropertyChanged -= Follow;
+            chats.Setup.Picked += ShowChat;
+            Closed += (_, _) => { chats.PropertyChanged -= Follow; chats.Setup.Picked -= ShowChat; };
         }
         Show(uses);
     }
@@ -54,7 +56,11 @@ internal sealed partial class MainWindow : Window {
         Follow(null, new(null));
     }
 
+    /// <summary>A provider was picked in Settings: the chat page shows signing in and the check.</summary>
+    private void ShowChat() => Pages.SelectedItem = _pages[0];
+
     private bool _following;
+    private Conversation? _open;
 
     /// <summary>Keeps one entry highlighted: the open chat, or the page.</summary>
     private void Follow(object? sender, PropertyChangedEventArgs change) {
@@ -62,8 +68,9 @@ internal sealed partial class MainWindow : Window {
         _following = true;
         try {
             var open = _desk.Chat?.Current;
-            // A chat was opened from the list, or one was started, while another page was on screen.
-            if (open is not null && sender is not null && open != Chats.SelectedItem) Body.Content = _pages[0].View;
+            // Another chat was opened or started. News about the one that was open leaves the page on screen alone.
+            if (open is not null && sender is not null && open != _open) Body.Content = _pages[0].View;
+            _open = open;
             var chatting = Body.Content == _pages[0].View;
             Chats.SelectedItem = chatting ? open : null;
             if (chatting) Pages.SelectedItem = open is null ? _pages[0] : null;
@@ -72,6 +79,8 @@ internal sealed partial class MainWindow : Window {
 
     /// <summary>Opens the page that lists what waits for the person.</summary>
     public void OpenNeeds() { if (_pages.FirstOrDefault(page => page.Info.CountsNeeds) is { } page) Pages.SelectedItem = page; }
+
+    public void OpenSettings() => Pages.SelectedItem = _pages[^1];
 
     /// <summary>Rebuilds the sidebar for the uses that are on. It opens on chat.</summary>
     public void Show(IEnumerable<UseCase> uses) {

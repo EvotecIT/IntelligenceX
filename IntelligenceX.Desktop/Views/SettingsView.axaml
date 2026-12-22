@@ -1,0 +1,11 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:IntelligenceX.Desktop.Views"
+             x:Class="IntelligenceX.Desktop.Views.SettingsView" x:DataType="views:DeskViewModel" x:ClassModifier="internal">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel MaxWidth="840" Margin="40,4,40,32">
+      <TextBlock Classes="headline" Text="Settings" Margin="4,0" />
+      <TextBlock Classes="second" FontSize="15" Text="Pick what writes the answers in chat. The notch and what you use IX for are in the menu of the tray icon." TextWrapping="Wrap" Margin="4,4,4,20" />
+      <views:ProviderView DataContext="{Binding Chat.Setup, FallbackValue={x:Null}}" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

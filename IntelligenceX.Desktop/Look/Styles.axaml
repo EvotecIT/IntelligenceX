@@ -107,6 +107,15 @@
     <Setter Property="StrokeLineCap" Value="Round" />
     <Setter Property="StrokeJoin" Value="Round" />
   </Style>
+  <Style Selector="Path.glyph.check"><Setter Property="Stroke" Value="{DynamicResource AccentInk}" /></Style>
+  <Style Selector="Button.ix.quiet"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" /><Setter Property="Padding" Value="8,0" /></Style>
+  <Style Selector="Button.ix.quiet:pointerover"><Setter Property="Background" Value="{DynamicResource Raised}" /></Style>
+  <Style Selector="Button.ix.quiet:focus-visible"><Setter Property="BorderBrush" Value="{DynamicResource Accent}" /></Style>
+  <Style Selector=":is(TextBlock).code">
+    <Setter Property="FontFamily" Value="Cascadia Mono,Consolas,Menlo,monospace" />
+    <Setter Property="FontSize" Value="30" />
+    <Setter Property="LetterSpacing" Value="3" />
+  </Style>
   <Style Selector="Path.chevron"><Setter Property="Stroke" Value="{DynamicResource Muted}" /><Setter Property="StrokeThickness" Value="1.5" /></Style>
   <Style Selector="Button.link">
     <Setter Property="Foreground" Value="{DynamicResource AccentInk}" />
@@ -125,6 +134,23 @@
   <Style Selector="ToggleButton.steps:checked Path.chevron"><Setter Property="RenderTransform" Value="rotate(180deg)" /></Style>
   <Style Selector="Border.ask"><Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" /></Style>
   <Style Selector="Border.ask.changes"><Setter Property="BorderBrush" Value="{DynamicResource Warn}" /></Style>
+  <Style Selector="TextBox.field">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="Padding" Value="12,6" />
+    <Setter Property="CornerRadius" Value="{StaticResource ControlRadius}" />
+    <Setter Property="PlaceholderForeground" Value="{DynamicResource Muted}" />
+  </Style>
+  <Style Selector="TextBox.field /template/ Border#PART_BorderElement, TextBox.field:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Raised}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="TextBox.field:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Raised}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
   <!-- The question box draws its own frame, so the field inside it has none. -->
   <Style Selector="TextBox.question">
     <Setter Property="FontSize" Value="15" />
@@ -213,7 +239,13 @@
     <Setter Property="Height" Value="8" />
     <Setter Property="Fill" Value="{DynamicResource Accent}" />
   </Style>
+  <Style Selector="Ellipse.dot.off"><Setter Property="Fill" Value="{DynamicResource Muted}" /></Style>
   <Style Selector="Ellipse.dot.good"><Setter Property="Fill" Value="{DynamicResource Good}" /></Style>
   <Style Selector="Ellipse.dot.warn"><Setter Property="Fill" Value="{DynamicResource Warn}" /></Style>
   <Style Selector="Ellipse.dot.bad"><Setter Property="Fill" Value="{DynamicResource Bad}" /></Style>
+  <Style Selector="FlyoutPresenter">
+    <Setter Property="Background" Value="{DynamicResource Raised}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource HairlineStrong}" />
+    <Setter Property="CornerRadius" Value="12" />
+  </Style>
 </Styles>

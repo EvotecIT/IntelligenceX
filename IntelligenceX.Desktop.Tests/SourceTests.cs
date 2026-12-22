@@ -34,20 +34,22 @@ public class SourceTests {
         LedgerWorkRow Row(string verdict, string reason, Guid session) => new("Fix search", null, new(session.ToString("N"), "session", "desk", "claude", verdict, reason,
             Now, "source-event", Now, 1, [], false, null, [], [], [], null, [], session));
         var work = new LedgerWorkView(Now, 1, [new("desk", "healthy", Now, null, []), new("builder", "reporter-silent", Now.AddDays(-2), null, [])], [],
-            [Row("working", "active", id), Row("stuck", "wait-review", Guid.NewGuid()), Row("stuck", "unknown", Guid.NewGuid())], [], false) { OpenCount = 10 };
+            [Row("working", "active", id), Row("stuck", "wait-review", Guid.NewGuid()), Row("stuck", "unknown", Guid.NewGuid()), Row("idle", "idle", Guid.NewGuid()) with { Open = true }, Row("idle", "idle", Guid.NewGuid()) with { Open = true }], [], false) { OpenCount = 10 };
         var card = new OwnerCard("topic:one", "1", "Keep the export?", "contoso/reports", "question", "waiting", "It has two users.", "https://example.com/1", Now, null, null, 0, 0) { Answers = ["Yes"] };
         var dashboard = new OwnerDashboard(Now, Now, [], true, [card], [], [], new() { ["waitingOnOwner"] = 57 });
         var budget = new BudgetStatus([], 0) { Accounts = [new("codex", "test", Now) { Machine = "builder", UsedPercent = 51, WindowMinutes = 10080 },
-            new("claude", "test", Now) { Machine = "desk", UsedPercent = 20, ShortUsedPercent = 80, ShortResetsAtUtc = Now.AddHours(1) }] };
+            new("claude", "test", Now) { Machine = "desk", UsedPercent = 20, ShortUsedPercent = 80, ShortResetsAtUtc = Now.AddHours(1) },
+            new("copilot", "test", Now) { Machine = "desk", UsedPercent = 90, ResetsAtUtc = Now.AddMinutes(-5), ShortUsedPercent = 50, ShortResetsAtUtc = Now.AddHours(1) }] };
 
         var part = LedgerSource.Project(work, dashboard, budget, "desk");
 
         Assert.Equal("claude:" + id, part.Work.Single(item => item.Working).Key);
-        Assert.Equal((7, 56), (part.IdleNotListed, part.NeedsNotListed));
+        // The two open rows are part of the ten; the three that are current work are not.
+        Assert.Equal((8, 56), (part.IdleNotListed, part.NeedsNotListed));
         // The stuck session without a reason stays out; the connection can't send answers, so none are offered.
         Assert.Equal(["Fix search", "Keep the export?"], part.Needs.Select(need => need.Title));
         Assert.All(part.Needs, need => Assert.Empty(need.Answers));
-        Assert.Equal([("Codex · builder", 51d), ("Claude", 80d)], part.Limits.Select(limit => (limit.Name, limit.UsedPercent!.Value)));
+        Assert.Equal([("Codex · builder", 51d), ("Claude", 80d), ("GitHub Copilot", 50d)], part.Limits.Select(limit => (limit.Name, limit.UsedPercent!.Value)));
         Assert.Equal([(true, MachineHealth.Good), (false, MachineHealth.Warn)], part.Machines.Select(machine => (machine.IsThisPc, machine.Health)));
     }
 
@@ -68,6 +70,29 @@ public class SourceTests {
         Assert.Null(LedgerSource.Steady(readings, missing, Now.AddMinutes(40)).UsedPercent);
         LedgerSource.Steady(readings, new("a", "A", 5), Now);
         Assert.Null(LedgerSource.Steady(readings, missing, Now.AddHours(2)).UsedPercent);
+    }
+
+    [Fact]
+    public void A_reading_that_is_repeated_grows_old_and_ends_with_its_window() {
+        var readings = new Dictionary<string, (LimitItem, DateTimeOffset)>();
+        var said = new LimitItem("a", "A", 51) { ObservedAtUtc = Now, ResetsAtUtc = Now.AddHours(5) };
+        Assert.Equal(51, LedgerSource.Steady(readings, said, Now.AddHours(4)).UsedPercent);
+        Assert.Null(LedgerSource.Steady(readings, said, Now.AddHours(6)).UsedPercent);
+        Assert.Null(LedgerSource.Steady(readings, said with { ResetsAtUtc = null }, Now.AddDays(2)).UsedPercent);
+    }
+
+    [Fact]
+    public async Task A_provider_that_stops_answering_keeps_its_limits_for_an_hour_and_is_named() {
+        await using var source = new ProviderLimitsSource(null!, []);
+        ProviderLimitSnapshot Snapshot(string id, params ProviderLimitWindow[] windows) => new(id, id, "test", null, null, windows, null, null, Now);
+        ProviderLimitSnapshot[] read = [Snapshot("copilot", new ProviderLimitWindow("month", "Month", 40, null)), Snapshot("claude")], failed = [Snapshot("copilot"), Snapshot("claude")];
+
+        var first = source.Read(read, Now);
+        Assert.Equal((40d, (string?)null), (Assert.Single(first.Limits).UsedPercent, first.Problem));
+        var missed = source.Read(failed, Now.AddMinutes(10));
+        Assert.Equal(40, Assert.Single(missed.Limits).UsedPercent);
+        Assert.StartsWith("GitHub Copilot didn't", missed.Problem);
+        Assert.Null(Assert.Single(source.Read(failed, Now.AddHours(2)).Limits).UsedPercent);
     }
 
     [Theory]
