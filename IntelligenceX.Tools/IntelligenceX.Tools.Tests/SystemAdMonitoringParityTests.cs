@@ -360,15 +360,24 @@ public class SystemAdMonitoringParityTests {
     }
 
     [Fact]
-    public void ResolvePkiHosts_ReturnsCaHostsAndSkipsFailedDiscovery() {
+    public void ResolvePkiHosts_ListsAffectedCaHostsFirstAndSkipsFailedDiscovery() {
+        static global::ADPlayground.Monitoring.Probes.ProbeResult Ca(string host, global::ADPlayground.Monitoring.Probes.ProbeStatus status) => new() {
+            Target = host,
+            Status = status,
+            Metadata = new Dictionary<string, string> { ["CertificationAuthority"] = host + "\\Example CA" }
+        };
         var result = new global::ADPlayground.Monitoring.Probes.ProbeResult {
             Children = new List<global::ADPlayground.Monitoring.Probes.ProbeResult> {
                 new() { Target = "directory" },
-                new() { Target = "ca01.example.test", Metadata = new Dictionary<string, string> { ["CertificationAuthority"] = "ca01.example.test\\Example CA" } }
+                Ca("ca01.example.test", global::ADPlayground.Monitoring.Probes.ProbeStatus.Up),
+                Ca("ca02.example.test", global::ADPlayground.Monitoring.Probes.ProbeStatus.Degraded),
+                Ca("ca03.example.test", global::ADPlayground.Monitoring.Probes.ProbeStatus.Down)
             }
         };
 
-        Assert.Equal(new[] { "ca01.example.test" }, AdMonitoringProbeRunTool.ResolvePkiHosts(result));
+        Assert.Equal(
+            new[] { "ca03.example.test", "ca02.example.test", "ca01.example.test" },
+            AdMonitoringProbeRunTool.ResolvePkiHosts(result));
     }
 
     [Fact]

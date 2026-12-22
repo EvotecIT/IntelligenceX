@@ -970,6 +970,25 @@ Continue that failure-signature collection across all remaining non-AD0 DCs in t
         Assert.DoesNotContain("DC target", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void BuildNoTextReplFallbackTextForTesting_KeepsPkiResultWithoutPerCaRows() {
+        var calls = new[] { BuildToolCall("call_1", "ad_monitoring_probe_run", """{"probe_kind":"pki","include_children":false}""") };
+        var outputs = new[] {
+            new ToolOutput("call_1", """{"ok":true,"probe_kind":"pki","probe_result":{"target":"2 CAs","status":"Degraded"},"result_rows":[{"target":"2 CAs","status":"Degraded","error":"CRL is overdue"}],"effective_targets":["ca01.example.test","ca02.example.test"]}""")
+        };
+
+        var text = InvokeBuildNoTextReplFallbackTextForTesting(
+            assistantDraft: string.Empty,
+            toolCalls: calls,
+            toolOutputs: outputs,
+            model: "gpt-test",
+            transport: OpenAITransportKind.Native,
+            baseUrl: null);
+
+        Assert.Contains("Coverage: 2 distinct CA target(s).", text, StringComparison.Ordinal);
+        Assert.Contains("CRL is overdue", text, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("", true)]
     [InlineData("directory: Unknown; the CAs could not be listed.", false)]
@@ -1013,7 +1032,8 @@ Continue that failure-signature collection across all remaining non-AD0 DCs in t
             transport: OpenAITransportKind.Native,
             baseUrl: null);
 
-        Assert.DoesNotContain("Coverage:", text, StringComparison.Ordinal);
+        Assert.Contains("Coverage: 0 distinct CA target(s).", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("ca01.example.test", text, StringComparison.Ordinal);
     }
 
     [Fact]
