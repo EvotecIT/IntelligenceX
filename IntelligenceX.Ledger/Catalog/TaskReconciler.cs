@@ -119,7 +119,7 @@ internal sealed class TaskReconciler(WorkCatalogSettings settings, IReadOnlyColl
             : null;
         if (contentState is "merged" or "closed") {
             draft.Evidence.Add("pull-request-" + contentState);
-            if (!done && contentState == "merged") PullRequestsDone(links, context, draft, viaReferences); // Names any other linked PR that isn't finished.
+            if (!done) PullRequestsDone(links, context, draft, viaReferences); // Names any other linked PR that isn't finished.
             return done ? Finish(row, V.Archived, "pull-request-" + contentState, draft, null, null)
                 : Finish(row, V.DoneClosable, "pull-request-" + contentState + "-board-open", draft, null, markDone);
         }

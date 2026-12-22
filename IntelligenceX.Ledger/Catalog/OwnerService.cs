@@ -50,7 +50,7 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
     // acceptance or the assigned session is asking something now. Each case has its own reason, so a response
     // recorded before the merge doesn't carry over to the request that follows it.
     internal static TaskVerdictRow WithBoardContext(TaskVerdictRow row, CatalogBoardItem item, WorkBoardSettings config) {
-        var merged = row.Reason is "pull-requests-merged" or "pull-request-merged-board-open" &&
+        var merged = row.Reason is "pull-requests-merged" or "pull-request-merged-board-open" or "pull-request-closed-board-open" &&
             row.Evidence.Any(fact => fact.StartsWith(TaskReconciler.AllMerged, StringComparison.Ordinal)) &&
             !row.MissingFacts.Any(fact => fact is "completion-criteria-unverified" or "pull-request-links-capped");
         var asking = row.Evidence.Contains(TaskReconciler.CurrentQuestion);
@@ -58,7 +58,8 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
         var waiting = acceptance || (!string.IsNullOrWhiteSpace(item.NextActor)
             ? config.WaitingMarkers.Contains(item.NextActor, StringComparer.OrdinalIgnoreCase)
             : config.WaitingStatuses.Contains(item.Status, StringComparer.OrdinalIgnoreCase) ||
-              config.WaitingMarkers.Contains(item.HoldReason, StringComparer.OrdinalIgnoreCase) || merged && asking);
+              config.WaitingMarkers.Contains(item.HoldReason, StringComparer.OrdinalIgnoreCase) ||
+              asking && row.Verdict == TaskVerdicts.DoneClosable);
         if (!waiting && row.Verdict == TaskVerdicts.WaitingOnYou &&
             (!string.IsNullOrWhiteSpace(item.NextActor) || row.Reason is "session-finished-task-open" or "session-usage-limit"))
             row = row with { Verdict = "waiting-on-collaborator", Reason = "assigned-to-collaborator" };

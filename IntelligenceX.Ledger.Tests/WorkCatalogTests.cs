@@ -257,6 +257,7 @@ public sealed class WorkCatalogTests {
                 Held(2) with { ContentType = "PullRequest", ContentUrl = merged, ContentState = "merged", PullRequestLinks = null }, // Merged.
                 Held(3, agent: limited.ToString()), // A usage limit isn't a question: merged.
                 Held(4, agent: silent.ToString()), // Nor is the last verdict of a silent reporter: merged.
+                Held(5) with { ContentType = "PullRequest", ContentUrl = closed, ContentState = "closed" }, // Replaced by a merged PR.
                 Held(10, open),
                 Held(11, open) with { ContentType = "PullRequest", ContentUrl = merged, ContentState = "merged" }, // Another linked PR is open.
                 Held(12, closed) with { ContentType = "Issue", ContentUrl = issue.Url, ContentState = "open" }, // Only a reference merged.
@@ -264,6 +265,8 @@ public sealed class WorkCatalogTests {
                 Item(14, "Active", "codex:" + asking, merged), // Nobody is named, but the session asks.
                 Held(15) with { HoldReason = "Sign-off" },
                 Item(16, links: merged) with { HoldReason = "Sign-off" },
+                Item(17, "Active", "codex:" + asking, type: "Issue", url: issue.Url, state: "open"), // The session asks; only a reference merged.
+                Held(18, null) with { ContentType = "PullRequest", ContentUrl = closed, ContentState = "closed" }, // Nothing merged.
                 Item(20, "Waiting for owner", links: merged) with { NextActor = "Collaborator", HoldReason = "Sign-off" }, // Someone else's step.
                 Item(21, links: merged) // No hold.
             ],
@@ -275,9 +278,9 @@ public sealed class WorkCatalogTests {
         var view = Dashboard(catalog, [], Session(asking, "needs-you", "question"), Session(limited, "needs-you", "usage-limit"),
             lastKnown with { Current = lastKnown.Current! with { LastKnown = true } });
 
-        Assert.Equal([10, 11, 12, 13, 14, 15, 16], view.Attention.Where(card => !card.Merged).Select(Number).Order());
-        Assert.Equal([1, 2, 3, 4], view.Attention.Skip(7).Where(card => card.Merged).Select(Number).Order());
-        Assert.Equal((7, 7, 4), (view.Metrics["waitingOnOwner"], view.Metrics["unread"], view.Metrics["waitingAfterMerge"]));
+        Assert.Equal([10, 11, 12, 13, 14, 15, 16, 17, 18], view.Attention.Where(card => !card.Merged).Select(Number).Order());
+        Assert.Equal([1, 2, 3, 4, 5], view.Attention.Skip(9).Where(card => card.Merged).Select(Number).Order());
+        Assert.Equal((9, 9, 5), (view.Metrics["waitingOnOwner"], view.Metrics["unread"], view.Metrics["waitingAfterMerge"]));
         static int Number(OwnerCard card) => int.Parse(card.Id["board:".Length..]);
     }
 
