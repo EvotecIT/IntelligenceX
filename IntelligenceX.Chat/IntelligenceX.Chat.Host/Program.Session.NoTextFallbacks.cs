@@ -233,9 +233,16 @@ internal static partial class Program {
                 return true;
             }
 
-            if (row.ValueKind != JsonValueKind.Object
-                || !row.TryGetProperty("metadata", out var metadata)
-                || metadata.ValueKind != JsonValueKind.Object) {
+            if (row.ValueKind != JsonValueKind.Object) {
+                return false;
+            }
+
+            // Flat result rows carry metadata as prefixed columns.
+            if (row.TryGetProperty("meta_certification_authority", out _)) {
+                return true;
+            }
+
+            if (!row.TryGetProperty("metadata", out var metadata) || metadata.ValueKind != JsonValueKind.Object) {
                 return false;
             }
 
@@ -246,6 +253,20 @@ internal static partial class Program {
             }
 
             return false;
+        }
+
+        // The tool lists the CA hosts it read here even when the per-CA results are left out.
+        private static void AddPkiEffectiveTargets(JsonElement root, HashSet<string> expectedTargets, ICollection<string> targets) {
+            if (!root.TryGetProperty("effective_targets", out var effectiveTargets) || effectiveTargets.ValueKind != JsonValueKind.Array) {
+                return;
+            }
+
+            foreach (var item in effectiveTargets.EnumerateArray()) {
+                var target = item.ValueKind == JsonValueKind.String ? NormalizeNoTextCoverageTarget(item.GetString() ?? string.Empty) : string.Empty;
+                if (target.Length > 0 && (expectedTargets.Count == 0 || expectedTargets.Contains(target))) {
+                    targets.Add(target);
+                }
+            }
         }
 
         private static bool TryBuildAdMonitoringFallbackEntry(
@@ -310,8 +331,15 @@ internal static partial class Program {
 
                 if (root.TryGetProperty("result_rows", out var resultRows) && resultRows.ValueKind == JsonValueKind.Array) {
                     foreach (var row in resultRows.EnumerateArray()) {
-                        if (!IsAdMonitoringCoverageRow(row, isPki)
-                            || !TryBuildAdMonitoringRowSummary(row, out var target, out var rowSummary)) {
+                        if (!TryBuildAdMonitoringRowSummary(row, out var target, out var rowSummary)) {
+                            continue;
+                        }
+
+                        if (!IsAdMonitoringCoverageRow(row, isPki)) {
+                            if (rowSummaries.Count == 0) {
+                                rowSummaries.Add(rowSummary);
+                            }
+
                             continue;
                         }
 
@@ -348,6 +376,10 @@ internal static partial class Program {
                             completedUtc = rowCompletedUtc;
                         }
                     }
+                }
+
+                if (isPki && targets.Count == 0) {
+                    AddPkiEffectiveTargets(root, expectedTargets, targets);
                 }
 
                 if (targets.Count == 0 && !isPki && toolCall?.Arguments is not null
@@ -1508,6 +1540,10 @@ internal static partial class Program {
                     }
 
                     var isPki = TryGetJsonString(root, "probe_kind", out var probeKind) && IsPkiProbeKind(probeKind);
+                    if (isPki) {
+                        AddPkiEffectiveTargets(root, expectedTargets, distinctTargetSet);
+                    }
+
                     if (root.TryGetProperty("probe_result", out var probeResult) && probeResult.ValueKind == JsonValueKind.Object) {
                         if (TryGetJsonString(probeResult, "status", out var probeStatus) && probeStatus.Length > 0) {
                             statusSet.Add(probeStatus);

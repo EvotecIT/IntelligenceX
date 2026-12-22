@@ -247,10 +247,18 @@ public sealed partial class AdMonitoringProbeRunTool {
                    || discoveryFallback != DirectoryDiscoveryFallback.None);
     }
 
-    /// <summary>CA host names for follow-up tools. PKI targets are host\CA name strings, and failed discovery has no host.</summary>
+    /// <summary>
+    /// CA host names for follow-up tools, hosts with findings first because next actions use the first one.
+    /// PKI targets are host\CA name strings, and failed discovery has no host.
+    /// </summary>
     internal static IReadOnlyList<string> ResolvePkiHosts(ProbeResult result) {
         return (result.Children ?? new List<ProbeResult>())
             .Where(static child => child.Metadata?.ContainsKey("CertificationAuthority") == true)
+            .OrderBy(static child => child.Status switch {
+                ProbeStatus.Down => 0,
+                ProbeStatus.Up => 2,
+                _ => 1
+            })
             .Select(static child => (child.Target ?? string.Empty).Trim())
             .Where(static host => host.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
