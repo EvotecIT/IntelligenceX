@@ -14,7 +14,7 @@ internal static partial class OwnedDirectoryRemoval {
     private const int OwnerAccess = 0x1C0; // 0700
     private const byte DirectoryEntry = 4;
 
-    private static void ApplyUnix(string path, Guid? id, string marker, bool finalizing, CancellationToken token) {
+    private static void ApplyUnix(string path, Guid? id, string marker, bool finalizing, Action<Stream>? verify, CancellationToken token) {
         using var root = UnixHandle(OpenAt(Darwin ? -2 : -100, "/", DirectoryFlags));
         var parents = new Stack<SafeFileHandle>();
         try {
@@ -27,11 +27,17 @@ internal static partial class OwnedDirectoryRemoval {
             using var directory = UnixHandle(OpenAt(Descriptor(parent), name, DirectoryFlags));
             var mount = UnixMountIdentity(directory);
             if (mount != UnixMountIdentity(parent)) throw new InvalidDataException("mounted-scratch-content");
+            var identity = OpenAt(Descriptor(directory), marker, NoFollow | (Darwin ? 0x1000004 : 0x80800));
             if (id is not { } expected) {
+                if (identity >= 0) {
+                    using var stream = new FileStream(UnixHandle(identity), FileAccess.Read);
+                    verify?.Invoke(stream);
+                } else if (Marshal.GetLastPInvokeError() != NoEntry) {
+                    throw UnixError();
+                }
                 RemoveUnixContents(directory, mount, marker, token, 0);
                 return;
             }
-            var identity = OpenAt(Descriptor(directory), marker, NoFollow | (Darwin ? 0x1000004 : 0x80800));
             if (identity >= 0) {
                 using var stream = new FileStream(UnixHandle(identity), FileAccess.Read);
                 VerifyMarker(stream, expected);
@@ -53,14 +59,14 @@ internal static partial class OwnedDirectoryRemoval {
 
     private static void RemoveUnixContents(SafeFileHandle directory, long mount, string marker, CancellationToken token, int depth) {
         if (depth > MaximumDepth) throw new InvalidDataException("directory-too-deep");
+        // Package caches make folders read-only. If this fails, removing an entry reports the reason.
+        _ = ChangeMode(Descriptor(directory), OwnerAccess);
         foreach (var (name, type) in UnixEntries(directory)) {
             token.ThrowIfCancellationRequested();
             if (depth == 0 && name == marker) continue;
             if (type == DirectoryEntry) {
                 using var child = UnixHandle(OpenAt(Descriptor(directory), name, DirectoryFlags));
                 if (UnixMountIdentity(child) != mount) throw new InvalidDataException("mounted-scratch-content");
-                // Package caches make folders read-only. If this fails, removing an entry reports the reason.
-                _ = ChangeMode(Descriptor(child), OwnerAccess);
                 RemoveUnixContents(child, mount, marker, token, depth + 1);
                 Unlink(directory, name, AtRemoveDirectory);
             } else {

@@ -342,10 +342,18 @@ internal sealed partial class AgentService {
         ? waitingOn == HelperInputPending ? "hold" : "waiting"
         : waitingOn == HelperInputPending ? "resume" : null;
 
-    /// <summary>Deletes everything in the workspace this service created for one request, and nothing else.</summary>
+    /// <summary>Deletes everything but the marker in the workspace this service created for one request, and nothing else.</summary>
     internal static void EmptyWorkspace(string workspace, string requestId, long generation, CancellationToken stop) {
         if (Path.GetFileName(workspace) != WorkspaceName(requestId, generation)) throw new InvalidDataException("workspace-not-owned");
-        Reporting.OwnedDirectoryRemoval.Empty(workspace, stop);
+        Reporting.OwnedDirectoryRemoval.Empty(Path.GetFullPath(workspace), WorkspaceMarker, stream => {
+            // Another request's workspace moved to this path must not go with this one.
+            try {
+                using var marker = JsonDocument.Parse(stream);
+                if (marker.RootElement.GetProperty("requestId").GetString() == requestId &&
+                    marker.RootElement.GetProperty("generation").GetInt64() == generation) return;
+            } catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { }
+            throw new InvalidDataException("workspace-not-owned");
+        }, stop);
     }
 
     /// <summary>Retires a finished helper: its thread idle and archived, its workspace empty and removed. Content left in
@@ -421,7 +429,7 @@ internal sealed partial class AgentService {
             await Step("archived", (claude ? "claude-session-kept-" : "codex-archived-") + key).ConfigureAwait(false);
         }
         const string review = "workspace-content-review";
-        var marker = Path.Combine(workspace, ".ix-ledger-workspace.json");
+        var marker = Path.Combine(workspace, WorkspaceMarker);
         var content = Directory.Exists(workspace) &&
             Directory.EnumerateFileSystemEntries(workspace).Any(entry => !string.Equals(entry, marker, StringComparison.OrdinalIgnoreCase));
         // A program still has files open (Windows refuses to delete those), or another volume is mounted inside.
@@ -434,7 +442,8 @@ internal sealed partial class AgentService {
             }
             return;
         }
-        if (content) {
+        // The folder can also be read-only with nothing left in it, which emptying puts right before it is removed.
+        if (remove && Directory.Exists(workspace)) {
             // Someone may have reopened the helper since it was archived, and would be working in these files.
             if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, checkpoint).ConfigureAwait(false)) {
                 Log("retirement-checkpoint-unconfirmed", b.RequestId);
@@ -446,9 +455,10 @@ internal sealed partial class AgentService {
                 if (job.WaitingOn != blocked) await Step("waiting", "workspace-blocked-" + key, waitingOn: blocked).ConfigureAwait(false);
                 throw;
             }
-            Log("workspace-content-removed", b.RequestId + " " + workspace);
+            if (content) Log("workspace-content-removed", b.RequestId + " " + workspace);
         }
-        if (job.WaitingOn is review or blocked)
+        // Once the source is settled, only removing the folder itself can still be blocked; that wait ends when it is gone.
+        if (job.WaitingOn is review or blocked && !job.Evidence.ContainsKey("source-preserved"))
             await Step("resume", "workspace-empty-" + key, waitingOn: job.WaitingOn).ConfigureAwait(false);
         if (!job.Evidence.ContainsKey("source-preserved"))
             await Step("source-preserved", (remove ? "workspace-discarded-" : "workspace-empty-") + key, clean: true).ConfigureAwait(false);
@@ -461,9 +471,15 @@ internal sealed partial class AgentService {
                 Log("retirement-checkpoint-unconfirmed", b.RequestId);
                 return;
             }
-            if (File.Exists(marker)) File.Delete(marker);
-            if (Directory.Exists(workspace)) Directory.Delete(workspace);
-            if (job.WaitingOn == changed) await Step("resume", "workspace-confirmed-" + key, waitingOn: changed).ConfigureAwait(false);
+            try {
+                if (File.Exists(marker)) File.Delete(marker);
+                if (Directory.Exists(workspace)) Directory.Delete(workspace);
+            } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                if (job.WaitingOn != blocked) await Step("waiting", "workspace-blocked-" + key, waitingOn: blocked).ConfigureAwait(false);
+                throw;
+            }
+            if (job.WaitingOn is changed or blocked or review)
+                await Step("resume", "workspace-confirmed-" + key, waitingOn: job.WaitingOn).ConfigureAwait(false);
             await Step("workspace-released", "workspace-removed-" + key, clean: true).ConfigureAwait(false);
         }
         await Step("verified", "retired-" + key, clean: true).ConfigureAwait(false);

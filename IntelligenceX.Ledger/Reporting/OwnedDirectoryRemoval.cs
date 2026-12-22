@@ -6,12 +6,16 @@ namespace IntelligenceX.Ledger.Reporting;
 internal static partial class OwnedDirectoryRemoval {
     private const int MaximumDepth = 256;
 
-    /// <summary>Empties a directory that needs no identity marker. The directory itself stays.</summary>
-    internal static void Empty(string path, CancellationToken token) => Apply(path, null, "", finalizing: false, token);
+    /// <summary>Empties a directory whose name already proves who created it. The directory and its marker stay, so a
+    /// retry can check them again. A marker that is there is read through the held directory and has to pass
+    /// <paramref name="verify"/>; content may have removed it, so a missing one doesn't stop the removal.</summary>
+    internal static void Empty(string path, string marker, Action<Stream> verify, CancellationToken token) =>
+        Apply(path, null, marker, finalizing: false, token, verify);
 
-    internal static void Apply(string path, Guid? id, string marker, bool finalizing, CancellationToken token) {
-        if (OperatingSystem.IsWindows()) ApplyWindows(path, id, marker, finalizing, token);
-        else if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) ApplyUnix(path, id, marker, finalizing, token);
+    internal static void Apply(string path, Guid? id, string marker, bool finalizing, CancellationToken token,
+        Action<Stream>? verify = null) {
+        if (OperatingSystem.IsWindows()) ApplyWindows(path, id, marker, finalizing, verify, token);
+        else if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) ApplyUnix(path, id, marker, finalizing, verify, token);
         else throw new InvalidDataException("anchored-cleanup-unavailable");
     }
 

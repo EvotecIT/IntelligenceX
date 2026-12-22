@@ -694,12 +694,24 @@ public sealed class ArchiveCleanupTests : IDisposable {
             await pipe.WaitForExitAsync();
             Assert.Equal(0, pipe.ExitCode);
             File.SetUnixFileMode(readOnly, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            if (workspace) File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         }
 
         if (ticket is null) {
             Assert.Throws<InvalidDataException>(() => AgentService.EmptyWorkspace(outside, "help", 1, CancellationToken.None));
             AgentService.EmptyWorkspace(target, "help", 1, CancellationToken.None);
             Assert.Empty(Directory.EnumerateFileSystemEntries(target));
+
+            // Another request's workspace found at this path stays; this request's marker stays for the next attempt.
+            var marker = Path.Combine(target, AgentService.WorkspaceMarker);
+            var left = Path.Combine(target, "left.txt");
+            File.WriteAllText(left, "");
+            File.WriteAllText(marker, """{"requestId":"other","generation":1,"grantId":"g"}""");
+            Assert.Throws<InvalidDataException>(() => AgentService.EmptyWorkspace(target, "help", 1, CancellationToken.None));
+            Assert.True(File.Exists(left));
+            File.WriteAllText(marker, """{"requestId":"help","generation":1,"grantId":"g"}""");
+            AgentService.EmptyWorkspace(target, "help", 1, CancellationToken.None);
+            Assert.Equal([marker], Directory.EnumerateFileSystemEntries(target));
         } else {
             store.Apply(ticket.Id, "delete");
             store.Sweep(CancellationToken.None);

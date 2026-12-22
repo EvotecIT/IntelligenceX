@@ -7,6 +7,7 @@ namespace IntelligenceX.Ledger.Reporting;
 internal static partial class OwnedDirectoryRemoval {
     private const uint ListDirectory = 0x1;
     private const uint ReadAttributes = 0x80;
+    private const uint WriteAttributes = 0x100;
     private const uint DeleteAccess = 0x10000;
     private const uint SynchronizeAccess = 0x100000;
     private const uint OpenExisting = 3;
@@ -20,7 +21,8 @@ internal static partial class OwnedDirectoryRemoval {
     private const int NoMoreFiles = unchecked((int)0x80000006);
     private const int NoSuchFile = unchecked((int)0xC000000F);
 
-    private static void ApplyWindows(string path, Guid? id, string marker, bool finalizing, CancellationToken token) {
+    private static void ApplyWindows(string path, Guid? id, string marker, bool finalizing, Action<Stream>? verify,
+        CancellationToken token) {
         var root = Path.GetPathRoot(path) ?? throw new InvalidDataException("unsafe-cleanup-root");
         using var rootHandle = CreateFileW(root, ListDirectory | ReadAttributes, FileShare.Read, IntPtr.Zero,
             OpenExisting, OpenDirectoryOrFile | OpenReparsePoint, IntPtr.Zero);
@@ -40,6 +42,12 @@ internal static partial class OwnedDirectoryRemoval {
             CheckWindowsEntry(target, directory: true);
             var entries = WindowsEntryNames(target);
             if (id is not { } expected) {
+                if (entries.Contains(marker, StringComparer.Ordinal)) {
+                    using var held = OpenWindowsEntry(target, marker, delete: false);
+                    CheckWindowsEntry(held, directory: false);
+                    using var stream = new FileStream(held, FileAccess.Read);
+                    verify?.Invoke(stream);
+                }
                 RemoveWindowsContents(target, entries, marker, token, 0);
                 return;
             }
@@ -81,7 +89,7 @@ internal static partial class OwnedDirectoryRemoval {
                 Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = parent.DangerousGetHandle(),
                 ObjectName = pointer, Attributes = DontReparse
             };
-            var access = ListDirectory | ReadAttributes | SynchronizeAccess | (delete ? DeleteAccess : 0);
+            var access = ListDirectory | ReadAttributes | SynchronizeAccess | (delete ? DeleteAccess | WriteAttributes : 0);
             var status = NtCreateFile(out var handle, access, ref attributes, out _, IntPtr.Zero, 0,
                 FileShare.Read, 1, OpenReparsePoint | SynchronousIo, IntPtr.Zero, 0);
             GC.KeepAlive(parent);
@@ -159,9 +167,18 @@ internal static partial class OwnedDirectoryRemoval {
         const int extendedDispositionInformation = 21;
         uint deletePosixIgnoringReadOnly = 0x1 | 0x2 | 0x10;
         if (SetFileInformationByHandle(entry, extendedDispositionInformation, ref deletePosixIgnoringReadOnly, sizeof(uint))) return;
-        // Volumes without the extended form (such as exFAT) still support the original one.
+        // Volumes without the extended form (such as exFAT) still support the original one, once the entry is writable.
         if (Marshal.GetLastPInvokeError() is not (InvalidFunction or NotSupported or InvalidParameter))
             throw WindowsError(Marshal.GetLastPInvokeError());
+        const int basicInformation = 0;
+        var attributes = WindowsAttributes(entry);
+        if (attributes.HasFlag(FileAttributes.ReadOnly)) {
+            attributes &= ~FileAttributes.ReadOnly;
+            // Zero leaves a time as it is, and zero attributes would mean no change, so an entry with none left is normal.
+            var writable = new FileBasicInformation { Attributes = attributes == 0 ? FileAttributes.Normal : attributes };
+            if (!SetFileInformationByHandle(entry, basicInformation, ref writable, Marshal.SizeOf<FileBasicInformation>()))
+                throw WindowsError(Marshal.GetLastPInvokeError());
+        }
         const int dispositionInformation = 4;
         byte delete = 1;
         if (!SetFileInformationByHandle(entry, dispositionInformation, ref delete, sizeof(byte)))
@@ -195,6 +212,15 @@ internal static partial class OwnedDirectoryRemoval {
         internal uint ReparseTag;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileBasicInformation {
+        internal long CreationTime;
+        internal long LastAccessTime;
+        internal long LastWriteTime;
+        internal long ChangeTime;
+        internal FileAttributes Attributes;
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
     private static extern SafeFileHandle CreateFileW(string fileName, uint desiredAccess, FileShare shareMode,
         IntPtr securityAttributes, uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
@@ -211,6 +237,10 @@ internal static partial class OwnedDirectoryRemoval {
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, ref uint flags, int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, ref FileBasicInformation basic, int size);
 
     [DllImport("ntdll.dll")]
     private static extern int NtCreateFile(out SafeFileHandle handle, uint access, ref ObjectAttributes attributes,
