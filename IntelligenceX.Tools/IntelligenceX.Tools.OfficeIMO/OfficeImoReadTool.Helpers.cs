@@ -11,6 +11,11 @@ using IntelligenceX.Tools.Common;
 
 #if OFFICEIMO_ENABLED
 using OfficeIMO.Reader;
+using OfficeIMO.Reader.Excel;
+using OfficeIMO.Reader.Markdown;
+using OfficeIMO.Reader.Pdf;
+using OfficeIMO.Reader.PowerPoint;
+using OfficeIMO.Reader.Word;
 #endif
 
 namespace IntelligenceX.Tools.OfficeIMO;
@@ -112,6 +117,17 @@ public sealed partial class OfficeImoReadTool : OfficeImoToolBase, ITool {
     private static ReaderOptions CreateReaderOptions(
         long maxInputBytes,
         int maxChars,
+        int maxTableRows) {
+        return new ReaderOptions {
+            MaxInputBytes = maxInputBytes,
+            MaxChars = maxChars,
+            MaxTableRows = maxTableRows,
+            ComputeHashes = true
+            // Keep OpenXmlMaxCharactersInPart default from OfficeIMO.Reader for safety.
+        };
+    }
+
+    private static OfficeDocumentReader CreateDocumentReader(
         int maxTableRows,
         string? excelSheetName,
         string? excelA1Range,
@@ -119,19 +135,19 @@ public sealed partial class OfficeImoReadTool : OfficeImoToolBase, ITool {
         bool includeWordFootnotes,
         bool includePptNotes,
         bool markdownChunkByHeadings) {
-        return new ReaderOptions {
-            MaxInputBytes = maxInputBytes,
-            MaxChars = maxChars,
-            MaxTableRows = maxTableRows,
-            ExcelSheetName = excelSheetName,
-            ExcelA1Range = excelA1Range,
-            ExcelHeadersInFirstRow = excelHeadersInFirstRow,
-            IncludeWordFootnotes = includeWordFootnotes,
-            IncludePowerPointNotes = includePptNotes,
-            MarkdownChunkByHeadings = markdownChunkByHeadings,
-            ComputeHashes = true
-            // Keep OpenXmlMaxCharactersInPart default from OfficeIMO.Reader for safety.
-        };
+        return new OfficeDocumentReaderBuilder()
+            .AddPlainTextHandlers()
+            .AddWordHandler(new ReaderWordOptions { IncludeFootnotes = includeWordFootnotes })
+            .AddExcelHandler(new ReaderExcelOptions {
+                SheetName = excelSheetName,
+                A1Range = excelA1Range,
+                HeadersInFirstRow = excelHeadersInFirstRow,
+                ChunkRows = maxTableRows
+            })
+            .AddPowerPointHandler(new ReaderPowerPointOptions { IncludeNotes = includePptNotes })
+            .AddMarkdownHandler(new ReaderMarkdownOptions { ChunkByHeadings = markdownChunkByHeadings })
+            .AddPdfHandler()
+            .Build();
     }
 
     private static ReaderFolderOptions CreateFolderOptions(

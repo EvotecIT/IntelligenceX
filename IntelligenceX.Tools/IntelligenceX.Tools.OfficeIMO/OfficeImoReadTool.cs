@@ -222,6 +222,8 @@ public sealed partial class OfficeImoReadTool : OfficeImoToolBase, ITool {
         var readerOptions = CreateReaderOptions(
             maxInputBytes: maxInputBytes,
             maxChars: maxChars,
+            maxTableRows: maxTableRows);
+        var documentReader = CreateDocumentReader(
             maxTableRows: maxTableRows,
             excelSheetName: excelSheetName,
             excelA1Range: excelA1Range,
@@ -247,7 +249,7 @@ public sealed partial class OfficeImoReadTool : OfficeImoToolBase, ITool {
             maxTotalBytes: maxTotalBytes,
             normalizedExtensions: normalizedExt);
 
-        var projected = OfficeDocumentReader.Default.ReadPathDocumentsDetailed(
+        var projected = documentReader.ReadPathDocumentsDetailed(
             path: fullPath,
             folderOptions: folderOptions,
             options: readerOptions,

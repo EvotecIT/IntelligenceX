@@ -524,10 +524,68 @@ public class OfficeImoReadToolTests {
         }
     }
 
+    [Theory]
+    [InlineData("guide.md")]
+    [InlineData("guide.docx")]
+    public async Task OfficeImoRead_ReturnsDocumentText(string fileName) {
+        const string Expected = "Restart the print spooler.";
+        var root = await ReadGeneratedDocumentAsync(fileName, path => {
+            if (fileName.EndsWith(".md", StringComparison.Ordinal)) {
+                File.WriteAllText(path, "# Guide\n\n" + Expected);
+                return;
+            }
+
+            using var document = global::OfficeIMO.Word.WordDocument.Create(path);
+            document.AddParagraph(Expected);
+            document.Save();
+        });
+
+        Assert.Contains(
+            root.GetProperty("chunks").EnumerateArray(),
+            chunk => (chunk.GetProperty("text").GetString() ?? string.Empty).Contains(Expected, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OfficeImoRead_ExcelSheetAndRange_LimitWhatIsRead() {
+        var root = await ReadGeneratedDocumentAsync("book.xlsx", static path => {
+            using var document = global::OfficeIMO.Excel.ExcelDocument.Create(path);
+            foreach (var name in new[] { "First", "Second" }) {
+                document.AddSheet(name).SetValues(new (int Row, int Column, object Value)[] {
+                    (1, 1, "Header"),
+                    (2, 1, name + "-inside"),
+                    (3, 1, name + "-outside")
+                });
+            }
+
+            document.Save();
+        }, new JsonObject().Add("excel_sheet_name", "Second").Add("excel_a1_range", "A1:A2"));
+
+        var text = root.GetProperty("chunks").GetRawText();
+        Assert.Contains("Second-inside", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Second-outside", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("First-inside", text, StringComparison.Ordinal);
+    }
+
+    private static async Task<JsonElement> ReadGeneratedDocumentAsync(string fileName, Action<string> write, JsonObject? arguments = null) {
+        var tempRoot = Directory.CreateTempSubdirectory("ix-officeimo-read-").FullName;
+        try {
+            var path = Path.Combine(tempRoot, fileName);
+            write(path);
+            var options = new OfficeImoToolOptions();
+            options.AllowedRoots.Add(tempRoot);
+            var json = await new OfficeImoReadTool(options).InvokeAsync((arguments ?? new JsonObject()).Add("path", path), CancellationToken.None);
+            using var document = JsonDocument.Parse(json);
+            Assert.True(document.RootElement.GetProperty("ok").GetBoolean(), json);
+            return document.RootElement.Clone();
+        } finally {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     [Fact]
     public void OfficeImoRead_ProjectDocuments_PromotesSourceWarningsToTopLevelWarnings() {
-        var sourceType = Type.GetType("OfficeIMO.Reader.ReaderSourceDocument, OfficeIMO.Reader", throwOnError: true)!;
-        var chunkType = Type.GetType("OfficeIMO.Reader.ReaderChunk, OfficeIMO.Reader", throwOnError: true)!;
+        var sourceType = Type.GetType("OfficeIMO.Reader.ReaderSourceDocument, OfficeIMO.Reader.Core", throwOnError: true)!;
+        var chunkType = Type.GetType("OfficeIMO.Reader.ReaderChunk, OfficeIMO.Reader.Core", throwOnError: true)!;
         var source = Activator.CreateInstance(sourceType)!;
         sourceType.GetProperty("Path")!.SetValue(source, "example.md");
         sourceType.GetProperty("Parsed")!.SetValue(source, true);

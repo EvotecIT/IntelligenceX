@@ -44,7 +44,7 @@ These are the preferred building blocks for tool packs (so behavior is consisten
   - `IntelligenceX` (the tool contract), and
   - its own runtime dependencies (MailKit, etc.).
 - Windows-only capabilities must be isolated by:
-  - separate package and `net8.0-windows` target (or runtime OS checks), and
+  - separate package and `net10.0-windows` target (or runtime OS checks), and
   - no transitive dependency pulled into cross-platform packs.
 
 ## AOT guidance

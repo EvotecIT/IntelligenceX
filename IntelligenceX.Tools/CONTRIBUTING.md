@@ -17,8 +17,9 @@ This repo contains **tool packs**: optional libraries implementing `ITool` for I
 
 ## Target frameworks
 
-- Default: `net8.0;net10.0`
-- Windows-only tools: use a separate pack and target `net8.0-windows;net10.0-windows` (preferred).
+- Default: `net10.0`
+- Windows-only tools: use a separate pack and target `net10.0-windows` (preferred).
+- `net8.0` is no longer supported. Remove it from a project when you change that project.
 
 ## How to add a pack
 

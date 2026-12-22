@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ADPlayground.Monitoring.Probes;
 using ADPlayground.Monitoring.Probes.Adfs;
 using ADPlayground.Monitoring.Probes.EntraConnect;
+using ADPlayground.Monitoring.Probes.Pki;
 using ADPlayground.Monitoring.Probes.SqlServer;
 using ADPlayground.Monitoring.Probes.WindowsBackup;
+using CertNoob.Monitoring;
 using IntelligenceX.Json;
 using IntelligenceX.Tools.Common;
 
@@ -14,13 +17,14 @@ namespace IntelligenceX.Tools.ADPlayground;
 
 public sealed partial class AdMonitoringProbeRunTool {
     private static bool IsEngineOwnedTargetResolutionProbe(string normalizedKind) {
-        return normalizedKind is AdfsProbeKind or EntraConnectProbeKind or SqlServerProbeKind or WindowsBackupProbeKind;
+        return normalizedKind is AdfsProbeKind or EntraConnectProbeKind or PkiProbeKind or SqlServerProbeKind or WindowsBackupProbeKind;
     }
 
     private static int ResolveDefaultTimeoutMs(string normalizedKind, int fallback) {
         return normalizedKind switch {
             AdfsProbeKind => 20_000,
             EntraConnectProbeKind => 15_000,
+            PkiProbeKind => 120_000,
             SqlServerProbeKind => 10_000,
             WindowsBackupProbeKind => 15_000,
             _ => fallback
@@ -31,6 +35,7 @@ public sealed partial class AdMonitoringProbeRunTool {
         return normalizedKind switch {
             AdfsProbeKind => 2,
             EntraConnectProbeKind => 2,
+            PkiProbeKind => 2,
             WindowsBackupProbeKind => 2,
             _ => fallback
         };
@@ -46,6 +51,10 @@ public sealed partial class AdMonitoringProbeRunTool {
         bool includeTrusts,
         string? domainController,
         DirectoryDiscoveryFallback discoveryFallback) {
+        if (normalizedKind == PkiProbeKind && !string.IsNullOrWhiteSpace(domainController)) {
+            return "pki does not support domain_controller; use domain_name or forest_name to choose the forest, or list CAs in targets as host\\CA name.";
+        }
+
         if (!IsEngineOwnedTargetResolutionProbe(normalizedKind) || resolvedTargets.Count > 0) {
             return null;
         }
@@ -62,6 +71,12 @@ public sealed partial class AdMonitoringProbeRunTool {
                 discoveryFallback)
                 ? null
                 : "sql_server requires at least one explicit target or Active Directory SPN discovery scope.";
+        }
+
+        if (normalizedKind == PkiProbeKind) {
+            return ShouldDiscoverAuthorities(resolvedTargets, domainName, forestName, discoveryFallback)
+                ? null
+                : "pki requires at least one CA in targets (host\\CA name), domain_name, forest_name, or a discovery_fallback other than none.";
         }
 
         return normalizedKind + " requires at least one explicit target or domain_controller.";
@@ -100,7 +115,7 @@ public sealed partial class AdMonitoringProbeRunTool {
             retryDelay: retryDelay,
             maxConcurrency: maxConcurrency,
             discoveryFallback: discoveryFallback);
-        var runner = ProbeRunnerCatalog.Create(definition.Type);
+        var runner = ProbeRunnerCatalog.Create(definition.Type, pkiReader: new PkiAuthorityReader());
         return runner.ExecuteAsync(definition, cancellationToken);
     }
 
@@ -134,6 +149,16 @@ public sealed partial class AdMonitoringProbeRunTool {
             EntraConnectProbeKind => new EntraConnectProbeDefinition {
                 Targets = CopyTargets(resolvedTargets),
                 QueryTimeout = timeout,
+                MaxConcurrency = maxConcurrency
+            },
+            PkiProbeKind => new PkiProbeDefinition {
+                Targets = CopyTargets(resolvedTargets),
+                DiscoverFromActiveDirectory = ShouldDiscoverAuthorities(resolvedTargets, domainName, forestName, discoveryFallback),
+                Domain = domainName ?? forestName,
+                CheckHostService = ToolArgs.GetBoolean(arguments, "pki_check_host_service", defaultValue: false),
+                CheckDiskSpace = ToolArgs.GetBoolean(arguments, "pki_check_disk_space", defaultValue: false),
+                CheckBackup = ToolArgs.GetBoolean(arguments, "pki_check_backup", defaultValue: false),
+                CheckDatabase = ToolArgs.GetBoolean(arguments, "pki_check_database", defaultValue: false),
                 MaxConcurrency = maxConcurrency
             },
             SqlServerProbeKind => new SqlServerProbeDefinition {
@@ -183,6 +208,27 @@ public sealed partial class AdMonitoringProbeRunTool {
         definition.Retries = retries;
         definition.RetryDelay = retryDelay;
         return definition;
+    }
+
+    private static bool ShouldDiscoverAuthorities(
+        IReadOnlyList<string> resolvedTargets,
+        string? domainName,
+        string? forestName,
+        DirectoryDiscoveryFallback discoveryFallback) {
+        return resolvedTargets.Count == 0
+               && (!string.IsNullOrWhiteSpace(domainName)
+                   || !string.IsNullOrWhiteSpace(forestName)
+                   || discoveryFallback != DirectoryDiscoveryFallback.None);
+    }
+
+    /// <summary>CA host names for follow-up tools. PKI targets are host\CA name strings, and failed discovery has no host.</summary>
+    internal static IReadOnlyList<string> ResolvePkiHosts(ProbeResult result) {
+        return (result.Children ?? new List<ProbeResult>())
+            .Where(static child => child.Metadata?.ContainsKey("CertificationAuthority") == true)
+            .Select(static child => (child.Target ?? string.Empty).Trim())
+            .Where(static host => host.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     private static bool IsSqlDiscoveryEnabled(

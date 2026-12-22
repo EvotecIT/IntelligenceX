@@ -64,7 +64,7 @@ and can resolve engine sources from configured local roots when needed.
 - `IntelligenceX.Tools.OfficeIMO`
   - Read-only ingestion for Word/Excel/PowerPoint/Markdown into normalized chunks
   - Includes `officeimo_pack_info` and `officeimo_read`
-  - Engine-first via `OfficeIMO.Reader` (local sibling or NuGet package)
+  - Engine-first via the `OfficeIMO.Reader.*` NuGet packages (or an OfficeIMO checkout with `UseLocalOfficeImoProjects=true`)
   - Docs: `Docs/OfficeIMO.md`
 
 ## Model-facing contract
@@ -86,7 +86,7 @@ and can resolve engine sources from configured local roots when needed.
 See `CONTRIBUTING.md` for:
 - naming conventions
 - dependency rules
-- Windows-only guidance (`net8.0-windows`/OS checks)
+- Windows-only guidance (`net10.0-windows`/OS checks)
 
 ## Tool Output Contract
 

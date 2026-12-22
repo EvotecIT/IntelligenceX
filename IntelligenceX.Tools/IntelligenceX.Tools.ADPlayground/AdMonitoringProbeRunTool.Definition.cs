@@ -17,6 +17,7 @@ namespace IntelligenceX.Tools.ADPlayground;
 public sealed partial class AdMonitoringProbeRunTool {
     private const string AdfsProbeKind = "adfs";
     private const string EntraConnectProbeKind = "entra_connect";
+    private const string PkiProbeKind = "pki";
     private const string SqlServerProbeKind = "sql_server";
     private const string WindowsBackupProbeKind = "windows_backup";
     private const int DefaultTimeoutMs = 5000;
@@ -44,6 +45,7 @@ public sealed partial class AdMonitoringProbeRunTool {
         "windows_update",
         AdfsProbeKind,
         EntraConnectProbeKind,
+        PkiProbeKind,
         SqlServerProbeKind,
         WindowsBackupProbeKind
     };
@@ -104,14 +106,14 @@ public sealed partial class AdMonitoringProbeRunTool {
 
     private static readonly ToolDefinition DefinitionValue = new(
         "ad_monitoring_probe_run",
-        "Run an AD monitoring probe through ADPlayground.Monitoring, including AD FS, Entra Connect, SQL Server, and Windows Backup probes, with probe-appropriate target discovery.",
+        "Run an AD monitoring probe through ADPlayground.Monitoring, including AD FS, Entra Connect, certificate services (AD CS), SQL Server, and Windows Backup probes, with probe-appropriate target discovery.",
         ToolSchema.Object(
                 ("probe_kind", ToolSchema.String("Probe kind to execute.").Enum(ProbeKinds)),
                 ("directory_probe_kind", ToolSchema.String("Directory probe kind (required when probe_kind=directory).").Enum(DirectoryProbeKinds)),
                 ("name", ToolSchema.String("Optional probe execution name. If omitted, a generated name is used.")),
-                ("targets", ToolSchema.Array(ToolSchema.String(), "Optional explicit target hosts. When omitted, only probe kinds that support discovery derive targets from domain/forest/include filters.")),
+                ("targets", ToolSchema.Array(ToolSchema.String(), "Optional explicit target hosts (for pki: CA configuration strings such as host\\CA name). When omitted, only probe kinds that support discovery derive targets from domain/forest/include filters.")),
                 ("url", ToolSchema.String("HTTPS only: optional endpoint URL/host/host:port.")),
-                ("domain_controller", ToolSchema.String("Optional DC host shortcut. Directory probes can use it as a target; SQL Server SPN discovery uses it only as the LDAP discovery server.")),
+                ("domain_controller", ToolSchema.String("Optional DC host shortcut. Directory probes can use it as a target; SQL Server SPN discovery uses it only as the LDAP discovery server. Not supported by pki.")),
                 ("domain_name", ToolSchema.String("Optional DNS domain scope used for discovery and probe defaults.")),
                 ("forest_name", ToolSchema.String("Optional forest scope used for discovery.")),
                 ("include_domains", ToolSchema.Array(ToolSchema.String(), "Optional include-domain filter for discovery.")),
@@ -166,6 +168,10 @@ public sealed partial class AdMonitoringProbeRunTool {
                 ("adfs_monitor_web_application_proxy", ToolSchema.Boolean("AD FS only: also inspect Web Application Proxy service state.")),
                 ("adfs_federation_service_host", ToolSchema.String("AD FS only: optional federation service host for metadata and TLS checks.")),
                 ("adfs_check_federation_metadata", ToolSchema.Boolean("AD FS only: require the federation metadata endpoint. Default true.")),
+                ("pki_check_host_service", ToolSchema.Boolean("PKI only: read the CertSvc service state over WMI; needs remote WMI rights on the CA host. Default false.")),
+                ("pki_check_disk_space", ToolSchema.Boolean("PKI only: check free space for the CA database; needs remote registry and WMI on the CA host. Default false.")),
+                ("pki_check_backup", ToolSchema.Boolean("PKI only: check when the CA database was last backed up; needs remote registry on the CA host. Default false.")),
+                ("pki_check_database", ToolSchema.Boolean("PKI only: read the CA database for expiring certificates, issuance, and pending, failed, or revoked requests; needs Read on the CA. Default false.")),
                 ("sql_discover_from_active_directory", ToolSchema.Boolean("SQL Server only: discover instances from MSSQLSvc SPNs instead of treating domain controllers as SQL targets.")),
                 ("sql_database", ToolSchema.String("SQL Server only: database used for connection-level checks. Default master.")),
                 ("sql_integrated_security", ToolSchema.Boolean("SQL Server only: use the current process identity. Default true.")),

@@ -166,6 +166,7 @@ public class SystemAdMonitoringParityTests {
 
         Assert.False(probeKinds["adfs"].GetProperty("supports_scope_discovery").GetBoolean());
         Assert.False(probeKinds["entra_connect"].GetProperty("supports_scope_discovery").GetBoolean());
+        Assert.True(probeKinds["pki"].GetProperty("supports_scope_discovery").GetBoolean());
         Assert.True(probeKinds["sql_server"].GetProperty("supports_scope_discovery").GetBoolean());
         Assert.False(probeKinds["windows_backup"].GetProperty("supports_scope_discovery").GetBoolean());
     }
@@ -182,6 +183,7 @@ public class SystemAdMonitoringParityTests {
 
         Assert.Contains("adfs", enumValues, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("entra_connect", enumValues, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("pki", enumValues, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("sql_server", enumValues, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("windows_backup", enumValues, StringComparer.OrdinalIgnoreCase);
         Assert.NotNull(properties.GetObject("sql_discover_from_active_directory"));
@@ -192,6 +194,7 @@ public class SystemAdMonitoringParityTests {
     [Theory]
     [InlineData("adfs", typeof(global::ADPlayground.Monitoring.Probes.Adfs.AdfsProbeDefinition))]
     [InlineData("entra_connect", typeof(global::ADPlayground.Monitoring.Probes.EntraConnect.EntraConnectProbeDefinition))]
+    [InlineData("pki", typeof(global::ADPlayground.Monitoring.Probes.Pki.PkiProbeDefinition))]
     [InlineData("sql_server", typeof(global::ADPlayground.Monitoring.Probes.SqlServer.SqlServerProbeDefinition))]
     [InlineData("windows_backup", typeof(global::ADPlayground.Monitoring.Probes.WindowsBackup.WindowsBackupProbeDefinition))]
     public void BuildEnterpriseProbeDefinition_ShouldUseEngineOwnedTypedDefinition(string probeKind, Type expectedType) {
@@ -282,6 +285,59 @@ public class SystemAdMonitoringParityTests {
         using var document = JsonDocument.Parse(json);
         Assert.Equal("invalid_argument", document.RootElement.GetProperty("error_code").GetString());
         Assert.Contains("requires at least one explicit target", document.RootElement.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("discovery_fallback", "none", "requires at least one CA")]
+    [InlineData("domain_controller", "dc01.example.test", "does not support domain_controller")]
+    public async Task AdMonitoringProbeRunTool_PkiWithUnusableScope_ShouldFailFast(string argument, string value, string expected) {
+        var tool = new AdMonitoringProbeRunTool(new ActiveDirectoryToolOptions());
+
+        var json = await tool.InvokeAsync(
+            new JsonObject().Add("probe_kind", "pki").Add(argument, value),
+            CancellationToken.None);
+
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal("invalid_argument", document.RootElement.GetProperty("error_code").GetString());
+        Assert.Contains(expected, document.RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null, "example.test", true)]
+    [InlineData("ca01.example.test\\Example CA", "example.test", false)]
+    public void BuildEnterpriseProbeDefinition_PkiDiscoversOnlyWithoutTargetsAndKeepsPrivilegedChecksOff(string? target, string domain, bool discovers) {
+        var definition = Assert.IsType<global::ADPlayground.Monitoring.Probes.Pki.PkiProbeDefinition>(
+            AdMonitoringProbeRunTool.BuildEnterpriseProbeDefinition(
+                normalizedKind: "pki",
+                arguments: null,
+                name: "ix-pki",
+                resolvedTargets: target is null ? Array.Empty<string>() : new[] { target },
+                domainName: domain,
+                forestName: null,
+                includeDomains: Array.Empty<string>(),
+                excludeDomains: Array.Empty<string>(),
+                includeTrusts: false,
+                domainController: null,
+                timeout: TimeSpan.FromSeconds(120),
+                retries: 0,
+                retryDelay: TimeSpan.FromMilliseconds(250),
+                maxConcurrency: 2));
+
+        Assert.Equal(discovers, definition.DiscoverFromActiveDirectory);
+        Assert.Equal(domain, definition.Domain);
+        Assert.False(definition.CheckHostService || definition.CheckDiskSpace || definition.CheckBackup || definition.CheckDatabase);
+    }
+
+    [Fact]
+    public void ResolvePkiHosts_ReturnsCaHostsAndSkipsFailedDiscovery() {
+        var result = new global::ADPlayground.Monitoring.Probes.ProbeResult {
+            Children = new List<global::ADPlayground.Monitoring.Probes.ProbeResult> {
+                new() { Target = "directory" },
+                new() { Target = "ca01.example.test", Metadata = new Dictionary<string, string> { ["CertificationAuthority"] = "ca01.example.test\\Example CA" } }
+            }
+        };
+
+        Assert.Equal(new[] { "ca01.example.test" }, AdMonitoringProbeRunTool.ResolvePkiHosts(result));
     }
 
     [Fact]
