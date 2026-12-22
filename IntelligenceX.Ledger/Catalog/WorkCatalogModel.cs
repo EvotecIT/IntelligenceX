@@ -50,6 +50,8 @@ public sealed record WorkBoardSettings {
     public string[] WaitingStatuses { get; init; } = ["Waiting for owner"];
     /// <summary>Next-actor or hold-reason values that mean the task waits for Przemek.</summary>
     public string[] WaitingMarkers { get; init; } = ["Przemek", "Human decision", "Acceptance"];
+    /// <summary>Next-actor or hold-reason values that ask a person to accept the result, which a merge doesn't settle.</summary>
+    public string[] AcceptanceMarkers { get; init; } = ["Acceptance"];
 
     internal long[] FieldIds() => new long?[] { StatusFieldId, AgentFieldId, MachineFieldId, WorkRepoFieldId, BranchFieldId,
         PullRequestFieldId, NextActorFieldId, HoldReasonFieldId }.OfType<long>().Distinct().ToArray();

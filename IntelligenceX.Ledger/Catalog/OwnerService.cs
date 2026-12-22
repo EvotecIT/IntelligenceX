@@ -41,7 +41,11 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
-    // A linked merge never overrides a pending human acceptance step.
+    /// <summary>The board still names a person, but the work it links to has merged.</summary>
+    internal const string WaitingAfterMerge = "board-waiting-after-merge";
+
+    // A linked merge never hides a board hold. It is reported apart from open requests, unless the hold is for
+    // acceptance or the assigned session is asking something now.
     internal static TaskVerdictRow WithBoardContext(TaskVerdictRow row, CatalogBoardItem item, WorkBoardSettings config) {
         var waiting = !string.IsNullOrWhiteSpace(item.NextActor)
             ? config.WaitingMarkers.Contains(item.NextActor, StringComparer.OrdinalIgnoreCase)
@@ -52,7 +56,11 @@ internal sealed class OwnerService(WorkCatalogService? catalog, LedgerRuntime ru
             row = row with { Verdict = "waiting-on-collaborator", Reason = "assigned-to-collaborator" };
         var link = row.Url ?? $"https://github.com/orgs/{config.Organization}/projects/{config.ProjectNumber}?pane=issue&itemId={item.Id}";
         return waiting && row.Reason != "issue-closed-board-open" && !item.Archived && !config.DoneStatuses.Contains(item.Status, StringComparer.OrdinalIgnoreCase) ?
-            row with { Url = link, Verdict = TaskVerdicts.WaitingOnYou, Reason = "board-waiting-for-you" } : row with { Url = link };
+            row with { Url = link, Verdict = TaskVerdicts.WaitingOnYou, Reason = Merged() ? WaitingAfterMerge : "board-waiting-for-you" } : row with { Url = link };
+
+        bool Merged() => row.Reason is "pull-requests-merged" or "pull-request-merged-board-open" && row.SessionVerdict != "needs-you" &&
+            !config.AcceptanceMarkers.Contains(item.NextActor, StringComparer.OrdinalIgnoreCase) &&
+            !config.AcceptanceMarkers.Contains(item.HoldReason, StringComparer.OrdinalIgnoreCase);
     }
 
     internal async Task<OwnerDashboard> ReadAsync(string? repo, string? id, CancellationToken token) {
