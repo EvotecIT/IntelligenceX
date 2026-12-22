@@ -211,6 +211,27 @@ public sealed class CoordinationLifecycleTests {
     }
 
     [Fact]
+    public void OnlyTheRequesterCanDiscardAFinishedHelpersWorkspaceAndRepeatingItChangesNothing() {
+        var state = CreateState(); var e = new CoordinationEngine(state, Now);
+        var work = e.Submit(Help(), Requester);
+        var binding = Start(e, state, work);
+        Assert.Equal("removal-helper-not-finished", Assert.Throws<CoordinationConflictException>(() =>
+            e.RequestWorkspaceRemoval("help", Requester)).Message);
+        e.Receipt("help", "terminal", Execution(work, "result"), HelperHost);
+        e.Retire(new(binding, "waiting", "content", WaitingOn: "workspace-content-review"), HelperHost);
+        foreach (var other in new[] { HelperHost, Requester with { Id = "someone-else" } })
+            Assert.Equal("removal-owner-conflict", Assert.Throws<CoordinationConflictException>(() =>
+                e.RequestWorkspaceRemoval("help", other)).Message);
+        var requested = e.RequestWorkspaceRemoval("help", Requester);
+        Assert.Equal(Requester.Id, requested.Evidence[CoordinationRetirement.RemovalRequested]);
+        Assert.Equal("workspace-content-review", requested.WaitingOn);
+        Assert.Same(requested, e.RequestWorkspaceRemoval("help", Requester));
+        e.Retire(new(binding, "resume", "removed", WaitingOn: "workspace-content-review"), HelperHost);
+        Clean(e, binding);
+        Assert.NotNull(e.RequestWorkspaceRemoval("help", Requester).CompletedAtUtc);
+    }
+
+    [Fact]
     public void ProcessReleaseAndArchiveAreIndependentRequiredCleanupEvidence() {
         var state = CreateState(); var e = new CoordinationEngine(state, Now); var binding = Finish(e, state);
         e.Retire(new(binding, "source-preserved", "source", false, false), HelperHost);

@@ -61,7 +61,7 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
             var prior = Owned(Read(id), owner);
             if (prior.State == "allocating") return CompleteAllocation(prior);
             if (prior.State == "allocated") {
-                CheckDirectory(prior.Path, 0);
+                CheckDirectory(prior.Path);
                 VerifyMarker(prior.Path, id);
             }
             return prior;
@@ -85,7 +85,7 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
                 if (OperatingSystem.IsWindows()) Directory.CreateDirectory(staging);
                 else Directory.CreateDirectory(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
-            CheckDirectory(staging, 0);
+            CheckDirectory(staging);
             // A crash between CreateNew and Write can leave an empty marker. Never write through an existing file.
             var entries = Directory.EnumerateFileSystemEntries(staging).Take(2).ToArray();
             var markerPath = Path.Combine(staging, Marker);
@@ -102,7 +102,7 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
             Directory.Move(staging, intent.Path);
         }
         if (ArchiveCleanupStore.PathState(staging) != "absent") throw new InvalidDataException("scratch-path-occupied");
-        CheckDirectory(intent.Path, 0);
+        CheckDirectory(intent.Path);
         VerifyMarker(intent.Path, id);
         return Save(intent with { State = "allocated", Next = "Use this directory. When finished, request cleanup delete with this ID." });
     }
@@ -166,12 +166,10 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         }
 
         try {
-            // Validate the entire tree before moving it. The rename claims the exact original path, so a newly
+            // The rename claims the exact original path, so a newly
             // created directory at that path is never used for deletion of a partially completed request.
             if (pathState == "directory-present") {
                 if (claimed) throw new InvalidDataException("claim-not-confirmed");
-                VerifyMarker(target, id);
-                Inspect(target, token);
                 VerifyMarker(target, id);
                 Save(View(id, "claiming", "Ledger is claiming this directory for removal."));
                 Directory.Move(target, retiring);
@@ -179,13 +177,12 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
             }
             if (!finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present") {
                 Save(View(id, "deleting", "Ledger is removing the claimed scratch directory."));
-                Inspect(retiring, token);
-                ScratchDirectoryRemoval.Apply(retiring, id, Marker, finalizing: false, token);
+                OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: false, token);
                 Save(View(id, "finalizing", "Ledger is removing the identity marker and the empty directory."));
                 finalizing = true;
             }
             if (finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present")
-                ScratchDirectoryRemoval.Apply(retiring, id, Marker, finalizing: true, token);
+                OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: true, token);
             if (ArchiveCleanupStore.PathState(target) != "absent" || ArchiveCleanupStore.PathState(retiring) != "absent")
                 throw new InvalidDataException("removal-unconfirmed");
             Save(View(id, "deleted", "No further action."));
@@ -200,18 +197,6 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         }
     }
 
-    private static void Inspect(string path, CancellationToken token, int depth = 0) {
-        CheckDirectory(path, depth);
-        foreach (var entry in Directory.EnumerateFileSystemEntries(path)) {
-            token.ThrowIfCancellationRequested();
-            var attributes = File.GetAttributes(entry);
-            if (attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException("linked-content");
-            if (Path.GetFileName(entry).Equals(".git", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("git-checkout-present");
-            if (attributes.HasFlag(FileAttributes.Directory)) Inspect(entry, token, depth + 1);
-        }
-    }
-
     private static void VerifyMarker(string path, Guid id) {
         var marker = new FileInfo(Path.Combine(path, Marker));
         if (!marker.Exists || marker.Length != 16 || marker.Attributes.HasFlag(FileAttributes.ReparsePoint))
@@ -222,11 +207,8 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         if (new Guid(bytes) != id || stream.ReadByte() != -1) throw new InvalidDataException("scratch-identity-changed");
     }
 
-    private static void CheckDirectory(string path, int depth) {
-        if (depth > 64) throw new InvalidDataException("directory-too-deep");
+    private static void CheckDirectory(string path) {
         if (ArchiveCleanupStore.PathState(path) != "directory-present")
             throw new InvalidDataException("path-identity-unconfirmed");
-        if (File.Exists(Path.Combine(path, "HEAD")) && Directory.Exists(Path.Combine(path, "objects")) &&
-            Directory.Exists(Path.Combine(path, "refs"))) throw new InvalidDataException("git-checkout-present");
     }
 }

@@ -191,7 +191,11 @@ public sealed record CoordinationDeliveryReceipt(string AttemptId, string Stage,
 /// Revision supports conditional receipts when multiple callers can add or clear a hold.</summary>
 public sealed record CoordinationRetirement(CoordinationSessionBinding Binding, string ResultRef,
     Dictionary<string, string> Evidence, string? WaitingOn = null, DateTimeOffset? CompletedAtUtc = null,
-    long Revision = 0);
+    long Revision = 0) {
+    /// <summary>The evidence key recorded when the requester asked for the workspace to be deleted with everything in it.
+    /// It is evidence rather than a new member, so hosts from before this request existed keep reading the job.</summary>
+    public const string RemovalRequested = "removal-requested";
+}
 
 /// <summary>Qualified host evidence for one retirement step. Source and final verification fail closed unless
 /// both dirty and unpublished flags are explicitly false. ExpectedRevision conditionally records a new step
