@@ -712,6 +712,9 @@ public sealed class ArchiveCleanupTests : IDisposable {
             File.WriteAllText(marker, """{"requestId":"help","generation":1,"grantId":"g"}""");
             AgentService.EmptyWorkspace(target, "help", 1, CancellationToken.None);
             Assert.Equal([marker], Directory.EnumerateFileSystemEntries(target));
+            File.SetAttributes(marker, FileAttributes.ReadOnly);
+            AgentService.DeleteEmptyWorkspace(target);
+            Assert.False(Directory.Exists(target));
         } else {
             store.Apply(ticket.Id, "delete");
             store.Sweep(CancellationToken.None);

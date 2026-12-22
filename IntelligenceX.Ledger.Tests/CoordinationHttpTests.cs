@@ -963,7 +963,7 @@ public sealed class CoordinationHttpTests {
             // Windows refuses to end a child that is already exiting; the wait below still needs the service itself to end.
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
             catch (AggregateException) when (OperatingSystem.IsWindows()) { }
-            await process.WaitForExitAsync(); await Task.WhenAll(stdout, stderr);
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); await Task.WhenAll(stdout, stderr);
             await LedgerTestPaths.DeleteServedDirectoryAsync(directory);
         }
     }

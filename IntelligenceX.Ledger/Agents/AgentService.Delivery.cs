@@ -356,6 +356,17 @@ internal sealed partial class AgentService {
         }, stop);
     }
 
+    /// <summary>Deletes a workspace that holds nothing but its marker.</summary>
+    internal static void DeleteEmptyWorkspace(string workspace) {
+        var marker = Path.Combine(workspace, WorkspaceMarker);
+        if (File.Exists(marker)) {
+            // Windows refuses to delete a read-only file, and a helper can have marked every file so.
+            if (OperatingSystem.IsWindows()) File.SetAttributes(marker, FileAttributes.Normal);
+            File.Delete(marker);
+        }
+        if (Directory.Exists(workspace)) Directory.Delete(workspace);
+    }
+
     /// <summary>Retires a finished helper: its thread idle and archived, its workspace empty and removed. Content left in
     /// the workspace holds retirement for review until the requester asks for its removal, whatever it is.</summary>
     private async Task RetireAsync(CoordinationRetirement job, CancellationToken stop) {
@@ -434,6 +445,14 @@ internal sealed partial class AgentService {
             Directory.EnumerateFileSystemEntries(workspace).Any(entry => !string.Equals(entry, marker, StringComparison.OrdinalIgnoreCase));
         // A program still has files open (Windows refuses to delete those), or another volume is mounted inside.
         const string blocked = "workspace-removal-blocked";
+        const string changed = "archive-checkpoint-changed";
+        // A user can reopen, resume and rearchive the helper while the workspace is held.
+        async Task<bool> ArchiveUnchangedAsync() {
+            if (claude || await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, checkpoint).ConfigureAwait(false)) return true;
+            if (job.WaitingOn != changed) await Step("waiting", "workspace-checkpoint-" + key, waitingOn: changed).ConfigureAwait(false);
+            Log("retirement-checkpoint-unconfirmed", b.RequestId);
+            return false;
+        }
         var remove = job.Evidence.ContainsKey(CoordinationRetirement.RemovalRequested);
         if (content && !remove) {
             if (job.WaitingOn != review) {
@@ -445,10 +464,7 @@ internal sealed partial class AgentService {
         // The folder can also be read-only with nothing left in it, which emptying puts right before it is removed.
         if (remove && Directory.Exists(workspace)) {
             // Someone may have reopened the helper since it was archived, and would be working in these files.
-            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, checkpoint).ConfigureAwait(false)) {
-                Log("retirement-checkpoint-unconfirmed", b.RequestId);
-                return;
-            }
+            if (!await ArchiveUnchangedAsync().ConfigureAwait(false)) return;
             try {
                 EmptyWorkspace(workspace, b.RequestId, b.Generation, stop);
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) {
@@ -458,22 +474,14 @@ internal sealed partial class AgentService {
             if (content) Log("workspace-content-removed", b.RequestId + " " + workspace);
         }
         // Once the source is settled, only removing the folder itself can still be blocked; that wait ends when it is gone.
-        if (job.WaitingOn is review or blocked && !job.Evidence.ContainsKey("source-preserved"))
+        if (job.WaitingOn is review or blocked or changed && !job.Evidence.ContainsKey("source-preserved"))
             await Step("resume", "workspace-empty-" + key, waitingOn: job.WaitingOn).ConfigureAwait(false);
         if (!job.Evidence.ContainsKey("source-preserved"))
             await Step("source-preserved", (remove ? "workspace-discarded-" : "workspace-empty-") + key, clean: true).ConfigureAwait(false);
         if (!job.Evidence.ContainsKey("workspace-released")) {
-            // A user can reopen, resume and rearchive the helper while the workspace is held.
-            const string changed = "archive-checkpoint-changed";
-            if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, checkpoint).ConfigureAwait(false)) {
-                if (job.WaitingOn != changed)
-                    await Step("waiting", "workspace-checkpoint-" + key, waitingOn: changed).ConfigureAwait(false);
-                Log("retirement-checkpoint-unconfirmed", b.RequestId);
-                return;
-            }
+            if (!await ArchiveUnchangedAsync().ConfigureAwait(false)) return;
             try {
-                if (File.Exists(marker)) File.Delete(marker);
-                if (Directory.Exists(workspace)) Directory.Delete(workspace);
+                DeleteEmptyWorkspace(workspace);
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
                 if (job.WaitingOn != blocked) await Step("waiting", "workspace-blocked-" + key, waitingOn: blocked).ConfigureAwait(false);
                 throw;
