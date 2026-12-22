@@ -124,7 +124,7 @@ internal sealed class ChatTurn(string question, string? source = null) : Bindabl
 
     public void ClearActions() { Actions.Clear(); Notify(); }
 
-    /// <summary>Nobody was asked to do it, so the person can still pick it.</summary>
+    /// <summary>What the person picked was never sent, so it is offered here again.</summary>
     public void OfferAgain(IEnumerable<ChatAction> actions) { foreach (var action in actions) Actions.Add(action); Notify(); }
 
     // Machine-readable action blocks are cut off as they stream in; they become cards when the answer is complete.

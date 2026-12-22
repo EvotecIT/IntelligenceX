@@ -173,14 +173,17 @@ public sealed class ChatDeskTests : IDisposable {
         var first = _desk.Current!.Turns[0];
         var (action, tools) = (Assert.Single(first.Actions), _service.ToolDefinitions);
         _service.ToolDefinitions = null;
-        await _desk.RunAsync(action);
-        Assert.Single(_service.Asked);
-        Assert.Equal(action, Assert.Single(first.Actions));
+        for (var attempt = 0; attempt < 2; attempt++) {
+            await _desk.RunAsync(action);
+            Assert.Single(_service.Asked);
+            Assert.Equal(action, Assert.Single(_desk.Current.Turns.SelectMany(turn => turn.Actions)));
+            Assert.True(_desk.Current.Waits);
+        }
         _service.ToolDefinitions = tools;
         _service.Turn = (_, _, _) => throw new InvalidOperationException("Lost");
         await _desk.RunAsync(action);
         // This time it may have run, so it isn't offered again.
-        Assert.Empty(first.Actions);
+        Assert.Empty(_desk.Current.Turns.SelectMany(turn => turn.Actions));
     }
 
     [Fact]

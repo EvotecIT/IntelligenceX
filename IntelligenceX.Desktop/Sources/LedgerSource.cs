@@ -5,23 +5,12 @@ namespace IntelligenceX.Desktop.Sources;
 
 /// <summary>What a Ledger adds: the other machines, decisions waiting on the person, and account usage. Read only.</summary>
 internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine) : PolledSource(TimeSpan.FromSeconds(60)) {
-    private readonly Dictionary<string, (LimitItem Limit, DateTimeOffset AtUtc)> _readings = [];
-
     protected override async Task<DeskPart> ReadAsync(CancellationToken token) {
         var work = client.WorkAsync(token, verdict: null, limit: 200, includeOpen: true);
         var dashboard = client.OwnerDashboardAsync(token: token);
         var budget = client.BudgetStatusAsync(token);
         await Task.WhenAll(work, dashboard, budget).ConfigureAwait(false);
-        var part = Project(await work, await dashboard, await budget, thisMachine);
-        return part with { Limits = part.Limits.Select(limit => Steady(_readings, limit, DateTimeOffset.UtcNow)).ToArray() };
-    }
-
-    /// <summary>A provider that misses one check keeps its last reading for an hour, unless its window has reset since.</summary>
-    internal static LimitItem Steady(Dictionary<string, (LimitItem Limit, DateTimeOffset AtUtc)> readings, LimitItem limit, DateTimeOffset now) {
-        limit = Readings.Current(limit, now);
-        if (limit.UsedPercent is not null) readings[limit.Key] = (limit, limit.ObservedAtUtc ?? now);
-        else if (readings.TryGetValue(limit.Key, out var last) && Readings.StandsIn(last.AtUtc, now) && Readings.Current(last.Limit, now) is { UsedPercent: not null } kept) return kept;
-        return limit;
+        return Project(await work, await dashboard, await budget, thisMachine);
     }
 
     internal static DeskPart Project(LedgerWorkView work, OwnerDashboard dashboard, BudgetStatus budget, string? thisMachine) {
@@ -77,15 +66,13 @@ internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine)
         SinceUtc = card.UpdatedAtUtc, Url = card.Url, Action = card.Url is null ? null : "Open"
     };
 
-    /// <summary>The window closest to running out stands for the account. One that has started again since no longer counts.</summary>
     private static LimitItem Limit(AccountLimit account, string? thisMachine, DateTimeOffset now) {
         var name = Providers.Name(account.Provider) + (account.Machine is null || account.Machine == thisMachine ? "" : " · " + account.Machine);
         var key = "ledger:" + account.Provider + ":" + account.Machine;
-        var tight = Readings.Current(new(key, name, account.ShortUsedPercent) { ResetsAtUtc = account.ShortResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc }, now);
-        var wide = Readings.Current(new(key, name, account.UsedPercent) {
-            Window = account.WindowMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null, ResetsAtUtc = account.ResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc
+        return Readings.Current(new(key, name, account.UsedPercent) {
+            Window = account.WindowMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null, ResetsAtUtc = account.ResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc,
+            Others = [new(key, name, account.ShortUsedPercent) { ResetsAtUtc = account.ShortResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc }]
         }, now);
-        return tight.UsedPercent is { } used && used >= (wide.UsedPercent ?? 0) ? tight : wide;
     }
 
     protected override string Explain(Exception error) => "The Ledger can't be reached. Other machines show what was last known.";

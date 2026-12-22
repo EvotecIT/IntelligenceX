@@ -17,8 +17,8 @@ internal interface IDeskSource : IAsyncDisposable {
 /// <summary>A source that is read on a timer.</summary>
 internal abstract class PolledSource(TimeSpan every, TimeProvider? time = null) : IDeskSource {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly Readings _readings = new();
     private DeskPart _last = DeskPart.Empty;
-    private DateTimeOffset _readAt;
 
     protected abstract Task<DeskPart> ReadAsync(CancellationToken token);
 
@@ -28,15 +28,15 @@ internal abstract class PolledSource(TimeSpan every, TimeProvider? time = null) 
     public async Task RunAsync(Action<DeskPart> report, CancellationToken token) {
         using var timer = new PeriodicTimer(every, _time);
         do {
-            var part = _last;
-            try { (part, _readAt) = (await ReadAsync(token).ConfigureAwait(false), _time.GetUtcNow()); _last = part; }
+            DeskPart part;
+            try { part = _last = await ReadAsync(token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
             catch (Exception error) {
                 DeskLog.Write(GetType().Name + ": " + error.Message);
                 // The rest stays as it was last known, but a limit soon says nothing any more.
-                part = _last with { Problem = Explain(error), Limits = Readings.Kept(_last.Limits, _readAt, _time.GetUtcNow()) };
+                part = _last with { Problem = Explain(error), Limits = _last.Limits.Select(Readings.Missing).ToArray() };
             }
-            report(part);
+            report(part with { Limits = _readings.Take(part.Limits, _time.GetUtcNow()) });
         } while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
     }
 
