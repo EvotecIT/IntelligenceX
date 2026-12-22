@@ -155,6 +155,13 @@ public sealed class ChatDeskTests : IDisposable {
         Assert.Equal(gets ? ["First", "Second"] : ["Second"], _service.Asked[^1].EarlierTurns!.Select(turn => turn.Question));
     }
 
+    [Theory]
+    [InlineData("https://MODELS.example.com/Team/v1/", true)]
+    [InlineData("https://models.example.com/team/v1", false)]
+    [InlineData("https://models.example.com:8443/Team/v1", false)]
+    public void A_server_only_sees_what_it_was_asked_itself(string server, bool same) =>
+        Assert.Equal(same, new ChatChoice(ChatProvider.Local, server).MaySee(new ChatChoice(ChatProvider.Local, "https://models.example.com/Team/v1").Source));
+
     [Fact]
     public async Task The_sample_service_passes_the_check() => Assert.NotEmpty((await new SampleChat().RunTurnAsync(new() { RequestId = "1", Text = "Ready?" }, null, default)).Response.Text);
 

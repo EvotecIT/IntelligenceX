@@ -164,6 +164,22 @@ public sealed class AuthStoreAccountLifecycleTests {
     }
 
     [Fact]
+    public async Task SavingWaitsForAnotherProgramThatHasTheFileOpen() {
+        string path = Path.Combine(Path.GetTempPath(), "ix-auth-held-" + Guid.NewGuid().ToString("N") + ".json");
+        try {
+            var store = new FileAuthBundleStore(path);
+            await store.SaveAsync(new("copilot", "old", "", null) { AccountId = "42" });
+            Task saving;
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
+                saving = store.SaveAsync(new("copilot", "new", "", null) { AccountId = "42" });
+                await Task.Delay(100);
+            }
+            await saving;
+            Assert.Equal("new", (await store.GetAsync("copilot", "42"))!.AccessToken);
+        } finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
+    [Fact]
     public async Task ChatGptLogoutPreservesOtherAccountsAndDoesNotReloadAmbientCodexCredentials() {
         string directory = Path.Combine(Path.GetTempPath(), "ix-chatgpt-logout-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);

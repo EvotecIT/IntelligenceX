@@ -17,7 +17,9 @@ internal sealed record ChatChoice(ChatProvider Provider, string? Server = null, 
     };
 
     /// <summary>Names who gets the questions, as it is stored with each answer.</summary>
-    public string Source => IsLocal ? "server:" + Server?.TrimEnd('/').ToLowerInvariant() : Provider.ToString();
+    public string Source => !IsLocal ? Provider.ToString()
+        // The name of a server is the same in any case, but its path isn't: two paths can lead to different places.
+        : "server:" + (Uri.TryCreate(Server, UriKind.Absolute, out var server) ? server.AbsoluteUri : Server)?.TrimEnd('/');
 
     private bool IsOnThisPc => IsLocal && Uri.TryCreate(Server, UriKind.Absolute, out var server) && server.IsLoopback;
 

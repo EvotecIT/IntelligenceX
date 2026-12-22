@@ -78,6 +78,10 @@ internal sealed record DeskPaths(string Directory) {
     public string Chats => Path.Combine(Directory, "chats");
     public string Lock => Path.Combine(Directory, "desktop.lock");
 
+    /// <summary>The name under which the chat service keeps its own state. Another data folder gets another one, so two copies don't mix.</summary>
+    public string ServiceState => string.Equals(Directory, Default().Directory, StringComparison.OrdinalIgnoreCase) ? "desktop"
+        : "desktop-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.TrimEndingDirectorySeparator(Directory).ToUpperInvariant())))[..12].ToLowerInvariant();
+
     public static DeskPaths Default() => new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IntelligenceX", "Desktop"));
 }
 
