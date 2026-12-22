@@ -70,7 +70,8 @@ public sealed partial class LedgerStore {
                     row => Read<OwnerCard>(row.GetString(0)), cancellationToken: ct)).ToDictionary(c => c.Id);
                 var card = await update(cards);
                 if (card == null || ReferenceEquals(card, cards.GetValueOrDefault(card.Id))) return card;
-                var args = new Dictionary<string, object?> { ["id"] = card.Id, ["json"] = Json(card) };
+                // An earlier version refuses a stored card with a field it doesn't know, so the derived one stays out.
+                var args = new Dictionary<string, object?> { ["id"] = card.Id, ["json"] = Json(card with { Merged = false }) };
                 await tx.ExecuteNonQueryAsync("INSERT OR REPLACE INTO owner_current(id,json) VALUES (@id,@json)", args, ct);
                 args["revision"] = card.Revision;
                 if (autoClose != null) {

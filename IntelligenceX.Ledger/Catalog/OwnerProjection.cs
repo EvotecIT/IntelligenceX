@@ -31,7 +31,7 @@ internal static class OwnerProjection {
         // The current directory may now resolve a project that was unqualified at receipt time.
         OwnerCard WithReceipt(OwnerCard card) =>
             byId.TryGetValue(card.Id, out var savedCard) && card.Revision == savedCard.Revision
-                ? savedCard with { Repo = card.Repo } : card;
+                ? savedCard with { Repo = card.Repo, Merged = card.Merged } : card;
         // A stored discussion receipt alone never keeps an escalation visible.
         var explicitTopics = saved.Where(c => OwnerTopics.ValidId(c.Id))
             .Concat((discussions ?? []).Select(WithReceipt)).ToArray();
