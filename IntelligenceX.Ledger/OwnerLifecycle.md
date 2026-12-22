@@ -15,8 +15,12 @@ establish an empty inbox. A scoped view excludes unrelated projects.
 
 The projection refreshes locally every three minutes using the existing
 catalog. It adds no GitHub calls. Board holds for an owner remain visible
-even when a linked PR merged. Check the original board item before acting
-on an old hold. Use `work_reconcile` for agent handoffs, missing owners and
+even when a linked PR merged. When every linked PR is finished and at least
+one merged, the card has `merged: true`, is listed after open requests and is
+counted in `waitingAfterMerge` instead of `waitingOnOwner` and `unread`.
+A hold marked with one of the board's `acceptanceMarkers` (`Acceptance` by
+default) or a current question from the assigned session still counts as waiting.
+Check the original board item before acting on an old hold. Use `work_reconcile` for agent handoffs, missing owners and
 detailed evidence. Merged references are candidates for verification.
 
 ## Enroll two separate roles

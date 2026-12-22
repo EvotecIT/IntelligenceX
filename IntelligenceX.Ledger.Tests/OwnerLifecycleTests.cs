@@ -48,6 +48,23 @@ public sealed class OwnerLifecycleTests : IDisposable {
     }
 
     [Fact]
+    public async Task ResponseToMergedWorkIsStoredWithoutTheDerivedField() {
+        using var store = Open();
+        await store.InitializeAsync();
+        var task = new TaskVerdictRow { Id = "board:1", Title = "Review", Repo = "org/project", Source = "board",
+            Verdict = TaskVerdicts.WaitingOnYou, Reason = OwnerService.WaitingAfterMerge, UpdatedAtUtc = Now };
+        var live = OwnerProjection.Board(task);
+        Assert.True(live.Merged);
+        await store.RespondAsync(new(live.Id, live.Revision, "displayed", "strip"), () => live, Now, default);
+
+        var saved = await store.OwnerCardsAsync(default);
+
+        Assert.DoesNotContain("\"merged\":", JsonSerializer.Serialize(Assert.Single(saved), LedgerJson.Options), StringComparison.Ordinal);
+        var card = Assert.Single(OwnerProjection.Build(Empty with { Tasks = [task] }, saved, Now, null, []).Attention);
+        Assert.Equal(("displayed", true), (card.Receipt, card.Merged));
+    }
+
+    [Fact]
     public async Task AnswerSurvivesRestartIsBoundToRevisionAndNeedsExplicitConsumption() {
         string revision;
         using (var store = Open()) {
