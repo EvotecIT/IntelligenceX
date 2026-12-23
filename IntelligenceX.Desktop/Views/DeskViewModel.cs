@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows.Input;
+using DesktopForgeX;
 using IntelligenceX.Desktop.Chat;
 using IntelligenceX.Desktop.Model;
 
@@ -39,7 +40,10 @@ internal sealed class NeedRow(NeedItem item, IReadOnlyList<AnswerRow> answers, I
 
 internal sealed record WorkRow(string Title, string? Project, string Agent, string? Machine, string Time);
 
-internal sealed record LimitRow(string Name, double? Percent, string Value, string Line, string Short, bool IsWarn, bool IsBad) {
+/// <summary>One limit on a ring. <see cref="Tone"/> says how close it is: warning past the warn mark, danger past the bad one.</summary>
+internal sealed record LimitRow(string Name, double? Percent, string Value, string Line, string Short, Tone Tone) {
+    /// <summary>How full the ring is, 0 to 1; null for no reading.</summary>
+    public double? Share => Percent / 100;
     public string Number => Percent is { } value ? Math.Round(value).ToString("0") : Wording.NoReading;
     public string Label => Name + ", " + (Percent is null ? "no recent reading" : Value + " used, " + Line);
 }
@@ -131,7 +135,7 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
     }
 
     private LimitRow Limit(LimitItem item) => new(item.Name, item.UsedPercent, Wording.Percent(item.UsedPercent), Wording.LimitLine(item, _desk.AtUtc),
-        Wording.LimitShort(item, _desk.AtUtc), item.UsedPercent >= _settings.WarnPercent && item.UsedPercent < _settings.BadPercent, item.UsedPercent >= _settings.BadPercent);
+        Wording.LimitShort(item, _desk.AtUtc), item.UsedPercent >= _settings.BadPercent ? Tone.Danger : item.UsedPercent >= _settings.WarnPercent ? Tone.Warning : Tone.None);
 
     private MachineRow Machine(MachineItem item) {
         var working = _desk.Working.Count(work => string.Equals(work.Machine, item.Id, StringComparison.OrdinalIgnoreCase));

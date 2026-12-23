@@ -6,6 +6,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using DesktopForgeX.Shell;
 using IntelligenceX.Desktop.Look;
 using IntelligenceX.Desktop.Model;
 using IntelligenceX.Chat.Client;
@@ -29,7 +30,7 @@ internal sealed partial class App : Application {
     private DeskHub? _hub;
     private NotchWindow? _notch;
     private MainWindow? _window;
-    private TrayFlyout? _flyout;
+    private TrayPanel? _glance;
     private TrayIcon? _tray;
     private DispatcherTimer? _clock;
     private ChatDesk? _chat;
@@ -53,7 +54,7 @@ internal sealed partial class App : Application {
         _desk = new DeskViewModel(_settings, (need, answer) => _hub?.AnswerAsync(need, answer) ?? Task.FromResult(false), OpenLink) { Chat = _chat };
         StartHub();
         _tray = new TrayIcon { ToolTipText = "IntelligenceX", IsVisible = true };
-        _tray.Clicked += (_, _) => { if (!Reports) ShowWindow(); else (_flyout ??= new TrayFlyout(_desk, ShowNeeds)).Toggle(); };
+        _tray.Clicked += (_, _) => { if (!Reports) ShowWindow(); else (_glance ??= Glance()).Toggle(); };
         TrayIcon.SetIcons(this, [_tray]);
         _desk.PropertyChanged += (_, _) => DrawTray();
         DrawTray();
@@ -158,6 +159,14 @@ internal sealed partial class App : Application {
     }
 
     private void ShowNeeds() { ShowWindow(); _window?.OpenNeeds(); }
+
+    /// <summary>The glance panel above the tray icon. Opening the app from it closes it.</summary>
+    private TrayPanel Glance() {
+        var view = new GlanceView();
+        var panel = new TrayPanel { DataContext = _desk, Title = "IntelligenceX at a glance", Panel = view };
+        view.OpenRequested += () => { panel.Hide(); ShowNeeds(); };
+        return panel;
+    }
 
     private (bool Needs, bool Dark)? _drawn;
 

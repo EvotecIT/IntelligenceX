@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using DesktopForgeX;
+using DesktopForgeX.Shell;
 using IntelligenceX.Chat.Client;
 using IntelligenceX.Desktop.Chat;
 using IntelligenceX.Desktop.Model;
@@ -26,16 +28,16 @@ internal static class Snapshots {
             agents.OpenNeeds();
             yield return Draw(agents, Path.Combine(folder, "agents-" + day + "-" + theme + ".png"));
             yield return Draw(new Window {
-                RequestedThemeVariant = theme, DataContext = Desk(day, new()), Content = TrayFlyout.Box(new GlanceView(), 24), SizeToContent = SizeToContent.WidthAndHeight
+                RequestedThemeVariant = theme, DataContext = Desk(day, new()), Content = Framed(new GlanceView()), SizeToContent = SizeToContent.WidthAndHeight
             }, Path.Combine(folder, "glance-" + day + "-" + theme + ".png"));
         }
         foreach (var edge in Enum.GetValues<NotchEdge>()) {
             foreach (var style in Enum.GetValues<NotchStyle>()) {
                 var settings = new DeskSettings { Edge = edge, Style = style };
-                yield return Draw(new NotchWindow(Desk(day, settings), settings), Path.Combine(folder, "notch-" + day + "-" + edge + "-" + style + ".png"));
+                yield return Draw(new NotchWindow(Desk(day, settings), settings) { KeepsPosition = true }, Path.Combine(folder, "notch-" + day + "-" + edge + "-" + style + ".png"));
             }
             var open = new DeskSettings { Edge = edge };
-            var notch = new NotchWindow(Desk(day, open), open);
+            var notch = new NotchWindow(Desk(day, open), open) { KeepsPosition = true };
             notch.Opened += (_, _) => notch.SetOpen(true);
             yield return Draw(notch, Path.Combine(folder, "notch-" + day + "-" + edge + "-open.png"));
         }
@@ -70,8 +72,21 @@ internal static class Snapshots {
         return desk;
     }
 
+    /// <summary>
+    /// The glance panel in the tray panel's frame. The shadow is left out: drawn to a bitmap at 1.5 times, a shadowed
+    /// border scales its content a second time, so the panel came out too large for its own frame.
+    /// </summary>
+    private static Border Framed(Control glance) {
+        var frame = TrayPanel.Frame(glance);
+        frame.BoxShadow = default;
+        frame.Margin = new(24);
+        return frame;
+    }
+
     private static async Task Draw(Window window, string path) {
         const double scale = 1.5;
+        // A picture shows where the gauges end up, not the way there.
+        Motion.SetIsCalm(window, true);
         window.ShowInTaskbar = window.ShowActivated = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Opened += (_, _) => window.Position = new(-20_000, -20_000);

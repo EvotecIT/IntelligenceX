@@ -4,7 +4,7 @@
   <ScrollViewer HorizontalScrollBarVisibility="Disabled">
     <StackPanel MaxWidth="840" Margin="40,4,40,32">
       <TextBlock Classes="headline" Text="Settings" Margin="4,0" />
-      <TextBlock Classes="second" FontSize="15" Text="Pick what writes the answers in chat. The notch and what you use IX for are in the menu of the tray icon." TextWrapping="Wrap" Margin="4,4,4,20" />
+      <TextBlock Classes="secondary" FontSize="15" Text="Pick what writes the answers in chat. The notch and what you use IX for are in the menu of the tray icon." TextWrapping="Wrap" Margin="4,4,4,20" />
       <views:ProviderView DataContext="{Binding Chat.Setup, FallbackValue={x:Null}}" />
     </StackPanel>
   </ScrollViewer>

@@ -3,7 +3,7 @@
              x:Class="IntelligenceX.Desktop.Views.ProviderView" x:DataType="chat:ChatSetup" x:ClassModifier="internal">
   <UserControl.Resources>
     <DataTemplate x:Key="Row" x:DataType="chat:ProviderRow">
-      <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,0,0,1" Padding="20,14">
+      <Border BorderBrush="{DynamicResource Dfx.Border}" BorderThickness="0,0,0,1" Padding="20,14">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20" MinHeight="40">
           <StackPanel VerticalAlignment="Center" Spacing="3">
             <StackPanel Orientation="Horizontal" Spacing="12">
@@ -13,11 +13,11 @@
                 <TextBlock Classes="caption" Text="{Binding State}" VerticalAlignment="Center" />
               </StackPanel>
             </StackPanel>
-            <TextBlock Classes="second" FontSize="13" Text="{Binding Text}" TextWrapping="Wrap" LineHeight="19" />
+            <TextBlock Classes="secondary" FontSize="13" Text="{Binding Text}" TextWrapping="Wrap" LineHeight="19" />
           </StackPanel>
           <Panel Grid.Column="1" VerticalAlignment="Center">
-            <Button Classes="ix" Content="{Binding Button}" Command="{Binding Use}" IsVisible="{Binding CanUse}" />
-            <Button Classes="ix" Content="{Binding Name, StringFormat='Get {0}'}" Command="{Binding Get}" IsVisible="{Binding CanGet}" />
+            <Button Content="{Binding Button}" Command="{Binding Use}" IsVisible="{Binding CanUse}" />
+            <Button Content="{Binding Name, StringFormat='Get {0}'}" Command="{Binding Get}" IsVisible="{Binding CanGet}" />
             <Border Classes="badge good" Width="NaN" Height="24" Padding="12,0" HorizontalAlignment="Right" IsVisible="{Binding IsCurrent}"><TextBlock Text="In use" /></Border>
           </Panel>
         </Grid>
@@ -25,34 +25,34 @@
     </DataTemplate>
   </UserControl.Resources>
   <StackPanel Spacing="24" IsEnabled="{Binding IsFree}">
-    <TextBlock Classes="caption attention" Text="Wait for the current answer, or stop it, before you change the provider." IsVisible="{Binding !IsFree}" TextWrapping="Wrap" Margin="4,0" />
+    <TextBlock Classes="caption warn" Text="Wait for the current answer, or stop it, before you change the provider." IsVisible="{Binding !IsFree}" TextWrapping="Wrap" Margin="4,0" />
     <StackPanel Spacing="8">
       <TextBlock Classes="strong" Text="With an account you have" Margin="4,0" />
-      <Border Classes="tile" Padding="0,0,0,0">
+      <Border Classes="card" Padding="0">
         <ItemsControl ItemsSource="{Binding Accounts}" ItemTemplate="{StaticResource Row}" Margin="0,0,0,-1" />
       </Border>
     </StackPanel>
     <StackPanel Spacing="8">
       <DockPanel Margin="4,0">
-        <Button DockPanel.Dock="Right" Classes="ix small" Content="Look again" Command="{Binding Look}" IsEnabled="{Binding !IsLooking}" VerticalAlignment="Bottom" />
+        <Button DockPanel.Dock="Right" Classes="small" Content="Look again" Command="{Binding Look}" IsEnabled="{Binding !IsLooking}" VerticalAlignment="Bottom" />
         <StackPanel Spacing="2">
           <TextBlock Classes="strong" Text="On this PC" />
-          <TextBlock Classes="second" FontSize="13" Text="The model runs on your own hardware and needs no account. How fast it answers depends on this PC." TextWrapping="Wrap" />
+          <TextBlock Classes="secondary" FontSize="13" Text="The model runs on your own hardware and needs no account. How fast it answers depends on this PC." TextWrapping="Wrap" />
         </StackPanel>
       </DockPanel>
-      <Border Classes="tile">
+      <Border Classes="card" Padding="0">
         <StackPanel>
           <ItemsControl ItemsSource="{Binding Servers}" ItemTemplate="{StaticResource Row}" />
           <StackPanel Margin="20,14,20,16" Spacing="8">
             <TextBlock Classes="heading" Text="Another server" />
-            <TextBlock Classes="second" FontSize="13" Text="Any server that speaks the OpenAI protocol and needs no key." TextWrapping="Wrap" />
+            <TextBlock Classes="secondary" FontSize="13" Text="Any server that speaks the OpenAI protocol and needs no key." TextWrapping="Wrap" />
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-              <TextBox Classes="field" Text="{Binding Address}" PlaceholderText="http://127.0.0.1:8080" AutomationProperties.Name="Server address">
+              <TextBox Text="{Binding Address}" PlaceholderText="http://127.0.0.1:8080" AutomationProperties.Name="Server address">
                 <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding UseAddress}" /></TextBox.KeyBindings>
               </TextBox>
-              <Button Grid.Column="1" Classes="ix" Content="Use this server" Command="{Binding UseAddress}" />
+              <Button Grid.Column="1" Content="Use this server" Command="{Binding UseAddress}" />
             </Grid>
-            <TextBlock Classes="caption attention" Text="{Binding Problem}" IsVisible="{Binding HasProblem}" TextWrapping="Wrap" />
+            <TextBlock Classes="caption warn" Text="{Binding Problem}" IsVisible="{Binding HasProblem}" TextWrapping="Wrap" />
           </StackPanel>
         </StackPanel>
       </Border>

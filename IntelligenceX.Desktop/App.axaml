@@ -1,14 +1,7 @@
-<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:dfx="https://evotec.xyz/desktopforgex"
              x:Class="IntelligenceX.Desktop.App" x:ClassModifier="internal" Name="IntelligenceX" RequestedThemeVariant="Default">
-  <Application.Resources>
-    <ResourceDictionary>
-      <ResourceDictionary.MergedDictionaries>
-        <ResourceInclude Source="avares://IntelligenceX.Desktop/Look/Tokens.axaml" />
-      </ResourceDictionary.MergedDictionaries>
-    </ResourceDictionary>
-  </Application.Resources>
   <Application.Styles>
-    <FluentTheme />
+    <dfx:DfxTheme Mode="Auto" />
     <StyleInclude Source="avares://IntelligenceX.Desktop/Look/Styles.axaml" />
   </Application.Styles>
 </Application>
