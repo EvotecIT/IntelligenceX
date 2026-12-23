@@ -948,6 +948,96 @@ Continue that failure-signature collection across all remaining non-AD0 DCs in t
         Assert.DoesNotContain("actual row values were not provided", text, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData("""{"probe_kind":"pki"}""", 2)]
+    [InlineData("""{"probe_kind":"pki","targets":["ca01.example.test\\Example CA"]}""", 1)]
+    public void BuildNoTextReplFallbackTextForTesting_CountsCasThatWereReadForPki(string arguments, int expectedCount) {
+        var calls = new[] { BuildToolCall("call_1", "ad_monitoring_probe_run", arguments) };
+        var outputs = new[] {
+            new ToolOutput("call_1", """{"ok":true,"probe_kind":"pki","probe_result":{"target":"2 CAs","status":"Degraded","children":[{"target":"directory","status":"Unknown","metadata":{"Check":"discovery"}},{"target":"ca01.example.test","status":"Up","metadata":{"CertificationAuthority":"ca01.example.test\\Example CA"}},{"target":"ca01.example.test","status":"Degraded","error":"CRL is overdue","metadata":{"CertificationAuthority":"ca01.example.test\\Example CA"}},{"target":"ca02.example.test","status":"Up","metadata":{"CertificationAuthority":"ca02.example.test\\Second CA"}}]},"result_rows":[{"target":"2 CAs","status":"Degraded"},{"target":"directory","status":"Unknown"}]}""")
+        };
+
+        var text = InvokeBuildNoTextReplFallbackTextForTesting(
+            assistantDraft: string.Empty,
+            toolCalls: calls,
+            toolOutputs: outputs,
+            model: "gpt-test",
+            transport: OpenAITransportKind.Native,
+            baseUrl: null);
+
+        Assert.Contains($"Coverage: {expectedCount} distinct CA target(s).", text, StringComparison.Ordinal);
+        Assert.Contains("ca01.example.test=Degraded (CRL is overdue)", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("DC target", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"probe_kind":"pki","include_children":false}""")]
+    [InlineData("""{"probe_kind":"pki","include_children":false,"targets":["ca01.example.test\\Example CA","ca02.example.test\\Second CA"]}""")]
+    public void BuildNoTextReplFallbackTextForTesting_KeepsPkiResultWithoutPerCaRows(string arguments) {
+        var calls = new[] { BuildToolCall("call_1", "ad_monitoring_probe_run", arguments) };
+        var outputs = new[] {
+            new ToolOutput("call_1", """{"ok":true,"probe_kind":"pki","probe_result":{"target":"2 CAs","status":"Degraded"},"result_rows":[{"target":"2 CAs","status":"Degraded","error":"CRL is overdue"}],"effective_targets":["ca01.example.test","ca02.example.test"]}""")
+        };
+
+        var text = InvokeBuildNoTextReplFallbackTextForTesting(
+            assistantDraft: string.Empty,
+            toolCalls: calls,
+            toolOutputs: outputs,
+            model: "gpt-test",
+            transport: OpenAITransportKind.Native,
+            baseUrl: null);
+
+        Assert.Contains("Coverage: 2 distinct CA target(s).", text, StringComparison.Ordinal);
+        Assert.Contains("CRL is overdue", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("directory: Unknown; the CAs could not be listed.", false)]
+    public void BuildNoTextReplFallbackTextForTesting_KeepsFailedCaDiscoveryVisible(string draft, bool recovered) {
+        var calls = new[] { BuildToolCall("call_1", "ad_monitoring_probe_run", """{"probe_kind":"pki"}""") };
+        var outputs = new[] {
+            new ToolOutput("call_1", """{"ok":true,"probe_kind":"pki","probe_result":{"target":"0 CAs","status":"Unknown","children":[{"target":"directory","status":"Unknown","error":"Not enough access","metadata":{"Check":"discovery"}}]},"result_rows":[{"target":"0 CAs","status":"Unknown"}]}""")
+        };
+
+        var text = InvokeBuildNoTextReplFallbackTextForTesting(
+            assistantDraft: draft,
+            toolCalls: calls,
+            toolOutputs: outputs,
+            model: "gpt-test",
+            transport: OpenAITransportKind.Native,
+            baseUrl: null);
+
+        if (recovered) {
+            Assert.Contains("Coverage: 0 distinct CA target(s).", text, StringComparison.Ordinal);
+            Assert.Contains("directory=Unknown (Not enough access)", text, StringComparison.Ordinal);
+        } else {
+            Assert.Contains(draft, text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Recovered AD monitoring", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void BuildNoTextReplFallbackTextForTesting_DoesNotReportRequestedCaAsReadWhenNoCaResultExists() {
+        var calls = new[] {
+            BuildToolCall("call_1", "ad_monitoring_probe_run", """{"probe_kind":"pki","targets":["ca01.example.test\\Example CA"]}""")
+        };
+        var outputs = new[] {
+            new ToolOutput("call_1", """{"ok":true,"probe_kind":"pki","probe_result":{"status":"Unknown","children":[]},"result_rows":[{"status":"Unknown"}]}""")
+        };
+
+        var text = InvokeBuildNoTextReplFallbackTextForTesting(
+            assistantDraft: string.Empty,
+            toolCalls: calls,
+            toolOutputs: outputs,
+            model: "gpt-test",
+            transport: OpenAITransportKind.Native,
+            baseUrl: null);
+
+        Assert.Contains("Coverage: 0 distinct CA target(s).", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("ca01.example.test", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void BuildNoTextReplFallbackTextForTesting_ReplacesAdMonitoringDraftThatOmitsCoverageTargets() {
         var calls = new[] {

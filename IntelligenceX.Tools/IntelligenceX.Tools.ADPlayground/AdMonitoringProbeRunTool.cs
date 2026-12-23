@@ -62,7 +62,7 @@ public sealed partial class AdMonitoringProbeRunTool : ActiveDirectoryToolBase, 
         var targets = ToolArgs.ReadDistinctStringArray(arguments?.GetArray("targets"));
         if (!string.IsNullOrWhiteSpace(domainController)) {
             includeDomainControllers.Add(domainController!);
-            if (targets.Count == 0 && !string.Equals(normalizedKind, SqlServerProbeKind, StringComparison.OrdinalIgnoreCase)) {
+            if (targets.Count == 0 && normalizedKind is not (SqlServerProbeKind or PkiProbeKind)) {
                 targets.Add(domainController!);
             }
         }
@@ -87,7 +87,7 @@ public sealed partial class AdMonitoringProbeRunTool : ActiveDirectoryToolBase, 
         var splitProtocolResults = ToolArgs.GetBoolean(arguments, "split_protocol_results", defaultValue: false);
         var usesEngineOwnedTargetResolution = IsEngineOwnedTargetResolutionProbe(normalizedKind);
         var defaultDiscoveryFallback = usesEngineOwnedTargetResolution
-            ? DirectoryDiscoveryFallback.None
+            ? (normalizedKind == PkiProbeKind ? DirectoryDiscoveryFallback.CurrentForest : DirectoryDiscoveryFallback.None)
             : (string.Equals(normalizedKind, "replication", StringComparison.OrdinalIgnoreCase)
                || string.Equals(normalizedKind, "directory", StringComparison.OrdinalIgnoreCase)
                 ? DirectoryDiscoveryFallback.CurrentForest
@@ -169,6 +169,7 @@ public sealed partial class AdMonitoringProbeRunTool : ActiveDirectoryToolBase, 
                     break;
                 case AdfsProbeKind:
                 case EntraConnectProbeKind:
+                case PkiProbeKind:
                 case SqlServerProbeKind:
                 case WindowsBackupProbeKind:
                     result = await RunEnterpriseProbeAsync(
@@ -197,7 +198,9 @@ public sealed partial class AdMonitoringProbeRunTool : ActiveDirectoryToolBase, 
             return ErrorFromException(ex, defaultMessage: "Monitoring probe execution failed.");
         }
 
-        var effectiveTargets = ResolveChainTargets(resolvedTargets, result);
+        var effectiveTargets = normalizedKind == PkiProbeKind
+            ? ResolvePkiHosts(result)
+            : ResolveChainTargets(resolvedTargets, result);
         if (!includeChildren) {
             result.Children = null;
         }

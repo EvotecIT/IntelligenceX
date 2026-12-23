@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>IntelligenceX.Tools.OfficeIMO</AssemblyName>
     <PackageId>IntelligenceX.Tools.OfficeIMO</PackageId>
     <Authors>Przemyslaw Klys</Authors>
@@ -11,13 +11,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
-    <!-- Local-dev discovery: OfficeIMO repo is a sibling checkout next to IntelligenceX. -->
-    <OfficeImoRepoRootForPaths Condition="'$(OfficeImoRepoRoot)' != ''">$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath('$(OfficeImoRepoRoot)\\'))))</OfficeImoRepoRootForPaths>
-    <OfficeImoReaderProjectOverride>$(OfficeImoRepoRootForPaths)OfficeIMO.Reader\OfficeIMO.Reader.csproj</OfficeImoReaderProjectOverride>
-    <OfficeImoReaderProjectFallback>$([System.IO.Path]::GetFullPath('$(IxToolsSiblingsRoot)OfficeIMO\OfficeIMO.Reader\OfficeIMO.Reader.csproj'))</OfficeImoReaderProjectFallback>
-    <OfficeImoReaderProject Condition="Exists('$(OfficeImoReaderProjectOverride)')">$(OfficeImoReaderProjectOverride)</OfficeImoReaderProject>
-    <OfficeImoReaderProject Condition="'$(OfficeImoReaderProject)' == '' and Exists('$(OfficeImoReaderProjectFallback)')">$(OfficeImoReaderProjectFallback)</OfficeImoReaderProject>
-    <OfficeImoReaderAvailable Condition="Exists('$(OfficeImoReaderProject)') OR '$(OfficeImoReaderNuGetVersion)' != ''">true</OfficeImoReaderAvailable>
+    <!-- Packages by default, so OfficeIMO versions match the other packs in a bundle.
+         UseLocalOfficeImoProjects=true builds the readers from the OfficeIMO checkout instead. -->
+    <OfficeImoReaderFromSource Condition="'$(UseLocalOfficeImoProjects)' == 'true' and '$(OfficeImoRepoRoot)' != ''">true</OfficeImoReaderFromSource>
+    <!-- A root passed on the command line is a global property, so Directory.Build.props cannot normalize it. -->
+    <OfficeImoReaderSourceRoot Condition="'$(OfficeImoReaderFromSource)' == 'true'">$([MSBuild]::EnsureTrailingSlash('$(OfficeImoRepoRoot)'))</OfficeImoReaderSourceRoot>
+    <OfficeImoReaderAvailable Condition="'$(OfficeImoReaderFromSource)' == 'true' OR '$(OfficeImoReaderNuGetVersion)' != ''">true</OfficeImoReaderAvailable>
     <DefineConstants Condition="'$(OfficeImoReaderAvailable)' == 'true'">$(DefineConstants);OFFICEIMO_ENABLED</DefineConstants>
     <DefineConstants Condition="'$(OfficeImoReaderAvailable)' != 'true'">$(DefineConstants);OFFICEIMO_DISABLED</DefineConstants>
   </PropertyGroup>
@@ -31,11 +30,19 @@
     <ProjectReference Include="..\IntelligenceX.Tools.Common\IntelligenceX.Tools.Common.csproj" />
   </ItemGroup>
 
-  <ItemGroup Condition="Exists('$(OfficeImoReaderProject)')">
-    <ProjectReference Include="$(OfficeImoReaderProject)" />
+  <ItemGroup Condition="'$(OfficeImoReaderFromSource)' == 'true'">
+    <ProjectReference Include="$(OfficeImoReaderSourceRoot)OfficeIMO.Reader.Excel\OfficeIMO.Reader.Excel.csproj" />
+    <ProjectReference Include="$(OfficeImoReaderSourceRoot)OfficeIMO.Reader.Markdown\OfficeIMO.Reader.Markdown.csproj" />
+    <ProjectReference Include="$(OfficeImoReaderSourceRoot)OfficeIMO.Reader.Pdf\OfficeIMO.Reader.Pdf.csproj" />
+    <ProjectReference Include="$(OfficeImoReaderSourceRoot)OfficeIMO.Reader.PowerPoint\OfficeIMO.Reader.PowerPoint.csproj" />
+    <ProjectReference Include="$(OfficeImoReaderSourceRoot)OfficeIMO.Reader.Word\OfficeIMO.Reader.Word.csproj" />
   </ItemGroup>
 
-  <ItemGroup Condition="!Exists('$(OfficeImoReaderProject)') AND '$(OfficeImoReaderNuGetVersion)' != ''">
-    <PackageReference Include="OfficeIMO.Reader" Version="$(OfficeImoReaderNuGetVersion)" />
+  <ItemGroup Condition="'$(OfficeImoReaderFromSource)' != 'true' AND '$(OfficeImoReaderNuGetVersion)' != ''">
+    <PackageReference Include="OfficeIMO.Reader.Excel" Version="$(OfficeImoReaderNuGetVersion)" />
+    <PackageReference Include="OfficeIMO.Reader.Markdown" Version="$(OfficeImoReaderNuGetVersion)" />
+    <PackageReference Include="OfficeIMO.Reader.Pdf" Version="$(OfficeImoReaderNuGetVersion)" />
+    <PackageReference Include="OfficeIMO.Reader.PowerPoint" Version="$(OfficeImoReaderNuGetVersion)" />
+    <PackageReference Include="OfficeIMO.Reader.Word" Version="$(OfficeImoReaderNuGetVersion)" />
   </ItemGroup>
 </Project>

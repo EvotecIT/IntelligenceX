@@ -50,6 +50,7 @@ public sealed class ToolCapabilityParityInventoryBuilderTests {
         var testimoxMonitoring = Assert.Single(entries, static entry => string.Equals(entry.EngineId, "testimox_analytics", StringComparison.OrdinalIgnoreCase));
         var governed = Assert.Single(entries, static entry => string.Equals(entry.EngineId, "testimox_powershell", StringComparison.OrdinalIgnoreCase));
 
+        Assert.Empty(ad.MissingCapabilities);
         Assert.Equal(ToolCapabilityParityInventoryBuilder.HealthyStatus, ad.Status);
         Assert.Equal(ToolCapabilityParityInventoryBuilder.HealthyStatus, eventLog.Status);
         Assert.Equal(ToolCapabilityParityInventoryBuilder.HealthyStatus, system.Status);

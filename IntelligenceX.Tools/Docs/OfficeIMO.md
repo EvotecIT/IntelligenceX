@@ -1,6 +1,6 @@
 # OfficeIMO Tool Pack
 
-`IntelligenceX.Tools.OfficeIMO` provides read-only document ingestion through `OfficeIMO.Reader`.
+`IntelligenceX.Tools.OfficeIMO` provides read-only document ingestion through the `OfficeIMO.Reader.*` packages (Word, Excel, PowerPoint, Markdown and PDF).
 
 ## Included tools
 
@@ -68,10 +68,10 @@ Use `summary_markdown` as preview only.
 
 ## Build modes (`OFFICEIMO_ENABLED` vs `OFFICEIMO_DISABLED`)
 
-The project is designed to compile even when `OfficeIMO.Reader` is not present.
+The project is designed to compile even when the `OfficeIMO.Reader.*` packages are not present.
 
 - `OFFICEIMO_ENABLED`
-  - Active when a local sibling `OfficeIMO.Reader.csproj` is found, or when a NuGet version is configured.
+  - Active when a NuGet version is configured (the default), or when `UseLocalOfficeImoProjects=true` and an OfficeIMO checkout is found.
   - `officeimo_read` performs real extraction.
 - `OFFICEIMO_DISABLED`
   - Active when no local/project/package reference can be resolved.
