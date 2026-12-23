@@ -333,11 +333,6 @@ internal sealed partial class AgentService {
 
     /// <summary>The retirement step before archiving a Codex helper: start waiting (waiting), keep waiting (hold), stop
     /// waiting once the input has been delivered or closed (resume), or nothing to do (null).</summary>
-    /// <summary>The chat's latest finished turn, when the Ledger started it and it isn't the archive checkpoint already.
-    /// Any other new turn (someone reopened the chat) still holds the archive.</summary>
-    internal static string? AdoptLedgerTurn(string? checkpoint, string latest, IReadOnlyCollection<string> ledgerTurns) =>
-        latest != checkpoint && ledgerTurns.Contains(latest, StringComparer.OrdinalIgnoreCase) ? latest : null;
-
     internal static string? HelperInputStep(bool pending, string? waitingOn) => pending
         ? waitingOn == HelperInputPending ? "hold" : "waiting"
         : waitingOn == HelperInputPending ? "resume" : null;
@@ -417,9 +412,8 @@ internal sealed partial class AgentService {
                 var step = HelperInputStep(input.Pending, job.WaitingOn);
                 if (step == "waiting") await Step("waiting", HelperInputPending + "-" + key, waitingOn: HelperInputPending).ConfigureAwait(false);
                 if (step is "waiting" or "hold") return;
-                // A wake the helper registered ran a turn after its result. That turn is the one to archive after.
-                if (input.LedgerTurns.Length > 0 && await _codex.LatestFinishedTurnAsync(b.SessionId, stop).ConfigureAwait(false) is { } latest &&
-                    AdoptLedgerTurn(checkpoint, latest, input.LedgerTurns) is { } adopted) {
+                // A wake the helper registered, or Codex by itself, ran turns after its result. The last is the one to archive after.
+                if (await _codex.LaterArchiveTurnAsync(b.SessionId, checkpoint!, input.LedgerTurns, stop).ConfigureAwait(false) is { } adopted) {
                     run = (run with { LedgerTurnId = adopted }).Save(_settings.StateDirectory);
                     checkpoint = adopted;
                 }

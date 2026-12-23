@@ -155,6 +155,25 @@ public sealed class HelperRetirementTests : IDisposable {
         Assert.Equal(expected ? 1 : 0, sends);
     }
 
+    // Codex continues a chat toward a goal after the helper has answered. Those turns carry no user message, unlike one from
+    // someone who reopened the chat.
+    [Theory]
+    [InlineData("agentMessage", "completed", "last")]
+    [InlineData(null, "interrupted", "last")]
+    [InlineData("userMessage", "completed", null)]
+    [InlineData("agentMessage", "inProgress", null)]
+    public async Task RetirementFollowsTurnsCodexContinuedByItselfButNotAReopenedChat(string? item, string status, string? expected) {
+        object Turn(string id, string? type, string state) => new { id, status = state, clientTurnId = (string?)null, itemsView = "summary",
+            items = type is null ? [] : new[] { new { type } } };
+        Task<JsonElement> Call(string method, JsonObject? parameters, TimeSpan timeout, CancellationToken token) {
+            Assert.Equal("thread/turns/list", method);
+            return Task.FromResult(JsonSerializer.SerializeToElement(parameters!["cursor"] is null
+                ? new { data = new[] { Turn("last", "agentMessage", "completed"), Turn("middle", item, status) }, nextCursor = "older" }
+                : new { data = new[] { Turn("result", "userMessage", "completed") }, nextCursor = "oldest" }));
+        }
+        Assert.Equal(expected, await CodexRunner.LaterArchiveTurnAsync(Call, "thread", "result", [], CancellationToken.None));
+    }
+
     [Theory]
     [InlineData("question", false)]
     [InlineData("question", true)]

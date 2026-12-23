@@ -130,6 +130,21 @@ public sealed class AgentSetupTests : IDisposable {
         Assert.Equal("opus", JsonNode.Parse(File.ReadAllText(settings))!["model"]!.GetValue<string>());
     }
 
+    // An update removes old version folders, so read tools registered from one of them would stop starting.
+    [Theory]
+    [InlineData("ix_ledger:\n  Scope: User config\n  Command: dotnet\n  Args: {0} --context-config {1}\n  Environment:\n", true)]
+    [InlineData("ix_ledger\n  command: dotnet\n  args: {0} --context-config {1}\n  env: -\n", true)]
+    [InlineData("ix_ledger\n  command: dotnet\n  args: {0} --context-config {1}\n  env: TOKEN=*****\n", false)]
+    [InlineData("ix_ledger\n  command: dotnet\n  args: /elsewhere/IntelligenceX.Ledger.Mcp.dll --context-config {1}\n  env: -\n", false)]
+    public void ReadToolsRegisteredFromAnOlderVersionMoveToTheNewOne(string output, bool moves) {
+        string Server(char commit) => Path.Combine(_root, "versions", new string(commit, 40), "tools", "mcp", "IntelligenceX.Ledger.Mcp.dll");
+        var version = Path.Combine(_root, "versions", new string('b', 40));
+        var config = Path.Combine(_root, "with space", "client.json");
+        var command = AgentInstaller.MovedReadCommand(string.Format(output, Server('a'), config), version);
+        Assert.Equal(moves ? AgentInstaller.McpCommand(version, config, "--context-config") : null, command);
+        Assert.Null(AgentInstaller.MovedReadCommand(string.Format(output, Server('b'), config), version));
+    }
+
     [Fact]
     public void EnrollAddsScopedPrincipalsOnceAndWritesTheMachineFiles() {
         Directory.CreateDirectory(_root);

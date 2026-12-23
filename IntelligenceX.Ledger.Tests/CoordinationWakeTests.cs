@@ -55,7 +55,7 @@ public sealed class CoordinationWakeTests {
     // A wake that ran a turn in the finished helper's chat moves its archive checkpoint to that turn; a turn the Ledger
     // didn't start (someone reopened the chat) still holds the archive.
     [Fact]
-    public void RetirementArchivesAfterATurnItsOwnWakeStartedButNotAfterAnotherTurn() {
+    public async Task RetirementArchivesAfterATurnItsOwnWakeStartedButNotAfterAnotherTurn() {
         var helper = Guid.NewGuid();
         var turn = Guid.NewGuid().ToString("D");
         var state = CreateState();
@@ -68,13 +68,17 @@ public sealed class CoordinationWakeTests {
         var guard = CoordinationEngine.CodexArchiveGuardFor(state, PcHost, helper);
         Assert.False(guard.Pending);
         Assert.Equal([turn], guard.LedgerTurns);
-        Assert.Equal(turn, AgentService.AdoptLedgerTurn("result-turn", turn, guard.LedgerTurns));
-        Assert.Null(AgentService.AdoptLedgerTurn(turn, turn, guard.LedgerTurns));
-        Assert.Null(AgentService.AdoptLedgerTurn("result-turn", Guid.NewGuid().ToString("D"), guard.LedgerTurns));
+        static Task<string?> Later(string checkpoint, string latest, string[] ledgerTurns) => CodexRunner.LaterArchiveTurnAsync(
+            (_, _, _, _) => Task.FromResult(System.Text.Json.JsonSerializer.SerializeToElement(new {
+                data = new[] { new { id = latest, status = "completed", itemsView = "summary", items = new[] { new { type = "userMessage" } } } }
+            })), "thread", checkpoint, ledgerTurns, CancellationToken.None);
+        Assert.Equal(turn, await Later("result-turn", turn, guard.LedgerTurns));
+        Assert.Null(await Later(turn, turn, guard.LedgerTurns));
+        Assert.Null(await Later("result-turn", Guid.NewGuid().ToString("D"), guard.LedgerTurns));
         Assert.Equal(turn, CodexArchiveGuard.DeliveredTurn("codex-app-" + turn));
         // A delivery through the machine's local store counts the same once both stores' guards are combined.
         var local = Guid.NewGuid().ToString("D");
-        Assert.Equal(local, AgentService.AdoptLedgerTurn(turn, local,
+        Assert.Equal(local, await Later(turn, local,
             AgentService.Combine(guard, new(false) { LedgerTurns = [local] }).LedgerTurns));
         Assert.Null(CodexArchiveGuard.DeliveredTurn("codex-delivery-unresolved"));
     }

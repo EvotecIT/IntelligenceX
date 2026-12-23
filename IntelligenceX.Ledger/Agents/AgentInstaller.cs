@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace IntelligenceX.Ledger.Agents;
 
@@ -13,6 +14,7 @@ internal sealed record AgentInstallStep(string Action, string Detail, Func<Task>
 /// sign-in task or LaunchAgent and calls this. Preview is the default; a repeated run changes nothing.</summary>
 internal static class AgentInstaller {
     private const string McpName = "ix_ask";
+    private const string ReadMcpName = "ix_ledger";
     private const string Usage = "Usage: IntelligenceX.Ledger agent-install --reporter <reporter.json> --version <installed-version-folder> " +
         "[--agent-config <agent.json>] [--workspace-root <dir>] [--repository-root <dir>]... [--capability <name>]... [--codex <path>] [--claude <path>] [--apply]";
     private static readonly JsonSerializerOptions Indented = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -105,6 +107,19 @@ internal static class AgentInstaller {
                 await RunAsync(codex, ["mcp", "remove", McpName], allowFailure: true).ConfigureAwait(false);
                 await RunAsync(codex, ["mcp", "add", McpName, "--", .. mcp]).ConfigureAwait(false);
             }));
+        // The read tools are registered by hand. A registration that names an older version of this install follows the update,
+        // because that version's folder is removed later.
+        foreach (var (cli, provider, scope) in new[] { (codex, "codex", Array.Empty<string>()), (claude, "claude", new[] { "--scope", "user" }) }) {
+            if (cli is null || McpGet(cli, ReadMcpName) is not { } current || MovedReadCommand(current, options.Version) is not { } read) continue;
+            steps.Add(new("move-read-mcp-" + provider, string.Join(' ', read), async () => {
+                await RunAsync(cli, ["mcp", "remove", ReadMcpName, .. scope]).ConfigureAwait(false);
+                try { await RunAsync(cli, ["mcp", "add", ReadMcpName, .. scope, "--", .. read]).ConfigureAwait(false); }
+                catch (InvalidOperationException error) {
+                    // A repeated run no longer finds the registration, so the message carries what to add.
+                    throw new InvalidOperationException(error.Message + " Add " + ReadMcpName + " to " + provider + " again with: " + string.Join(' ', read));
+                }
+            }));
+        }
         if (claude is not null) {
             if (!Registered(claude, mcp))
                 steps.Add(new("register-mcp-claude", string.Join(' ', mcp), async () => {
@@ -191,11 +206,22 @@ internal static class AgentInstaller {
 
     /// <summary>The MCP server launch: the native app host on Windows, the user's dotnet elsewhere (an app host there
     /// needs DOTNET_ROOT, which Codex and Claude don't pass to MCP servers).</summary>
-    internal static string[] McpCommand(string version, string sessionsClient) {
+    internal static string[] McpCommand(string version, string config, string option = "--coordination-config") {
         var folder = Path.Combine(version, "tools", "mcp");
         return OperatingSystem.IsWindows()
-            ? [Path.Combine(folder, "IntelligenceX.Ledger.Mcp.exe"), "--coordination-config", sessionsClient]
-            : [DotnetHost(), Path.Combine(folder, "IntelligenceX.Ledger.Mcp.dll"), "--coordination-config", sessionsClient];
+            ? [Path.Combine(folder, "IntelligenceX.Ledger.Mcp.exe"), option, config]
+            : [DotnetHost(), Path.Combine(folder, "IntelligenceX.Ledger.Mcp.dll"), option, config];
+    }
+
+    /// <summary>The same read tools from <paramref name="version"/>, when a CLI's `mcp get` output shows them running from
+    /// another version of this install. Null for any other server, and for one with settings that adding it again would lose.</summary>
+    internal static string[]? MovedReadCommand(string output, string version) {
+        var versions = Regex.Escape(Path.GetDirectoryName(version)! + Path.DirectorySeparatorChar);
+        var installed = Regex.Match(output, versions + @"([0-9a-f]{40})[\\/]tools[\\/]mcp[\\/]IntelligenceX\.Ledger\.Mcp\.(?:dll|exe)", RegexOptions.IgnoreCase);
+        var config = Regex.Match(output, @"(--(?:context-|lease-)?config)[ \t]+([^\r\n]+)");
+        if (!installed.Success || !config.Success || installed.Groups[1].Value.Equals(Path.GetFileName(version), StringComparison.OrdinalIgnoreCase) ||
+            Regex.IsMatch(output, @"^\s*(?:Environment:\s*\S+=|env: (?!-)|Scope: (?!User))", RegexOptions.Multiline)) return null;
+        return McpCommand(version, config.Groups[2].Value.Trim(), config.Groups[1].Value);
     }
 
     /// <summary>The dotnet host: this process when it is dotnet, otherwise DOTNET_ROOT's, the user install's, or PATH's.</summary>
@@ -213,16 +239,19 @@ internal static class AgentInstaller {
     internal const int HookTimeoutSeconds = 15;
 
     /// <summary>Whether the CLI already reports this exact MCP server command (read with its own `mcp get`).</summary>
-    private static bool Registered(string cli, string[] command) {
+    private static bool Registered(string cli, string[] command) =>
+        McpGet(cli, McpName) is { } output && command.All(part => output.Contains(part, StringComparison.OrdinalIgnoreCase));
+
+    private static string? McpGet(string cli, string name) {
         try {
             var start = new ProcessStartInfo(cli) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-            foreach (var argument in new[] { "mcp", "get", McpName }) start.ArgumentList.Add(argument);
+            foreach (var argument in new[] { "mcp", "get", name }) start.ArgumentList.Add(argument);
             using var process = Process.Start(start);
-            if (process is null) return false;
+            if (process is null) return null;
             _ = process.StandardError.ReadToEndAsync();
             var output = process.StandardOutput.ReadToEnd();
-            return process.WaitForExit(30000) && process.ExitCode == 0 && command.All(part => output.Contains(part, StringComparison.OrdinalIgnoreCase));
-        } catch (System.ComponentModel.Win32Exception) { return false; }
+            return process.WaitForExit(30000) && process.ExitCode == 0 ? output : null;
+        } catch (System.ComponentModel.Win32Exception) { return null; }
     }
 
     private static readonly string[] InboxHookEvents = ["SessionStart", "CwdChanged", "UserPromptSubmit", "FileChanged", "Stop"];
