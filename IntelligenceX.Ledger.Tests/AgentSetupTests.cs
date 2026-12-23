@@ -144,7 +144,11 @@ public sealed class AgentSetupTests : IDisposable {
     public void ReadToolsRegisteredFromAnOlderVersionMoveToTheNewOne(string output, string elsewhere, bool moves) {
         var versions = Path.Combine(_root, "versions");
         var config = Path.Combine(_root, "with space", "client.json");
-        string[] Command(string folder) => AgentInstaller.McpCommand(folder, config, "--context-config");
+        string[] Command(string folder) {
+            var command = AgentInstaller.McpCommand(folder, config, "--context-config");
+            if (!OperatingSystem.IsWindows()) command[0] = "/other/dotnet";
+            return command;
+        }
         string Get(string folder) => "ix_ledger:\n" + string.Format(output, Command(folder)[0], string.Join(' ', Command(folder).Skip(1)));
         var old = Path.Combine(elsewhere.Length > 0 ? Path.Combine(_root, elsewhere) + versions : versions, new string('a', 40));
         // A preview plans from the kit's folder, an install from the installed one.

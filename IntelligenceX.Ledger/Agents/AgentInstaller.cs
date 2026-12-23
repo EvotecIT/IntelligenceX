@@ -237,7 +237,13 @@ internal static class AgentInstaller {
             "^" + Regex.Escape(versions + Path.DirectorySeparatorChar) + @"([0-9a-f]{40})[\\/]tools[\\/]mcp[\\/]IntelligenceX\.Ledger\.Mcp\.(?:dll|exe) (--(?:context-|lease-)?config) (.+)$", comparison);
         if (!match.Success || match.Groups[1].Value.Equals(Path.GetFileName(version), StringComparison.OrdinalIgnoreCase)) return null;
         var (option, config) = (match.Groups[2].Value, match.Groups[3].Value);
-        return (McpCommand(Path.Combine(versions, match.Groups[1].Value), config, option), McpCommand(version, config, option));
+        string[] Command(string folder) {
+            var launch = McpCommand(folder, config, option);
+            // Keep the dotnet host it was registered with.
+            if (!OperatingSystem.IsWindows()) launch[0] = command;
+            return launch;
+        }
+        return (Command(Path.Combine(versions, match.Groups[1].Value)), Command(version));
     }
 
     /// <summary>The dotnet host: this process when it is dotnet, otherwise DOTNET_ROOT's, the user install's, or PATH's.</summary>
@@ -258,9 +264,16 @@ internal static class AgentInstaller {
     private static bool Registered(string cli, string[] command) =>
         McpGet(cli, McpName) is { } output && command.All(part => output.Contains(part, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>A CLI call from the home folder, so a project's own MCP registrations in the current folder don't answer for
+    /// the user's.</summary>
+    private static ProcessStartInfo UserCli(string executable) => new(executable) {
+        RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+    };
+
     private static string? McpGet(string cli, string name) {
         try {
-            var start = new ProcessStartInfo(cli) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            var start = UserCli(cli);
             foreach (var argument in new[] { "mcp", "get", name }) start.ArgumentList.Add(argument);
             using var process = Process.Start(start);
             if (process is null) return null;
@@ -310,7 +323,7 @@ internal static class AgentInstaller {
     }
 
     private static async Task RunAsync(string executable, string[] arguments, bool allowFailure = false) {
-        var start = new ProcessStartInfo(executable) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var start = UserCli(executable);
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException(executable + " did not start.");
         var error = process.StandardError.ReadToEndAsync();
