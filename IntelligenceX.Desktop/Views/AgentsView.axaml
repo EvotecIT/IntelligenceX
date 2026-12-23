@@ -1,23 +1,23 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:views="using:IntelligenceX.Desktop.Views" xmlns:look="using:IntelligenceX.Desktop.Look"
+             xmlns:views="using:IntelligenceX.Desktop.Views" xmlns:dfx="https://evotec.xyz/desktopforgex"
              x:Class="IntelligenceX.Desktop.Views.AgentsView" x:DataType="views:DeskViewModel" x:ClassModifier="internal">
   <UserControl.Resources>
     <DataTemplate x:Key="NeedTemplate" x:DataType="views:NeedRow">
-      <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Margin="0,-1,0,0" Padding="20,16">
+      <Border BorderBrush="{DynamicResource Dfx.Border}" BorderThickness="0,1,0,0" Margin="0,-1,0,0" Padding="20,16">
         <Grid ColumnDefinitions="32,*,Auto" ColumnSpacing="16">
           <Border Classes="badge" Classes.good="{Binding IsGood}" Classes.warn="{Binding IsWarn}" Classes.bad="{Binding IsBad}" VerticalAlignment="Top"><TextBlock Text="{Binding Mark}" /></Border>
           <StackPanel Grid.Column="1">
             <TextBlock Classes="heading" Text="{Binding Item.Title}" TextWrapping="Wrap" />
             <TextBlock Classes="caption" Text="{Binding Meta}" TextWrapping="Wrap" Margin="0,2,0,0" />
-            <TextBlock Classes="second" Text="{Binding Item.Why}" IsVisible="{Binding Item.Why, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" LineHeight="20" Margin="0,8,0,0" />
+            <TextBlock Classes="secondary" Text="{Binding Item.Why}" IsVisible="{Binding Item.Why, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" LineHeight="20" Margin="0,8,0,0" />
             <ItemsControl ItemsSource="{Binding Answers}" IsVisible="{Binding HasAnswers}" Margin="0,12,0,0">
               <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="views:AnswerRow"><Button Classes="ix" Content="{Binding Text}" Command="{Binding Pick}" /></DataTemplate>
+                <DataTemplate x:DataType="views:AnswerRow"><Button Content="{Binding Text}" Command="{Binding Pick}" /></DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </StackPanel>
-          <Button Grid.Column="2" Classes="ix" Content="{Binding Item.Action}" Command="{Binding Open}" IsVisible="{Binding HasAction}" VerticalAlignment="Top" />
+          <Button Grid.Column="2" Content="{Binding Item.Action}" Command="{Binding Open}" IsVisible="{Binding HasAction}" VerticalAlignment="Top" />
         </Grid>
       </Border>
     </DataTemplate>
@@ -25,18 +25,18 @@
   <ScrollViewer HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="40,4,40,32" MaxWidth="1240">
       <TextBlock Classes="headline" Text="{Binding Headline}" TextWrapping="Wrap" />
-      <TextBlock Classes="second" Text="{Binding Subline}" FontSize="15" TextWrapping="Wrap" Margin="0,4,0,0" />
-      <TextBlock Classes="caption attention" Text="{Binding Problem}" IsVisible="{Binding HasProblem}" TextWrapping="Wrap" Margin="0,8,0,0" />
+      <TextBlock Classes="secondary" Text="{Binding Subline}" FontSize="15" TextWrapping="Wrap" Margin="0,4,0,0" />
+      <TextBlock Classes="caption warn" Text="{Binding Problem}" IsVisible="{Binding HasProblem}" TextWrapping="Wrap" Margin="0,8,0,0" />
       <Grid ColumnDefinitions="*,316" ColumnSpacing="24" Margin="0,28,0,0">
         <StackPanel Spacing="28">
-          <Border Classes="tile" IsVisible="{Binding HasNeedsTile}">
+          <Border Classes="card" Padding="0" IsVisible="{Binding HasNeedsTile}">
             <StackPanel>
               <ItemsControl ItemsSource="{Binding Needs}" ItemTemplate="{StaticResource NeedTemplate}" />
-              <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Margin="0,-1,0,0" IsVisible="{Binding HasOlder}">
-                <Button Classes="ix row" Height="48" Padding="20,0" Command="{Binding ToggleOlder}" IsEnabled="{Binding CanShowOlder}">
+              <Border BorderBrush="{DynamicResource Dfx.Border}" BorderThickness="0,1,0,0" Margin="0,-1,0,0" IsVisible="{Binding HasOlder}">
+                <Button Classes="row" Height="48" Padding="20,0" Command="{Binding ToggleOlder}" IsEnabled="{Binding CanShowOlder}">
                   <DockPanel>
-                    <TextBlock DockPanel.Dock="Right" Text="{Binding OlderAction}" Foreground="{DynamicResource AccentInk}" />
-                    <TextBlock Classes="second" Text="{Binding OlderLine}" />
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding OlderAction}" Foreground="{DynamicResource Dfx.AccentText}" />
+                    <TextBlock Classes="secondary" Text="{Binding OlderLine}" />
                   </DockPanel>
                 </Button>
               </Border>
@@ -48,16 +48,16 @@
               <TextBlock Classes="heading" Text="Working now" />
               <TextBlock Classes="caption" Text="{Binding WorkingCount}" VerticalAlignment="Center" />
             </StackPanel>
-            <Border Classes="tile" Padding="0,6">
+            <Border Classes="card" Padding="0,6">
               <StackPanel>
                 <ItemsControl ItemsSource="{Binding Work}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="views:WorkRow">
                       <Grid ColumnDefinitions="18,*,70,100,64" ColumnSpacing="14" Height="44" Margin="20,0">
-                        <look:Spinner Width="18" Height="18" Thickness="2.5" />
-                        <TextBlock Grid.Column="1" Classes="cut" VerticalAlignment="Center"><Run Text="{Binding Title}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Project}" FontSize="12" Foreground="{DynamicResource Muted}" /></TextBlock>
-                        <TextBlock Grid.Column="2" Classes="second cut" Text="{Binding Agent}" FontSize="13" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="3" Classes="second cut" Text="{Binding Machine}" FontSize="13" VerticalAlignment="Center" />
+                        <dfx:BusyRing Width="18" Height="18" Thickness="2.5" />
+                        <TextBlock Grid.Column="1" Classes="cut" VerticalAlignment="Center"><Run Text="{Binding Title}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Project}" FontSize="12" Foreground="{DynamicResource Dfx.TextMuted}" /></TextBlock>
+                        <TextBlock Grid.Column="2" Classes="secondary cut" Text="{Binding Agent}" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="3" Classes="secondary cut" Text="{Binding Machine}" FontSize="13" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="4" Classes="caption" Text="{Binding Time}" TextAlignment="Right" VerticalAlignment="Center" />
                       </Grid>
                     </DataTemplate>
@@ -69,7 +69,7 @@
           </StackPanel>
         </StackPanel>
         <StackPanel Grid.Column="1" Spacing="16">
-          <Border Classes="tile" Padding="20,18,20,20" IsVisible="{Binding HasLimits}">
+          <Border Classes="card" Padding="20,18,20,20" IsVisible="{Binding HasLimits}">
             <StackPanel>
               <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding MoreLimits}" VerticalAlignment="Center" />
@@ -81,7 +81,7 @@
                   <DataTemplate x:DataType="views:LimitRow">
                     <StackPanel AutomationProperties.Name="{Binding Label}">
                       <Panel Width="92" Height="92">
-                        <look:Ring Percent="{Binding Percent}" Thickness="8" Classes.warn="{Binding IsWarn}" Classes.bad="{Binding IsBad}" />
+                        <dfx:RingGauge Value="{Binding Share}" Thickness="8" Tone="{Binding Tone}" />
                         <TextBlock Classes="strong" Text="{Binding Value}" FontSize="21" HorizontalAlignment="Center" VerticalAlignment="Center" />
                       </Panel>
                       <TextBlock Classes="strong cut" Text="{Binding Name}" FontSize="13" HorizontalAlignment="Center" Margin="0,8,0,0" />
@@ -92,7 +92,7 @@
               </ItemsControl>
             </StackPanel>
           </Border>
-          <Border Classes="tile" Padding="20,18,20,12" IsVisible="{Binding HasMachines}">
+          <Border Classes="card" Padding="20,18,20,12" IsVisible="{Binding HasMachines}">
             <StackPanel>
               <TextBlock Classes="heading" Text="{Binding MachinesTitle}" Margin="0,0,0,8" />
               <ItemsControl ItemsSource="{Binding Machines}">

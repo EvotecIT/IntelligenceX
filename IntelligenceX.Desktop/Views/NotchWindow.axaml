@@ -1,33 +1,37 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:views="using:IntelligenceX.Desktop.Views" xmlns:look="using:IntelligenceX.Desktop.Look"
+        xmlns:views="using:IntelligenceX.Desktop.Views" xmlns:dfx="https://evotec.xyz/desktopforgex"
         x:Class="IntelligenceX.Desktop.Views.NotchWindow" x:DataType="views:DeskViewModel" x:ClassModifier="internal"
         Title="IntelligenceX notch" RequestedThemeVariant="Dark" WindowDecorations="None" CanResize="False" ShowInTaskbar="False" ShowActivated="False"
         Topmost="True" Background="Transparent" TransparencyLevelHint="Transparent" WindowStartupLocation="Manual">
-  <Window.Styles>
-    <!-- The surface is darker here, so the tracks step up to stay visible. -->
-    <Style Selector="Border#Pill look|Ring"><Setter Property="Track" Value="{DynamicResource HairlineStrong}" /></Style>
-    <Style Selector="Border#Pill look|Spinner"><Setter Property="Track" Value="{DynamicResource HairlineStrong}" /></Style>
-  </Window.Styles>
+  <Window.Resources>
+    <!-- The notch stays black in both themes, like the bezel it hangs from. -->
+    <SolidColorBrush x:Key="NotchFill" Color="#0C0C11" />
+    <SolidColorBrush x:Key="NotchEdge" Color="#2B2937" />
+  </Window.Resources>
   <Border Name="Shell" Background="{DynamicResource NotchFill}" BorderBrush="{DynamicResource NotchEdge}" ClipToBounds="False" BoxShadow="0 12 24 0 #59000000">
     <Panel ClipToBounds="True">
-      <views:RevealHost Name="Reveal">
+      <dfx:RevealHost Name="Reveal">
         <views:GlanceView Name="Glance" />
-      </views:RevealHost>
+      </dfx:RevealHost>
       <Border Name="Pill" Background="Transparent" Cursor="Hand" AutomationProperties.Name="{Binding NotchLabel}">
+        <Border.Resources>
+          <!-- The strip is darker than any surface, so its ring tracks step up to the strong hairline to stay visible. -->
+          <SolidColorBrush x:Key="Dfx.Track" Color="#34323F" />
+        </Border.Resources>
         <Panel HorizontalAlignment="Center" VerticalAlignment="Center">
           <StackPanel Name="Summary" IsVisible="{Binding ShowsSummary}">
-            <Border Background="{DynamicResource Warn}" CornerRadius="11" MinWidth="22" Height="22" Padding="6,0" IsVisible="{Binding HasNeeds}" HorizontalAlignment="Center">
-              <TextBlock Text="{Binding NeedCount}" Foreground="{DynamicResource OnAccent}" FontSize="13" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <Border Background="{DynamicResource Dfx.StatusWarnSolid}" CornerRadius="11" MinWidth="22" Height="22" Padding="6,0" IsVisible="{Binding HasNeeds}" HorizontalAlignment="Center">
+              <TextBlock Text="{Binding NeedCount}" Foreground="{DynamicResource Dfx.AccentContrast}" FontSize="13" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <StackPanel Classes="fact" IsVisible="{Binding HasWork}">
-              <look:Spinner Still="True" Width="18" Height="18" Thickness="2.5" />
+              <dfx:BusyRing dfx:Motion.IsCalm="True" Width="18" Height="18" Thickness="2.5" />
               <TextBlock Classes="strong" Text="{Binding WorkingCount}" FontSize="13" />
             </StackPanel>
             <StackPanel Classes="fact" DataContext="{Binding Tightest}" IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}">
-              <look:Ring Width="18" Height="18" Thickness="3" Percent="{Binding Percent}" Classes.warn="{Binding IsWarn}" Classes.bad="{Binding IsBad}" />
+              <dfx:RingGauge Width="18" Height="18" Thickness="3" Value="{Binding Share}" Tone="{Binding Tone}" />
               <TextBlock Classes="strong" Text="{Binding Value}" FontSize="13" />
             </StackPanel>
-            <look:Ring Name="Idle" Width="18" Height="18" Thickness="3" Percent="67" />
+            <dfx:RingGauge Name="Idle" Width="18" Height="18" Thickness="3" Value="0.67" />
           </StackPanel>
           <StackPanel Name="Rings" IsVisible="{Binding ShowsRings}" Spacing="8">
             <ItemsControl ItemsSource="{Binding NotchRings}">
@@ -35,13 +39,13 @@
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="views:LimitRow">
                   <Panel Width="28" Height="28">
-                    <look:Ring Thickness="3" Percent="{Binding Percent}" Classes.warn="{Binding IsWarn}" Classes.bad="{Binding IsBad}" />
+                    <dfx:RingGauge Thickness="3" Value="{Binding Share}" Tone="{Binding Tone}" />
                     <TextBlock Text="{Binding Number}" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                   </Panel>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <TextBlock Classes="second strong" Text="{Binding RingsLeftOver}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <TextBlock Classes="secondary strong" Text="{Binding RingsLeftOver}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </StackPanel>
         </Panel>
       </Border>

@@ -15,5 +15,11 @@
     <TestimoXRoot Condition="'$(TestimoXRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\TestimoX\ADPlayground\ADPlayground.csproj')">$(MSBuildThisFileDirectory)..\..\TestimoX\</TestimoXRoot>
     <TestimoXRoot Condition="'$(TestimoXRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\TestimoX-master\ADPlayground\ADPlayground.csproj')">$(MSBuildThisFileDirectory)..\..\TestimoX-master\</TestimoXRoot>
     <TestimoXRoot Condition="'$(TestimoXRoot)' != '' and !HasTrailingSlash('$(TestimoXRoot)')">$(TestimoXRoot)\</TestimoXRoot>
+    <!-- IX Desktop takes DesktopForgeX from NuGet. UseLocalDesktopForgeX=true builds it from a checkout instead:
+         DesktopForgeXRoot (or DESKTOPFORGEX_ROOT), otherwise a DesktopForgeX folder next to this repository. -->
+    <DesktopForgeXVersion Condition="'$(DesktopForgeXVersion)' == ''">0.1.0</DesktopForgeXVersion>
+    <DesktopForgeXRoot Condition="'$(DesktopForgeXRoot)' == '' and '$(DESKTOPFORGEX_ROOT)' != ''">$(DESKTOPFORGEX_ROOT)</DesktopForgeXRoot>
+    <DesktopForgeXRoot Condition="'$(DesktopForgeXRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\DesktopForgeX\Sources\DesktopForgeX\DesktopForgeX.csproj')">$(MSBuildThisFileDirectory)..\DesktopForgeX\</DesktopForgeXRoot>
+    <DesktopForgeXRoot Condition="'$(DesktopForgeXRoot)' != '' and !HasTrailingSlash('$(DesktopForgeXRoot)')">$(DesktopForgeXRoot)\</DesktopForgeXRoot>
   </PropertyGroup>
 </Project>

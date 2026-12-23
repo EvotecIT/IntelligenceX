@@ -106,7 +106,7 @@ internal sealed partial class MainWindow : Window {
         Margin = new(40, 4, 40, 32), Spacing = 4,
         Children = {
             new TextBlock { Text = name, Classes = { "headline" } },
-            new TextBlock { Text = "This page isn't built yet.", Classes = { "second" }, FontSize = 15 }
+            new TextBlock { Text = "This page isn't built yet.", Classes = { "secondary" }, FontSize = 15 }
         }
     };
 }

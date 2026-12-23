@@ -5,7 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Threading;
-using IntelligenceX.Desktop.Look;
+using DesktopForgeX;
 
 namespace IntelligenceX.Desktop.Views;
 
@@ -63,6 +63,9 @@ internal sealed partial class NotchWindow : Window {
 
     public event Action? OpenRequested;
 
+    /// <summary>Set when drawing to a file: the window stays where it was put, off screen, instead of moving to its edge.</summary>
+    internal bool KeepsPosition { get; init; }
+
     internal Border Body => Shell;
     internal bool IsOpen => _open;
 
@@ -106,7 +109,7 @@ internal sealed partial class NotchWindow : Window {
 
     /// <summary>Puts the window against its edge of the primary screen.</summary>
     private void Place() {
-        if (Screens.Primary is not { } screen) return;
+        if (KeepsPosition || Screens.Primary is not { } screen) return;
         var (width, height) = ((int)Math.Ceiling(Width * screen.Scaling), (int)Math.Ceiling(Height * screen.Scaling));
         var area = screen.Bounds;
         Position = _settings.Edge switch {

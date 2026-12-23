@@ -1,13 +1,13 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:views="using:IntelligenceX.Desktop.Views" xmlns:look="using:IntelligenceX.Desktop.Look"
+             xmlns:views="using:IntelligenceX.Desktop.Views" xmlns:dfx="https://evotec.xyz/desktopforgex"
              x:Class="IntelligenceX.Desktop.Views.GlanceView" x:DataType="views:DeskViewModel" x:ClassModifier="internal" Width="440">
   <StackPanel>
     <DockPanel Margin="20,18,20,10">
-      <Button Name="CloseButton" DockPanel.Dock="Right" Classes="ix small" Padding="9,0" Margin="10,0,0,0" VerticalAlignment="Center" IsVisible="False" AutomationProperties.Name="Close" ToolTip.Tip="Close">
-        <Path Classes="glyph" Data="M0,0 L9,9 M9,0 L0,9" Width="9" Height="9" Stroke="{DynamicResource Ink2}" />
+      <Button Name="CloseButton" DockPanel.Dock="Right" Classes="small" Padding="9,0" Margin="10,0,0,0" VerticalAlignment="Center" IsVisible="False" AutomationProperties.Name="Close" ToolTip.Tip="Close">
+        <Path Classes="glyph" Data="M0,0 L9,9 M9,0 L0,9" Width="9" Height="9" Stroke="{DynamicResource Dfx.TextSecondary}" />
       </Button>
       <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding WorkingText}" VerticalAlignment="Bottom" Margin="10,0,0,4" />
-      <TextBlock Classes="answer cut" Text="{Binding Headline}" />
+      <TextBlock Classes="title cut" Text="{Binding Headline}" />
     </DockPanel>
     <ItemsControl ItemsSource="{Binding GlanceNeeds}">
       <ItemsControl.ItemTemplate>
@@ -20,25 +20,25 @@
               <ItemsControl ItemsSource="{Binding Answers}" IsVisible="{Binding HasAnswers}" Margin="0,8,0,0">
                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="6" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="views:AnswerRow"><Button Classes="ix small" Content="{Binding Text}" Command="{Binding Pick}" /></DataTemplate>
+                  <DataTemplate x:DataType="views:AnswerRow"><Button Classes="small" Content="{Binding Text}" Command="{Binding Pick}" /></DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </StackPanel>
-            <Button Grid.Column="2" Classes="ix small" Content="{Binding Item.Action}" Command="{Binding Open}" IsVisible="{Binding HasAction}" VerticalAlignment="Top" />
+            <Button Grid.Column="2" Classes="small" Content="{Binding Item.Action}" Command="{Binding Open}" IsVisible="{Binding HasAction}" VerticalAlignment="Top" />
           </Grid>
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>
-    <TextBlock Classes="caption" Text="{Binding GlanceMore}" IsVisible="{Binding HasGlanceMore}" Foreground="{DynamicResource AccentInk}" Margin="40,6,20,8" />
+    <TextBlock Classes="caption" Text="{Binding GlanceMore}" IsVisible="{Binding HasGlanceMore}" Foreground="{DynamicResource Dfx.AccentText}" Margin="40,6,20,8" />
     <TextBlock Classes="caption" Text="{Binding Problem}" IsVisible="{Binding HasProblem}" TextWrapping="Wrap" Margin="20,4,20,8" />
-    <Border BorderBrush="{DynamicResource Hairline}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="12,14" IsVisible="{Binding HasLimits}">
+    <Border BorderBrush="{DynamicResource Dfx.Border}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="12,14" IsVisible="{Binding HasLimits}">
       <ItemsControl ItemsSource="{Binding Limits}">
         <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="views:LimitRow">
             <StackPanel AutomationProperties.Name="{Binding Label}">
               <Panel Width="52" Height="52">
-                <look:Ring Percent="{Binding Percent}" Classes.warn="{Binding IsWarn}" Classes.bad="{Binding IsBad}" />
+                <dfx:RingGauge Value="{Binding Share}" Thickness="5" Tone="{Binding Tone}" />
                 <TextBlock Classes="strong" Text="{Binding Value}" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Panel>
               <TextBlock Classes="cut" Text="{Binding Name}" FontSize="12" HorizontalAlignment="Center" Margin="2,6,2,0" />
@@ -48,6 +48,6 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
     </Border>
-    <Button Name="OpenButton" Classes="ix" Content="Open IntelligenceX" Height="36" HorizontalAlignment="Stretch" Margin="16,6,16,16" />
+    <Button Name="OpenButton" Content="Open IntelligenceX" Height="36" HorizontalAlignment="Stretch" Margin="16,6,16,16" />
   </StackPanel>
 </UserControl>

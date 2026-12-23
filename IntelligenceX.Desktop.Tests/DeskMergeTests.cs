@@ -1,3 +1,4 @@
+using DesktopForgeX;
 using IntelligenceX.Desktop.Model;
 using IntelligenceX.Desktop.Sources;
 using IntelligenceX.Desktop.Views;
@@ -52,7 +53,7 @@ public class DeskMergeTests {
         var view = new DeskViewModel(new() { WarnPercent = 20, BadPercent = 50 }, (_, _) => Task.FromResult(false), _ => { });
         view.Apply(Merge(new DeskPart { Limits = [new("a", "A", null), new("b", "B", 30), new("c", "C", 50)] }));
         Assert.Equal(["50%", "30%", "–"], view.Limits.Select(limit => limit.Value));
-        Assert.Equal([(false, true), (true, false), (false, false)], view.Limits.Select(limit => (limit.IsWarn, limit.IsBad)));
+        Assert.Equal([Tone.Danger, Tone.Warning, Tone.None], view.Limits.Select(limit => limit.Tone));
     }
 
     [Fact]
