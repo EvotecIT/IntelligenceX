@@ -14,6 +14,8 @@ You can also jump straight to [Downloads](/downloads/), [Getting Started](/docs/
 
 Public IX Chat desktop packages have not been published yet, so this page focuses on changelog history instead of showing empty download buttons.
 
+## Releases
+
 {{< release-changelog placement="changelog.timeline" >}}
 
 For full commit history and issue details, see the [repository on GitHub](https://github.com/EvotecIT/IntelligenceX).
