@@ -57,7 +57,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     public async Task<string> StartThreadAsync(string cwd, string? model, string title, CancellationToken token, bool readOnly = false) {
         await using var server = await OpenAsync(token).ConfigureAwait(false);
-        var parameters = new JsonObject { ["cwd"] = cwd, ["ephemeral"] = false, ["approvalPolicy"] = "never" };
+        var parameters = new JsonObject { ["cwd"] = cwd, ["ephemeral"] = false, ["approvalPolicy"] = "never", ["config"] = HelperConfig() };
         if (readOnly) await RestrictReviewAsync(server, parameters, cwd, token).ConfigureAwait(false);
         if (model is not null) parameters["model"] = model;
         var started = await server.CallAsync("thread/start", parameters, CallTimeout, token).ConfigureAwait(false);
@@ -72,7 +72,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     public async Task<string> ForkThreadAsync(string sourceThreadId, string cwd, string? model, string title, CancellationToken token) {
         await using var server = await OpenAsync(token).ConfigureAwait(false);
         var parameters = new JsonObject { ["threadId"] = sourceThreadId, ["cwd"] = cwd, ["ephemeral"] = false,
-            ["approvalPolicy"] = "never", ["excludeTurns"] = true };
+            ["approvalPolicy"] = "never", ["excludeTurns"] = true, ["config"] = HelperConfig() };
         if (model is not null) parameters["model"] = model;
         JsonElement forked;
         try {
@@ -112,7 +112,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         var server = await OpenAsync(token).ConfigureAwait(false);
         try {
             server.Notification += watch.Observe;
-            var resumed = await ResumeAsync(server, threadId, cwd, token, readOnly).ConfigureAwait(false);
+            var resumed = await ResumeAsync(server, threadId, cwd, helper: true, token, readOnly).ConfigureAwait(false);
             var turns = await TurnIdsAsync(server, threadId, knownTurns.HasValue, token).ConfigureAwait(false);
             string turnId;
             if (knownTurns is { } known && turns.Count > known) turnId = turns[known];
@@ -144,7 +144,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 await server.DisposeAsync().ConfigureAwait(false);
                 server = await OpenAsync(token).ConfigureAwait(false);
                 server.Notification += watch.Observe;
-                await ResumeAsync(server, threadId, cwd, token, readOnly).ConfigureAwait(false);
+                await ResumeAsync(server, threadId, cwd, helper: true, token, readOnly).ConfigureAwait(false);
                 return server;
             }).ConfigureAwait(false);
         } finally {
@@ -160,13 +160,13 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         var server = await OpenAsync(token).ConfigureAwait(false);
         try {
             server.Notification += watch.Observe;
-            var model = await ResumeAsync(server, threadId, cwd, token, readOnly).ConfigureAwait(false);
+            var model = await ResumeAsync(server, threadId, cwd, helper: true, token, readOnly).ConfigureAwait(false);
             return await AwaitTurnAsync(server, watch, cwd, model, limit, token, reconnect: async () => {
                 server.Notification -= watch.Observe;
                 await server.DisposeAsync().ConfigureAwait(false);
                 server = await OpenAsync(token).ConfigureAwait(false);
                 server.Notification += watch.Observe;
-                await ResumeAsync(server, threadId, cwd, token, readOnly).ConfigureAwait(false);
+                await ResumeAsync(server, threadId, cwd, helper: true, token, readOnly).ConfigureAwait(false);
                 return server;
             }).ConfigureAwait(false);
         } finally {
@@ -286,15 +286,20 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         while (!server.Closed) await Task.Delay(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
     }
 
-    private static async Task<string> ResumeAsync(CodexAppServer server, string threadId, string cwd, CancellationToken token,
+    private static async Task<string> ResumeAsync(CodexAppServer server, string threadId, string cwd, bool helper, CancellationToken token,
         bool readOnly = false) {
         var parameters = new JsonObject {
             ["threadId"] = threadId, ["cwd"] = cwd, ["excludeTurns"] = true
         };
+        if (helper) parameters["config"] = HelperConfig();
         if (readOnly) await RestrictReviewAsync(server, parameters, cwd, token).ConfigureAwait(false);
         var resumed = await server.CallAsync("thread/resume", parameters, CallTimeout, token).ConfigureAwait(false);
         return resumed.TryGetProperty("model", out var model) && model.ValueKind == JsonValueKind.String ? model.GetString()! : "unknown";
     }
+
+    /// <summary>Codex keeps starting turns for a chat with an active goal, also after the helper has answered. The Ledger
+    /// decides when a helper continues, so its chats get no goal tools.</summary>
+    internal static JsonObject HelperConfig() => new() { ["features"] = new JsonObject { ["goals"] = false } };
 
     private static async Task RestrictReviewAsync(CodexAppServer server, JsonObject parameters, string cwd, CancellationToken token) {
         var answer = await server.CallAsync("config/read", new JsonObject { ["cwd"] = cwd, ["includeLayers"] = false }, CallTimeout, token)
@@ -307,9 +312,11 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 disabledServers[endpoint.Name] = new JsonObject { ["enabled"] = false };
         parameters["approvalPolicy"] = "never";
         parameters["sandbox"] = "read-only";
-        parameters["config"] = new JsonObject {
-            ["mcp_servers"] = disabledServers, ["features"] = new JsonObject { ["apps"] = false, ["plugins"] = false }
-        };
+        var restricted = HelperConfig();
+        restricted["mcp_servers"] = disabledServers;
+        restricted["features"]!["apps"] = false;
+        restricted["features"]!["plugins"] = false;
+        parameters["config"] = restricted;
     }
 
     private static async Task<(string Status, string? FinalText, string? Error)?> ReadTurnAsync(CodexAppServer server, string threadId,
@@ -494,7 +501,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             string model;
             try {
                 model = await ResumeAsync(server, threadId, thread.TryGetProperty("cwd", out var cwd) &&
-                    cwd.ValueKind == JsonValueKind.String ? cwd.GetString()! : Environment.CurrentDirectory, token).ConfigureAwait(false);
+                    cwd.ValueKind == JsonValueKind.String ? cwd.GetString()! : Environment.CurrentDirectory, helper: false, token).ConfigureAwait(false);
             } catch (CodexRpcException error) when (ActiveWriter(error)) {
                 if (mode == CodexDeliveryMode.Now)
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
@@ -680,14 +687,44 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         run is { TurnId: null, Bound: true, Submitted: true, Started: false, Phase: "done", ResultRef.Length: > 0,
             PendingSucceeded: false, KnownTurns: 0, UsageTurn: null } ? "" : null);
 
-    /// <summary>The chat's latest turn when it has finished, or null while one runs or none can be read.</summary>
-    internal async Task<string?> LatestFinishedTurnAsync(string threadId, CancellationToken token) {
+    /// <summary>The chat's latest turn when retirement can archive after it instead of <paramref name="checkpoint"/>, or null.
+    /// Every turn after the checkpoint must be one the Ledger started (a wake or message) or one Codex ran by itself, for
+    /// example toward a goal the helper had set. A turn with user input that the Ledger didn't send means someone reopened
+    /// the chat, which still holds the archive.</summary>
+    internal async Task<string?> LaterArchiveTurnAsync(string threadId, string checkpoint, IReadOnlyCollection<string> ledgerTurns,
+        CancellationToken token) {
         await using var server = await OpenAsync(token).ConfigureAwait(false);
-        var turn = await DeferredCodexArchive.LatestTurnAsync(server.CallAsync, new JsonObject { ["threadId"] = threadId }, token)
-            .ConfigureAwait(false);
-        return DeferredCodexArchive.Field(turn, "status") is "completed" or "failed" or "interrupted"
-            ? DeferredCodexArchive.Field(turn, "id") : null;
+        return await LaterArchiveTurnAsync(server.CallAsync, threadId, checkpoint, ledgerTurns, token).ConfigureAwait(false);
     }
+
+    internal static async Task<string?> LaterArchiveTurnAsync(
+        Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, string threadId, string checkpoint,
+        IReadOnlyCollection<string> ledgerTurns, CancellationToken token) {
+        string? latest = null, cursor = null;
+        for (var page = 0; page < 20; page++) {
+            var parameters = new JsonObject { ["threadId"] = threadId, ["limit"] = 50, ["sortDirection"] = "desc", ["itemsView"] = "summary" };
+            if (cursor is not null) parameters["cursor"] = cursor;
+            var result = await request("thread/turns/list", parameters, CallTimeout, token).ConfigureAwait(false);
+            if (!result.TryGetProperty("data", out var turns) || turns.ValueKind != JsonValueKind.Array) return null;
+            foreach (var turn in turns.EnumerateArray()) {
+                if (DeferredCodexArchive.Field(turn, "id") is not { Length: > 0 } id ||
+                    Status(turn) is not ("completed" or "failed" or "interrupted")) return null;
+                if (id == checkpoint) return latest;
+                latest ??= id;
+                if (!ledgerTurns.Contains(id, StringComparer.OrdinalIgnoreCase) && !ContinuedByCodex(turn)) return null;
+            }
+            cursor = DeferredCodexArchive.Field(result, "nextCursor");
+            // A helper that ended before its first turn has an empty checkpoint, which is the start of the history.
+            if (string.IsNullOrEmpty(cursor)) return checkpoint.Length == 0 ? latest : null;
+        }
+        return null;
+    }
+
+    // A client's turn carries its user message; a goal continuation has none. Missing items prove nothing.
+    private static bool ContinuedByCodex(JsonElement turn) =>
+        DeferredCodexArchive.Field(turn, "clientTurnId") is null && DeferredCodexArchive.Field(turn, "itemsView") != "notLoaded" &&
+        turn.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array &&
+        items.EnumerateArray().All(item => DeferredCodexArchive.Field(item, "type") != "userMessage");
 
     private static async Task<bool> VerifyArchiveTurnAsync(
         Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request, string threadId, string? expectedTurn,

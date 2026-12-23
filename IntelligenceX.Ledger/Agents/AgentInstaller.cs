@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace IntelligenceX.Ledger.Agents;
 
@@ -13,6 +14,7 @@ internal sealed record AgentInstallStep(string Action, string Detail, Func<Task>
 /// sign-in task or LaunchAgent and calls this. Preview is the default; a repeated run changes nothing.</summary>
 internal static class AgentInstaller {
     private const string McpName = "ix_ask";
+    private const string ReadMcpName = "ix_ledger";
     private const string Usage = "Usage: IntelligenceX.Ledger agent-install --reporter <reporter.json> --version <installed-version-folder> " +
         "[--agent-config <agent.json>] [--workspace-root <dir>] [--repository-root <dir>]... [--capability <name>]... [--codex <path>] [--claude <path>] [--apply]";
     private static readonly JsonSerializerOptions Indented = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -105,6 +107,23 @@ internal static class AgentInstaller {
                 await RunAsync(codex, ["mcp", "remove", McpName], allowFailure: true).ConfigureAwait(false);
                 await RunAsync(codex, ["mcp", "add", McpName, "--", .. mcp]).ConfigureAwait(false);
             }));
+        // The read tools are registered by hand. A registration that names an older version of this install follows the update,
+        // because that version's folder is removed later.
+        var versions = Path.Combine(root, "agent-service", "versions");
+        if (codex is not null && McpGet(codex, ReadMcpName) is { } codexRead && ReadMcpMove(codexRead, versions, options.Version) is { } moveCodex)
+            // Codex replaces an entry of the same name.
+            steps.Add(new("move-read-mcp-codex", string.Join(' ', moveCodex.Moved),
+                () => RunAsync(codex, ["mcp", "add", ReadMcpName, "--", .. moveCodex.Moved])));
+        if (claude is not null && McpGet(claude, ReadMcpName) is { } claudeRead && ReadMcpMove(claudeRead, versions, options.Version) is { } moveClaude)
+            steps.Add(new("move-read-mcp-claude", string.Join(' ', moveClaude.Moved), async () => {
+                await RunAsync(claude, ["mcp", "remove", ReadMcpName, "--scope", "user"]).ConfigureAwait(false);
+                try { await RunAsync(claude, ["mcp", "add", ReadMcpName, "--scope", "user", "--", .. moveClaude.Moved]).ConfigureAwait(false); }
+                catch (InvalidOperationException) {
+                    // Put it back, so the tools keep working and a repeated run finds it again.
+                    await RunAsync(claude, ["mcp", "add", ReadMcpName, "--scope", "user", "--", .. moveClaude.Current], allowFailure: true).ConfigureAwait(false);
+                    throw;
+                }
+            }));
         if (claude is not null) {
             if (!Registered(claude, mcp))
                 steps.Add(new("register-mcp-claude", string.Join(' ', mcp), async () => {
@@ -191,11 +210,40 @@ internal static class AgentInstaller {
 
     /// <summary>The MCP server launch: the native app host on Windows, the user's dotnet elsewhere (an app host there
     /// needs DOTNET_ROOT, which Codex and Claude don't pass to MCP servers).</summary>
-    internal static string[] McpCommand(string version, string sessionsClient) {
+    internal static string[] McpCommand(string version, string config, string option = "--coordination-config") {
         var folder = Path.Combine(version, "tools", "mcp");
         return OperatingSystem.IsWindows()
-            ? [Path.Combine(folder, "IntelligenceX.Ledger.Mcp.exe"), "--coordination-config", sessionsClient]
-            : [DotnetHost(), Path.Combine(folder, "IntelligenceX.Ledger.Mcp.dll"), "--coordination-config", sessionsClient];
+            ? [Path.Combine(folder, "IntelligenceX.Ledger.Mcp.exe"), option, config]
+            : [DotnetHost(), Path.Combine(folder, "IntelligenceX.Ledger.Mcp.dll"), option, config];
+    }
+
+    /// <summary>The registered read tools' command and the same one from <paramref name="version"/>, when a CLI's `mcp get`
+    /// output shows them running from another version in <paramref name="versions"/>. Null for any other server, and for one
+    /// with a setting that adding it again would lose.</summary>
+    internal static (string[] Current, string[] Moved)? ReadMcpMove(string output, string versions, string version) {
+        string? command = null, arguments = null;
+        foreach (var line in output.Split('\n').Skip(1).Select(l => l.Trim())) {
+            var (name, value) = line.IndexOf(':') is > 0 and var colon ? (line[..colon].ToLowerInvariant(), line[(colon + 1)..].Trim()) : (line, "");
+            if (name == "command") command = value;
+            else if (name == "args") arguments = value;
+            else if ((name, value) is not (("", _) or ("enabled", "true") or ("transport" or "type", "stdio") or ("cwd" or "env", "-") or
+                ("environment", "") or ("status" or "remove" or "to remove this server, run", _)) &&
+                !(name == "scope" && value.StartsWith("User ", StringComparison.Ordinal))) return null;
+        }
+        if (command is null || arguments is null) return null;
+        // Windows runs the server itself, other systems run its dll through dotnet.
+        var comparison = OperatingSystem.IsWindows() ? RegexOptions.IgnoreCase : RegexOptions.None;
+        var match = Regex.Match(OperatingSystem.IsWindows() ? command + " " + arguments : arguments,
+            "^" + Regex.Escape(versions + Path.DirectorySeparatorChar) + @"([0-9a-f]{40})[\\/]tools[\\/]mcp[\\/]IntelligenceX\.Ledger\.Mcp\.(?:dll|exe) (--(?:context-|lease-)?config) (.+)$", comparison);
+        if (!match.Success || match.Groups[1].Value.Equals(Path.GetFileName(version), StringComparison.OrdinalIgnoreCase)) return null;
+        var (option, config) = (match.Groups[2].Value, match.Groups[3].Value);
+        string[] Command(string folder) {
+            var launch = McpCommand(folder, config, option);
+            // Keep the dotnet host it was registered with.
+            if (!OperatingSystem.IsWindows()) launch[0] = command;
+            return launch;
+        }
+        return (Command(Path.Combine(versions, match.Groups[1].Value)), Command(version));
     }
 
     /// <summary>The dotnet host: this process when it is dotnet, otherwise DOTNET_ROOT's, the user install's, or PATH's.</summary>
@@ -213,16 +261,26 @@ internal static class AgentInstaller {
     internal const int HookTimeoutSeconds = 15;
 
     /// <summary>Whether the CLI already reports this exact MCP server command (read with its own `mcp get`).</summary>
-    private static bool Registered(string cli, string[] command) {
+    private static bool Registered(string cli, string[] command) =>
+        McpGet(cli, McpName) is { } output && command.All(part => output.Contains(part, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A CLI call from the home folder, so a project's own MCP registrations in the current folder don't answer for
+    /// the user's.</summary>
+    private static ProcessStartInfo UserCli(string executable) => new(executable) {
+        RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+    };
+
+    private static string? McpGet(string cli, string name) {
         try {
-            var start = new ProcessStartInfo(cli) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-            foreach (var argument in new[] { "mcp", "get", McpName }) start.ArgumentList.Add(argument);
+            var start = UserCli(cli);
+            foreach (var argument in new[] { "mcp", "get", name }) start.ArgumentList.Add(argument);
             using var process = Process.Start(start);
-            if (process is null) return false;
+            if (process is null) return null;
             _ = process.StandardError.ReadToEndAsync();
             var output = process.StandardOutput.ReadToEnd();
-            return process.WaitForExit(30000) && process.ExitCode == 0 && command.All(part => output.Contains(part, StringComparison.OrdinalIgnoreCase));
-        } catch (System.ComponentModel.Win32Exception) { return false; }
+            return process.WaitForExit(30000) && process.ExitCode == 0 ? output : null;
+        } catch (System.ComponentModel.Win32Exception) { return null; }
     }
 
     private static readonly string[] InboxHookEvents = ["SessionStart", "CwdChanged", "UserPromptSubmit", "FileChanged", "Stop"];
@@ -265,7 +323,7 @@ internal static class AgentInstaller {
     }
 
     private static async Task RunAsync(string executable, string[] arguments, bool allowFailure = false) {
-        var start = new ProcessStartInfo(executable) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var start = UserCli(executable);
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException(executable + " did not start.");
         var error = process.StandardError.ReadToEndAsync();

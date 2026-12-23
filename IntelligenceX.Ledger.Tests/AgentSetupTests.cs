@@ -130,6 +130,36 @@ public sealed class AgentSetupTests : IDisposable {
         Assert.Equal("opus", JsonNode.Parse(File.ReadAllText(settings))!["model"]!.GetValue<string>());
     }
 
+    // An update removes old version folders, so read tools registered from one of them would stop starting. Registering again
+    // drops every setting but the command, so a customized one stays as it is.
+    [Theory]
+    [InlineData("  Scope: User config (all projects)\n  Status: Connected\n  Type: stdio\n  Command: {0}\n  Args: {1}\n  Environment:\n\nTo remove this server, run: x\n", "", true)]
+    [InlineData("  enabled: true\n  transport: stdio\n  command: {0}\n  args: {1}\n  cwd: -\n  env: -\n  remove: x\n", "", true)]
+    [InlineData("  enabled: true\n  transport: stdio\n  command: {0}\n  args: {1}\n  cwd: -\n  env: -\n  remove: x\n", "backup", false)]
+    [InlineData("  enabled: false\n  transport: stdio\n  command: {0}\n  args: {1}\n", "", false)]
+    [InlineData("  enabled: true\n  disabled_tools: lease_acquire\n  command: {0}\n  args: {1}\n", "", false)]
+    [InlineData("  enabled: true\n  command: {0}\n  args: {1}\n  cwd: /work\n", "", false)]
+    [InlineData("  Scope: Project config\n  Command: {0}\n  Args: {1}\n", "", false)]
+    [InlineData("  Scope: User config\n  Command: {0}\n  Args: {1}\n  Environment:\n    TOKEN=x\n", "", false)]
+    public void ReadToolsRegisteredFromAnOlderVersionMoveToTheNewOne(string output, string elsewhere, bool moves) {
+        var versions = Path.Combine(_root, "versions");
+        var config = Path.Combine(_root, "with space", "client.json");
+        string[] Command(string folder) {
+            var command = AgentInstaller.McpCommand(folder, config, "--context-config");
+            if (!OperatingSystem.IsWindows()) command[0] = "/other/dotnet";
+            return command;
+        }
+        string Get(string folder) => "ix_ledger:\n" + string.Format(output, Command(folder)[0], string.Join(' ', Command(folder).Skip(1)));
+        var old = Path.Combine(elsewhere.Length > 0 ? Path.Combine(_root, elsewhere) + versions : versions, new string('a', 40));
+        // A preview plans from the kit's folder, an install from the installed one.
+        foreach (var target in new[] { Path.Combine(_root, "kit"), Path.Combine(versions, new string('b', 40)) }) {
+            var move = AgentInstaller.ReadMcpMove(Get(old), versions, target);
+            Assert.Equal(moves ? Command(target) : null, move?.Moved);
+            Assert.Equal(moves ? Command(old) : null, move?.Current);
+        }
+        Assert.Null(AgentInstaller.ReadMcpMove(Get(old), versions, old));
+    }
+
     [Fact]
     public void EnrollAddsScopedPrincipalsOnceAndWritesTheMachineFiles() {
         Directory.CreateDirectory(_root);

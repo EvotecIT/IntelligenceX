@@ -70,7 +70,8 @@ a machine without Claude Code.
 It checks every file against the kit's manifest, copies the program and tools to `agent-service/versions/<commit>`
 under the reporter's folder, writes `agent.json`, registers the `ix_ask` MCP server with Codex and Claude (`codex mcp
 add`, `claude mcp add`) and the inbox hook for Claude's SessionStart, UserPromptSubmit, FileChanged and Stop events, then restarts the agent on the
-new version. `agent-service/install.json` records the current and previous version, and older versions are removed.
+new version. When `ix_ledger` is registered from an older version in that folder, it moves to the new one with the same
+configuration file. `agent-service/install.json` records the current and previous version, and older versions are removed.
 It finds `codex` and `claude` on PATH, `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`; pass `-Codex` or
 `-Claude` to choose, and `-WorkspaceRoot` for the folder new Codex helper threads start in. The capabilities and CLI
 paths are kept in `agent.json`, so an update needs only `-Kit`.
@@ -444,6 +445,10 @@ changes, read-only files and links (never what a link points to). It only delete
 that request, and waits if someone reopened the archived Codex chat. A file still open on Windows, or a
 volume mounted inside, shows as `workspace-removal-blocked` and the agent keeps retrying. `request_status` shows `completedAtUtc` once the workspace is gone.
 The writer and the owning machine's agent both need a version with this request; an older agent keeps waiting.
+
+Codex helpers run without goal tools, because Codex keeps starting turns for a chat with an active goal after the helper
+has answered. Retirement archives after turns Codex continued by itself or the Ledger started. A turn with anyone else's
+message means someone reopened the chat, and the retirement waits as `archive-checkpoint-changed`.
 
 For a Codex helper created outside the Ledger, first verify that the requester received and accepted its
 result, no follow-up remains, and the operator authorized retirement. On the owning machine run
