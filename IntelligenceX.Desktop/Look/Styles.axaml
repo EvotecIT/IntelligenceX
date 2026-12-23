@@ -1,6 +1,6 @@
 <!--
-  What only IX draws: its page icons, the question box, the request cards, the sign-in code and the chat's step list.
-  Everything else (tokens, type, buttons, fields, cards, badges, navigation) comes from DesktopForgeX.
+  What only IX draws: its page icons, the question box, the request cards, the sign-in code and its glyphs.
+  Everything else (tokens, type, buttons, rows, fields, cards, badges, navigation) comes from DesktopForgeX.
 -->
 <Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Styles.Resources>
@@ -20,18 +20,7 @@
     <Setter Property="LetterSpacing" Value="3" />
   </Style>
 
-  <!-- A whole row that acts as a button: a list entry, a model, a first question. -->
-  <Style Selector="Button.row">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="CornerRadius" Value="0" />
-    <Setter Property="HorizontalAlignment" Value="Stretch" />
-    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-  </Style>
-  <Style Selector="Button.row:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.row:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource Dfx.SurfaceRaised}" />
-  </Style>
-  <Style Selector="Button.row:pressed"><Setter Property="RenderTransform" Value="none" /></Style>
+  <!-- A first question or a model in a list: a row with room around its words. -->
   <Style Selector="Button.starter">
     <Setter Property="Padding" Value="12,7" />
     <Setter Property="FontSize" Value="14" />
@@ -46,16 +35,6 @@
   </Style>
   <Style Selector="Path.glyph.check"><Setter Property="Stroke" Value="{DynamicResource Dfx.AccentText}" /></Style>
   <Style Selector="Path.chevron"><Setter Property="Stroke" Value="{DynamicResource Dfx.TextMuted}" /><Setter Property="StrokeThickness" Value="1.5" /></Style>
-
-  <!-- The line under a question that opens the steps behind its answer. -->
-  <Style Selector="ToggleButton.steps">
-    <Setter Property="Cursor" Value="Hand" />
-    <Setter Property="Template">
-      <ControlTemplate><Border Name="Back" Background="Transparent" CornerRadius="{DynamicResource Dfx.RadiusControl}" Padding="4,4,8,4"><ContentPresenter Content="{TemplateBinding Content}" /></Border></ControlTemplate>
-    </Setter>
-  </Style>
-  <Style Selector="ToggleButton.steps:pointerover /template/ Border#Back, ToggleButton.steps:focus-visible /template/ Border#Back"><Setter Property="Background" Value="{DynamicResource Dfx.SurfaceRaised}" /></Style>
-  <Style Selector="ToggleButton.steps:checked Path.chevron"><Setter Property="RenderTransform" Value="rotate(180deg)" /></Style>
 
   <!-- A card that asks for something: signing in, a check, an action that changes things. -->
   <Style Selector="Border.ask"><Setter Property="BorderBrush" Value="{DynamicResource Dfx.BorderStrong}" /></Style>

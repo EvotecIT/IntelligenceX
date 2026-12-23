@@ -72,9 +72,13 @@ internal static class Snapshots {
         return desk;
     }
 
-    /// <summary>The glance panel in the tray panel's frame, with room around it for the shadow.</summary>
+    /// <summary>
+    /// The glance panel in the tray panel's frame. The shadow is left out: drawn to a bitmap at 1.5 times, a shadowed
+    /// border scales its content a second time, so the panel came out too large for its own frame.
+    /// </summary>
     private static Border Framed(Control glance) {
         var frame = TrayPanel.Frame(glance);
+        frame.BoxShadow = default;
         frame.Margin = new(24);
         return frame;
     }
