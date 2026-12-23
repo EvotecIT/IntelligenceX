@@ -168,10 +168,10 @@ public sealed class HelperRetirementTests : IDisposable {
         Task<JsonElement> Call(string method, JsonObject? parameters, TimeSpan timeout, CancellationToken token) {
             Assert.Equal("thread/turns/list", method);
             return Task.FromResult(JsonSerializer.SerializeToElement(parameters!["cursor"] is null
-                ? new { data = new[] { Turn("last", "agentMessage", "completed"), Turn("middle", item, status) }, nextCursor = "older" }
+                ? new { data = new[] { Turn("last", "agentMessage", "completed"), Turn("wake", "userMessage", "completed"), Turn("middle", item, status) }, nextCursor = "older" }
                 : new { data = new[] { Turn("result", "userMessage", "completed") }, nextCursor = "oldest" }));
         }
-        Assert.Equal(expected, await CodexRunner.LaterArchiveTurnAsync(Call, "thread", "result", [], CancellationToken.None));
+        Assert.Equal(expected, await CodexRunner.LaterArchiveTurnAsync(Call, "thread", "result", ["wake"], CancellationToken.None));
     }
 
     [Theory]

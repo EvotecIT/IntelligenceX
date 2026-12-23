@@ -70,7 +70,7 @@ public sealed class CoordinationWakeTests {
         Assert.Equal([turn], guard.LedgerTurns);
         static Task<string?> Later(string checkpoint, string latest, string[] ledgerTurns) => CodexRunner.LaterArchiveTurnAsync(
             (_, _, _, _) => Task.FromResult(System.Text.Json.JsonSerializer.SerializeToElement(new {
-                data = new[] { new { id = latest, status = "completed", itemsView = "summary", items = new[] { new { type = "userMessage" } } } }
+                data = new[] { latest, checkpoint }.Distinct().Select(id => new { id, status = "completed", itemsView = "summary", items = new[] { new { type = "userMessage" } } })
             })), "thread", checkpoint, ledgerTurns, CancellationToken.None);
         Assert.Equal(turn, await Later("result-turn", turn, guard.LedgerTurns));
         Assert.Null(await Later(turn, turn, guard.LedgerTurns));

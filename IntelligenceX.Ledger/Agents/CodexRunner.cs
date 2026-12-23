@@ -688,9 +688,9 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             PendingSucceeded: false, KnownTurns: 0, UsageTurn: null } ? "" : null);
 
     /// <summary>The chat's latest turn when retirement can archive after it instead of <paramref name="checkpoint"/>, or null.
-    /// The Ledger may have started it (a wake or message), or Codex continued by itself after the checkpoint or such a turn,
-    /// for example toward a goal the helper had set. A turn with user input that the Ledger didn't send means someone
-    /// reopened the chat, which still holds the archive.</summary>
+    /// Every turn after the checkpoint must be one the Ledger started (a wake or message) or one Codex ran by itself, for
+    /// example toward a goal the helper had set. A turn with user input that the Ledger didn't send means someone reopened
+    /// the chat, which still holds the archive.</summary>
     internal async Task<string?> LaterArchiveTurnAsync(string threadId, string checkpoint, IReadOnlyCollection<string> ledgerTurns,
         CancellationToken token) {
         await using var server = await OpenAsync(token).ConfigureAwait(false);
@@ -711,11 +711,11 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                     Status(turn) is not ("completed" or "failed" or "interrupted")) return null;
                 if (id == checkpoint) return latest;
                 latest ??= id;
-                if (ledgerTurns.Contains(id, StringComparer.OrdinalIgnoreCase)) return latest;
-                if (!ContinuedByCodex(turn)) return null;
+                if (!ledgerTurns.Contains(id, StringComparer.OrdinalIgnoreCase) && !ContinuedByCodex(turn)) return null;
             }
             cursor = DeferredCodexArchive.Field(result, "nextCursor");
-            if (string.IsNullOrEmpty(cursor)) return null;
+            // A helper that ended before its first turn has an empty checkpoint, which is the start of the history.
+            if (string.IsNullOrEmpty(cursor)) return checkpoint.Length == 0 ? latest : null;
         }
         return null;
     }

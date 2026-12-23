@@ -109,17 +109,21 @@ internal static class AgentInstaller {
             }));
         // The read tools are registered by hand. A registration that names an older version of this install follows the update,
         // because that version's folder is removed later.
-        foreach (var (cli, provider, scope) in new[] { (codex, "codex", Array.Empty<string>()), (claude, "claude", new[] { "--scope", "user" }) }) {
-            if (cli is null || McpGet(cli, ReadMcpName) is not { } current || MovedReadCommand(current, options.Version) is not { } read) continue;
-            steps.Add(new("move-read-mcp-" + provider, string.Join(' ', read), async () => {
-                await RunAsync(cli, ["mcp", "remove", ReadMcpName, .. scope]).ConfigureAwait(false);
-                try { await RunAsync(cli, ["mcp", "add", ReadMcpName, .. scope, "--", .. read]).ConfigureAwait(false); }
-                catch (InvalidOperationException error) {
-                    // A repeated run no longer finds the registration, so the message carries what to add.
-                    throw new InvalidOperationException(error.Message + " Add " + ReadMcpName + " to " + provider + " again with: " + string.Join(' ', read));
+        var versions = Path.Combine(root, "agent-service", "versions");
+        if (codex is not null && McpGet(codex, ReadMcpName) is { } codexRead && ReadMcpMove(codexRead, versions, options.Version) is { } moveCodex)
+            // Codex replaces an entry of the same name.
+            steps.Add(new("move-read-mcp-codex", string.Join(' ', moveCodex.Moved),
+                () => RunAsync(codex, ["mcp", "add", ReadMcpName, "--", .. moveCodex.Moved])));
+        if (claude is not null && McpGet(claude, ReadMcpName) is { } claudeRead && ReadMcpMove(claudeRead, versions, options.Version) is { } moveClaude)
+            steps.Add(new("move-read-mcp-claude", string.Join(' ', moveClaude.Moved), async () => {
+                await RunAsync(claude, ["mcp", "remove", ReadMcpName, "--scope", "user"]).ConfigureAwait(false);
+                try { await RunAsync(claude, ["mcp", "add", ReadMcpName, "--scope", "user", "--", .. moveClaude.Moved]).ConfigureAwait(false); }
+                catch (InvalidOperationException) {
+                    // Put it back, so the tools keep working and a repeated run finds it again.
+                    await RunAsync(claude, ["mcp", "add", ReadMcpName, "--scope", "user", "--", .. moveClaude.Current], allowFailure: true).ConfigureAwait(false);
+                    throw;
                 }
             }));
-        }
         if (claude is not null) {
             if (!Registered(claude, mcp))
                 steps.Add(new("register-mcp-claude", string.Join(' ', mcp), async () => {
@@ -213,15 +217,27 @@ internal static class AgentInstaller {
             : [DotnetHost(), Path.Combine(folder, "IntelligenceX.Ledger.Mcp.dll"), option, config];
     }
 
-    /// <summary>The same read tools from <paramref name="version"/>, when a CLI's `mcp get` output shows them running from
-    /// another version of this install. Null for any other server, and for one with settings that adding it again would lose.</summary>
-    internal static string[]? MovedReadCommand(string output, string version) {
-        var versions = Regex.Escape(Path.GetDirectoryName(version)! + Path.DirectorySeparatorChar);
-        var installed = Regex.Match(output, versions + @"([0-9a-f]{40})[\\/]tools[\\/]mcp[\\/]IntelligenceX\.Ledger\.Mcp\.(?:dll|exe)", RegexOptions.IgnoreCase);
-        var config = Regex.Match(output, @"(--(?:context-|lease-)?config)[ \t]+([^\r\n]+)");
-        if (!installed.Success || !config.Success || installed.Groups[1].Value.Equals(Path.GetFileName(version), StringComparison.OrdinalIgnoreCase) ||
-            Regex.IsMatch(output, @"^\s*(?:Environment:\s*\S+=|env: (?!-)|Scope: (?!User))", RegexOptions.Multiline)) return null;
-        return McpCommand(version, config.Groups[2].Value.Trim(), config.Groups[1].Value);
+    /// <summary>The registered read tools' command and the same one from <paramref name="version"/>, when a CLI's `mcp get`
+    /// output shows them running from another version in <paramref name="versions"/>. Null for any other server, and for one
+    /// with a setting that adding it again would lose.</summary>
+    internal static (string[] Current, string[] Moved)? ReadMcpMove(string output, string versions, string version) {
+        string? command = null, arguments = null;
+        foreach (var line in output.Split('\n').Skip(1).Select(l => l.Trim())) {
+            var (name, value) = line.IndexOf(':') is > 0 and var colon ? (line[..colon].ToLowerInvariant(), line[(colon + 1)..].Trim()) : (line, "");
+            if (name == "command") command = value;
+            else if (name == "args") arguments = value;
+            else if ((name, value) is not (("", _) or ("enabled", "true") or ("transport" or "type", "stdio") or ("cwd" or "env", "-") or
+                ("environment", "") or ("status" or "remove" or "to remove this server, run", _)) &&
+                !(name == "scope" && value.StartsWith("User ", StringComparison.Ordinal))) return null;
+        }
+        if (command is null || arguments is null) return null;
+        // Windows runs the server itself, other systems run its dll through dotnet.
+        var comparison = OperatingSystem.IsWindows() ? RegexOptions.IgnoreCase : RegexOptions.None;
+        var match = Regex.Match(OperatingSystem.IsWindows() ? command + " " + arguments : arguments,
+            "^" + Regex.Escape(versions + Path.DirectorySeparatorChar) + @"([0-9a-f]{40})[\\/]tools[\\/]mcp[\\/]IntelligenceX\.Ledger\.Mcp\.(?:dll|exe) (--(?:context-|lease-)?config) (.+)$", comparison);
+        if (!match.Success || match.Groups[1].Value.Equals(Path.GetFileName(version), StringComparison.OrdinalIgnoreCase)) return null;
+        var (option, config) = (match.Groups[2].Value, match.Groups[3].Value);
+        return (McpCommand(Path.Combine(versions, match.Groups[1].Value), config, option), McpCommand(version, config, option));
     }
 
     /// <summary>The dotnet host: this process when it is dotnet, otherwise DOTNET_ROOT's, the user install's, or PATH's.</summary>
