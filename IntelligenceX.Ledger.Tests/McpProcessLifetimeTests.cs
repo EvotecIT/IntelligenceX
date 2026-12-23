@@ -51,7 +51,7 @@ public sealed class McpProcessLifetimeTests(ITestOutputHelper output) {
             Assert.Equal("IntelligenceX.Ledger.Mcp", initialized.RootElement.GetProperty("result")
                 .GetProperty("serverInfo").GetProperty("name").GetString());
 
-            CaptureDescendants(parent.Id, children);
+            CaptureDescendants(parent, children);
             Assert.NotEmpty(children);
             var hostProcess = Assert.Single(children, child => string.Equals(Path.GetFileName(child.MainModule!.FileName),
                 useAppHost ? Path.GetFileName(hostPath) : "dotnet.exe", StringComparison.OrdinalIgnoreCase));
@@ -84,7 +84,7 @@ public sealed class McpProcessLifetimeTests(ITestOutputHelper output) {
         } finally {
             // Capture any children even when initialization failed. Retained handles
             // keep cleanup bound to these original processes despite PID reuse.
-            if (!parent.HasExited && children.Count == 0) CaptureDescendants(parent.Id, children);
+            if (!parent.HasExited && children.Count == 0) CaptureDescendants(parent, children);
             try {
                 await Task.WhenAll(children.Select(async child => {
                     try { await StopOwnedAsync(child); }
@@ -110,7 +110,7 @@ public sealed class McpProcessLifetimeTests(ITestOutputHelper output) {
         Assert.True(await ExitsWithinAsync(process, TimeSpan.FromSeconds(8)), $"Owned PID {process.Id} could not be cleaned up.");
     }
 
-    private static void CaptureDescendants(int parentId, List<Process> descendants) {
+    private static void CaptureDescendants(Process root, List<Process> descendants) {
         using var snapshot = CreateToolhelp32Snapshot(2, 0);
         if (snapshot.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         var entry = new ProcessEntry { Size = (uint)Marshal.SizeOf<ProcessEntry>() };
@@ -118,16 +118,22 @@ public sealed class McpProcessLifetimeTests(ITestOutputHelper output) {
         if (!Process32First(snapshot, ref entry)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         do { entries.Add(((int)entry.ProcessId, (int)entry.ParentProcessId)); }
         while (Process32Next(snapshot, ref entry));
-        var parents = new HashSet<int> { parentId };
-        AddChildren(parentId);
+        var parents = new HashSet<int> { root.Id };
+        AddChildren(root);
 
-        void AddChildren(int id) {
-            foreach (var child in entries.Where(entry => entry.ParentId == id && !parents.Contains(entry.Id))) {
+        void AddChildren(Process parent) {
+            foreach (var child in entries.Where(entry => entry.ParentId == parent.Id && !parents.Contains(entry.Id))) {
                 var process = Process.GetProcessById(child.Id);
+                // Windows keeps the ID of an exited parent, which a new process can reuse.
+                // Anything older than this parent belongs to that earlier process.
+                if (process.StartTime < parent.StartTime) {
+                    process.Dispose();
+                    continue;
+                }
                 _ = process.SafeHandle;
                 descendants.Add(process);
                 parents.Add(child.Id);
-                AddChildren(child.Id);
+                AddChildren(process);
             }
         }
     }
