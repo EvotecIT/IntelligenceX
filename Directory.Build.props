@@ -20,6 +20,7 @@
     <DesktopForgeXVersion Condition="'$(DesktopForgeXVersion)' == ''">0.1.1</DesktopForgeXVersion>
     <DesktopForgeXRoot Condition="'$(DesktopForgeXRoot)' == '' and '$(DESKTOPFORGEX_ROOT)' != ''">$(DESKTOPFORGEX_ROOT)</DesktopForgeXRoot>
     <DesktopForgeXRoot Condition="'$(DesktopForgeXRoot)' == '' and Exists('$(MSBuildThisFileDirectory)..\DesktopForgeX\Sources\DesktopForgeX\DesktopForgeX.csproj')">$(MSBuildThisFileDirectory)..\DesktopForgeX\</DesktopForgeXRoot>
-    <DesktopForgeXRoot Condition="'$(DesktopForgeXRoot)' != '' and !HasTrailingSlash('$(DesktopForgeXRoot)')">$(DesktopForgeXRoot)\</DesktopForgeXRoot>
+    <!-- A root passed with -p: is a global property and can't be changed here, so the references use this normalized copy. -->
+    <DesktopForgeXSourceRoot Condition="'$(DesktopForgeXRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(DesktopForgeXRoot)'))</DesktopForgeXSourceRoot>
   </PropertyGroup>
 </Project>

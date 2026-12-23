@@ -21,10 +21,10 @@
     <PackageReference Include="DesktopForgeX.Markdown" Version="$(DesktopForgeXVersion)" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseLocalDesktopForgeX)' == 'true'">
-    <ProjectReference Include="$(DesktopForgeXRoot)Sources\DesktopForgeX\DesktopForgeX.csproj" />
-    <ProjectReference Include="$(DesktopForgeXRoot)Sources\DesktopForgeX.Markdown\DesktopForgeX.Markdown.csproj" />
+    <ProjectReference Include="$(DesktopForgeXSourceRoot)Sources\DesktopForgeX\DesktopForgeX.csproj" />
+    <ProjectReference Include="$(DesktopForgeXSourceRoot)Sources\DesktopForgeX.Markdown\DesktopForgeX.Markdown.csproj" />
   </ItemGroup>
-  <Target Name="RequireDesktopForgeXCheckout" BeforeTargets="CollectPackageReferences;ResolveProjectReferences" Condition="'$(UseLocalDesktopForgeX)' == 'true' and !Exists('$(DesktopForgeXRoot)Sources\DesktopForgeX\DesktopForgeX.csproj')">
+  <Target Name="RequireDesktopForgeXCheckout" BeforeTargets="CollectPackageReferences;ResolveProjectReferences" Condition="'$(UseLocalDesktopForgeX)' == 'true' and !Exists('$(DesktopForgeXSourceRoot)Sources\DesktopForgeX\DesktopForgeX.csproj')">
     <Error Text="UseLocalDesktopForgeX is set, but no DesktopForgeX checkout was found. Set DesktopForgeXRoot to its folder." />
   </Target>
   <ItemGroup>
