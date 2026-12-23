@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   website-deploy:
-    uses: EvotecIT/PSPublishModule/.github/workflows/powerforge-website-deploy.yml@c74dd1d9e69c9300995fc303945fa4cf6cfd558f
+    uses: EvotecIT/PSPublishModule/.github/workflows/powerforge-website-deploy.yml@3d4137b6b6346ba74c1d7776b666c66a1d40efcf
     with:
       website_root: Website
       pipeline_config: Website/pipeline.json
