@@ -221,7 +221,8 @@ public sealed partial class LedgerStore {
         if (probe.State is "available" or "paused" && (reporterState != "healthy" ||
             observation is null || now - observation.ObservedAtUtc > TimeSpan.FromMinutes(2)))
             probe = new("unavailable", "reporter-silent") { ObservedAtUtc = probe.ObservedAtUtc, SampledAtUtc = probe.SampledAtUtc };
-        if (probe.State is "available" or "paused" && (probe.SampledAtUtc is null || now - probe.SampledAtUtc > TimeSpan.FromMinutes(2)))
+        if (probe.State is "available" or "paused" && (probe.SampledAtUtc is null ||
+            now - probe.SampledAtUtc > TimeSpan.FromMinutes(policy.Load.SampleFreshMinutes)))
             probe = new("unavailable", "probe-sample-stale") { ObservedAtUtc = probe.ObservedAtUtc, SampledAtUtc = probe.SampledAtUtc };
         var sessions = await db.QueryAsListAsync("""
             SELECT i.json FROM session_status s JOIN items i ON i.id=s.item

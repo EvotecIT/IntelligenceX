@@ -59,6 +59,8 @@ public sealed record MachineAgentStatus(string State,
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? CreatableProviderCount { get; init; }
 }
 
+/// <summary>Heavy-work capacity. <c>CanStartHeavy</c> is <c>yes</c>, <c>no</c>, or <c>unknown</c> when no fresh load sample
+/// exists; reservations are then limited by slots only.</summary>
 public sealed record MachineResourceStatus(int BuildSlots, int TestSlots, int Builds, int Tests, int Queued,
     string CanStartHeavy, string Reason, bool SustainedHighCpu) {
     public int AgentSlots { get; init; }

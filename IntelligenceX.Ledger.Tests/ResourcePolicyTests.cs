@@ -112,6 +112,45 @@ public sealed class ResourcePolicyTests : IDisposable {
     }
 
     [Fact]
+    public async Task MachineThatStopsAnsweringItsProbeReportsUnknownLoadAndKeepsSlotAdmission() {
+        using var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy));
+        await store.InitializeAsync();
+        Task Observe(DateTimeOffset at, ProbeAvailability probe) =>
+            store.UpdateReporterHealthAsync(new("synthetic", "reporter", "v1", at, []) { Probe = probe });
+        async Task<(string, string)> Heavy(DateTimeOffset at) {
+            var resources = (await store.MachineStatusAsync("synthetic", "healthy", at)).Resources!;
+            return (resources.CanStartHeavy, resources.Reason);
+        }
+        await Observe(Now, new("available") { CpuUse = .1, SampledAtUtc = Now, ObservedAtUtc = Now });
+        Assert.Equal(("yes", "capacity-available"), await Heavy(Now));
+        await Observe(Now.AddMinutes(1), new("unavailable", "timeout") { ObservedAtUtc = Now.AddMinutes(1) });
+        Assert.Equal(("unknown", "load-unknown"), await Heavy(Now.AddMinutes(1)));
+        Assert.True((await store.AcquireLeaseAsync(new("build:synthetic", "first", "synthetic", "compile", 600), Now.AddMinutes(1))).Ok);
+        await Observe(Now.AddMinutes(2), new("available") { CpuUse = .1, SampledAtUtc = Now.AddMinutes(2), ObservedAtUtc = Now.AddMinutes(2) });
+        Assert.Equal(("yes", "capacity-available"), await Heavy(Now.AddMinutes(2)));
+        Assert.Equal(("unknown", "load-unknown"), await Heavy(Now.AddMinutes(10)));
+    }
+
+    [Fact]
+    public async Task MachineLoadStaysKnownForThePolicysFreshnessWindow() {
+        var policy = Policy with { Load = Policy.Load with { SampleFreshMinutes = 5 } };
+        using var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(policy));
+        await store.InitializeAsync();
+        async Task<MachineStatus> Report(double sampleAge) {
+            await store.UpdateReporterHealthAsync(new("synthetic", "reporter", "v1", Now, []) {
+                Probe = new("available") { CpuUse = .1, SampledAtUtc = Now.AddMinutes(-sampleAge), ObservedAtUtc = Now }
+            });
+            return await store.MachineStatusAsync("synthetic", "healthy", Now);
+        }
+        var fresh = await Report(3);
+        Assert.Equal("available", fresh.Probe.State);
+        Assert.Equal("yes", fresh.Resources!.CanStartHeavy);
+        var stale = await Report(6);
+        Assert.Equal("probe-sample-stale", stale.Probe.Reason);
+        Assert.Equal("unknown", stale.Resources!.CanStartHeavy);
+    }
+
+    [Fact]
     public async Task DistinctTaskKeysShareTheMachineBuildLimit() {
         using var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy));
         await store.InitializeAsync();
