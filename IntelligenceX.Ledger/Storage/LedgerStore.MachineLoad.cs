@@ -63,9 +63,11 @@ public sealed partial class LedgerStore {
             builds >= capacity.BuildSlots && tests >= (capacity.TestSlots ?? capacity.BuildSlots) ? "slots-full" :
             rows.Any(row => row.State == "active" && KeyClass(row.Lease.Key) == "bench") && builds + tests >= policy.Bench.HeavySlotsWhileActive ? "benchmark-active" :
             sampleFresh && probe.MemoryPressure is { } pressure && policy.Load.HeavyMemoryPressure.Contains(pressure, StringComparer.OrdinalIgnoreCase) ? "memory-pressure" :
-            fresh && now - window!.HeavySince >= TimeSpan.FromMinutes(policy.Load.HeavySustainedMinutes) ? "sustained-cpu" : "capacity-available";
+            fresh && now - window!.HeavySince >= TimeSpan.FromMinutes(policy.Load.HeavySustainedMinutes) ? "sustained-cpu" :
+            // A machine too busy to answer its own probe must not look free.
+            sampleFresh && probe.CpuUse is not null ? "capacity-available" : "load-unknown";
         return new(capacity?.BuildSlots ?? 0, capacity?.TestSlots ?? capacity?.BuildSlots ?? 0, builds, tests, queued,
-            reason == "capacity-available" ? "yes" : "no", reason, sustained) {
+            reason switch { "capacity-available" => "yes", "load-unknown" => "unknown", _ => "no" }, reason, sustained) {
             AgentSlots = capacity?.AgentSlots ?? 0, LiveAgents = agents
         };
     }
