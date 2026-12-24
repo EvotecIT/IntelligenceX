@@ -132,6 +132,25 @@ public sealed class ResourcePolicyTests : IDisposable {
     }
 
     [Fact]
+    public async Task MachineLoadStaysKnownForThePolicysFreshnessWindow() {
+        var policy = Policy with { Load = Policy.Load with { SampleFreshMinutes = 5 } };
+        using var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(policy));
+        await store.InitializeAsync();
+        async Task<MachineStatus> Report(double sampleAge) {
+            await store.UpdateReporterHealthAsync(new("synthetic", "reporter", "v1", Now, []) {
+                Probe = new("available") { CpuUse = .1, SampledAtUtc = Now.AddMinutes(-sampleAge), ObservedAtUtc = Now }
+            });
+            return await store.MachineStatusAsync("synthetic", "healthy", Now);
+        }
+        var fresh = await Report(3);
+        Assert.Equal("available", fresh.Probe.State);
+        Assert.Equal("yes", fresh.Resources!.CanStartHeavy);
+        var stale = await Report(6);
+        Assert.Equal("probe-sample-stale", stale.Probe.Reason);
+        Assert.Equal("unknown", stale.Resources!.CanStartHeavy);
+    }
+
+    [Fact]
     public async Task DistinctTaskKeysShareTheMachineBuildLimit() {
         using var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy));
         await store.InitializeAsync();
