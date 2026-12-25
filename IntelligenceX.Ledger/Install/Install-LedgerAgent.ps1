@@ -155,7 +155,13 @@ function Test-OwnStartup {
         $arguments = "//B //Nologo `"$(Join-Path $ServiceRoot 'Start-LedgerAgent.vbs')`""
         return [bool]($task -and @($task.Actions | Where-Object { [string]::Equals($_.Arguments, $arguments, [StringComparison]::OrdinalIgnoreCase) }))
     }
-    return $null -ne (Get-OwnedMacProcessType)
+    if ($Action -ne 'Stop') { return $null -ne (Get-OwnedMacProcessType -ForInstall) }
+    try { return $null -ne (Get-OwnedMacProcessType) }
+    catch {
+        # Never unload an unverified job. The process receipt is independent of the LaunchAgent.
+        Write-Warning 'Cannot verify the LaunchAgent. Leaving it loaded and checking the agent process receipt.'
+        return $false
+    }
 }
 
 # Stops the startup entry (when it is this install's) and the agent process its receipt names. Returns that process's id.
