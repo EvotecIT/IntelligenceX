@@ -211,6 +211,31 @@ The observed model and effort of each session, read from its machine's session l
 (`model`), in `work_status` and the work view rows (`model`), and as tokens per model over the last day in
 `budget_status` (`models`). These reports carry native session ids with the model, effort and token counts only.
 
+### When a helper cannot start
+
+Check `blocker` on `ask_preview`, `ask`, `request_status` or the queued item in `coordination_status`.
+A fresh heartbeat can show a signed-out provider even when the machine has free slots.
+The requester gets the recovery step. The tray shows how many requests are affected and the oldest wait.
+A missing provider on an older agent has no confirmed cause. Check `auth_state` before asking anyone to sign in.
+
+The chosen provider stays fixed by default. For a new ask with a named machine and primary provider,
+pass an explicitly approved `fallback` with `provider`, `model` and `effort` to allow a switch
+before first admission. Preview the same options to see the current choice. A busy machine alone
+does not switch providers. The approved alternative can start immediately.
+
+For an existing queued ask, use `request_reroute` from the originating session after approval.
+If the launcher omits the native ID, pass your own `sessionId` and `sessionProvider`.
+An explicit identity cannot override the launcher's session. Supply the original `requestId`,
+the current `expectedProvider`, `expectedRevision` (initially 0), the new `provider`, `model`,
+`effort` and `apply=true`. After a change the revision is `reroute.approval.expectedRevision`
+plus one. If the reply is lost, retry the same arguments or read `request_status`.
+The original task, source, machine selection and return chat stay in place. The first grant
+closes both routes to a provider change, even if the request later returns to the queue.
+Visual reviews and continuations keep their original provider constraints.
+
+Update the Ledger writer first, then the agent, tray and MCP clients. Older clients do not expose
+the reroute command or the new provider health details.
+
 ### Run Claude jobs in the Claude app
 
 The tray shows an active jobs chat, a wait for an eligible chat, or a closed jobs chat when the agent reports

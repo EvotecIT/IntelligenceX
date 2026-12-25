@@ -44,6 +44,51 @@ public sealed class CoordinationHttpTests {
     }
 
     [Fact]
+    public async Task BlockedAskCanChangeProviderOnceWithoutDuplicatingTheRelease() {
+        const string machine = "synthetic-machine";
+        var hostToken = new string('h', 32);
+        var clientToken = new string('c', 32);
+        await WithService(new() {
+            InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["test"], AllowedCreateProviders: ["codex", "claude"])]),
+            Principals = [new("host", "host", hostToken, ["sample"], machine),
+                new("sessions", "client", clientToken, ["sample"], "source")]
+        }, async (endpoint, settings, token) => {
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var host = Client(endpoint, hostToken);
+            using var sender = Client(endpoint, clientToken);
+            await host.HostAsync(new(machine, "boot", DateTimeOffset.UtcNow, ["test"], CreatableProviders: ["codex"]) {
+                ProviderBlocks = new() { ["claude"] = "signed-out" }
+            }, token);
+            var ask = new CoordinationAsk("release", "Build the release.", "sample", "main", new('a', 40),
+                "claude", "source-thread", machine, "claude", Model: "opus", Effort: "medium");
+            var preview = await sender.PreviewAskAsync(ask, token);
+            Assert.Equal("provider-signed-out", preview.Blocker?.Code);
+            Assert.Null(Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Blocked);
+            var queued = await sender.AskAsync(ask, token);
+            Assert.Equal("worker-unavailable", queued.Reason);
+            Assert.Contains("claude auth login", queued.Blocker!.Recovery);
+            Assert.Equal("codex", Assert.Single(queued.Blocker.AvailableProviders));
+            Assert.Equal(1, Assert.Single(Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Blocked!).Count);
+            var view = await sender.RequestAsync(ask.Id, token);
+            Assert.Contains("claude auth login", Assert.Single(view.Questions!).Text);
+            var change = new ProviderReroute("claude", "source-thread", "claude", 0, "codex", "gpt-test", "high");
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() =>
+                sender.RerouteAsync(ask.Id, change with { SessionId = "other" }, token));
+            var routed = await sender.RerouteAsync(ask.Id, change, token);
+            Assert.Equal(("admitted", "codex", 1L), (routed.State, routed.Provider, routed.Generation));
+            Assert.Equal("gpt-test", routed.Request.Helper?.Model);
+            Assert.Equal(queued.Request.ReturnTo, routed.Request.ReturnTo);
+            Assert.Equal(queued.Request.TaskBrief, routed.Request.TaskBrief);
+            Assert.Null(routed.Blocker);
+            Assert.Null(Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Blocked);
+            Assert.Equal(routed.GrantId, (await sender.RerouteAsync(ask.Id, change, token)).GrantId);
+            Assert.Equal(routed.GrantId, (await sender.AskAsync(ask, token)).GrantId);
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() =>
+                sender.RerouteAsync(ask.Id, change with { Model = "other" }, token));
+        });
+    }
+
+    [Fact]
     public async Task TrayReceivesOnlyFreshScratchTotals() {
         const string machine = "synthetic-machine";
         var hostToken = new string('h', 32);
@@ -61,6 +106,7 @@ public sealed class CoordinationHttpTests {
             Assert.Null(Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Scratch);
             var ack = await host.HostAsync(new(machine, "boot", now, ["test"]) { Scratch = summary, ClaudeApp = "waiting" }, token);
             Assert.True(ack.AcceptsObservations);
+            Assert.True(ack.AcceptsProviderBlocks);
             Assert.Equal("waiting", Assert.Single((await reader.AuthStateAsync(token: token)).Machines).ClaudeApp);
             Assert.True(ack.AcceptsScratch);
             Assert.Equal(summary, Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Scratch);

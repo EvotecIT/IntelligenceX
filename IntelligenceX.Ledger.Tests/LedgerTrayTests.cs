@@ -7,6 +7,24 @@ namespace IntelligenceX.Ledger.Tests;
 public sealed class LedgerTrayTests {
     private static readonly DateTimeOffset Now = new(2026, 11, 20, 10, 0, 0, TimeSpan.Zero);
 
+    [Fact]
+    public void BlockedJobsShowTheWaitAndRecoveryEvenWithoutScratch() {
+        var host = Machine("pc") with {
+            Blocked = [new("claude", 2, Now.AddMinutes(-85), "Run claude auth login on pc.")]
+        };
+        var view = TrayView.Build(Overview([host]), "pc", Now);
+        Assert.Equal(TrayState.Degraded, view.State);
+        Assert.Contains("2 requests waiting for Claude on pc - Oldest wait is 1 h 25 min. Run claude auth login on pc.", view.Text());
+        var signedOut = Machine("pc", Fact("claude", "signed-out")) with { Blocked = host.Blocked };
+        var snapshot = Overview([signedOut]);
+        var issue = Assert.Single(TrayView.Build(snapshot, "pc", Now).Issues, issue => issue.Provider == "claude");
+        Assert.Contains("2 requests waiting", issue.Meaning);
+        Assert.Equal("claude auth login", issue.Command);
+        var notifier = new ChangeNotifier();
+        Assert.Equal("Work waiting for Claude on pc", Assert.Single(notifier.Next(snapshot, Now)).Title);
+        Assert.Empty(notifier.Next(snapshot, Now.AddMinutes(1)));
+    }
+
     private static AuthMachine Machine(string id, params AuthFact[] facts) => new(id, "healthy", Now, "v1", facts, []);
 
     private static AuthFact Fact(string provider, string state, Dictionary<string, string>? facts = null) => new(provider, state, Now) { Facts = facts ?? [] };

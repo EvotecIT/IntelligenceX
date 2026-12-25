@@ -6,7 +6,7 @@ using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
 
-public sealed class CoordinationAskTests {
+public sealed partial class CoordinationAskTests {
     private static readonly DateTimeOffset Now = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly string Commit = new('b', 40);
     private static readonly CoordinationPrincipal Sessions = new("pc-sessions", "client", "unused", ["sample"], "pc");

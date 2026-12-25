@@ -3,6 +3,10 @@ using System.Text.Json.Serialization.Metadata;
 namespace IntelligenceX.Ledger.Contracts;
 
 public sealed partial class LedgerReadClient {
+    public Task<CoordinationWork> RerouteAsync(string id, ProviderReroute command, CancellationToken token = default) =>
+        PostAsync("requests/" + Uri.EscapeDataString(id) + "/reroute", command,
+            LedgerReadJson.Default.ProviderReroute, LedgerReadJson.Default.CoordinationWork, token);
+
     /// <summary>Cancels this original requester's queued generation-zero intent with an immutable reason.</summary>
     public Task<CoordinationWork> CancelAsync(string id, CoordinationCancellation command, CancellationToken token = default) =>
         PostAsync("requests/" + Uri.EscapeDataString(id) + "/cancel", command,

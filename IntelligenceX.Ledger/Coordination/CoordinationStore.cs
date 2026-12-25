@@ -156,9 +156,9 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             };
             var work = preview.Ask(ask!, caller, archived, previousResult);
             // An id the Ledger already holds returns that ask as it was recorded.
-            return preview.LastAskPreview ?? new CoordinationAskPreview(work.Request.RequiredProvider ?? work.Provider ?? "unknown", "recorded",
+            return (preview.LastAskPreview ?? new CoordinationAskPreview(work.Request.RequiredProvider ?? work.Provider ?? "unknown", "recorded",
                 work.Request.Capability, work.Request.MachineId ?? work.Machine, work.Request.Helper?.Model, "recorded",
-                work.Request.Helper?.Effort, "recorded");
+                work.Request.Helper?.Effort, "recorded")) with { Blocker = work.Blocker };
         }, now, token, title, checkLegacyImport: ask?.MachineId is null, preview: true);
     }
 
@@ -349,8 +349,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         } finally { _gate.Release(); }
     }
 
-    /// <summary>Read recent inventory counts for enrolled hosts in one query.</summary>
-    internal async Task<Dictionary<string, (ScratchSummary? Scratch, string? ClaudeApp)>> ReadObservationsAsync(DateTimeOffset now, CancellationToken token) {
+    /// <summary>Read recent inventory and aggregate blocked work without exposing task details.</summary>
+    internal async Task<Dictionary<string, (ScratchSummary? Scratch, string? ClaudeApp, QueueImpact[]? Blocked)>> ReadObservationsAsync(DateTimeOffset now, CancellationToken token) {
         await using var db = await _database.OpenSessionAsync(path, token);
         var rows = await db.QueryAsListAsync("""
             SELECT host.value, json_extract(state.json, '$.policy.grantSeconds')
@@ -360,10 +360,24 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             WHERE state.id=1
             """, row => (Host: JsonSerializer.Deserialize<CoordinationHost>(row.GetString(0), Json)!,
                 GrantSeconds: row.GetInt32(1)), cancellationToken: token);
-        var samples = new Dictionary<string, (ScratchSummary?, string?)>(StringComparer.Ordinal);
+        var blocked = await db.QueryAsListAsync("""
+            SELECT json_extract(item.value, '$.blocker.machine'), json_extract(item.value, '$.blocker.provider'),
+                json_extract(item.value, '$.requestedAtUtc'), json_extract(item.value, '$.blocker.recovery')
+            FROM coordination_state state JOIN json_each(state.json, '$.work') item
+            WHERE state.id=1 AND json_extract(item.value, '$.state')='queued'
+                AND json_extract(item.value, '$.blocker.needsAction')=1
+                AND json_extract(item.value, '$.blocker.provider') IN ('codex','claude')
+                AND json_extract(item.value, '$.blocker.machine') IS NOT NULL
+            ORDER BY json_extract(item.value, '$.order')
+            """, row => (Machine: row.GetString(0), Provider: row.GetString(1),
+                At: DateTimeOffset.Parse(row.GetString(2), System.Globalization.CultureInfo.InvariantCulture),
+                Recovery: row.GetString(3)), cancellationToken: token);
+        var impacts = blocked.GroupBy(b => b.Machine).ToDictionary(group => group.Key, group =>
+            group.GroupBy(b => b.Provider).Select(g => new QueueImpact(g.Key, g.Count(), g.Min(b => b.At), g.First().Recovery)).ToArray());
+        var samples = new Dictionary<string, (ScratchSummary?, string?, QueueImpact[]?)>(StringComparer.Ordinal);
         foreach (var row in rows)
             if (CoordinationEngine.AgentStatus(row.Host, row.GrantSeconds, now) is { State: "healthy" } status)
-                samples[row.Host.MachineId] = (status.Scratch, row.Host.ClaudeApp);
+                samples[row.Host.MachineId] = (status.Scratch, row.Host.ClaudeApp, impacts.GetValueOrDefault(row.Host.MachineId));
         return samples;
     }
 

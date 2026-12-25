@@ -93,6 +93,22 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
                 "Every tool on this GitHub account shares 5,000 requests an hour; when it runs out, gh and the reviewers fail until " +
                 core.ResetAtUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture) + ".", "See who is spending it with github_budget."));
         foreach (var host in auth?.Machines ?? []) {
+            foreach (var queue in host.Blocked ?? []) {
+                var age = Math.Max(0, (int)(now - queue.OldestUtc).TotalMinutes);
+                var provider = queue.Provider == "claude" ? "Claude" : "Codex";
+                var count = queue.Count == 1 ? "1 request" : $"{queue.Count} requests";
+                var duration = age < 60 ? $"{age} min" : $"{age / 60} h {age % 60} min";
+                var signIn = issues.FindIndex(issue => issue.Machine == host.Machine && issue.Provider == queue.Provider &&
+                    issue.Command is not null && queue.Recovery.Contains(issue.Command, StringComparison.Ordinal));
+                if (signIn >= 0) {
+                    issues[signIn] = issues[signIn] with {
+                        Meaning = $"{count} waiting. Oldest wait is {duration}. Ledger retries after sign-in."
+                    };
+                } else {
+                    issues.Add(new("bad", host.Machine, queue.Provider, $"{count} waiting for {provider} on {host.Machine}",
+                        $"Oldest wait is {duration}.", queue.Recovery));
+                }
+            }
             if (host.Scratch is not { } sample) continue;
 
             if (sample.Unavailable)
@@ -395,6 +411,7 @@ internal sealed record TrayView(TrayState State, string Headline, string[] Ledge
 internal sealed class ChangeNotifier {
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Item, string Episode), DateTimeOffset> _stalls = new();
+    private readonly HashSet<(string Machine, string Provider, DateTimeOffset Oldest)> _blocked = new();
     private bool _primed;
     private int _failures;
     private bool _downAnnounced;
@@ -427,6 +444,15 @@ internal sealed class ChangeNotifier {
         }
         // Without a history read there is nothing to compare; priming on nothing would announce all of history later.
         if (overview.Auth is not { } auth) return notes;
+        var active = new HashSet<(string Machine, string Provider, DateTimeOffset Oldest)>();
+        foreach (var host in auth.Machines)
+            foreach (var queue in host.Blocked ?? []) {
+                var key = (host.Machine, queue.Provider, queue.OldestUtc);
+                active.Add(key);
+                if (_blocked.Add(key))
+                    notes.Add(($"Work waiting for {TrayView.Name(queue.Provider)} on {host.Machine}", queue.Recovery));
+            }
+        _blocked.IntersectWith(active);
         var fresh = auth.Changes.Where(change => _seen.Add(Key(change))).ToArray();
         if (!_primed) { _primed = true; return notes; } // What was there at start is history, not news.
         var notable = fresh.Where(change => TrayView.NotifyFields.Contains(change.Field)).OrderBy(change => change.AtUtc).ToArray();

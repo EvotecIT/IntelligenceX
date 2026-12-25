@@ -216,6 +216,7 @@ public sealed class CoordinationLongRunningGrantTests {
     [InlineData("capacity", true)]
     [InlineData("machine-busy", true)]
     [InlineData("machine-unavailable", true)]
+    [InlineData("worker-unavailable", false)]
     [InlineData("goal-held-or-changed", false)]
     [InlineData("requester-held", false)]
     [InlineData("dependency-not-accepted", false)]

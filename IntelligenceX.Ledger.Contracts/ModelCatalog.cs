@@ -53,6 +53,8 @@ public sealed record SessionModelView(string Model, string? Effort, DateTimeOffs
 /// routing and alias resolution, where each came from, and the models the chosen provider offers there.</summary>
 public sealed record CoordinationAskPreview(string Provider, string Kind, string Capability, string? Machine,
     string? Model, string ModelSource, string? Effort, string EffortSource) {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public QueueDiagnostic? Blocker { get; init; }
     /// <summary>The model the ask named, when the Ledger resolved it to another id.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? RequestedModel { get; init; }
     /// <summary>"verified" when a reported catalog lists the model and effort, "unverified" when no machine that could

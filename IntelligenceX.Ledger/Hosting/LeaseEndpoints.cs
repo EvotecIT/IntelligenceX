@@ -86,7 +86,7 @@ internal static class LeaseEndpoints {
                 var samples = await coordination.ReadObservationsAsync(now, ct);
                 view = view with { Machines = view.Machines.Select(m => {
                     var sample = samples.GetValueOrDefault(m.Machine);
-                    return m with { Scratch = sample.Scratch, ClaudeApp = sample.ClaudeApp };
+                    return m with { Scratch = sample.Scratch, ClaudeApp = sample.ClaudeApp, Blocked = sample.Blocked };
                 }).ToArray() };
             }
             return Results.Ok(view);

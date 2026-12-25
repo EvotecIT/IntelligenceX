@@ -20,6 +20,8 @@ public sealed record AuthMachine(string Machine, string Reporter, DateTimeOffset
     public ScratchSummary? Scratch { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ClaudeApp { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public QueueImpact[]? Blocked { get; init; }
 }
 
 /// <summary>Every enrolled machine's sign-in facts and the latest changes, newest first.</summary>

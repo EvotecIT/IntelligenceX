@@ -114,13 +114,19 @@ public sealed partial class CoordinationEngine {
                 Put(work with { State = "reconcile", Reason = bootChanged ? "boot-changed" : sourceChanged ? "worker-source-changed" : requesterHeld ? "requester-held" : goal.Stopped || goal.Paused ? "goal-held" :
                     !Authorized(work, goal) ? "control-changed" : "grant-overdue" }, "reconciliation-required", "service");
         }
-        if (!state.Policy.Enabled) return;
+        if (!state.Policy.Enabled) {
+            foreach (var queued in state.Work.Values.Where(w => w.State == "queued").ToArray())
+                state.Work[queued.Request.Id] = queued with { Reason = "coordination-disabled", Blocker = null };
+            RemindQueuedAsks();
+            return;
+        }
         var blocked = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var work in state.Work.Values.Where(w => w.State == "queued").OrderBy(w => w.Order).ToArray()) {
-            var r = work.Request;
-            if (QueuedDispatchHold(work) is { } hold) {
-                state.Work[r.Id] = work with { Reason = hold }; continue;
+        foreach (var queued in state.Work.Values.Where(w => w.State == "queued").OrderBy(w => w.Order).ToArray()) {
+            if (QueuedDispatchHold(queued) is { } hold) {
+                state.Work[queued.Request.Id] = queued with { Reason = hold, Blocker = null }; continue;
             }
+            var work = ApplyFallback(queued);
+            var r = work.Request;
             var native = r.Kind is "help" or "review";
             var needsWorker = native || r.WorkerId is not null || r.RequiredProvider is not null;
             var workers = state.Workers.Values.Where(w => Available(w) &&
@@ -140,7 +146,7 @@ public sealed partial class CoordinationEngine {
                     !job.Evidence.ContainsKey("workspace-released")) &&
                 MayShareRepository(other, work) &&
                 other.Request.Checkpoint.Branch == r.Checkpoint.Branch)) {
-                state.Work[r.Id] = work with { Reason = "branch-occupied" }; continue;
+                state.Work[r.Id] = work with { Reason = "branch-occupied", Blocker = null }; continue;
             }
             var candidates = state.Policy.Machines.Where(m => m.Enabled && (r.MachineId is null || m.Id == r.MachineId) &&
                 m.Capabilities.Contains(r.Capability) && Fits(r.Resources, m, new()) && ModelPlaceable(r, m.Id) &&
@@ -152,21 +158,31 @@ public sealed partial class CoordinationEngine {
             var ready = candidates.Where(m => !blocked.Contains(m.Id) && Fits(r.Resources, m, Used(m.Id)) && !LoadHeld(r, m.Id)).ToArray();
             var machine = ready.FirstOrDefault(m => !needsWorker || workers.Any(w => w.MachineId == m.Id)) ?? ready.FirstOrDefault();
             if (machine is null) {
-                state.Work[r.Id] = work with { Reason = candidates.Length == 0
+                var reason = candidates.Length == 0
                     ? needsWorker && workers.Length == 0 ? "worker-unavailable" : "machine-unavailable"
-                    : candidates.All(m => LoadHeld(r, m.Id)) ? "machine-busy" : "capacity" };
+                    : candidates.All(m => LoadHeld(r, m.Id)) ? "machine-busy" : "capacity";
+                var diagnostic = Diagnose(r, reason);
+                if (diagnostic.NeedsAction && IsAsk(work)) {
+                    var same = work.Blocker is { Episode: > 0 } previous && previous.Code == diagnostic.Code &&
+                        previous.Machine == diagnostic.Machine && previous.Provider == diagnostic.Provider;
+                    diagnostic = diagnostic with { Episode = same ? work.Blocker!.Episode : state.Sequence + 1 };
+                }
+                var waiting = work with { Reason = reason, Blocker = diagnostic };
+                state.Work[r.Id] = waiting;
+                NotifyBlocked(waiting);
                 // Ready work cannot repeatedly bypass an earlier conflicting request, including an exclusive benchmark.
                 foreach (var candidate in candidates) blocked.Add(candidate.Id);
                 continue;
             }
             var assignee = needsWorker ? workers.FirstOrDefault(w => w.MachineId == machine.Id) : null;
             var provider = assignee?.Provider ?? CreationProvider(r, machine, state.Hosts[machine.Id]);
-            Put(work with { State = "admitted", Machine = machine.Id, Generation = work.Generation + 1,
+            Put(work with { State = "admitted", Blocker = null, Machine = machine.Id, Generation = work.Generation + 1,
                 GrantId = Guid.NewGuid().ToString("N"), RenewByUtc = now.AddSeconds(state.Policy.GrantSeconds),
                 BootId = state.Hosts[machine.Id].BootId,
                 Assignee = assignee?.Id, Provider = provider,
                 Reason = needsWorker && assignee is null ? "worker-creation-required" : null }, "admitted", "service");
         }
+        RemindQueuedAsks();
     }
 
     /// <summary>Records one independently observed execution stage. A verified terminal result can establish

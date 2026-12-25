@@ -29,14 +29,14 @@ public sealed partial class CoordinationEngine {
     /// a bad policy default is reported as such. The model and effort are one choice: some machine has to list the model and
     /// accept the effort for it. A machine with no reported catalog might still run it, so the choice is rejected only when
     /// every machine reported a catalog and none fits; otherwise it is left unverified.</summary>
-    internal ModelChoice CheckModel(string provider, IEnumerable<string> machines, string? model, string? effort, bool fromAsk) {
+    internal ModelChoice CheckModel(string provider, IEnumerable<string> machines, string? model, string? effort, bool fromAsk, bool fallback = false) {
         var listed = machines.Select(machine => Checkable(machine, provider, model)).ToArray();
         var fits = listed.OfType<ProviderCatalog>().Select(catalog => Fit(catalog, model, effort)).ToArray();
         if (fits.Length == 0) return new(model, effort, false);
         if (fits.FirstOrDefault(fit => fit.Model && fit.Effort) is { Model: true } match) return new(model is null ? null : match.Id, effort, true);
         if (listed.Any(catalog => catalog is null)) return new(model, effort, false);
-        Require(fits.Any(fit => fit.Model), fromAsk ? ModelUnsupported : PolicyModelUnsupported);
-        Require(false, EffortUnsupported);
+        Require(fits.Any(fit => fit.Model), fallback ? "ask-fallback-model-unsupported" : fromAsk ? ModelUnsupported : PolicyModelUnsupported);
+        Require(false, fallback ? "ask-fallback-effort-unsupported" : EffortUnsupported);
         return new(model, effort, false);
     }
 

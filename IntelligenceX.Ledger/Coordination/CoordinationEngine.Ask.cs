@@ -53,7 +53,7 @@ public sealed partial class CoordinationEngine {
         Require(!string.IsNullOrWhiteSpace(ask.Task), "ask-task-required");
         Require(Encoding.UTF8.GetByteCount(ask.Task) <= CoordinationAsk.MaximumTaskBytes, "ask-task-too-large");
         var pullRequest = CoordinationAsk.PullRequestReference(ask.PullRequest);
-        bool Same(CoordinationWork work) => work.Requester == caller.Id && IsAsk(work) && work.Request.TaskBrief == ask.Task &&
+        bool Same(CoordinationWork work) => work.Requester == caller.Id && IsAsk(work) && work.Fallback == ask.Fallback && work.Request.TaskBrief == ask.Task &&
             work.Request.ReturnTo is { } back && back.Provider == ask.ReturnProvider &&
             CoordinationSessions.Same(ask.ReturnProvider, back.SessionId, ask.ReturnSessionId) &&
             (work.Request.MachineId == ask.MachineId || ask.MachineId is null && (ask.Continues is not null ||
@@ -62,11 +62,11 @@ public sealed partial class CoordinationEngine {
             caller.ProjectKey(work.Request.Checkpoint.Project) == caller.ProjectKey(ask.Project) &&
             work.Request.Checkpoint.Branch == ask.Branch && work.Request.Checkpoint.Commit == ask.Commit &&
             work.Request.Checkpoint.PullRequest == watchedReviewUrl &&
-            (ask.Provider is null || work.Request.RequiredProvider == ask.Provider) &&
+            (ask.Provider is null || (work.Reroute?.OriginalProvider ?? work.Request.RequiredProvider) == ask.Provider) &&
             (ask.Capability is null || work.Request.Capability == ask.Capability) &&
             // Model and effort the policy chose are recorded on the work, so a retry that left them out still matches.
-            work.Request.Helper?.ContinuesRequestId == ask.Continues && (ask.Model is null || work.Request.Helper?.Model == ModelAliases.Name(ask.Model)) &&
-            (ask.Effort is null || work.Request.Helper?.Effort == ask.Effort) && work.Request.Helper?.Output == ask.Output &&
+            work.Request.Helper?.ContinuesRequestId == ask.Continues && (ask.Model is null || (work.Reroute is { } route ? route.OriginalModel : work.Request.Helper?.Model) == ModelAliases.Name(ask.Model)) &&
+            (ask.Effort is null || (work.Reroute is { } priorRoute ? priorRoute.OriginalEffort : work.Request.Helper?.Effort) == ask.Effort) && work.Request.Helper?.Output == ask.Output &&
             (work.Request.Helper?.Images ?? []).SequenceEqual(ask.Images ?? [], StringComparer.Ordinal) &&
             work.Request.Helper?.PullRequest == pullRequest;
         if (state.Work.TryGetValue(ask.Id, out var existing) || archived?.RequestId == ask.Id && (existing = archived.Work) is not null) {
@@ -158,6 +158,17 @@ public sealed partial class CoordinationEngine {
             Helper: ask.Continues is null && model is null && effort is null && ask.Output is null && ask.Images is null ? null
                 : new(model, effort, ask.Output, ask.Continues, forkSession, ask.Images, carried, pullRequest));
         Request(request, caller);
+        if (ask.Fallback is { } alternative) {
+            Require(machine is not null && request.MachineId is not null && ask.Provider is not null &&
+                alternative.Provider is "claude" or "codex" && alternative.Provider != provider &&
+                Id(alternative.Model) && alternative.Effort is not null && Offers(machine, alternative.Provider) &&
+                !visual && ask.Continues is null && watchedReviewUrl is null, "ask-fallback-incompatible");
+            Require(Effort(alternative.Effort) && (alternative.Provider == "codex" || !CodexOnlyEffort(alternative.Effort)),
+                "ask-fallback-effort-unsupported");
+            var alternate = Alternate(request, alternative);
+            Request(alternate, caller);
+            CheckModel(alternative.Provider, [machine.Id], alternate.Helper!.Model, alternative.Effort, fromAsk: true, fallback: true);
+        }
         Require(!state.Goals.ContainsKey(goalId), "ask-goal-conflict");
         Require(state.Work.Values.Count(w => w.State == "queued") < state.Policy.MaximumQueued, "queue-full");
         RequireLongTaskBriefCapacity(ask.Task);
@@ -167,10 +178,21 @@ public sealed partial class CoordinationEngine {
         state.Goals[goalId] = goal;
         Note(goalId, "goal-updated", caller.Id, goal.Revision);
         var stages = LocalAskMachine is null ? null : new Dictionary<string, DateTimeOffset> { [LocalSelectorPreserved] = now };
-        var queued = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now, Stages: stages) { Origin = AskOrigin };
+        var queued = new CoordinationWork(request, caller.Id, state.Sequence + 1, "queued", now, Stages: stages) { Origin = AskOrigin, Fallback = ask.Fallback };
         Put(queued, "requested", caller.Id);
         Schedule();
-        return state.Work[ask.Id];
+        var result = state.Work[ask.Id];
+        if (result.Reroute is not null) {
+            var selected = result.Request;
+            var checkedFallback = CheckModel(selected.RequiredProvider!, [selected.MachineId!], selected.Helper!.Model, selected.Helper.Effort, true);
+            LastAskPreview = LastAskPreview with {
+                Provider = selected.RequiredProvider!, Model = checkedFallback.Model, Effort = selected.Helper.Effort,
+                ModelSource = "fallback", EffortSource = "fallback", RequestedModel = null,
+                Check = checkedFallback.Verified ? "verified" : "unverified",
+                Choices = [new MachineModels(selected.MachineId!, null, Catalog(selected.MachineId!, selected.RequiredProvider!) is { } list ? [list] : [])]
+            };
+        }
+        return result;
     }
 
     /// <summary>Records a helper's question for its exact running grant. The work waits in the question state, with its
@@ -239,6 +261,7 @@ public sealed partial class CoordinationEngine {
         CoordinationDelivery? next;
         if (command.Stage == "sending") {
             if (current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id) return question;
+            Require(CurrentQueueNotice(work, question), "queue-notice-obsolete");
             Require(current is null || current.Stage == "held", "delivery-needs-reconciliation");
             Require(current?.AttemptId != command.AttemptId, "delivery-needs-reconciliation");
             next = new(command.AttemptId, "sending", caller.Id, AtUtc: now);
@@ -286,7 +309,8 @@ public sealed partial class CoordinationEngine {
         foreach (var q in state.Questions.Values.Where(q => q.Order > afterOrder).OrderBy(q => q.Order)) {
             if (!state.Work.TryGetValue(q.RequestId, out var work) || work.Request.ReturnTo is not { } returnTo) continue;
             if (filtered && (returnTo.Provider != provider || !CoordinationSessions.Same(provider!, returnTo.SessionId, sessionId))) continue;
-            // A question reaches the requester only while the helper still waits on it; notices always do.
+            // A provider can recover or be rerouted before a notice reaches its requester.
+            if (!CurrentQueueNotice(work, q)) continue;
             if (returnTo.MachineId == caller.MachineId && q.Delivery is null or { Stage: "held" } &&
                 (q.Kind != "question" || q.State == "asked" && q.Generation == work.Generation && work.State == "question"))
                 items.Add(new(q, "question", returnTo, work.Machine, work.Provider));
@@ -321,12 +345,18 @@ public sealed partial class CoordinationEngine {
             state.Questions[QuestionKey(question.RequestId, question.Number)] = question with { State = "expired" };
             Note(question.RequestId, "question-expired", "service", question.Generation, QuestionKey(question.RequestId, question.Number));
         }
+    }
+
+    private void RemindQueuedAsks() {
+        var ask = state.Policy.Ask;
         foreach (var work in state.Work.Values.Where(w => IsAsk(w) && w.State == "queued" &&
             now - w.RequestedAtUtc > TimeSpan.FromMinutes(ask.AdmissionMinutes) &&
-            !state.Questions.Values.Any(q => q.RequestId == w.Request.Id && q.Kind == "notice")).ToArray())
-            AddQuestion(work, "notice", "No machine has taken request " + work.Request.Id + " after " +
+            !state.Questions.Values.Any(q => q.RequestId == w.Request.Id && q.Kind == "notice" &&
+                q.Text.StartsWith("No machine has taken request ", StringComparison.Ordinal) &&
+                (CurrentQueueNotice(w, q) || q.Delivery?.Stage is "sending" or "submitted" or "uncertain"))).ToArray())
+            AddQueueNotice(work, "No machine has taken request " + work.Request.Id + " after " +
                 ask.AdmissionMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " minutes (" +
-                (work.Reason ?? "waiting") + "). " + QueuedNotice(work.Reason));
+                (work.Reason ?? "waiting") + "). " + (work.Blocker?.Recovery ?? QueuedNotice(work.Reason)));
     }
 
     /// <summary>What a queued ask waits for. Waits on machines start on their own; a held goal or requester and unaccepted
@@ -339,7 +369,9 @@ public sealed partial class CoordinationEngine {
         "capacity" => "It stays queued and starts on its own when a helper slot frees up; running helpers keep their slots " +
             "until they finish. Nothing needs doing.",
         "machine-busy" => "It stays queued and starts on its own when the machine's load drops. Nothing needs doing.",
-        _ => "It stays queued and starts on its own when a machine can take it. Nothing needs doing."
+        "coordination-disabled" => "Coordination is disabled. The request will wait until scheduling resumes.",
+        "machine-unavailable" => "It stays queued and starts on its own when a machine can take it. Nothing needs doing.",
+        _ => "Check request_status for the current blocker and recovery steps."
     };
 
     /// <summary>Tells an asker, once, that its result may not have arrived and where to read it.</summary>

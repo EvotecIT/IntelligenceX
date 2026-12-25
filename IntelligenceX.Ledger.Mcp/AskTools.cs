@@ -53,7 +53,8 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         string? model = null, string? effort = null, string? output = null, CancellationToken token = default,
         [Description("Optional short title visible in the shared Ledger work view.")] string? displayTitle = null,
         [Description("Local image files to send with the task.")] string[]? images = null,
-        [Description("Pull request where a visual review posts its verdict and images.")] string? pullRequest = null) {
+        [Description("Pull request where a visual review posts its verdict and images.")] string? pullRequest = null,
+        [Description("Optional explicitly authorized alternative provider, model and effort for a named machine. Before first admission only, if the primary provider is unavailable. Omit for strict routing.")] ProviderFallback? fallback = null) {
         if (string.IsNullOrWhiteSpace(task))
             throw new McpException(JsonSerializer.Serialize(new { outcome = "rejected", error = "ask-task-required",
                 hint = "Enter the task instructions." }));
@@ -70,13 +71,13 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
             var uploaded = images is { Length: > 0 } ? await UploadAsync(ledger, images, token).ConfigureAwait(false) : null;
             return await ledger.AskAsync(new CoordinationAsk(askId, task, target.Project, target.Branch, target.Commit,
                 returnProvider, session, routedMachine, provider, kind, capability, sessionAddress, continues, model, effort, output) {
-                DisplayTitle = displayTitle, Images = uploaded, PullRequest = pullRequest
+                Fallback = fallback, DisplayTitle = displayTitle, Images = uploaded, PullRequest = pullRequest
             }, token).ConfigureAwait(false);
         }
         async Task<CoordinationWork> Checked() {
             try { return await RouteAsync(On, work => work with { Route = "local" }, id is null, machine, askId, token, continues).ConfigureAwait(false); }
             catch (CoordinationCommandRejectedException error) when (ModelRejection(error.ErrorCode) is not null) {
-                throw new McpException(await ModelRejectionAsync(client, error.ErrorCode, machine, provider, model, effort, token).ConfigureAwait(false));
+                throw new McpException(await ModelRejectionAsync(client, error.ErrorCode, machine, provider, model, effort, token, fallback).ConfigureAwait(false));
             }
         }
         return await Command(Checked(), askId, retried: id is not null).ConfigureAwait(false);
@@ -92,7 +93,8 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         string? kind = null, string? capability = null, string? project = null, string? branch = null, string? commit = null,
         string? model = null, string? effort = null, string? output = null, string? continues = null,
         string? sessionId = null, string? sessionProvider = null, CancellationToken token = default,
-        string? sessionAddress = null, string? displayTitle = null, string? pullRequest = null) {
+        string? sessionAddress = null, string? displayTitle = null, string? pullRequest = null,
+        [Description("Optional explicitly authorized alternative provider, model and effort for a named machine. Before first admission only, if the primary provider is unavailable. Omit for strict routing.")] ProviderFallback? fallback = null) {
         (string Provider, string SessionId) session;
         try { session = CurrentSession(sessionId, sessionProvider); }
         // A preview creates nothing, so it needs no return session; options that name one are still checked as ask checks them.
@@ -106,13 +108,13 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
             var target = await SourceAsync(ledger, project, branch, commit, output, checkout, token).ConfigureAwait(false);
             return await ledger.PreviewAskAsync(new CoordinationAsk(previewId, string.IsNullOrWhiteSpace(task) ? "Preview." : task,
                 target.Project, target.Branch, target.Commit, session.Provider, session.SessionId, routedMachine, provider, kind, capability,
-                sessionAddress, continues, model, effort, output) { DisplayTitle = displayTitle, PullRequest = pullRequest }, token).ConfigureAwait(false);
+                sessionAddress, continues, model, effort, output) { Fallback = fallback, DisplayTitle = displayTitle, PullRequest = pullRequest }, token).ConfigureAwait(false);
         }
         // A preview creates nothing, so an unreachable Ledger leaves nothing to retry or fall back to.
         try { return await RouteAsync(On, preview => preview, fresh: true, machine, previewId, token, continues, recoverable: false).ConfigureAwait(false); }
         catch (LedgerUnreachableException error) { throw Unreachable.Exception(error); }
         catch (CoordinationCommandRejectedException error) when (ModelRejection(error.ErrorCode) is not null) {
-            throw new McpException(await ModelRejectionAsync(client, error.ErrorCode, machine, provider, model, effort, token).ConfigureAwait(false));
+            throw new McpException(await ModelRejectionAsync(client, error.ErrorCode, machine, provider, model, effort, token, fallback).ConfigureAwait(false));
         } catch (CoordinationCommandRejectedException error) {
             throw new McpException(Hints.TryGetValue(error.ErrorCode, out var hint)
                 ? JsonSerializer.Serialize(new { outcome = "rejected", error = error.ErrorCode, hint })
@@ -137,18 +139,23 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
 
     /// <summary>The field a model rejection is about, or null for any other rejection.</summary>
     internal static string? ModelRejection(string error) => error switch {
-        "ask-model-unsupported" => "model",
+        "ask-model-unsupported" or "ask-fallback-model-unsupported" => "model",
         "ask-policy-model-unsupported" => "policy",
-        "ask-effort-unsupported" => "effort",
+        "ask-effort-unsupported" or "ask-fallback-effort-unsupported" => "effort",
         _ => null
     };
 
     /// <summary>A model rejection with the models and efforts the machines that could run the ask offer, so the caller can
     /// pick one without another round trip. Without a catalog to read it falls back to the plain hint.</summary>
     internal static async Task<string> ModelRejectionAsync(LedgerReadClient ledger, string error, string? machine, string? provider,
-        string? model, string? effort, CancellationToken token) {
+        string? model, string? effort, CancellationToken token, ProviderFallback? fallback = null) {
         var field = ModelRejection(error)!;
+        var alternate = error.StartsWith("ask-fallback-", StringComparison.Ordinal);
+        if (alternate && fallback is not null)
+            (provider, model, effort) = (fallback.Provider, fallback.Model, fallback.Effort);
+        var rejectedField = alternate ? "fallback." + field : field == "policy" ? "model" : field;
         var hint = field switch {
+            "model" when alternate => "Choose a fallback model from the alternative provider's choices.",
             "model" => "model is not one the target machine's client offers. Use an id or short name from choices, or omit model for the policy default.",
             "policy" => "The policy's default model for this kind of work is not one the target machine offers. Pass model from choices, " +
                 "or change ask.models.<kind>.<provider>.model in the Ledger policy.",
@@ -161,11 +168,11 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
                     .Select(p => new { machine = m.Machine, provider = p.Provider, defaultModel = p.DefaultModel,
                         models = p.Models.Select(x => new { id = x.Id, name = x.Name, efforts = x.Efforts }).ToArray() }))
                 .ToArray();
-            return JsonSerializer.Serialize(new { outcome = "rejected", error, field = field == "policy" ? "model" : field,
+            return JsonSerializer.Serialize(new { outcome = "rejected", error, field = rejectedField,
                 requested = field == "effort" ? effort : model, hint, choices });
         } catch (Exception failure) when (failure is HttpRequestException or IOException or JsonException or
             InvalidDataException or TaskCanceledException or LedgerUnreachableException) {
-            return JsonSerializer.Serialize(new { outcome = "rejected", error, field = field == "policy" ? "model" : field, hint });
+            return JsonSerializer.Serialize(new { outcome = "rejected", error, field = rejectedField, requested = field == "effort" ? effort : model, hint });
         }
     }
 

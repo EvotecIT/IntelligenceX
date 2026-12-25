@@ -75,6 +75,13 @@ public sealed record CoordinationWork(CoordinationRequest Request, string Reques
     string? BootId = null, string? ExecutionId = null, string? ResultRef = null,
     string? Reason = null, Dictionary<string, DateTimeOffset>? Stages = null, string? Provider = null,
     long? AuthorizedControlRevision = null) {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public QueueDiagnostic? Blocker { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProviderChange? Reroute { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProviderFallback? Fallback { get; init; }
+
     /// <summary>"local" when this machine's local coordination store took the request because the Ledger was
     /// unreachable. Set by the ask tools only; the service never sends it.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -131,6 +138,8 @@ public sealed record CoordinationHost(string MachineId, string BootId, DateTimeO
     public ScratchSummary? Scratch { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ClaudeApp { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? ProviderBlocks { get; init; }
     /// <summary>Every grant this host holds local state for. Each observation renews the grants marked running, so a
     /// helper keeps its grant for as long as it works. A grant the host doesn't list was never taken up there, which is
     /// what lets lapsed admitted work return to the queue. Null from hosts that predate the field: their grants renew

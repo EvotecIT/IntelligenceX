@@ -240,7 +240,7 @@ public sealed class ModelCatalogTests : IDisposable {
         var hostToken = new string('h', 32);
         var codex = Codex();
         await CoordinationHttpTests.WithService(new() {
-            InitialPolicy = new(1, [new("synthetic-machine", 1, 1, 4, 4096, ["windows-shell"], AllowedCreateProviders: ["codex"])]),
+            InitialPolicy = new(1, [new("synthetic-machine", 1, 1, 4, 4096, ["windows-shell"], AllowedCreateProviders: ["codex", "claude"])]),
             Principals = [
                 new("sessions", "client", sessionsToken, ["sample"], "synthetic-machine"),
                 new("host", "host", hostToken, ["sample"], "synthetic-machine")
@@ -263,6 +263,21 @@ public sealed class ModelCatalogTests : IDisposable {
             Assert.Equal("sol-6.2", (await sessions.AskAsync(ask, token)).Request.Helper!.Model);
             // A preview of the recorded ask, with its title, matches it.
             Assert.Equal("recorded", (await sessions.PreviewAskAsync(ask, token)).ModelSource);
+
+            var tools = new AskTools(sessions);
+            var previewError = await Assert.ThrowsAsync<McpException>(() => tools.AskPreview(machine: "synthetic-machine",
+                provider: "claude", model: "opus", project: "sample", branch: "main", commit: Commit,
+                sessionProvider: "claude", sessionId: "source", fallback: new("codex", "sol-6.9", "medium"), token: token));
+            using var invalidModel = JsonDocument.Parse(previewError.Message);
+            Assert.Equal("fallback.model", invalidModel.RootElement.GetProperty("field").GetString());
+            Assert.Equal("sol-6.9", invalidModel.RootElement.GetProperty("requested").GetString());
+            Assert.Equal("codex", Assert.Single(invalidModel.RootElement.GetProperty("choices").EnumerateArray()).GetProperty("provider").GetString());
+            var askError = await Assert.ThrowsAsync<McpException>(() => tools.Ask("Release.", machine: "synthetic-machine",
+                provider: "claude", model: "opus", project: "sample", branch: "main", commit: Commit,
+                sessionProvider: "claude", sessionId: "source", fallback: new("codex", "sol-6.2", "invalid"), token: token));
+            using var invalidEffort = JsonDocument.Parse(askError.Message);
+            Assert.Equal("fallback.effort", invalidEffort.RootElement.GetProperty("field").GetString());
+            Assert.Equal("invalid", invalidEffort.RootElement.GetProperty("requested").GetString());
 
             var bad = ask with { Id = "ask-bad", Model = "sol-6.9" };
             var rejected = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() => sessions.AskAsync(bad, token));

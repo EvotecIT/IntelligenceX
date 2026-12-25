@@ -154,6 +154,10 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
     public void ObserveHost(CoordinationHost host, CoordinationPrincipal caller) {
         Require(caller.Role == "host" && caller.MachineId == host.MachineId && Id(host.BootId) &&
             state.Policy.Machines.Any(m => m.Id == host.MachineId) && host.Capabilities is { Length: <= 64 } && host.Capabilities.All(Id) &&
+            (host.ProviderBlocks is null || host.ProviderBlocks.Count <= 2 && host.ProviderBlocks.All(pair =>
+                pair.Key is "codex" or "claude" && (pair.Value is "signed-out" or "expired" or "usage-limit" ||
+                    pair.Key == "claude" && pair.Value == "app-chat-closed" || pair.Key == "codex" && pair.Value == "refresh-failed") &&
+                host.CreatableProviders?.Contains(pair.Key) != true)) &&
             Providers(host.CreatableProviders) && host.ClaudeApp is null or "waiting" or "ready" or "closed" &&
             host.ObservedAtUtc <= now.AddSeconds(10) && now - host.ObservedAtUtc <= TimeSpan.FromSeconds(30) &&
             (host.Processors is null || host.Processors.Length <= 4096 && host.Processors.All(p => p >= 0)) &&
