@@ -6,6 +6,11 @@ using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
 
+// The gate deadline measures the writer, so keep unrelated parallel test workloads off its timer queue.
+[CollectionDefinition("Ledger stability", DisableParallelization = true)]
+public sealed class LedgerStabilityCollection { }
+
+[Collection("Ledger stability")]
 public sealed class LedgerStabilityTests {
     private static readonly DateTimeOffset Now = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private readonly string _directory = LedgerTestPaths.NewDirectory("stability");
@@ -28,20 +33,25 @@ public sealed class LedgerStabilityTests {
         using var blocker = new SqliteConnection($"Data Source={Database};Pooling=False");
         blocker.Open();
         using (var begin = blocker.CreateCommand()) { begin.CommandText = "BEGIN IMMEDIATE"; begin.ExecuteNonQuery(); }
-        // SQLite calls complete synchronously, so the ingest runs on its own thread to overlap the probe.
-        var stuck = Task.Run(() => store.IngestAsync([RepositorySession("synthetic-stuck", 1, Guid.NewGuid())], Now));
-        // Under a loaded test run the ingest can take a while to start, so wait until it actually holds the gate.
-        using (var entering = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+        // SQLite waits synchronously. A pool worker blocked here can delay the probe's own timeout continuation.
+        var stuck = Task.Factory.StartNew(() => store.IngestAsync([RepositorySession("synthetic-stuck", 1, Guid.NewGuid())], Now),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        try {
+            using var entering = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             while (store.WriterGate.CurrentCount != 0) await Task.Delay(10, entering.Token);
 
-        var started = DateTimeOffset.UtcNow;
-        var probe = await store.ProbeAsync(TimeSpan.FromSeconds(1));
-        Assert.False(probe.Healthy);
-        Assert.Equal("write-gate-busy", probe.Reason);
-        Assert.True(DateTimeOffset.UtcNow - started < TimeSpan.FromSeconds(5));
-
-        using (var rollback = blocker.CreateCommand()) { rollback.CommandText = "ROLLBACK"; rollback.ExecuteNonQuery(); }
-        await stuck;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var probe = await store.ProbeAsync(TimeSpan.FromSeconds(1));
+            var elapsed = clock.Elapsed;
+            Assert.False(probe.Healthy);
+            Assert.Equal("write-gate-busy", probe.Reason);
+            Assert.True(elapsed < TimeSpan.FromSeconds(5), $"Busy writer probe took {elapsed}.");
+        } finally {
+            using var rollback = blocker.CreateCommand();
+            rollback.CommandText = "ROLLBACK";
+            rollback.ExecuteNonQuery();
+            await stuck;
+        }
         Assert.True((await store.ProbeAsync(TimeSpan.FromSeconds(5))).Healthy);
     }
 
