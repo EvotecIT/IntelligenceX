@@ -187,8 +187,8 @@ internal sealed partial class AgentService {
     private readonly ConcurrentDictionary<string, DateTimeOffset> _deferred = new(StringComparer.Ordinal);
     private readonly string _bootId;
     private CancellationToken _life;
-    internal AskPolicy _policy = new();
-    private int _grantSeconds = 120;
+    internal volatile AskPolicy _policy = new();
+    private volatile int _grantSeconds = 120;
     /// <summary>Set once the service acknowledged that it renews listed grants; until then heartbeats omit the list.</summary>
     private volatile bool _renewsActiveGrants;
     private bool _acceptsScratch;
@@ -237,31 +237,63 @@ internal sealed partial class AgentService {
         using var life = CancellationTokenSource.CreateLinkedTokenSource(stop);
         _life = life.Token;
         try {
-            var nextHeartbeat = DateTimeOffset.MinValue;
             var nextPrune = DateTimeOffset.MinValue;
-            while (!stop.IsCancellationRequested) {
-                try {
-                    if (DateTimeOffset.UtcNow >= nextHeartbeat) {
-                        await HeartbeatAsync(life.Token).ConfigureAwait(false);
-                        nextHeartbeat = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(_grantSeconds / 3.0, 5, 10));
-                    }
-                    CheckAppChat(DateTimeOffset.UtcNow);
-                    Start("sign-in-check", () => CheckSignInAsync(life.Token));
-                    await SweepAsync(life.Token).ConfigureAwait(false);
-                    if (DateTimeOffset.UtcNow >= nextPrune) {
-                        RunRecord.Prune(_settings.StateDirectory, TimeSpan.FromDays(14), key => _active.ContainsKey(key));
-                        ClaudeAppRunner.Prune(_settings.HookState, TimeSpan.FromDays(14));
-                        nextPrune = DateTimeOffset.UtcNow.AddHours(1);
-                    }
-                } catch (Exception error) when (!stop.IsCancellationRequested) {
-                    Log("sweep-unavailable", error.GetType().Name + ": " + error.Message);
-                }
-                await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, _settings.SweepSeconds)), stop).ConfigureAwait(false);
+            async Task Sweep(CancellationToken token) {
+                await SweepAsync(token).ConfigureAwait(false);
+                if (DateTimeOffset.UtcNow < nextPrune) return;
+                RunRecord.Prune(_settings.StateDirectory, TimeSpan.FromDays(14), key => _active.ContainsKey(key));
+                ClaudeAppRunner.Prune(_settings.HookState, TimeSpan.FromDays(14));
+                nextPrune = DateTimeOffset.UtcNow.AddHours(1);
             }
+
+            await RunPassesAsync(HeartbeatAsync, Sweep, () => {
+                CheckAppChat(DateTimeOffset.UtcNow);
+                Start("sign-in-check:codex", () => CheckSignInAsync("codex", life.Token));
+                Start("sign-in-check:claude", () => CheckSignInAsync("claude", life.Token));
+            }, () => TimeSpan.FromSeconds(Math.Clamp(_grantSeconds / 3.0, 5, 10)),
+                TimeSpan.FromSeconds(Math.Max(1, _settings.SweepSeconds)), life.Token).ConfigureAwait(false);
         } finally {
             await life.CancelAsync().ConfigureAwait(false);
             await Task.WhenAll(_active.Values.Select(task => task.ContinueWith(_ => { }, TaskScheduler.Default))).ConfigureAwait(false);
         }
+    }
+
+    // Negotiate policy before reading assignments. From then on, a slow feed must not delay grant renewal.
+    // Each loop awaits its own pass and both drain before RunAsync takes the final snapshot of helper tasks.
+    internal static async Task RunPassesAsync(Func<CancellationToken, Task> heartbeat, Func<CancellationToken, Task> sweep,
+        Action checkProviders, Func<TimeSpan> heartbeatInterval, TimeSpan sweepInterval, CancellationToken stop) {
+        async Task Beat() {
+            try { checkProviders(); }
+            catch (Exception error) when (!stop.IsCancellationRequested) {
+                Log("provider-check-unavailable", error.GetType().Name + ": " + error.Message);
+            }
+            if (stop.IsCancellationRequested) return;
+            try { await heartbeat(stop).ConfigureAwait(false); }
+            catch (Exception error) when (!stop.IsCancellationRequested) {
+                Log("heartbeat-unavailable", error.GetType().Name + ": " + error.Message);
+            }
+        }
+
+        async Task Heartbeats() {
+            while (!stop.IsCancellationRequested) {
+                await Task.Delay(heartbeatInterval(), stop).ConfigureAwait(false);
+                await Beat().ConfigureAwait(false);
+            }
+        }
+
+        async Task Sweeps() {
+            while (!stop.IsCancellationRequested) {
+                try { await sweep(stop).ConfigureAwait(false); }
+                catch (Exception error) when (!stop.IsCancellationRequested) {
+                    Log("sweep-unavailable", error.GetType().Name + ": " + error.Message);
+                }
+                await Task.Delay(sweepInterval, stop).ConfigureAwait(false);
+            }
+        }
+
+        stop.ThrowIfCancellationRequested();
+        await Beat().ConfigureAwait(false);
+        await Task.WhenAll(Heartbeats(), Sweeps()).ConfigureAwait(false);
     }
 
     /// <summary>The grants this host has taken up: the helpers running now first, then unfinished run records, at most
