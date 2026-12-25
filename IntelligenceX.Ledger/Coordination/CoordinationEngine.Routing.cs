@@ -106,7 +106,7 @@ public sealed partial class CoordinationEngine {
         if (!IsAsk(work) || work.Blocker is not { NeedsAction: true } blocker) return;
         var message = $"Request {work.Request.Id} is queued on {blocker.Machine} ({blocker.Provider}, {blocker.Code}). " +
             blocker.Recovery + " Check request_status before acting.";
-        if (!state.Questions.Values.Any(q => q.RequestId == work.Request.Id && q.Kind == "notice" && q.Text == message))
+        if (!state.Questions.Values.Any(q => q.RequestId == work.Request.Id && q.Kind == "notice" && q.QueueBlock == QueueKey(work) && q.Text == message))
             AddQueueNotice(work, message);
     }
 
@@ -114,7 +114,8 @@ public sealed partial class CoordinationEngine {
         question.QueueBlock is null || work.State == "queued" && QueueKey(work) == question.QueueBlock;
 
     private static string QueueKey(CoordinationWork work) =>
-        work.Blocker?.Machine + "/" + work.Request.RequiredProvider + "/" + (work.Blocker?.Code ?? work.Reason ?? "waiting");
+        work.Blocker?.Machine + "/" + work.Request.RequiredProvider + "/" + (work.Blocker?.Code ?? work.Reason ?? "waiting") +
+            "/" + (work.Blocker?.Episode ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private void AddQueueNotice(CoordinationWork work, string message) {
         var notice = AddQuestion(work, "notice", message);

@@ -373,7 +373,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 At: DateTimeOffset.Parse(row.GetString(2), System.Globalization.CultureInfo.InvariantCulture),
                 Recovery: row.GetString(3)), cancellationToken: token);
         var impacts = blocked.GroupBy(b => b.Machine).ToDictionary(group => group.Key, group =>
-            group.GroupBy(b => b.Provider).Select(g => new QueueImpact(g.Key, g.Count(), g.First().At, g.First().Recovery)).ToArray());
+            group.GroupBy(b => b.Provider).Select(g => new QueueImpact(g.Key, g.Count(), g.Min(b => b.At), g.First().Recovery)).ToArray());
         var samples = new Dictionary<string, (ScratchSummary?, string?, QueueImpact[]?)>(StringComparer.Ordinal);
         foreach (var row in rows)
             if (CoordinationEngine.AgentStatus(row.Host, row.GrantSeconds, now) is { State: "healthy" } status)

@@ -163,9 +163,11 @@ public sealed partial class CoordinationEngine {
                 alternative.Provider is "claude" or "codex" && alternative.Provider != provider &&
                 Id(alternative.Model) && alternative.Effort is not null && Offers(machine, alternative.Provider) &&
                 !visual && ask.Continues is null && watchedReviewUrl is null, "ask-fallback-incompatible");
+            Require(Effort(alternative.Effort) && (alternative.Provider == "codex" || !CodexOnlyEffort(alternative.Effort)),
+                "ask-fallback-effort-unsupported");
             var alternate = Alternate(request, alternative);
             Request(alternate, caller);
-            CheckModel(alternative.Provider, [machine.Id], alternate.Helper!.Model, alternative.Effort, fromAsk: true);
+            CheckModel(alternative.Provider, [machine.Id], alternate.Helper!.Model, alternative.Effort, fromAsk: true, fallback: true);
         }
         Require(!state.Goals.ContainsKey(goalId), "ask-goal-conflict");
         Require(state.Work.Values.Count(w => w.State == "queued") < state.Policy.MaximumQueued, "queue-full");

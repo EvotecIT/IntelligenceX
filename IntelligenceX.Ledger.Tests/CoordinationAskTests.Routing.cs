@@ -6,6 +6,27 @@ namespace IntelligenceX.Ledger.Tests;
 
 public sealed partial class CoordinationAskTests {
     [Fact]
+    public void RecurringSignOutHasOneFreshNoticeAfterTheAppRouteCloses() {
+        var state = CreateState();
+        state.Policy.Machines[1] = state.Policy.Machines[1] with { AllowedCreateProviders = ["codex", "claude"] };
+        state.Hosts["mac"] = state.Hosts["mac"] with { ProviderBlocks = new() { ["claude"] = "signed-out" } };
+        var engine = new CoordinationEngine(state, Now);
+        var ask = Ask() with { Provider = "claude" };
+        engine.Ask(ask, Sessions);
+        foreach (var cause in new[] { "signed-out", "app-chat-closed", "signed-out" }) {
+            state.Hosts["mac"] = state.Hosts["mac"] with { ProviderBlocks = new() { ["claude"] = cause } };
+            engine.Schedule();
+            engine.Schedule();
+            var notice = Assert.Single(engine.QuestionsToDeliver(PcHost, 0).Items).Question;
+            Assert.Contains(cause, notice.Text);
+            engine.RecordQuestionDelivery(ask.Id, notice.Number, new("question", "claim", "sending"), PcHost);
+            engine.RecordQuestionDelivery(ask.Id, notice.Number, new("question", "claim", "submitted", "receipt"), PcHost);
+            engine.Schedule();
+            Assert.Empty(engine.QuestionsToDeliver(PcHost, 0).Items);
+        }
+    }
+
+    [Fact]
     public void AUniqueTargetExplainsSignInUntilSchedulingIsDisabled() {
         var state = CreateState();
         state.Policy.Machines[1] = state.Policy.Machines[1] with { AllowedCreateProviders = ["codex", "claude"] };

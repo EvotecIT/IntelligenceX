@@ -161,7 +161,13 @@ public sealed partial class CoordinationEngine {
                 var reason = candidates.Length == 0
                     ? needsWorker && workers.Length == 0 ? "worker-unavailable" : "machine-unavailable"
                     : candidates.All(m => LoadHeld(r, m.Id)) ? "machine-busy" : "capacity";
-                var waiting = work with { Reason = reason, Blocker = Diagnose(r, reason) };
+                var diagnostic = Diagnose(r, reason);
+                if (diagnostic.NeedsAction && IsAsk(work)) {
+                    var same = work.Blocker is { Episode: > 0 } previous && previous.Code == diagnostic.Code &&
+                        previous.Machine == diagnostic.Machine && previous.Provider == diagnostic.Provider;
+                    diagnostic = diagnostic with { Episode = same ? work.Blocker!.Episode : state.Sequence + 1 };
+                }
+                var waiting = work with { Reason = reason, Blocker = diagnostic };
                 state.Work[r.Id] = waiting;
                 NotifyBlocked(waiting);
                 // Ready work cannot repeatedly bypass an earlier conflicting request, including an exclusive benchmark.
