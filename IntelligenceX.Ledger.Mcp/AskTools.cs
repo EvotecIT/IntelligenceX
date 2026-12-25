@@ -53,7 +53,8 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         string? model = null, string? effort = null, string? output = null, CancellationToken token = default,
         [Description("Optional short title visible in the shared Ledger work view.")] string? displayTitle = null,
         [Description("Local image files to send with the task.")] string[]? images = null,
-        [Description("Pull request where a visual review posts its verdict and images.")] string? pullRequest = null) {
+        [Description("Pull request where a visual review posts its verdict and images.")] string? pullRequest = null,
+        [Description("Optional explicitly authorized alternative provider, model and effort for a named machine. Before first admission only, if the primary provider is unavailable. Omit for strict routing.")] ProviderFallback? fallback = null) {
         if (string.IsNullOrWhiteSpace(task))
             throw new McpException(JsonSerializer.Serialize(new { outcome = "rejected", error = "ask-task-required",
                 hint = "Enter the task instructions." }));
@@ -70,7 +71,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
             var uploaded = images is { Length: > 0 } ? await UploadAsync(ledger, images, token).ConfigureAwait(false) : null;
             return await ledger.AskAsync(new CoordinationAsk(askId, task, target.Project, target.Branch, target.Commit,
                 returnProvider, session, routedMachine, provider, kind, capability, sessionAddress, continues, model, effort, output) {
-                DisplayTitle = displayTitle, Images = uploaded, PullRequest = pullRequest
+                Fallback = fallback, DisplayTitle = displayTitle, Images = uploaded, PullRequest = pullRequest
             }, token).ConfigureAwait(false);
         }
         async Task<CoordinationWork> Checked() {
@@ -92,7 +93,8 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         string? kind = null, string? capability = null, string? project = null, string? branch = null, string? commit = null,
         string? model = null, string? effort = null, string? output = null, string? continues = null,
         string? sessionId = null, string? sessionProvider = null, CancellationToken token = default,
-        string? sessionAddress = null, string? displayTitle = null, string? pullRequest = null) {
+        string? sessionAddress = null, string? displayTitle = null, string? pullRequest = null,
+        [Description("Optional explicitly authorized alternative provider, model and effort for a named machine. Before first admission only, if the primary provider is unavailable. Omit for strict routing.")] ProviderFallback? fallback = null) {
         (string Provider, string SessionId) session;
         try { session = CurrentSession(sessionId, sessionProvider); }
         // A preview creates nothing, so it needs no return session; options that name one are still checked as ask checks them.
@@ -106,7 +108,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
             var target = await SourceAsync(ledger, project, branch, commit, output, checkout, token).ConfigureAwait(false);
             return await ledger.PreviewAskAsync(new CoordinationAsk(previewId, string.IsNullOrWhiteSpace(task) ? "Preview." : task,
                 target.Project, target.Branch, target.Commit, session.Provider, session.SessionId, routedMachine, provider, kind, capability,
-                sessionAddress, continues, model, effort, output) { DisplayTitle = displayTitle, PullRequest = pullRequest }, token).ConfigureAwait(false);
+                sessionAddress, continues, model, effort, output) { Fallback = fallback, DisplayTitle = displayTitle, PullRequest = pullRequest }, token).ConfigureAwait(false);
         }
         // A preview creates nothing, so an unreachable Ledger leaves nothing to retry or fall back to.
         try { return await RouteAsync(On, preview => preview, fresh: true, machine, previewId, token, continues, recoverable: false).ConfigureAwait(false); }

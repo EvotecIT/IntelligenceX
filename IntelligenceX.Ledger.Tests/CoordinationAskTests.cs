@@ -42,6 +42,67 @@ public sealed class CoordinationAskTests {
     }
 
     [Fact]
+    public void StrictAskSurvivesSignInRecoveryAndRejectsLateReroute() {
+        var state = CreateState();
+        state.Policy.Machines[1] = state.Policy.Machines[1] with { AllowedCreateProviders = ["codex", "claude"] };
+        state.Hosts["mac"] = state.Hosts["mac"] with { ProviderBlocks = new() { ["claude"] = "signed-out" } };
+        var engine = new CoordinationEngine(state, Now);
+        var original = Ask() with { Provider = "claude", Model = "opus" };
+        var queued = engine.Ask(original, Sessions);
+        engine.Schedule();
+        Assert.Equal("queued", queued.State);
+        Assert.Single(engine.QuestionsToDeliver(PcHost, 0).Items);
+        var later = Now.AddMinutes(state.Policy.Ask.AdmissionMinutes + 1);
+        var recovered = new CoordinationEngine(state, later);
+        recovered.ObserveHost(new("mac", "boot", later, ["macos-shell"], CreatableProviders: ["codex", "claude"]), MacHost);
+        Assert.Empty(recovered.QuestionsToDeliver(PcHost, 0).Items);
+        Assert.Throws<CoordinationConflictException>(() => recovered.Reroute(original.Id,
+            new("codex", "requester-thread", "claude", 0, "codex", "gpt-test", "high"), Sessions));
+        Assert.Equal(("claude", 1L), (state.Work[original.Id].Provider, state.Work[original.Id].Generation));
+    }
+
+    [Fact]
+    public void CapacityDoesNotTriggerFallbackAndAHeldGoalCannotBeRerouted() {
+        var state = CreateState();
+        state.Policy.Machines[1] = state.Policy.Machines[1] with { AllowedCreateProviders = ["codex", "claude"], AgentSlots = 1 };
+        state.Hosts["mac"] = state.Hosts["mac"] with { CreatableProviders = ["codex", "claude"] };
+        var engine = new CoordinationEngine(state, Now);
+        engine.Ask(Ask("occupied"), Sessions);
+        var ask = Ask() with { Provider = "claude", Fallback = new("codex", "gpt-test", "high") };
+        var waiting = engine.Ask(ask, Sessions);
+        Assert.Equal("capacity", waiting.Blocker?.Code);
+        Assert.Equal("claude", waiting.Request.RequiredProvider);
+        Assert.Null(waiting.Reroute);
+        var goal = state.Goals[waiting.Request.GoalId];
+        state.Goals[goal.Id] = goal with { Paused = true };
+        var change = new ProviderReroute("codex", "requester-thread", "claude", 0, "codex", "gpt-test", "high");
+        Assert.Throws<CoordinationConflictException>(() => engine.Reroute(ask.Id, change, Sessions));
+        state.Goals[goal.Id] = goal;
+        var moved = engine.Reroute(ask.Id, change, Sessions);
+        Assert.Equal("queued", moved.State);
+        Assert.Equal("codex", moved.Request.RequiredProvider);
+        Assert.Throws<CoordinationConflictException>(() => engine.Reroute(ask.Id,
+            change with { ExpectedProvider = "codex", Provider = "claude", Model = "opus" }, Sessions));
+        Assert.Equal(waiting.Order, moved.Order);
+    }
+
+    [Fact]
+    public void ApprovedFallbackKeepsOneAskAndDoesNotOverrideVisualReviews() {
+        var state = CreateState();
+        state.Policy.Machines[1] = state.Policy.Machines[1] with { AllowedCreateProviders = ["codex", "claude"] };
+        var engine = new CoordinationEngine(state, Now);
+        var ask = Ask() with { Provider = "claude", Model = "opus", Fallback = new("codex", "gpt-test", "high") };
+        var routed = engine.Ask(ask, Sessions);
+        Assert.Equal(("codex", "gpt-test", "high"), (routed.Provider, routed.Request.Helper?.Model, routed.Request.Helper?.Effort));
+        Assert.Equal("fallback", engine.LastAskPreview?.ModelSource);
+        Assert.Equal(routed.GrantId, engine.Ask(ask, Sessions).GrantId);
+        Assert.Throws<CoordinationConflictException>(() => engine.Ask(ask with { Fallback = null }, Sessions));
+        Assert.Throws<CoordinationConflictException>(() => engine.Ask(ask with { Id = "visual", Output = "visual-review" }, Sessions));
+        Assert.Single(state.Work);
+        Assert.Empty(state.Questions);
+    }
+
+    [Fact]
     public void AskCreatesGoalAndAdmittedCreationGrantInOneCall() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);

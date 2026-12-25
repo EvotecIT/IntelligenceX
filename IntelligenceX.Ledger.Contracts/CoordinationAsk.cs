@@ -68,6 +68,9 @@ public sealed record CoordinationAsk(string Id, string Task, string Project, str
     string ReturnProvider, string ReturnSessionId, string? MachineId = null, string? Provider = null,
     string? Kind = null, string? Capability = null, string? ReturnAddress = null, string? Continues = null,
     string? Model = null, string? Effort = null, string? Output = null) {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProviderFallback? Fallback { get; init; }
+
     /// <summary>Maximum UTF-8 bytes in the inline instructions of an ask or a help/review request.</summary>
     public const int MaximumTaskBytes = 64 * 1024;
 
@@ -148,6 +151,9 @@ public sealed record CoordinationHelperOptions(string? Model = null, string? Eff
 public sealed record CoordinationQuestion(string RequestId, long Generation, int Number, string Kind, string Text,
     DateTimeOffset AskedAtUtc, string State = "asked", string? Answer = null, DateTimeOffset? AnsweredAtUtc = null,
     CoordinationDelivery? Delivery = null, CoordinationDelivery? AnswerDelivery = null, long Order = 0) {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? QueueBlock { get; init; }
+
     /// <summary>Native requester-side input evidence, independent of send and answer state.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CoordinationQuestionPickup? Pickup { get; init; }

@@ -150,7 +150,8 @@ internal static partial class CoordinationEndpoints {
                 var caller = Caller(http);
                 e.ObserveHost(host! with { LoadHold = hold }, caller);
                 return new CoordinationAcknowledgement(true, state.Policy.GrantSeconds) {
-                    Ask = state.Policy.Ask, RenewsActiveGrants = true, AcceptsScratch = true, AcceptsObservations = true, PolicyRevision = state.Policy.Revision, Projects = caller.Projects,
+                    Ask = state.Policy.Ask, RenewsActiveGrants = true, AcceptsScratch = true, AcceptsObservations = true,
+                    AcceptsProviderBlocks = true, PolicyRevision = state.Policy.Revision, Projects = caller.Projects,
                     RepositoryAliases = caller.RepositoryCatalogAvailable
                         ? caller.RepositoryAliases?.Where(pair => caller.AllowsProject(pair.Key))
                             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal) : null,

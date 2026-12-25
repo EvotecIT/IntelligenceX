@@ -8,6 +8,9 @@ internal static partial class CoordinationEndpoints {
         Visible(work, caller) || caller.Role == "host" && result.ReturnTo.MachineId == caller.MachineId;
 
     private static void MapLifecycle(WebApplication app, CoordinationStore store, Func<SessionLink, CancellationToken, Task>? bound) {
+        app.MapPost(Prefix + "/requests/{id}/reroute", async (string id, ProviderReroute command,
+            HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
+                engine.Reroute(id, command, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/{id}/cancel", async (string id, CoordinationCancellation command,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
                 engine.Cancel(id, command, Caller(http)), DateTimeOffset.UtcNow, ct)));

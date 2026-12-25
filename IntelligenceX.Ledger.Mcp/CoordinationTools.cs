@@ -15,6 +15,16 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
     /// <summary>The client for one request: this machine's local store when it holds the request, otherwise the Ledger.</summary>
     private Task<LedgerReadClient> For(string requestId, CancellationToken token) => _local.ClientForAsync(requestId, client, token);
 
+    [McpServerTool(Name = "request_reroute", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("With explicit user approval change the provider, model and effort of your queued, never-admitted ask. Keeps its id, task, machine and return session. Use request_status first. expectedRevision is zero initially, then the prior approval's expectedRevision plus one. No visual reviews or continuations. May start immediately. Retry only with identical arguments.")]
+    public Task<CoordinationWork> Reroute(string requestId, string expectedProvider, long expectedRevision,
+        string provider, string model, string effort, bool apply = false, CancellationToken token = default) {
+        if (!apply) throw new ArgumentException("Set apply=true only for an approved provider change.");
+        var session = AskTools.CurrentSession();
+        var command = new ProviderReroute(session.Provider, session.SessionId, expectedProvider, expectedRevision, provider, model, effort);
+        return CommandAsync(OnAsync(requestId, ledger => ledger.RerouteAsync(requestId, command, token), token));
+    }
+
     [McpServerTool(Name = "request_cancel", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Cancel an original requester's queued intent that holds no grant, using its exact current expectedGeneration (0 unless it was admitted and returned to the queue) and bounded reasonRef. apply=true is required. Identical retries retain the reason and request body. Admission closes cancellation eligibility.")]
     public Task<CoordinationWork> Cancel(string requestId, CoordinationCancellation command, bool apply = false, CancellationToken token = default) {

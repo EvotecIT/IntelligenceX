@@ -193,6 +193,7 @@ internal sealed partial class AgentService {
     private volatile bool _renewsActiveGrants;
     private bool _acceptsScratch;
     private bool _acceptsObservations;
+    private bool _acceptsProviderBlocks;
 
     private readonly Action<SignInFact> _publishSignIn;
     private readonly CodexRefreshIncident _codexRefresh;
@@ -280,17 +281,29 @@ internal sealed partial class AgentService {
     private async Task HeartbeatAsync(CancellationToken stop) {
         // A provider is offered while its status check says it is signed in. Starting one just to prove it answers cost a
         // process per machine every minute; a helper that can't start fails and is retried instead.
-        var creatable = new[] { "codex", "claude" }.Where(CanCreateHelper).ToArray();
+        string[] creatable;
+        Dictionary<string, string> blocks;
+        lock (_signInGate) {
+            creatable = new[] { "codex", "claude" }.Where(CanCreateHelper).ToArray();
+            blocks = _signIn.Values.Where(s => !s.Ready && !creatable.Contains(s.Provider) &&
+                s.Reason is "signed-out" or "expired" or "usage-limit" or AppChatClosed)
+                .ToDictionary(s => s.Provider, s => s.Reason);
+            if (_codexRefresh.SinceUtc is not null && !_codexRefresh.ProbeConfirmed &&
+                blocks.GetValueOrDefault("codex") != "usage-limit")
+                blocks["codex"] = "refresh-failed";
+        }
         try {
             var capabilities = _settings.Capabilities.Where(capability => capability != WatchedReviewSource.Capability);
             if (creatable.Contains("codex") && await ReviewGitAvailableAsync(stop).ConfigureAwait(false))
                 capabilities = capabilities.Append(WatchedReviewSource.Capability);
             var ack = await _ledger.HostAsync(new CoordinationHost(_machineId, _bootId, DateTimeOffset.UtcNow, capabilities.Distinct(StringComparer.Ordinal).Take(64).ToArray(),
                 CreatableProviders: creatable) {
+                    ProviderBlocks = _acceptsProviderBlocks && blocks.Count > 0 ? blocks : null,
                     ClaudeApp = _acceptsObservations ? ClaudeAppJobs.Route(_settings.HookState, DateTimeOffset.UtcNow) : null,
                     Scratch = _acceptsScratch ? _settings.Scratch.Latest?.Summary : null, ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null }, stop).ConfigureAwait(false);
             _acceptsScratch = ack.AcceptsScratch;
             _acceptsObservations = ack.AcceptsObservations;
+            _acceptsProviderBlocks = ack.AcceptsProviderBlocks;
             _renewsActiveGrants = ack.RenewsActiveGrants;
             if (ack.GrantSeconds is > 0) _grantSeconds = ack.GrantSeconds.Value;
             if (ack.Ask is not null) _policy = ack.Ask;
@@ -299,7 +312,7 @@ internal sealed partial class AgentService {
             CoordinationCommandRejectedException or JsonException && !stop.IsCancellationRequested) {
             // A transport outage says nothing about feature support. Renegotiate if the writer rejects the payload.
             if (error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.UnprocessableEntity })
-                _acceptsScratch = _acceptsObservations = false;
+                _acceptsScratch = _acceptsObservations = _acceptsProviderBlocks = false;
             Log("heartbeat-unavailable", error.GetType().Name + ": " + error.Message);
             // The Ledger answered and refused this host (not enrolled, removed, or its token revoked): the bootstrap policy
             // must not keep serving it, so the store waits for a policy the Ledger gives.

@@ -43,7 +43,7 @@ public sealed partial class CoordinationEngine {
             return work;
         }
         Require(work.State == "queued" && Unadmitted(work), "cancel-requires-unadmitted-request");
-        Put(work with { State = "cancelled", Reason = command.ReasonRef }, "cancelled", caller.Id, command.ReasonRef);
+        Put(work with { State = "cancelled", Blocker = null, Reason = command.ReasonRef }, "cancelled", caller.Id, command.ReasonRef);
         Put(state.Work[id], "cancellation-accepted", caller.Id, command.ReasonRef);
         Put(state.Work[id], "accepted", caller.Id, command.ReasonRef);
         Schedule();

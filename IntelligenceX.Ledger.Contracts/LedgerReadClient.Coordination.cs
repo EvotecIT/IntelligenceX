@@ -154,6 +154,8 @@ public sealed record CoordinationAcknowledgement(bool Acknowledged, int? GrantSe
     public bool AcceptsScratch { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AcceptsObservations { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AcceptsProviderBlocks { get; init; }
     /// <summary>The policy revision, so a host can keep a current copy for its local store (read with
     /// <see cref="LedgerReadClient.HostPolicyAsync"/>). Older services don't send it.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
