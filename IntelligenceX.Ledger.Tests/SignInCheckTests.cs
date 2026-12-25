@@ -190,13 +190,18 @@ public sealed class SignInCheckTests : IDisposable {
         Assert.Equal(["signed-in"], _published.Select(fact => fact.Reason));
     }
 
-    [Fact]
-    public void AFailedFirstCheckReadsUnknownUntilACheckAnswers() {
+    [Theory]
+    [InlineData("claude", "signed-out")]
+    [InlineData("codex", "unknown")]
+    public void StartupWaitsForConfirmedSignInBeforeOfferingNewHelpers(string provider, string firstCheck) {
         var service = Service();
-        service.ObserveCheck("claude", "unknown");
-        service.ObserveCheck("claude", "signed-out");
+        service.ObserveCheck(provider, firstCheck);
         Assert.Equal(("unknown", false), (_published[^1].Reason, _published[^1].Required));
-        service.ObserveCheck("claude", "signed-in");
+        Assert.False(service.CanCreateHelper(provider));
+        service.ObserveCheck(provider, "signed-in");
+        Assert.True(service.CanCreateHelper(provider));
+        service.ObserveCheck(provider, "unknown");
+        Assert.True(service.CanCreateHelper(provider));
         Assert.Equal(["unknown", "signed-in"], _published.Select(fact => fact.Reason));
     }
 
