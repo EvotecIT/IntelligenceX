@@ -10,7 +10,7 @@ internal sealed record ProviderSignIn(string Provider, bool Ready, string Reason
 internal sealed partial class AgentService {
     private readonly Dictionary<string, ProviderSignIn> _signIn = new(StringComparer.Ordinal);
     private object _signInGate => _codexRefresh.Gate;
-    private DateTimeOffset _signInCheckedAt = DateTimeOffset.MinValue;
+    private readonly Dictionary<string, DateTimeOffset> _signInCheckedAt = new(StringComparer.Ordinal);
 
     /// <summary>Consecutive signed-out status checks per provider; one alone is not enough to ask for sign-in.</summary>
     private readonly Dictionary<string, int> _signedOutChecks = new(StringComparer.Ordinal);
@@ -51,7 +51,7 @@ internal sealed partial class AgentService {
             // The app's sign-in says nothing about the CLI, which runs the jobs again: not ready until its own check passes.
             _appChatChosen = false;
             Observe("claude", false, "signed-out");
-            _signInCheckedAt = DateTimeOffset.MinValue;
+            lock (_signInGate) _signInCheckedAt.Remove("claude");
             return;
         }
         _appChatChosen = true;
@@ -63,21 +63,32 @@ internal sealed partial class AgentService {
         Observe("claude", open, open ? "app-chat" : AppChatClosed);
     }
 
-    /// <summary>Checks sign-in for Claude and Codex every five minutes, or every minute while one needs it or a
-    /// signed-out result waits to be confirmed.</summary>
-    private async Task CheckSignInAsync(CancellationToken stop) {
-        bool waiting;
+    // A closed Claude chat or a second negative check must not force a healthy Codex CLI to start every minute.
+    internal bool TryScheduleProbe(string provider, DateTimeOffset now) {
+        lock (_signInGate) {
+            var state = _signIn.GetValueOrDefault(provider);
+            var waiting = (provider == "codex" && _codexRefresh.SinceUtc is not null) ||
+                state is { Ready: false } or { Reason: "unknown" } || _signedOutChecks.GetValueOrDefault(provider) > 0;
+            if (now - _signInCheckedAt.GetValueOrDefault(provider) < TimeSpan.FromMinutes(waiting ? 1 : 5)) return false;
+            _signInCheckedAt[provider] = now;
+            return true;
+        }
+    }
+
+    private async Task CheckSignInAsync(string provider, CancellationToken stop) {
+        if (provider == "claude") {
+            if (ClaudeAppJobs.Host(_settings.HookState) is null && TryScheduleProbe(provider, DateTimeOffset.UtcNow) &&
+                await ClaudeStatusAsync(stop).ConfigureAwait(false) is { } claude &&
+                ClaudeAppJobs.Host(_settings.HookState) is null) ObserveCheck(provider, claude);
+            return;
+        }
+        long revision;
         lock (_signInGate) {
             _codexRefresh.PersistPending();
-            waiting = _codexRefresh.SinceUtc is not null ||
-                _signIn.Values.Any(state => !state.Ready || state.Reason == "unknown") || _signedOutChecks.Values.Any(count => count > 0);
+            if (!TryScheduleProbe(provider, DateTimeOffset.UtcNow)) return;
+            revision = _codexRefresh.Revision;
         }
-        if (DateTimeOffset.UtcNow - _signInCheckedAt < TimeSpan.FromMinutes(waiting ? 1 : 5)) return;
-        _signInCheckedAt = DateTimeOffset.UtcNow;
-        if (ClaudeAppJobs.Host(_settings.HookState) is null && await ClaudeStatusAsync(stop).ConfigureAwait(false) is { } claude) ObserveCheck("claude", claude);
-        long revision;
-        lock (_signInGate) revision = _codexRefresh.Revision;
-        if (await CodexStatusAsync(stop).ConfigureAwait(false) is { } codex) ObserveCheck("codex", codex, revision);
+        if (await CodexStatusAsync(stop).ConfigureAwait(false) is { } codex) ObserveCheck(provider, codex, revision);
     }
 
     /// <summary>Applies a status check. A check that timed out or failed is inconclusive and never changes whether the

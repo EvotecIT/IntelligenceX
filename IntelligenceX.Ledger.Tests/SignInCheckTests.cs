@@ -24,6 +24,25 @@ public sealed class SignInCheckTests : IDisposable {
     }
 
     [Theory]
+    [InlineData("codex", "claude")]
+    [InlineData("claude", "codex")]
+    public void OnlyTheProviderAwaitingConfirmationRetriesAfterOneMinute(string waiting, string healthy) {
+        var service = Service();
+        Assert.True(service.TryScheduleProbe(healthy, Now));
+        Assert.True(service.TryScheduleProbe(waiting, Now));
+        service.ObserveCheck(healthy, "signed-in");
+        service.ObserveCheck(waiting, "signed-out");
+
+        Assert.False(service.TryScheduleProbe(waiting, Now.AddSeconds(59)));
+        Assert.True(service.TryScheduleProbe(waiting, Now.AddMinutes(1)));
+        Assert.False(service.TryScheduleProbe(healthy, Now.AddMinutes(1)));
+        service.ObserveCheck(waiting, "signed-in");
+        Assert.False(service.TryScheduleProbe(waiting, Now.AddMinutes(5)));
+        Assert.True(service.TryScheduleProbe(healthy, Now.AddMinutes(5)));
+        Assert.True(service.TryScheduleProbe(waiting, Now.AddMinutes(6)));
+    }
+
+    [Theory]
     [InlineData(null, "unknown")]
     [InlineData(0, "signed-in")]
     [InlineData(1, "signed-out")]
