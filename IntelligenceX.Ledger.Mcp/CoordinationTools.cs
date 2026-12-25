@@ -18,11 +18,24 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
     [McpServerTool(Name = "request_reroute", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("With explicit user approval change the provider, model and effort of your queued, never-admitted ask. Keeps its id, task, machine and return session. Use request_status first. expectedRevision is zero initially, then the prior approval's expectedRevision plus one. No visual reviews or continuations. May start immediately. Retry only with identical arguments.")]
     public Task<CoordinationWork> Reroute(string requestId, string expectedProvider, long expectedRevision,
-        string provider, string model, string effort, bool apply = false, CancellationToken token = default) {
+        string provider, string model, string effort, bool apply = false, CancellationToken token = default,
+        [Description("Your original session id if the launcher did not supply it.")] string? sessionId = null, string? sessionProvider = null) {
         if (!apply) throw new ArgumentException("Set apply=true only for an approved provider change.");
-        var session = AskTools.CurrentSession();
+        var session = RerouteSession(sessionId, sessionProvider);
         var command = new ProviderReroute(session.Provider, session.SessionId, expectedProvider, expectedRevision, provider, model, effort);
         return CommandAsync(OnAsync(requestId, ledger => ledger.RerouteAsync(requestId, command, token), token));
+    }
+
+    internal static (string Provider, string SessionId) RerouteSession(string? sessionId, string? sessionProvider,
+        Func<string, string?>? environment = null) {
+        environment ??= Environment.GetEnvironmentVariable;
+        if (string.IsNullOrEmpty(environment("CODEX_THREAD_ID")) && string.IsNullOrEmpty(environment("CLAUDE_CODE_SESSION_ID")))
+            return AskTools.CurrentSession(sessionId, sessionProvider, environment);
+        var native = AskTools.CurrentSession(environment: environment);
+        if (sessionProvider is not null && sessionProvider != native.Provider ||
+            !string.IsNullOrEmpty(sessionId) && AskTools.CurrentSession(sessionId, native.Provider, environment) != native)
+            throw new McpException("{\"outcome\":\"rejected\",\"error\":\"session-identity-conflict\"}");
+        return native;
     }
 
     [McpServerTool(Name = "request_cancel", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]

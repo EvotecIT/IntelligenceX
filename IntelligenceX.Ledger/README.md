@@ -224,7 +224,8 @@ before first admission. Preview the same options to see the current choice. A bu
 does not switch providers. The approved alternative can start immediately.
 
 For an existing queued ask, use `request_reroute` from the originating session after approval.
-The MCP server needs the launcher's native session ID. Supply the original `requestId`,
+If the launcher omits the native ID, pass your own `sessionId` and `sessionProvider`.
+An explicit identity cannot override the launcher's session. Supply the original `requestId`,
 the current `expectedProvider`, `expectedRevision` (initially 0), the new `provider`, `model`,
 `effort` and `apply=true`. After a change the revision is `reroute.approval.expectedRevision`
 plus one. If the reply is lost, retry the same arguments or read `request_status`.

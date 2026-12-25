@@ -258,6 +258,7 @@ public sealed partial class CoordinationEngine {
         var current = answerSide ? question.AnswerDelivery : question.Delivery;
         CoordinationDelivery? next;
         if (command.Stage == "sending") {
+            Require(CurrentQueueNotice(work, question), "queue-notice-obsolete");
             if (current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id) return question;
             Require(current is null || current.Stage == "held", "delivery-needs-reconciliation");
             Require(current?.AttemptId != command.AttemptId, "delivery-needs-reconciliation");
@@ -307,7 +308,7 @@ public sealed partial class CoordinationEngine {
             if (!state.Work.TryGetValue(q.RequestId, out var work) || work.Request.ReturnTo is not { } returnTo) continue;
             if (filtered && (returnTo.Provider != provider || !CoordinationSessions.Same(provider!, returnTo.SessionId, sessionId))) continue;
             // A provider can recover or be rerouted before a notice reaches its requester.
-            if (q.QueueBlock is not null && (work.State != "queued" || QueueKey(work) != q.QueueBlock)) continue;
+            if (!CurrentQueueNotice(work, q)) continue;
             if (returnTo.MachineId == caller.MachineId && q.Delivery is null or { Stage: "held" } &&
                 (q.Kind != "question" || q.State == "asked" && q.Generation == work.Generation && work.State == "question"))
                 items.Add(new(q, "question", returnTo, work.Machine, work.Provider));

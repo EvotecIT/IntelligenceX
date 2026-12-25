@@ -25,6 +25,11 @@ public sealed class AskToolsTests {
     [Fact]
     public void TheAskingSessionComesFromTheCallerOrTheEnvironment() {
         string? None(string _) => null;
+        string? Native(string name) => name == "CLAUDE_CODE_SESSION_ID" ? "original" : null;
+        Assert.Equal(("claude", "original"), CoordinationTools.RerouteSession("original", "claude", None));
+        Assert.Equal(("claude", "original"), CoordinationTools.RerouteSession(null, null, Native));
+        Assert.Throws<McpException>(() => CoordinationTools.RerouteSession("another", "claude", Native));
+        Assert.Throws<McpException>(() => CoordinationTools.RerouteSession("original", "codex", Native));
         Assert.Equal(("codex", "01a1e9af-1b37"), AskTools.CurrentSession("01A1E9AF-1B37", null, None));
         Assert.Equal(("claude", "Session-1"), AskTools.CurrentSession("Session-1", "claude", None));
         Assert.Equal(("claude", "abc"), AskTools.CurrentSession("abc", null, name => name == "CLAUDECODE" ? "1" : null));

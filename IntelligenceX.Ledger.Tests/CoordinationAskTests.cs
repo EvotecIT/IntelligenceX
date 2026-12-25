@@ -56,6 +56,8 @@ public sealed class CoordinationAskTests {
         var recovered = new CoordinationEngine(state, later);
         recovered.ObserveHost(new("mac", "boot", later, ["macos-shell"], CreatableProviders: ["codex", "claude"]), MacHost);
         Assert.Empty(recovered.QuestionsToDeliver(PcHost, 0).Items);
+        Assert.Throws<CoordinationConflictException>(() => recovered.RecordQuestionDelivery(original.Id, 1,
+            new("question", "late-notice", "sending"), PcHost));
         Assert.Throws<CoordinationConflictException>(() => recovered.Reroute(original.Id,
             new("codex", "requester-thread", "claude", 0, "codex", "gpt-test", "high"), Sessions));
         Assert.Equal(("claude", 1L), (state.Work[original.Id].Provider, state.Work[original.Id].Generation));

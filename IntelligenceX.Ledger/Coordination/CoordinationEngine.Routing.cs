@@ -103,6 +103,9 @@ public sealed partial class CoordinationEngine {
             AddQueueNotice(work, message);
     }
 
+    private static bool CurrentQueueNotice(CoordinationWork work, CoordinationQuestion question) =>
+        question.QueueBlock is null || work.State == "queued" && QueueKey(work) == question.QueueBlock;
+
     private static string QueueKey(CoordinationWork work) =>
         work.Request.RequiredProvider + "/" + (work.Blocker?.Code ?? work.Reason ?? "waiting");
 
