@@ -111,6 +111,8 @@ The reporter requests pairing and retains its private reader state beside its co
 
 After the first heartbeat, the agent scans work queues independently so a slow page cannot hold up the next heartbeat. Each provider has its own sign-in schedule. A healthy CLI is checked every five minutes. A provider with an unresolved sign-in or a pending confirmation is checked every minute. A timeout preserves the last confirmed state. At startup, a provider needs a positive check before the agent offers it for new helpers.
 
+On macOS, new agent installations use the `Background` launchd process type. If sustained compiler load delays heartbeats, an operator can set `ProcessType` to `Standard` for the agent and reload the job when helpers are idle. Upgrades preserve this setting for the same agent configuration. The reporter and writer have their own launchd jobs.
+
 `pr_overview` reads the repository's open PRs in batches and returns up to 100 compact rows per call. Each row shows check counts, a sample of failing names, unresolved thread count, mergeability, the base and head commits and any qualified Ledger owners. Follow `nextCursor` for larger repositories. Check counts describe GitHub's observed checks. Use `pr_ready` for exact merge evidence, including branch requirements.
 
 `checkout_inventory` lists a repository's checkouts across scanned machines. It classifies clean checkouts using local default-branch ancestry and exact open PR heads, and shows local commits and uncommitted files separately. A squash merge may require additional proof if the original commit is absent from the default branch. Scan times and unknown states show where evidence is incomplete.
