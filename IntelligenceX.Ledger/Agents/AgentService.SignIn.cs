@@ -34,7 +34,8 @@ internal sealed partial class AgentService {
                 if ((state?.RecoveryRevision ?? 0) < _codexRefresh.RecoveryRevision)
                     return true;
             }
-            return state?.Ready == true;
+            // The first negative probe is still awaiting confirmation. Do not spend a grant on it.
+            return state is { Ready: true, Reason: not "unknown" };
         }
     }
 
@@ -69,7 +70,7 @@ internal sealed partial class AgentService {
         lock (_signInGate) {
             _codexRefresh.PersistPending();
             waiting = _codexRefresh.SinceUtc is not null ||
-                _signIn.Values.Any(state => !state.Ready) || _signedOutChecks.Values.Any(count => count > 0);
+                _signIn.Values.Any(state => !state.Ready || state.Reason == "unknown") || _signedOutChecks.Values.Any(count => count > 0);
         }
         if (DateTimeOffset.UtcNow - _signInCheckedAt < TimeSpan.FromMinutes(waiting ? 1 : 5)) return;
         _signInCheckedAt = DateTimeOffset.UtcNow;
@@ -126,7 +127,7 @@ internal sealed partial class AgentService {
     }
 
     /// <summary>Records a provider's state and publishes it when it changes; a newly required sign-in prompts the user.
-    /// "unknown" keeps the provider usable and never prompts.</summary>
+    /// "unknown" allows existing session delivery without offering new helpers or prompting.</summary>
     internal void Observe(string provider, bool ready, string reason) {
         ProviderSignIn? changed;
         lock (_signInGate) {
