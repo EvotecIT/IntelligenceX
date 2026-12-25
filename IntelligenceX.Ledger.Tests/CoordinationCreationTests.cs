@@ -39,6 +39,24 @@ public sealed class CoordinationCreationTests {
         Now.AddSeconds(1), "session-" + id, "workspace-" + id, Candidate, BootId: "boot", TemporaryWorker: true);
 
     [Fact]
+    public void AHeartbeatDuringSetupCanExtendTheSameCreationBeyondItsOriginalDeadline() {
+        var state = Creator();
+        var original = new CoordinationEngine(state, Now).Submit(Request(), Requester);
+        var deadline = original.RenewByUtc!.Value;
+        var beat = deadline.AddSeconds(-1);
+        new CoordinationEngine(state, beat).ObserveHost(new("helper-host", "boot", beat,
+            state.Policy.Machines.Single(m => m.Id == "helper-host").Capabilities, CreatableProviders: ["provider-a"]) {
+            ActiveGrants = [new(original.Request.Id, original.Generation, original.GrantId!)]
+        }, HelperHost);
+
+        var renewed = state.Work[original.Request.Id];
+        Assert.False(AgentService.LiveCreation(original, "boot", deadline));
+        Assert.True(AgentService.SameCreation(original, renewed, "boot", deadline));
+        Assert.False(AgentService.SameCreation(original, renewed, "boot", renewed.RenewByUtc!.Value));
+        Assert.False(AgentService.SameCreation(original, renewed, "new-boot", deadline));
+    }
+
+    [Fact]
     public void DelayedCreationCannotUseAReplacementGrantOrAnExpiredSnapshot() {
         var state = Creator();
         var original = new CoordinationEngine(state, Now).Submit(Request(), Requester);
