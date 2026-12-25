@@ -1,3 +1,4 @@
+using IntelligenceX.Ledger.Agents;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using Xunit;
@@ -36,6 +37,27 @@ public sealed class CoordinationCreationTests {
 
     private static CoordinationWorker NewWorker(string id = "new-worker") => new(id, "helper-host", "provider-a", true, null,
         Now.AddSeconds(1), "session-" + id, "workspace-" + id, Candidate, BootId: "boot", TemporaryWorker: true);
+
+    [Fact]
+    public void DelayedCreationCannotUseAReplacementGrantOrAnExpiredSnapshot() {
+        var state = Creator();
+        var original = new CoordinationEngine(state, Now).Submit(Request(), Requester);
+        var deadline = original.RenewByUtc!.Value;
+        Assert.True(AgentService.LiveCreation(original, "boot", Now));
+        Assert.False(AgentService.LiveCreation(original, "boot", deadline));
+        Assert.False(AgentService.LiveCreation(original, "other-boot", Now));
+
+        var later = deadline.AddSeconds(1);
+        new CoordinationEngine(state, later).ObserveHost(new("helper-host", "boot", later,
+            state.Policy.Machines.Single(m => m.Id == "helper-host").Capabilities,
+            CreatableProviders: ["provider-a"]) { ActiveGrants = [] }, HelperHost);
+        var replacement = state.Work[original.Request.Id];
+        Assert.True(replacement.Generation > original.Generation);
+        Assert.True(AgentService.SameCreation(replacement, replacement, "boot", later));
+        Assert.False(AgentService.SameCreation(original, replacement, "boot", later));
+        Assert.False(AgentService.SameCreation(replacement, replacement with { GrantId = "other" }, "boot", later));
+        Assert.False(AgentService.SameCreation(replacement, replacement with { State = "reconcile" }, "boot", later));
+    }
 
     [Theory]
     [InlineData("help")]

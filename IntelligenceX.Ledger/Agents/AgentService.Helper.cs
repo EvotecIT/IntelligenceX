@@ -418,6 +418,15 @@ internal sealed partial class AgentService {
 
     private static string WorkspaceId(CoordinationWork work) => "ledger-workspace-" + LocalFiles.Hash(work.Request.Id, work.Generation)[..40];
 
+    internal static bool LiveCreation(CoordinationWork work, string bootId, DateTimeOffset now) =>
+        work.State == "admitted" && work.Assignee is null && work.Reason == "worker-creation-required" &&
+        work.GrantId is not null && work.BootId == bootId && work.RenewByUtc > now;
+
+    internal static bool SameCreation(CoordinationWork assigned, CoordinationWork current, string bootId, DateTimeOffset now) =>
+        LiveCreation(current, bootId, now) && assigned.Request.Id == current.Request.Id &&
+        assigned.Generation == current.Generation && assigned.GrantId == current.GrantId &&
+        assigned.Machine == current.Machine && assigned.Provider == current.Provider;
+
     /// <summary>Creates (once) and runs one helper thread for an admitted creation grant, through questions and answers,
     /// to a published result and terminal receipt. Every step is recorded locally first, so a restart continues the same
     /// thread and turn instead of starting new ones. The run stops when the service marks its grant for reconciliation
@@ -425,22 +434,41 @@ internal sealed partial class AgentService {
     private async Task RunHelperAsync(CoordinationWork work, CancellationToken stop) {
         var id = work.Request.Id;
         var grant = work.GrantId!;
-        var record = RunRecord.Load(_settings.StateDirectory, id, work.Generation) ?? new RunRecord {
-            RequestId = id, Generation = work.Generation, GrantId = grant,
-            Workspace = Path.Combine(_settings.WorkspaceRoot, WorkspaceName(id, work.Generation))
-        }.Save(_settings.StateDirectory);
-        if (record.GrantId != grant || record.Phase == "done") return;
+        var record = RunRecord.Load(_settings.StateDirectory, id, work.Generation);
+        if (record is not null && (record.GrantId != grant || record.Phase == "done")) return;
         using var run = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var key = RunKey(id, work.Generation);
         _runs[key] = run;
-        _running[key] = new CoordinationActiveGrant(id, work.Generation, grant);
         try {
             stop = run.Token;
+            var held = new CoordinationActiveGrant(id, work.Generation, grant);
+            if (record?.ThreadId is null) {
+                // A heartbeat can return an untaken grant while a feed page is in flight.
+                if (!LiveCreation(work, _bootId, DateTimeOffset.UtcNow)) return;
+                // The feed cursor is exclusive. This also handles IDs that match literal request routes.
+                var page = await _ledger.AssignedAsync(stop, work.Order - 1).ConfigureAwait(false);
+                var current = page.Items.FirstOrDefault();
+                // Check the deadline and publish possession atomically with respect to the heartbeat snapshot.
+                // A snapshot missing this grant must predate its deadline. Never hold the lock across disk or network I/O.
+                lock (_running) {
+                    if (current is null || !SameCreation(work, current, _bootId, DateTimeOffset.UtcNow)) return;
+                    _running[key] = held;
+                }
+                work = current;
+            } else {
+                lock (_running) _running[key] = held;
+            }
+            record ??= new RunRecord {
+                RequestId = id, Generation = work.Generation, GrantId = grant,
+                Workspace = Path.Combine(_settings.WorkspaceRoot, WorkspaceName(id, work.Generation))
+            }.Save(_settings.StateDirectory);
             Directory.CreateDirectory(record.Workspace);
             var marker = Path.Combine(record.Workspace, WorkspaceMarker);
             if (!File.Exists(marker)) LocalFiles.WriteAtomic(marker, JsonSerializer.Serialize(new { requestId = id, generation = work.Generation, grantId = grant }));
             var claude = work.Provider == "claude";
             var receipt = new ExecutionReceipt(grant, work.Generation, _bootId, work.Provider + "-" + LocalFiles.Hash(id, work.Generation, grant)[..40]);
+            // The grant is now visible to heartbeats. Disk work may have consumed the remaining time.
+            if (record.ThreadId is null && !LiveCreation(work, _bootId, DateTimeOffset.UtcNow)) return;
             if (record.ThreadId is null && claude) {
                 // A Claude session is created by its first turn, under an id chosen here and saved first.
                 record = (record with { ThreadId = Guid.NewGuid().ToString() }).Save(_settings.StateDirectory);
@@ -487,7 +515,7 @@ internal sealed partial class AgentService {
                 try { await renewing.ConfigureAwait(false); } catch (OperationCanceledException) { }
             }
         } finally {
-            _running.TryRemove(key, out _);
+            lock (_running) _running.Remove(key);
             _runs.TryRemove(new KeyValuePair<string, CancellationTokenSource>(key, run));
         }
     }

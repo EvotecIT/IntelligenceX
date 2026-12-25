@@ -183,7 +183,7 @@ internal sealed partial class AgentService {
     private readonly ConcurrentDictionary<string, Task> _active = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _runs = new(StringComparer.Ordinal);
     /// <summary>The grant of each helper run in <see cref="_runs"/>, reported with every heartbeat so the service renews it.</summary>
-    private readonly ConcurrentDictionary<string, CoordinationActiveGrant> _running = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CoordinationActiveGrant> _running = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _deferred = new(StringComparer.Ordinal);
     private readonly string _bootId;
     private CancellationToken _life;
@@ -301,7 +301,8 @@ internal sealed partial class AgentService {
     /// Null while a run record can't be read, or when there are more than one observation may list, so the service
     /// keeps reconciliation for everything instead of treating a missing grant as never taken up.</summary>
     internal CoordinationActiveGrant[]? ActiveGrants() {
-        var running = _running.Values.ToArray();
+        CoordinationActiveGrant[] running;
+        lock (_running) running = _running.Values.ToArray();
         if (RunRecord.Unfinished(_settings.StateDirectory) is not { } unfinished) return null;
         var taken = unfinished
             .Where(r => !running.Any(g => g.RequestId == r.RequestId && g.Generation == r.Generation))
@@ -358,10 +359,10 @@ internal sealed partial class AgentService {
     private async Task SweepAsync(CancellationToken stop) {
         foreach (var work in await PageAsync(after => _ledger.AssignedAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
             if (work.Machine != _machineId || work.Request.Kind != "help" || work.Provider is not ("codex" or "claude")) continue;
-            var creation = work.State == "admitted" && work.Assignee is null && work.Reason == "worker-creation-required";
+            var creation = LiveCreation(work, _bootId, DateTimeOffset.UtcNow);
             var record = RunRecord.Load(_settings.StateDirectory, work.Request.Id, work.Generation);
             if (work.State == "reconcile") Start("reconcile:" + work.Request.Id, () => ReconcileAsync(work, record, stop));
-            else if (creation || record is not null && record.Phase != "done")
+            else if (creation || record is { ThreadId: not null, Phase: not "done" })
                 Start("run:" + work.Request.Id + ":" + work.Generation, () => RunHelperAsync(work, stop));
         }
         await RetryReceiptsAsync(stop).ConfigureAwait(false);
