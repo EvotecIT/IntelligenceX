@@ -114,7 +114,12 @@ public sealed partial class CoordinationEngine {
                 Put(work with { State = "reconcile", Reason = bootChanged ? "boot-changed" : sourceChanged ? "worker-source-changed" : requesterHeld ? "requester-held" : goal.Stopped || goal.Paused ? "goal-held" :
                     !Authorized(work, goal) ? "control-changed" : "grant-overdue" }, "reconciliation-required", "service");
         }
-        if (!state.Policy.Enabled) { RemindQueuedAsks(); return; }
+        if (!state.Policy.Enabled) {
+            foreach (var queued in state.Work.Values.Where(w => w.State == "queued").ToArray())
+                state.Work[queued.Request.Id] = queued with { Reason = "coordination-disabled", Blocker = null };
+            RemindQueuedAsks();
+            return;
+        }
         var blocked = new HashSet<string>(StringComparer.Ordinal);
         foreach (var queued in state.Work.Values.Where(w => w.State == "queued").OrderBy(w => w.Order).ToArray()) {
             if (QueuedDispatchHold(queued) is { } hold) {

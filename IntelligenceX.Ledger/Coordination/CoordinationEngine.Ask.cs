@@ -258,8 +258,8 @@ public sealed partial class CoordinationEngine {
         var current = answerSide ? question.AnswerDelivery : question.Delivery;
         CoordinationDelivery? next;
         if (command.Stage == "sending") {
-            Require(CurrentQueueNotice(work, question), "queue-notice-obsolete");
             if (current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id) return question;
+            Require(CurrentQueueNotice(work, question), "queue-notice-obsolete");
             Require(current is null || current.Stage == "held", "delivery-needs-reconciliation");
             Require(current?.AttemptId != command.AttemptId, "delivery-needs-reconciliation");
             next = new(command.AttemptId, "sending", caller.Id, AtUtc: now);
@@ -350,7 +350,8 @@ public sealed partial class CoordinationEngine {
         foreach (var work in state.Work.Values.Where(w => IsAsk(w) && w.State == "queued" &&
             now - w.RequestedAtUtc > TimeSpan.FromMinutes(ask.AdmissionMinutes) &&
             !state.Questions.Values.Any(q => q.RequestId == w.Request.Id && q.Kind == "notice" &&
-                q.Text.StartsWith("No machine has taken request ", StringComparison.Ordinal))).ToArray())
+                q.Text.StartsWith("No machine has taken request ", StringComparison.Ordinal) &&
+                (CurrentQueueNotice(w, q) || q.Delivery?.Stage is "sending" or "submitted" or "uncertain"))).ToArray())
             AddQueueNotice(work, "No machine has taken request " + work.Request.Id + " after " +
                 ask.AdmissionMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " minutes (" +
                 (work.Reason ?? "waiting") + "). " + (work.Blocker?.Recovery ?? QueuedNotice(work.Reason)));
@@ -366,6 +367,7 @@ public sealed partial class CoordinationEngine {
         "capacity" => "It stays queued and starts on its own when a helper slot frees up; running helpers keep their slots " +
             "until they finish. Nothing needs doing.",
         "machine-busy" => "It stays queued and starts on its own when the machine's load drops. Nothing needs doing.",
+        "coordination-disabled" => "Coordination is disabled. The request will wait until scheduling resumes.",
         "machine-unavailable" => "It stays queued and starts on its own when a machine can take it. Nothing needs doing.",
         _ => "Check request_status for the current blocker and recovery steps."
     };

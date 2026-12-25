@@ -61,6 +61,13 @@ public sealed partial class CoordinationEngine {
 
     private QueueDiagnostic Diagnose(CoordinationRequest request, string reason) {
         var machine = request.MachineId;
+        if (machine is null) {
+            var possible = state.Policy.Machines.Where(m => m.Enabled && m.Capabilities.Contains(request.Capability) &&
+                Fits(request.Resources, m, new()) && ModelPlaceable(request, m.Id) &&
+                (request.RequiredProvider is null || m.AllowedCreateProviders?.Contains(request.RequiredProvider) == true))
+                .Take(2).ToArray();
+            if (possible.Length == 1) machine = possible[0].Id;
+        }
         var provider = request.RequiredProvider;
         var host = machine is not null && Fresh(machine) ? state.Hosts[machine] : null;
         QueueDiagnostic Block(string code, string recovery, bool action = true) =>
@@ -107,7 +114,7 @@ public sealed partial class CoordinationEngine {
         question.QueueBlock is null || work.State == "queued" && QueueKey(work) == question.QueueBlock;
 
     private static string QueueKey(CoordinationWork work) =>
-        work.Request.RequiredProvider + "/" + (work.Blocker?.Code ?? work.Reason ?? "waiting");
+        work.Blocker?.Machine + "/" + work.Request.RequiredProvider + "/" + (work.Blocker?.Code ?? work.Reason ?? "waiting");
 
     private void AddQueueNotice(CoordinationWork work, string message) {
         var notice = AddQuestion(work, "notice", message);
