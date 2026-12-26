@@ -173,6 +173,10 @@ public static partial class LedgerInbox {
             }
         }
 
+        public void ReturnUnused(int characters) {
+            lock (_gate) _remaining += characters;
+        }
+
         public void Release(string part) {
             lock (_gate) _remaining += part.Length + InboxSeparator.Length;
         }
@@ -288,26 +292,34 @@ public static partial class LedgerInbox {
                     : await ledger.WakesAsync(token, after, session).ConfigureAwait(false);
                 foreach (var wake in wakes.Items.Where(w => (w.Message != null) == messages &&
                     w.MachineId == machineId && w.Provider == "claude" && w.MatchesSession(session))) {
-                    Task Record(CoordinationWakeDeliveryCommand command, CancellationToken ct) => messages
+                    Task<CoordinationWake> Record(CoordinationWakeDeliveryCommand command, CancellationToken ct) => messages
                         ? ledger.ThreadMessageDeliveryAsync(wake.Id, command, ct)
                         : ledger.WakeDeliveryAsync(wake.Id, command, command.Stage == "sending" && wake.Pr is not null ? wake.Order : null, ct);
                     var attempt = (messages ? "message-" : "hook-") + Hash(wake.Id, wake.Delivery?.AttemptId, run)[..32];
                     var nativeWake = evidence == "claude-hook-rewake";
-                    var outcome = wake.Outcome is { Length: > 512 } detail ? detail[..512] + "…" : wake.Outcome;
+                    static string? Reason(CoordinationWake item) => item.Outcome is { Length: > 512 } detail ? detail[..512] + "…" : item.Outcome;
+                    string Notice(string? reason) => "Wake " + wake.Id + ": " + reason + "\n\n" + wake.Prompt +
+                        (nativeWake ? "\n\n" + WakeReceiptTag(attempt) : "");
+                    // Reserve the largest possible CI reason. Even a rolled-back writer that ignores
+                    // the order may return a longer result than the inbox page showed.
                     var part = wake.Message is { } origin
                         ? origin.Envelope(wake.Id, wake.Prompt) + "\n\n" + MessageReceiptTag(attempt)
-                        : "Wake " + wake.Id + ": " + outcome + "\n\n" + wake.Prompt +
-                        (nativeWake ? "\n\n" + WakeReceiptTag(attempt) : "");
+                        : Notice(wake.Pr is null ? Reason(wake) : new string(' ', 513));
                     if (!budget.TryReserve(part)) continue;
                     Func<CancellationToken, Task> undo = t => Record(new(attempt, "not-submitted", evidence), t);
                     collected.Undo.Add(undo);
                     inFlight = undo;
                     inFlightPart = part;
                     try {
-                        await Record(new(attempt, "sending", messages ? CoordinationWakeDeliveryCommand.ClaudeMessageClaim :
+                        var claimed = await Record(new(attempt, "sending", messages ? CoordinationWakeDeliveryCommand.ClaudeMessageClaim :
                             nativeWake ? CoordinationWakeDeliveryCommand.ClaudeNativeClaim : null) {
                             QueueTranscriptStartByte = transcriptStart
                         }, token).ConfigureAwait(false);
+                        if (wake.Pr is not null) {
+                            var current = Notice(Reason(claimed));
+                            budget.ReturnUnused(part.Length - current.Length);
+                            part = current;
+                        }
                     }
                     catch (CoordinationCommandRejectedException) { collected.Undo.Remove(undo); budget.Release(part); inFlight = null; inFlightPart = null; continue; }
                     inFlight = null;

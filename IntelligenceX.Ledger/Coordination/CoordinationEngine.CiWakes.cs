@@ -3,6 +3,9 @@ using IntelligenceX.Ledger.Contracts;
 namespace IntelligenceX.Ledger.Coordination;
 
 public sealed partial class CoordinationEngine {
+    // A timeout after a prior check result can still retire on close, but cannot follow more pushes.
+    private const string RearmedTimeout = "ci-rearmed-timeout";
+
     internal static bool Unsent(CoordinationWake wake) =>
         wake.State is "waiting" or "due" && wake.Delivery is null or { Stage: "held" };
 
@@ -26,16 +29,16 @@ public sealed partial class CoordinationEngine {
                 continue;
             }
             if (wake.State == "due") {
-                if (head is null || !heads.TryGetValue(wake.Order, out var previous)) continue;
+                if (head is null || !heads.TryGetValue(wake.Order, out var previous) || previous == RearmedTimeout) continue;
                 if (string.Equals(previous, head, StringComparison.OrdinalIgnoreCase)) {
                     // A retry can pass without a push. Refresh the reason, never the pickup window.
                     if (outcome is not null && outcome != wake.Outcome)
-                        MakeDue(wake, outcome, head, wake.DueAtUtc);
+                        MakeDue(wake, outcome, head);
                     continue;
                 }
                 // The subscription follows the PR. Keep the original deadline and wait for the new
                 // head rather than discarding the only follow-up after somebody else pushes.
-                state.Wakes[wake.Id] = wake with { State = "waiting", DueAtUtc = null, Outcome = null };
+                state.Wakes[wake.Id] = wake with { State = "waiting", Outcome = null };
                 Note(wake.Id, "wake-rearmed", "service", 0, head);
             }
             if (wake.ExpiresAtUtc <= now) ExpireCiWake(state.Wakes[wake.Id]);

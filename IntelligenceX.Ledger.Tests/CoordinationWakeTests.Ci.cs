@@ -104,8 +104,10 @@ public sealed partial class CoordinationWakeTests {
         } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
     }
 
-    [Fact]
-    public async Task ClaudeHookSkipsAChangedResultWithoutClaimingAndPicksUpTheNewVerdictNextTime() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClaudeHookUsesOnlyTheCurrentVerdictWhenTheResultChangesBeforeClaim(bool rolledBackWriter) {
         var directory = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("claude-ci-claim")).FullName;
         var session = Guid.NewGuid().ToString("D");
         var engine = new CoordinationEngine(CreateState(), Now);
@@ -126,7 +128,7 @@ public sealed partial class CoordinationWakeTests {
             if (command.Stage == "sending" && engine.WakeStatus(id, Sessions).Order == first.Order)
                 engine.ObserveCiWakes(Green.Repo, Green.Pr, Green, WakeWatcher.Outcome(Green), Now,
                     new Dictionary<long, string> { [first.Order] = Green.HeadSha! });
-            try { return Results.Ok(engine.RecordWakeDelivery(id, command, PcHost, expectedOrder)); }
+            try { return Results.Ok(engine.RecordWakeDelivery(id, command, PcHost, rolledBackWriter ? null : expectedOrder)); }
             catch (CoordinationConflictException error) { return Results.Conflict(new { error = error.Message }); }
         });
         try {
@@ -147,12 +149,15 @@ public sealed partial class CoordinationWakeTests {
             }
             await Hook("SessionStart", 0);
             var trigger = await Hook("FileChanged", 2);
-            Assert.Empty(await Hook("UserPromptSubmit", 0, trigger));
-            Assert.Equal(["sending"], stages);
-            var released = Assert.Single(engine.WakesToDeliver(PcHost, 0, session).Items);
-            Assert.True(released.Order > first.Order);
-            Assert.Null(released.Delivery);
             var refreshed = await Hook("UserPromptSubmit", 0, trigger);
+            if (!rolledBackWriter) {
+                Assert.Empty(refreshed);
+                Assert.Equal(["sending"], stages);
+                var released = Assert.Single(engine.WakesToDeliver(PcHost, 0, session).Items);
+                Assert.True(released.Order > first.Order);
+                Assert.Null(released.Delivery);
+                refreshed = await Hook("UserPromptSubmit", 0, trigger);
+            }
             Assert.Contains(WakeWatcher.Outcome(Green)!, refreshed);
             Assert.DoesNotContain("failing", refreshed);
             Assert.Equal("queued", engine.WakeStatus(wake.Id, Sessions).State);
@@ -190,7 +195,14 @@ public sealed partial class CoordinationWakeTests {
         var next = Green with { HeadSha = new string('b', 40), Checks = checks };
         after.ObserveCiWakes(next.Repo, next.Pr, next, WakeWatcher.Outcome(next), wake.ExpiresAtUtc,
             new Dictionary<long, string> { [order] = Green.HeadSha! });
-        Assert.Contains("expired", Assert.Single(after.WakesToDeliver(PcHost, order).Items).Outcome);
+        var expired = Assert.Single(after.WakesToDeliver(PcHost, order).Items);
+        Assert.Contains("expired", expired.Outcome);
+        Assert.Equal(dueAt, expired.DueAtUtc);
+        var evidence = Assert.Single(after.Changes, c => c.Sequence == expired.Order).EvidenceRef;
+        var merged = next with { State = "merged" };
+        after.ObserveCiWakes(next.Repo, next.Pr, merged, WakeWatcher.Outcome(merged), wake.ExpiresAtUtc,
+            new Dictionary<long, string> { [expired.Order] = Assert.IsType<string>(evidence) });
+        Assert.Equal("cancelled", after.WakeStatus(wake.Id, Sessions).State);
     }
 
     [Fact]
@@ -211,7 +223,8 @@ public sealed partial class CoordinationWakeTests {
 
     [Fact]
     public void UnsentResultsFollowOnlyAVerifiedHeadAndRespectClaimsAndTheOriginalDeadline() {
-        var engine = new CoordinationEngine(CreateState(), Now);
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
         var original = engine.Wake(Ci(), Sessions);
         var later = Green with { HeadSha = new string('a', 39) + "b", Checks = "pending" };
         Dictionary<long, string> heads = [];
@@ -228,9 +241,11 @@ public sealed partial class CoordinationWakeTests {
         var waiting = engine.WakeStatus(due.Id, Sessions);
         Assert.Equal(("waiting", original.ExpiresAtUtc), (waiting.State, waiting.ExpiresAtUtc));
         Assert.Empty(engine.WakesToDeliver(PcHost, 0).Items);
+        engine = new CoordinationEngine(state, Now.AddMinutes(10));
         Read(later with { Checks = "green" });
         Read(Green with { State = "merged" });
         var next = Assert.Single(engine.WakesToDeliver(PcHost, due.Order).Items);
+        Assert.Equal(due.DueAtUtc, next.DueAtUtc);
         heads.Add(next.Order, later.HeadSha!);
         engine.RecordWakeDelivery(next.Id, new("claim", "sending"), PcHost);
         Read(later with { State = "merged" });

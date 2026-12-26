@@ -211,7 +211,7 @@ the agent leaves CI input in Ledger for another attempt. The service keeps check
 full commit recorded at the due event. A new head reopens the wait with its original deadline. A subsequent merge
 or close cancels the unsent result. If closing was the first event, that notification still goes through. The
 service never recalls input already sent to a native queue. A new verdict on the same commit updates
-the unsent reason without extending the pickup window.
+the unsent reason. The first result starts the pickup window. Neither retries nor pushes extend it.
 
 Upgrade delivery agents and Claude hooks before the writer. They send the due order with each CI claim
 so the writer can reject an outdated inbox page before taking ownership. Older clients can send the earlier text. Existing due

@@ -60,9 +60,13 @@ internal sealed partial class AgentService {
         var attempt = kind + "-" + LocalFiles.Hash(wake.Id, wake.Delivery?.AttemptId)[..32];
         var pending = Unsent(new(kind, wake.Id, 0, 0, attempt, "uncertain", "delivery-interrupted"));
         try {
-            await BeginAsync(pending, () => wake.Message is null
-                ? _ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending"), wake.Pr is not null ? wake.Order : null, stop)
-                : _ledger.ThreadMessageDeliveryAsync(wake.Id, new(attempt, "sending"), stop)).ConfigureAwait(false);
+            await BeginAsync(pending, async () => {
+                // A rolled-back writer can ignore expectedOrder. Use the record it actually claimed.
+                var claimed = await (wake.Message is null
+                    ? _ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending"), wake.Pr is not null ? wake.Order : null, stop)
+                    : _ledger.ThreadMessageDeliveryAsync(wake.Id, new(attempt, "sending"), stop)).ConfigureAwait(false);
+                if (wake.Pr is not null) wake = claimed;
+            }).ConfigureAwait(false);
         } catch (CoordinationCommandRejectedException error) when (error.ErrorCode is "codex-wake-awaiting-pickup" or "wake-order-changed") {
             // The chat or its CI result changed after the due feed was read. Nothing was sent.
             return;
