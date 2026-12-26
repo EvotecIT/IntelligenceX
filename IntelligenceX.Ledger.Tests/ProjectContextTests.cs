@@ -45,8 +45,8 @@ public sealed class ProjectContextTests : IDisposable {
         Assert.Equal("dispatch", (await context.RepositoryAliasesAsync(default)).Aliases["example/app"]);
         Save(guide, Project("dispatch") with { Repository = "Example/App" });
         _clock.Now += TimeSpan.FromMinutes(1);
-        Assert.Null(await context.ProjectAsync("example/app", null));
-        Assert.Null(await context.SearchAsync("example/app", "heartbeat"));
+        await Assert.ThrowsAsync<AmbiguousProjectException>(() => context.ProjectAsync("example/app", null));
+        await Assert.ThrowsAsync<AmbiguousProjectException>(() => context.SearchAsync("example/app", "heartbeat"));
         Assert.Equal("widget-docs", (await context.ProjectAsync("widget-docs", null))!.Id);
         Assert.Equal("dispatch", (await context.RepositoryAliasesAsync(default)).Aliases["example/app"]);
     }
@@ -74,7 +74,7 @@ public sealed class ProjectContextTests : IDisposable {
         Assert.Contains("legacy:source-mismatch:guide", changed.Coverage);
         Save(project, Project("app"));
         _clock.Now += TimeSpan.FromMinutes(1);
-        Assert.Null(await context.SearchAsync("example/app", "heartbeat"));
+        await Assert.ThrowsAsync<AmbiguousProjectException>(() => context.SearchAsync("example/app", "heartbeat"));
     }
 
     [Fact]

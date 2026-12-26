@@ -99,7 +99,11 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
         var matches = snapshot.Catalog.Projects.Where(p =>
             string.Equals(CoordinationProjects.GitHubProject(p.Repository), repository, StringComparison.OrdinalIgnoreCase))
             .Take(2).ToArray();
-        return matches.Length == 1 ? matches[0].Id : id;
+        return matches.Length switch {
+            0 => id,
+            1 => matches[0].Id,
+            _ => throw new AmbiguousProjectException()
+        };
     }
 
     /// <summary>Returns one project with optional bounded supporting excerpts.</summary>

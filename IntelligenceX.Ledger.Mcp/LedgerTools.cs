@@ -114,6 +114,8 @@ public sealed class LedgerTools(LedgerReadClient client) {
             var context = await ReadLookup.FindAsync(client.ProjectAsync(project, query, token));
             sections["knowledge"] = context is null ? new { state = "not-enrolled" } :
                 new { context.Id, context.Revision, context.AsOfUtc, context.Coverage, context.Knowledge };
+        } catch (CoordinationCommandRejectedException e) when (e.ErrorCode == "ambiguous-project") {
+            sections["knowledge"] = AmbiguousProject(project);
         } catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable) {
             sections["knowledge"] = new { state = "unavailable" };
         }
@@ -146,7 +148,11 @@ public sealed class LedgerTools(LedgerReadClient client) {
                 Coverage = entry.Coverage.Append("directory-discovery:request-exact-project-for-facts").ToArray()
             }).ToArray() };
         }
-        var context = await ReadLookup.FindAsync(client.ProjectAsync(project, query, cancellationToken));
+        ProjectContextView? context;
+        try { context = await ReadLookup.FindAsync(client.ProjectAsync(project, query, cancellationToken)); }
+        catch (CoordinationCommandRejectedException e) when (e.ErrorCode == "ambiguous-project") {
+            return AmbiguousProject(project);
+        }
         if (context is null) return ReadLookup.Missing(nameof(project), project);
         if (context.Responsibilities.Length > maxResponsibilities) context = context with {
             Coverage = context.Coverage.Append("responsibilities:showing-" + maxResponsibilities + "-of-" + context.Responsibilities.Length).ToArray(),
@@ -157,8 +163,17 @@ public sealed class LedgerTools(LedgerReadClient client) {
 
     [McpServerTool(Name = "knowledge_search", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Search explicitly enrolled maintained documents within one project. Excerpts include content revisions, source links and outcome metadata.")]
-    public Task<object> KnowledgeSearch(string project, string query, CancellationToken cancellationToken = default) =>
-        ReadLookup.ReadAsync(client.SearchAsync(project, query, cancellationToken), nameof(project), project);
+    public async Task<object> KnowledgeSearch(string project, string query, CancellationToken cancellationToken = default) {
+        try { return await ReadLookup.ReadAsync(client.SearchAsync(project, query, cancellationToken), nameof(project), project); }
+        catch (CoordinationCommandRejectedException e) when (e.ErrorCode == "ambiguous-project") {
+            return AmbiguousProject(project);
+        }
+    }
+
+    private static object AmbiguousProject(string project) => new {
+        state = "ambiguous", field = "project", id = project,
+        next = "Call project_context without arguments, then use an exact catalog ID with project_context or knowledge_search."
+    };
 
     [McpServerTool(Name = "work_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read current work counts, machine coverage and up to eight compact rows. Set includeOpen to add up to eight recent open sessions. Optionally filter verdict: working, waiting, needs-you, stuck, done. Use work_item for evidence.")]

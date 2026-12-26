@@ -59,7 +59,10 @@ A document refresh does not establish a new observation time for those facts.
 The reader accepts existing absolute paths or `knowledge/<sha256>.md` with a matching
 `sha256` field. A missing, linked or altered file produces a coverage warning.
 Use the exact catalog ID or an owner/repository that identifies one enrollment. If several
-components share a repository, select one by catalog ID. Coordination grants and work can
+components share a repository, the writer returns HTTP 409 with `ambiguous-project`.
+The brief marks its knowledge section `ambiguous` and keeps the activity. Call
+`project_context` without arguments to discover IDs, then pass the exact ID to
+`project_context` or `knowledge_search`. Coordination grants and work can
 use a different ID for the same repository. Catalog lookup does not change those mappings.
 Directory freshness is independent of document integrity.
 
