@@ -91,6 +91,56 @@ public sealed partial class CoordinationWakeTests {
         } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
     }
 
+    [Theory]
+    [InlineData("merged")]
+    [InlineData("rejected")]
+    [InlineData("uncertain")]
+    public async Task ASharedMergeWatchCannotRepublishItsPreflightResult(string result) {
+        var engine = new CoordinationEngine(CreateState(), Now);
+        engine.Wake(Ci(), Sessions);
+        engine.ObserveCiWakes(Green.Repo, Green.Pr, Green, WakeWatcher.Outcome(Green), Now, new Dictionary<long, string>());
+        var original = Assert.Single(engine.WakesToDeliver(PcHost, 0).Items);
+        var latest = await WakeWatcher.AfterMergeAsync(Green, (result, result == "merged" ? new string('b', 40) : null),
+            true, () => Task.FromResult(Green with { State = "closed" }));
+        Assert.Equal(result == "merged" ? "merged" : "closed", latest.State);
+        engine.ObserveCiWakes(latest.Repo, latest.Pr, latest, WakeWatcher.Outcome(latest), Now,
+            new Dictionary<long, string> { [original.Order] = Green.HeadSha! });
+        Assert.Equal("cancelled", engine.WakeStatus(original.Id, Sessions).State);
+    }
+
+    [Theory]
+    [InlineData("pending")]
+    [InlineData("green")]
+    public void ANewHeadCannotExtendAnExpiredWait(string checks) {
+        var state = CreateState();
+        var wake = new CoordinationEngine(state, Now).Wake(Ci(), Sessions);
+        var dueAt = wake.ExpiresAtUtc.AddMinutes(-1);
+        var before = new CoordinationEngine(state, dueAt);
+        before.ObserveCiWakes(Green.Repo, Green.Pr, Green, WakeWatcher.Outcome(Green), dueAt, new Dictionary<long, string>());
+        var order = Assert.Single(before.WakesToDeliver(PcHost, 0).Items).Order;
+        var after = new CoordinationEngine(state, wake.ExpiresAtUtc);
+        var next = Green with { HeadSha = new string('b', 40), Checks = checks };
+        after.ObserveCiWakes(next.Repo, next.Pr, next, WakeWatcher.Outcome(next), wake.ExpiresAtUtc,
+            new Dictionary<long, string> { [order] = Green.HeadSha! });
+        Assert.Contains("expired", Assert.Single(after.WakesToDeliver(PcHost, order).Items).Outcome);
+    }
+
+    [Fact]
+    public void APassingRetryRefreshesTheUnsentFailureWithoutRestartingThePickupWindow() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        engine.Wake(Ci(), Sessions);
+        var failed = Green with { Checks = "failing", FailingCheckCount = 1 };
+        engine.ObserveCiWakes(failed.Repo, failed.Pr, failed, WakeWatcher.Outcome(failed), Now, new Dictionary<long, string>());
+        var original = Assert.Single(engine.WakesToDeliver(PcHost, 0).Items);
+        var after = new CoordinationEngine(state, Now.AddMinutes(2));
+        after.ObserveCiWakes(Green.Repo, Green.Pr, Green, WakeWatcher.Outcome(Green), Now.AddMinutes(1),
+            new Dictionary<long, string> { [original.Order] = Green.HeadSha! });
+        var current = Assert.Single(after.WakesToDeliver(PcHost, original.Order).Items);
+        Assert.Equal(original.DueAtUtc, current.DueAtUtc);
+        Assert.Equal(WakeWatcher.Outcome(Green), current.Outcome);
+    }
+
     [Fact]
     public void UnsentResultsFollowOnlyAVerifiedHeadAndRespectClaimsAndTheOriginalDeadline() {
         var engine = new CoordinationEngine(CreateState(), Now);

@@ -25,13 +25,20 @@ public sealed partial class CoordinationEngine {
                     Close(wake with { Outcome = outcome }, "cancelled", "service");
                     continue;
                 }
-                if (head is null || string.Equals(previous, head, StringComparison.OrdinalIgnoreCase)) continue;
+                if (head is null) continue;
+                if (string.Equals(previous, head, StringComparison.OrdinalIgnoreCase)) {
+                    // A retry can pass without a push. Refresh the reason, never the pickup window.
+                    if (outcome is not null && outcome != wake.Outcome)
+                        MakeDue(wake, outcome, head, wake.DueAtUtc);
+                    continue;
+                }
                 // The subscription follows the PR. Keep the original deadline and wait for the new
                 // head rather than discarding the only follow-up after somebody else pushes.
                 state.Wakes[wake.Id] = wake with { State = "waiting", DueAtUtc = null, Outcome = null };
                 Note(wake.Id, "wake-rearmed", "service", 0, head);
             }
-            if (outcome is not null) MakeDue(state.Wakes[wake.Id], outcome, head);
+            if (wake.ExpiresAtUtc <= now) ExpireCiWake(state.Wakes[wake.Id]);
+            else if (outcome is not null) MakeDue(state.Wakes[wake.Id], outcome, head);
         }
     }
 }

@@ -116,7 +116,7 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
                     : null;
                 await store.PrWatchAsync(engine => engine.ObservePullRequest(read, started, copyToOwner), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
                 if (merges?.EnabledFor(repo) == true && (read.Verdict == "ready" || ReviewSeverity.OnlyMinorThreadsHold(read)))
-                    await MergeIfAuthorizedAsync(repo, pr, stop).ConfigureAwait(false);
+                    read = await MergeIfAuthorizedAsync(repo, pr, read, watched.Contains((repo, pr)), stop).ConfigureAwait(false);
             }
             var outcome = Outcome(read);
             if (outcome is not null && subscriptions.Contains((repo, pr)) && read.Reasons.Contains(PullRequestReadinessService.RepositoryNotReadable))
@@ -141,32 +141,42 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
         }
     }
 
-    private async Task MergeIfAuthorizedAsync(string repo, int pr, CancellationToken stop) {
-        if (!await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return;
+    private async Task<PullRequestReadiness> MergeIfAuthorizedAsync(string repo, int pr, PullRequestReadiness initial,
+        bool ciWatch, CancellationToken stop) {
+        if (!await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return initial;
         var started = DateTimeOffset.UtcNow;
         var fresh = await readiness.ReadAsync(repo, pr, stop, forceRefresh: true).ConfigureAwait(false);
         await store.PrWatchAsync(engine => engine.ObservePullRequest(fresh, started), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
         if (ReviewSeverity.OnlyMinorThreadsHold(fresh)) {
             // Only for the head a merge was asked for; the merge itself waits for a later pass and the quiet period.
             if (fresh.HeadSha is not { } head ||
-                !await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr, head), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return;
+                !await store.PrWatchAsync(engine => engine.HasMergeWatch(repo, pr, head), DateTimeOffset.UtcNow, stop).ConfigureAwait(false)) return fresh;
             var settled = await merges!.SettleMinorThreadsAsync(fresh, stop).ConfigureAwait(false);
-            if (settled.Length == 0) return;
+            if (settled.Length == 0) return fresh;
             // The threads are resolved on GitHub now, so record them even when shutdown canceled the run.
             using var record = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await store.PrWatchAsync(engine => engine.NoteFollowUps(repo, pr, head, settled), DateTimeOffset.UtcNow, record.Token).ConfigureAwait(false);
-            return;
+            return fresh;
         }
         var review = await store.PrWatchAsync(engine => engine.ReviewForMerge(fresh), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
         var approvedReview = await merges!.ApprovedReviewAsync(store, review, stop).ConfigureAwait(false);
         var claim = await store.PrWatchAsync(engine => engine.ClaimPullRequestMerge(fresh, started, approvedReview, merges.Settle), DateTimeOffset.UtcNow, stop)
             .ConfigureAwait(false);
-        if (claim is null) return;
+        if (claim is null) return fresh;
         var outcome = await merges.MergeAsync(claim, stop).ConfigureAwait(false);
         // Persist whether the write was sent even when shutdown canceled the GitHub call.
         using var settlement = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await store.PrWatchAsync(engine => engine.FinishPullRequestMerge(claim, outcome.State, outcome.Commit), DateTimeOffset.UtcNow, settlement.Token)
             .ConfigureAwait(false);
+        // Never feed the earlier green read to a CI wake after a merge attempt. A rejection
+        // can also mean another writer has already closed the PR or changed the head.
+        return await AfterMergeAsync(fresh, outcome, ciWatch, () => readiness.ReadAsync(repo, pr, stop, forceRefresh: true)).ConfigureAwait(false);
+    }
+
+    internal static Task<PullRequestReadiness> AfterMergeAsync(PullRequestReadiness fresh, (string State, string? Commit) outcome,
+        bool ciWatch, Func<Task<PullRequestReadiness>> refresh) {
+        if (outcome.State == "merged") return Task.FromResult(fresh with { State = "merged", MergeCommit = outcome.Commit });
+        return ciWatch ? refresh() : Task.FromResult(fresh);
     }
 
     /// <summary>What a wake reports once there is something to act on, or null while the checks are still running or the

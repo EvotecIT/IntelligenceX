@@ -189,8 +189,12 @@ public sealed partial class CoordinationEngine {
     internal void ProjectChanged(CoordinationWake wake) =>
         MakeDue(wake, "A watched project update changed. Read the current evidence before acting.");
 
-    private void MakeDue(CoordinationWake wake, string outcome, string? head = null) {
-        state.Wakes[wake.Id] = wake with { State = "due", Outcome = outcome, DueAtUtc = now, Order = state.Sequence + 1 };
+    private void ExpireCiWake(CoordinationWake wake) =>
+        MakeDue(wake, "The checks on " + wake.Repo + "#" + wake.Pr + " did not finish within " +
+            Minutes(wake.ExpiresAtUtc - wake.CreatedAtUtc) + "; this wake expired.");
+
+    private void MakeDue(CoordinationWake wake, string outcome, string? head = null, DateTimeOffset? originalDue = null) {
+        state.Wakes[wake.Id] = wake with { State = "due", Outcome = outcome, DueAtUtc = originalDue ?? now, Order = state.Sequence + 1 };
         Note(wake.Id, "wake-due", "service", 0, head);
     }
 
@@ -219,8 +223,7 @@ public sealed partial class CoordinationEngine {
             } else if (wake.State == "waiting" && wake.Repo is null && wake.DueAtUtc is { } at && at <= now)
                 MakeDue(wake, "The " + Minutes(at - wake.CreatedAtUtc) + " you asked to wait have passed.");
             else if (wake.State == "waiting" && wake.Repo is not null && wake.ExpiresAtUtc <= now)
-                MakeDue(wake, "The checks on " + wake.Repo + "#" + wake.Pr + " did not finish within " +
-                    Minutes(wake.ExpiresAtUtc - wake.CreatedAtUtc) + "; this wake expired.");
+                ExpireCiWake(wake);
             else if (wake.State == "due" && wake.Delivery is { Stage: "sending", AtUtc: { } since } && now - since > unconfirmed)
                 Close(wake with { Delivery = wake.Delivery with { Stage = "uncertain", EvidenceRef =
                     ClaudeWakeAwaitingObservation(wake) ? ClaudeClaim(wake) : "delivery-unconfirmed" } }, "uncertain", "service");

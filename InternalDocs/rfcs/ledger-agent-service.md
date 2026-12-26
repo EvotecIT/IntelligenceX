@@ -210,7 +210,12 @@ request replaces any waiting or unsent due one from that client on that machine.
 the agent leaves CI input in Ledger for another attempt. The service keeps checking unsent results against the
 full commit recorded at the due event. A new head reopens the wait with its original deadline. A subsequent merge
 or close cancels the unsent result. If closing was the first event, that notification still goes through. The
-service never recalls input already sent to a native queue.
+service never recalls input already sent to a native queue. A new verdict on the same commit updates
+the unsent reason without extending the pickup window.
+
+Upgrade delivery agents and Claude hooks before the writer. They check the result returned by the claim
+in case it changed after the host read its inbox. Older clients can send the earlier text. Existing due
+results without a recorded head remain available until replaced, cancelled or expired.
 
 One session may hold `ask.maximumWakes` waiting and due wakes, whatever other sessions on
 the machine hold. `wake_cancel` cancels one that hasn't started delivery. A Claude wake stays due until the owning
