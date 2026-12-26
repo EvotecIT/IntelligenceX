@@ -323,11 +323,14 @@ public sealed partial class CoordinationEngine {
     public CoordinationWake RecordWakeDelivery(string id, CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) =>
         RecordSessionDelivery(state.Wakes, id, command, caller);
 
+    internal CoordinationWake RecordWakeDelivery(string id, CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller,
+        long? expectedOrder) => RecordSessionDelivery(state.Wakes, id, command, caller, expectedOrder);
+
     internal CoordinationWake RecordThreadMessageDelivery(string id, CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) =>
         RecordSessionDelivery(state.ThreadMessages, id, command, caller);
 
     private CoordinationWake RecordSessionDelivery(Dictionary<string, CoordinationWake> table, string id,
-        CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) {
+        CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller, long? expectedOrder = null) {
         Require(table.TryGetValue(id, out var wake) && caller.Role == "host" && wake.MachineId == caller.MachineId,
             "wake-delivery-owner-conflict");
         Require(wake.Message is not null || !_deferredWatches.Contains(id), "project-directory-unavailable");
@@ -366,6 +369,9 @@ public sealed partial class CoordinationEngine {
             return delivered;
         }
         if (command.Stage == "sending") {
+            // Reject stale inbox pages before taking ownership. A crashed hook cannot
+            // otherwise prove that it never printed the replacement.
+            Require(expectedOrder is null || expectedOrder == wake.Order, "wake-order-changed");
             if (current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id) return wake;
             Require(wake.Message is null || wake.ExpiresAtUtc > now, "message-delivery-expired");
             Require(wake.Message is null || NoticeAllowed(wake),

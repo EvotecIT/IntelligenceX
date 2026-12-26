@@ -29,7 +29,8 @@ internal static partial class CoordinationEndpoints {
         app.MapPost(Prefix + "/wakes/{id}/cancel", async (string id, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.ExecuteAsync((engine, _) => engine.CancelWake(id, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/wakes/{id}/delivery", async (string id, CoordinationWakeDeliveryCommand command, HttpContext http,
-            CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) => engine.RecordWakeDelivery(id, command, Caller(http)),
+            long? expectedOrder, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
+                engine.RecordWakeDelivery(id, command, Caller(http), expectedOrder),
                 DateTimeOffset.UtcNow, ct)));
     }
 

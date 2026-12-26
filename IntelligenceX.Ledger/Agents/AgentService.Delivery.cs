@@ -60,13 +60,11 @@ internal sealed partial class AgentService {
         var attempt = kind + "-" + LocalFiles.Hash(wake.Id, wake.Delivery?.AttemptId)[..32];
         var pending = Unsent(new(kind, wake.Id, 0, 0, attempt, "uncertain", "delivery-interrupted"));
         try {
-            // A CI wake can follow a new head between paging and claiming. Send only the claimed outcome.
-            await BeginAsync(pending, async () => {
-                wake = await (wake.Message is null ? _ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending"), stop)
-                    : _ledger.ThreadMessageDeliveryAsync(wake.Id, new(attempt, "sending"), stop)).ConfigureAwait(false);
-            }).ConfigureAwait(false);
-        } catch (CoordinationCommandRejectedException error) when (error.ErrorCode == "codex-wake-awaiting-pickup") {
-            // Another wake claimed this chat after the due feed was read. Nothing was sent.
+            await BeginAsync(pending, () => wake.Message is null
+                ? _ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending"), wake.Pr is not null ? wake.Order : null, stop)
+                : _ledger.ThreadMessageDeliveryAsync(wake.Id, new(attempt, "sending"), stop)).ConfigureAwait(false);
+        } catch (CoordinationCommandRejectedException error) when (error.ErrorCode is "codex-wake-awaiting-pickup" or "wake-order-changed") {
+            // The chat or its CI result changed after the due feed was read. Nothing was sent.
             return;
         }
         SaveReceipt(pending);

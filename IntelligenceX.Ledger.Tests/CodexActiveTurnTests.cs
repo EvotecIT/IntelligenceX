@@ -99,6 +99,14 @@ public sealed class CodexActiveTurnTests {
                     CodexRunner.CheckCiHolder(log, CancellationToken.None)).Message);
             else
                 CodexRunner.CheckCiHolder(log, CancellationToken.None);
+            if (last == "task_complete") {
+                File.AppendAllText(log, """{"type":"event_msg","payload":{"type":"task_started" """);
+                Assert.Equal(CodexRunner.StateUnavailable, Assert.Throws<CodexDeliveryRefusedException>(() =>
+                    CodexRunner.CheckCiHolder(log, CancellationToken.None)).Message);
+                Assert.False(CodexRunner.StoppedByUser(log, CancellationToken.None));
+                File.AppendAllText(log, "\n" + Event("task_complete", 3));
+                CodexRunner.CheckCiHolder(log, CancellationToken.None);
+            }
             Assert.True(CodexRunner.PassingHold(Assert.Throws<CodexDeliveryRefusedException>(() =>
                 CodexRunner.StoppedByUser(Path.Combine(directory, "missing.jsonl"), CancellationToken.None)).Message));
         } finally { Directory.Delete(directory, recursive: true); }

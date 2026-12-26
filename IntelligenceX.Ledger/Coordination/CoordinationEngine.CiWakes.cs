@@ -19,13 +19,14 @@ public sealed partial class CoordinationEngine {
             ? read.HeadSha : null;
         foreach (var wake in state.Wakes.Values.Where(w => Unsent(w) && w.Pr == pr && w.CreatedAtUtc <= cutoff &&
                      string.Equals(w.Repo, repo, StringComparison.OrdinalIgnoreCase)).ToArray()) {
+            if (wake.DueAtUtc > cutoff) continue;
+            // A rearmed wait has already fired once. Only a first close is a notification.
+            if (closed && heads.ContainsKey(wake.Order)) {
+                Close(wake with { Outcome = outcome }, "cancelled", "service");
+                continue;
+            }
             if (wake.State == "due") {
-                if (!(wake.DueAtUtc <= cutoff) || !heads.TryGetValue(wake.Order, out var previous)) continue;
-                if (closed) {
-                    Close(wake with { Outcome = outcome }, "cancelled", "service");
-                    continue;
-                }
-                if (head is null) continue;
+                if (head is null || !heads.TryGetValue(wake.Order, out var previous)) continue;
                 if (string.Equals(previous, head, StringComparison.OrdinalIgnoreCase)) {
                     // A retry can pass without a push. Refresh the reason, never the pickup window.
                     if (outcome is not null && outcome != wake.Outcome)

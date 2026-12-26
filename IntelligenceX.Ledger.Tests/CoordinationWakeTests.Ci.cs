@@ -5,6 +5,7 @@ using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Hosting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Xunit;
 
@@ -63,9 +64,11 @@ public sealed partial class CoordinationWakeTests {
         }, Now.AddMinutes(1));
 
     [Theory]
-    [InlineData("closed")]
-    [InlineData("merged")]
-    public async Task BusySessionRetiresOldResultsAfterRestartButKeepsAnExplicitClosureWake(string terminal) {
+    [InlineData("closed", false)]
+    [InlineData("merged", false)]
+    [InlineData("closed", true)]
+    [InlineData("merged", true)]
+    public async Task BusySessionRetiresOldResultsAfterRestartButKeepsAnExplicitClosureWake(string terminal, bool rearm) {
         var directory = LedgerTestPaths.NewDirectory("ci-retirement");
         var path = Path.Combine(directory, "coordination.sqlite");
         var policy = CreateState().Policy;
@@ -87,6 +90,11 @@ public sealed partial class CoordinationWakeTests {
             var closed = Green with { State = terminal };
             await Observe(store, closed, Now, heads);
             Assert.Equal("due", await store.ReadAsync(s => s.Wakes["wake-1"].State));
+            if (rearm) {
+                await Observe(store, Green with { HeadSha = new string('b', 40), Checks = "pending" }, Now.AddMinutes(2), heads);
+                Assert.Equal("waiting", await store.ReadAsync(s => s.Wakes["wake-1"].State));
+                heads = (await store.CiWatchesAsync(default)).Heads;
+            }
             await store.ExecuteAsync((engine, _) => engine.Wake(Ci("other") with { SessionId = "thread-b" }, Sessions), Now.AddMinutes(2));
             await Observe(store, closed, Now.AddMinutes(3), heads);
             Assert.Equal("cancelled", await store.ReadAsync(s => s.Wakes["wake-1"].State));
@@ -97,7 +105,7 @@ public sealed partial class CoordinationWakeTests {
     }
 
     [Fact]
-    public async Task ClaudeHookReleasesAChangedClaimWithoutPrintingAndPicksUpTheNewVerdictNextTime() {
+    public async Task ClaudeHookSkipsAChangedResultWithoutClaimingAndPicksUpTheNewVerdictNextTime() {
         var directory = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("claude-ci-claim")).FullName;
         var session = Guid.NewGuid().ToString("D");
         var engine = new CoordinationEngine(CreateState(), Now);
@@ -112,11 +120,14 @@ public sealed partial class CoordinationWakeTests {
         app.MapGet("/api/coordination/v1/results", () => new CoordinationResultPage([], null));
         app.MapGet("/api/coordination/v1/questions", () => new CoordinationQuestionPage([], null));
         app.MapGet("/api/coordination/v1/wakes", () => engine.WakesToDeliver(PcHost, 0, session));
-        app.MapPost("/api/coordination/v1/wakes/{id}/delivery", (string id, CoordinationWakeDeliveryCommand command) => {
+        var stages = new List<string>();
+        app.MapPost("/api/coordination/v1/wakes/{id}/delivery", (string id, CoordinationWakeDeliveryCommand command, long? expectedOrder) => {
+            stages.Add(command.Stage);
             if (command.Stage == "sending" && engine.WakeStatus(id, Sessions).Order == first.Order)
                 engine.ObserveCiWakes(Green.Repo, Green.Pr, Green, WakeWatcher.Outcome(Green), Now,
                     new Dictionary<long, string> { [first.Order] = Green.HeadSha! });
-            return engine.RecordWakeDelivery(id, command, PcHost);
+            try { return Results.Ok(engine.RecordWakeDelivery(id, command, PcHost, expectedOrder)); }
+            catch (CoordinationConflictException error) { return Results.Conflict(new { error = error.Message }); }
         });
         try {
             await app.StartAsync();
@@ -137,6 +148,7 @@ public sealed partial class CoordinationWakeTests {
             await Hook("SessionStart", 0);
             var trigger = await Hook("FileChanged", 2);
             Assert.Empty(await Hook("UserPromptSubmit", 0, trigger));
+            Assert.Equal(["sending"], stages);
             var released = Assert.Single(engine.WakesToDeliver(PcHost, 0, session).Items);
             Assert.True(released.Order > first.Order);
             Assert.Null(released.Delivery);

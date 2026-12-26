@@ -9,7 +9,8 @@ public sealed partial class CoordinationStore {
     internal async Task<((string Repo, int Pr)[] Pulls, Dictionary<long, string> Heads)> CiWatchesAsync(CancellationToken token) {
         var wakes = await ReadAsync(state => state.Wakes.Values.Where(w => w.Repo is not null && w.Pr is not null &&
             CoordinationEngine.Unsent(w)).ToArray(), token).ConfigureAwait(false);
-        var orders = wakes.Where(w => w.State == "due").Select(w => w.Order).ToArray();
+        // A rearmed wake keeps its previous due order until the next outcome.
+        var orders = wakes.Select(w => w.Order).ToArray();
         Dictionary<long, string> heads = [];
         if (orders.Length > 0) {
             await using var db = await _database.OpenSessionAsync(path, token);

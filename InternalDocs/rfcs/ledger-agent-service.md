@@ -213,8 +213,8 @@ or close cancels the unsent result. If closing was the first event, that notific
 service never recalls input already sent to a native queue. A new verdict on the same commit updates
 the unsent reason without extending the pickup window.
 
-Upgrade delivery agents and Claude hooks before the writer. They check the result returned by the claim
-in case it changed after the host read its inbox. Older clients can send the earlier text. Existing due
+Upgrade delivery agents and Claude hooks before the writer. They send the due order with each CI claim
+so the writer can reject an outdated inbox page before taking ownership. Older clients can send the earlier text. Existing due
 results without a recorded head remain available until replaced, cancelled or expired.
 
 One session may hold `ask.maximumWakes` waiting and due wakes, whatever other sessions on

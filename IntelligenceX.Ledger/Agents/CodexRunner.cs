@@ -616,16 +616,18 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         HolderSession(log, token).LastTurnOutcome == AgentTurnOutcome.Interrupted;
 
     internal static void CheckCiHolder(string? log, CancellationToken token) {
-        var session = HolderSession(log, token);
+        var window = new AgentSessionReadWindow();
+        var session = HolderSession(log, token, window);
+        if (window.HadIncompleteRecord) throw new CodexDeliveryRefusedException(StateUnavailable);
         if (session.TurnOpen == true) throw new CodexDeliveryRefusedException("codex-thread-busy");
         if (session.LastTurnOutcome == AgentTurnOutcome.Unknown) throw new CodexDeliveryRefusedException(StateUnavailable);
     }
 
-    private static AgentSessionState HolderSession(string? log, CancellationToken token) {
+    private static AgentSessionState HolderSession(string? log, CancellationToken token, AgentSessionReadWindow? window = null) {
         if (log is null || !File.Exists(log)) throw new CodexDeliveryRefusedException(StateUnavailable);
         try {
             var root = new SourceRootRecord("ledger-delivery", "codex", UsageSourceKind.LocalLogs, Path.GetDirectoryName(log)!);
-            return CodexAgentSessionReader.Read(log, root, _ => { }, token).Session;
+            return CodexAgentSessionReader.Read(log, root, _ => { }, token, window: window).Session;
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
             throw new CodexDeliveryRefusedException(StateUnavailable);
         }
