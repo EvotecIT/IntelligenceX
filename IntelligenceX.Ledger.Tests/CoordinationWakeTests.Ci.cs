@@ -85,7 +85,7 @@ public sealed partial class CoordinationWakeTests {
             }
             using var store = new CoordinationStore(path, policy);
             await store.InitializeAsync();
-            var (pulls, heads) = await store.CiWatchesAsync(default);
+            var (pulls, heads, _) = await store.CiWatchesAsync(default);
             Assert.Equal([("evotecit/sample", 7)], pulls);
             Assert.Equal(Green.HeadSha, Assert.Single(heads).Value);
             var closed = Green with { State = terminal };
@@ -101,7 +101,7 @@ public sealed partial class CoordinationWakeTests {
                     Reasons = [PullRequestReadinessService.RepositoryNotReadable] };
                 await Observe(store, unreadable, Now.AddMinutes(2), heads);
                 Assert.Equal(WakeWatcher.Outcome(unreadable), await store.ReadAsync(s => s.Wakes["wake-1"].Outcome));
-                (pulls, heads) = await store.CiWatchesAsync(default);
+                (pulls, heads, _) = await store.CiWatchesAsync(default);
                 Assert.Equal([("evotecit/sample", 7)], pulls);
             }
             await store.ExecuteAsync((engine, _) => engine.Wake(Ci("other") with { SessionId = "thread-b" }, Sessions), Now.AddMinutes(2));
@@ -111,6 +111,46 @@ public sealed partial class CoordinationWakeTests {
                 engine.WakesToDeliver(PcHost, 0).Items, Now.AddMinutes(4))).Id);
             Assert.Empty((await store.CiWatchesAsync(default)).Pulls);
         } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
+    }
+
+    [Fact]
+    public async Task CloseStillRetiresARearmedWaitWhenItsTimerFiresDuringTheRead() {
+        var directory = LedgerTestPaths.NewDirectory("ci-close-timeout");
+        try {
+            using var store = new CoordinationStore(Path.Combine(directory, "coordination.sqlite"), CreateState().Policy);
+            await store.InitializeAsync();
+            var wake = await store.ExecuteAsync((engine, _) => engine.Wake(Ci(), Sessions), Now);
+            await Observe(store, Green, Now, []);
+            var next = Green with { HeadSha = new string('b', 40), Checks = "pending" };
+            await Observe(store, next, Now.AddMinutes(2), (await store.CiWatchesAsync(default)).Heads);
+            var snapshot = await store.CiWatchesAsync(default);
+            var started = wake.ExpiresAtUtc.AddSeconds(-1);
+            await store.ApplyTimersAsync(wake.ExpiresAtUtc, default);
+            var timedOut = await store.ReadAsync(s => s.Wakes[wake.Id]);
+            Assert.Contains("expired", timedOut.Outcome);
+            Assert.False(snapshot.Heads.ContainsKey(timedOut.Order));
+            var merged = next with { State = "merged" };
+            var result = await store.ExecuteAsync((engine, _) => {
+                engine.ObserveCiWakes(merged.Repo, merged.Pr, merged, WakeWatcher.Outcome(merged), started, snapshot.Heads, snapshot.Rearmed);
+                return engine.WakeStatus(wake.Id, Sessions);
+            }, wake.ExpiresAtUtc.AddSeconds(1));
+            Assert.Equal("cancelled", result.State);
+        } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
+    }
+
+    [Fact]
+    public void AHostCannotClaimAnExpiredCiResultBetweenTimerPasses() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var wake = engine.Wake(Ci(), Sessions);
+        engine.ChecksFinished(Green.Repo, Green.Pr, "Passed", Now);
+        var listed = Assert.Single(engine.WakesToDeliver(PcHost, 0).Items);
+        var expired = new CoordinationEngine(state, wake.ExpiresAtUtc);
+        Assert.Empty(expired.WakesToDeliver(PcHost, 0).Items);
+        Assert.Equal("wake-pickup-expired", Assert.Throws<CoordinationConflictException>(() =>
+            expired.RecordWakeDelivery(wake.Id, new("claim", "sending"), PcHost, listed.Order)).Message);
+        expired.ApplyWakes();
+        Assert.Equal("refused", expired.WakeStatus(wake.Id, Sessions).State);
     }
 
     [Theory]

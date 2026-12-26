@@ -16,7 +16,7 @@ public sealed partial class CoordinationEngine {
     // Recheck the claim and the exact due event inside the writer transaction. The host can have
     // claimed the input, or the session can have replaced it, while GitHub was being read.
     internal void ObserveCiWakes(string repo, int pr, PullRequestReadiness read, string? outcome, DateTimeOffset cutoff,
-        IReadOnlyDictionary<long, string> heads) {
+        IReadOnlyDictionary<long, string> heads, IReadOnlyDictionary<string, DateTimeOffset>? rearmed = null) {
         var closed = read.State is "merged" or "closed";
         var head = read is { State: "open", RecheckedAfterObservedHead: true, ChecksHeadSha: null }
             ? read.HeadSha : null;
@@ -24,7 +24,8 @@ public sealed partial class CoordinationEngine {
                      string.Equals(w.Repo, repo, StringComparison.OrdinalIgnoreCase)).ToArray()) {
             if (wake.DueAtUtc > cutoff) continue;
             // A rearmed wait has already fired once. Only a first close is a notification.
-            if (closed && heads.ContainsKey(wake.Order)) {
+            if (closed && (heads.ContainsKey(wake.Order) ||
+                rearmed is not null && rearmed.TryGetValue(wake.Id, out var first) && wake.DueAtUtc == first)) {
                 Close(wake with { Outcome = outcome }, "cancelled", "service");
                 continue;
             }

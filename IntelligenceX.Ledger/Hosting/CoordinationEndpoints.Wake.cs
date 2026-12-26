@@ -101,7 +101,7 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
     }
 
     private async Task ChecksAsync(CancellationToken stop) {
-        var (watched, heads) = await store.CiWatchesAsync(stop).ConfigureAwait(false);
+        var (watched, heads, rearmed) = await store.CiWatchesAsync(stop).ConfigureAwait(false);
         var transitions = await store.PrWatchAsync(engine => engine.WatchedPullRequestTransitions(), DateTimeOffset.UtcNow, stop)
             .ConfigureAwait(false);
         var subscriptions = transitions.ToHashSet();
@@ -125,7 +125,7 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
             if (!watched.Contains((repo, pr)) || outcome is null && heads.Count == 0) return;
             var cutoff = read.CheckedAtUtc < started ? read.CheckedAtUtc : started;
             await store.ExecuteAsync((engine, _) => {
-                engine.ObserveCiWakes(repo, pr, read, outcome, cutoff, heads);
+                engine.ObserveCiWakes(repo, pr, read, outcome, cutoff, heads, rearmed);
                 return 0;
             }, DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
         }, stop).ConfigureAwait(false);

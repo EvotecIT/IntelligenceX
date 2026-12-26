@@ -221,10 +221,11 @@ results without a recorded head remain available until replaced, cancelled or ex
 reserves room for the longest possible CI reason before claiming, so a nearly full inbox can defer
 a notice until the next hook.
 
-Before reverting to a writer that predates this behavior, drain or cancel CI waits that already fired
-and are waiting again after a push. The older writer treats them as first waits, which can restart
-the pickup window and emit a close notification. Upgraded clients use the result the writer actually
-grants, but only the upgraded writer enforces retirement.
+Before reverting to a writer that predates this behavior, drain or cancel both unsent CI results and
+waits that already fired and are waiting again after a push. The older writer stops checking due
+results for closure and treats rearmed waits as first waits, which can restart the pickup window
+and emit a close notification. Upgraded clients use the result the writer actually grants, but only
+the upgraded writer enforces retirement.
 
 One session may hold `ask.maximumWakes` waiting and due wakes, whatever other sessions on
 the machine hold. `wake_cancel` cancels one that hasn't started delivery. A Claude wake stays due until the owning

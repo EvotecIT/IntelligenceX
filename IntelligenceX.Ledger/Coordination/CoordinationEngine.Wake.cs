@@ -237,7 +237,7 @@ public sealed partial class CoordinationEngine {
                 Close(wake with { Outcome = "pr-notice-expired" }, "refused", "service");
             // The session may never open again, so a due wake gets the same time to be picked up as it had to fall due.
             else if (wake.Message is null && wake.State == "due" && wake.Delivery is null or { Stage: "held" } &&
-                wake.DueAtUtc is { } due && now - due >= TimeSpan.FromHours(state.Policy.Ask.WakeExpiryHours))
+                PickupExpired(wake))
                 Close(wake with { Outcome = "wake-not-picked-up" }, "refused", "service");
             else if (wake.Message is not null && wake.State == "due" && wake.Delivery is null or { Stage: "held" }) {
                 var reason = !MessageMachineEnabled(wake.MachineId) ? "target-machine-unavailable"
@@ -248,6 +248,9 @@ public sealed partial class CoordinationEngine {
                 WakeTable(wake).Remove(wake.Id);
         }
     }
+
+    private bool PickupExpired(CoordinationWake wake) =>
+        wake.DueAtUtc is { } due && now - due >= TimeSpan.FromHours(state.Policy.Ask.WakeExpiryHours);
 
     private static string Minutes(TimeSpan span) => span.TotalMinutes < 120
         ? Math.Round(span.TotalMinutes).ToString(System.Globalization.CultureInfo.InvariantCulture) + " minutes"
@@ -260,7 +263,7 @@ public sealed partial class CoordinationEngine {
         var occupiedCodexSessions = state.Wakes.Values.Where(w => w.MachineId == caller.MachineId && CodexWakeOccupiesQueue(w))
             .Select(w => w.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return WakePage(state.Wakes.Values.Where(w => w.Order > afterOrder && w.State == "due" && w.MachineId == caller.MachineId &&
-            !_deferredWatches.Contains(w.Id) && (sessionId is null || w.MatchesSession(sessionId)) &&
+            !_deferredWatches.Contains(w.Id) && (w.Pr is null || !PickupExpired(w)) && (sessionId is null || w.MatchesSession(sessionId)) &&
             (w.Provider != "codex" || !occupiedCodexSessions.Contains(w.SessionId)) &&
             w.Delivery is null or { Stage: "held" }));
     }
@@ -377,6 +380,7 @@ public sealed partial class CoordinationEngine {
             // otherwise prove that it never printed the replacement.
             Require(expectedOrder is null || expectedOrder == wake.Order, "wake-order-changed");
             if (current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id) return wake;
+            Require(wake.Pr is null || !PickupExpired(wake), "wake-pickup-expired");
             Require(wake.Message is null || wake.ExpiresAtUtc > now, "message-delivery-expired");
             Require(wake.Message is null || NoticeAllowed(wake),
                 "discussion-paused");
