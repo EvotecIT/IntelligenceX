@@ -115,8 +115,14 @@ public sealed partial class CoordinationEngine {
     /// <summary>Reads one wake for its owner, the host that delivers it, or an operator.</summary>
     public CoordinationWake WakeStatus(string id, CoordinationPrincipal caller) {
         Require(state.Wakes.TryGetValue(id, out var wake) && WakeVisible(wake, caller), "wake-not-found");
-        return WakeDeliveryView(wake);
+        return StatusOnly(WakeDeliveryView(wake));
     }
+
+    // Only the authorized delivery page and the claiming host's pickup feed need the exact
+    // generated text. A machine-scoped status lookup must remain safe after settlement too.
+    private static CoordinationWake StatusOnly(CoordinationWake wake) =>
+        wake.Id.StartsWith("feed-", StringComparison.Ordinal) && wake.Prompt.StartsWith("Read project_changes for ", StringComparison.Ordinal)
+            ? wake with { Prompt = "Project change subscription." } : wake;
 
     private bool WakeVisible(CoordinationWake wake, CoordinationPrincipal caller) =>
         caller.Role == "operator" || caller.Id == wake.Owner || caller.Role == "host" &&
@@ -163,7 +169,20 @@ public sealed partial class CoordinationEngine {
     // Per transaction only. Re-evaluate the current catalog before each delivery or claim.
     private readonly HashSet<string> _deferredWatches = new(StringComparer.Ordinal);
 
-    internal void DeferProjectWatch(CoordinationWake wake) => _deferredWatches.Add(wake.Id);
+    internal void DeferProjectWatch(CoordinationWake wake) {
+        _deferredWatches.Add(wake.Id);
+        if (wake.State == "due" && state.PendingProjectWatches is { } watches &&
+            watches[wake.Id] is { DeferredSince: null } current)
+            watches[wake.Id] = current with { DeferredSince = now };
+    }
+
+    internal void ResumeProjectWatch(CoordinationWake wake) {
+        if (state.PendingProjectWatches is not { } watches ||
+            watches[wake.Id] is not { DeferredSince: { } since } current) return;
+        watches[wake.Id] = current with { DeferredSince = null };
+        if (wake.State == "due" && wake.DueAtUtc is { } due && now > since)
+            state.Wakes[wake.Id] = wake with { DueAtUtc = due + (now - since) };
+    }
 
     internal void RevokeProjectWatch(CoordinationWake wake) =>
         Close(wake with { Prompt = "Project watch cancelled.", Outcome = null }, "cancelled", "service");
@@ -240,19 +259,24 @@ public sealed partial class CoordinationEngine {
             w.Delivery is null or { Stage: "held" }));
     }
 
+    private static bool MayObservePickup(CoordinationState state, CoordinationPrincipal caller, CoordinationWake wake) =>
+        wake.Message is not null || state.PendingProjectWatches?.GetValueOrDefault(wake.Id) is not { } watch ||
+        caller.AllowsProject(watch.Project);
+
     /// <summary>Reads queued Codex wakes this host may confirm by observing the recipient's history.</summary>
     internal static CoordinationWakePage WakesAwaitingCodexPickup(CoordinationState state, CoordinationPrincipal caller, long afterOrder) {
         Require(caller.Role == "host", "wakes-role-denied");
         return WakePage(state.Wakes.Values.Concat(state.ThreadMessages.Values).Where(w => w.Order > afterOrder &&
             w.MachineId == caller.MachineId && (w.Message is null || caller.AllowsProject(w.Message.Project)) &&
-            w.Delivery?.Host == caller.Id && CodexWakeAwaitingPickup(w)).Select(WakeDeliveryView));
+            w.Delivery?.Host == caller.Id && MayObservePickup(state, caller, w) && CodexWakeAwaitingPickup(w)).Select(WakeDeliveryView));
     }
 
     internal static CoordinationWakePage WakesAwaitingClaudePickup(CoordinationState state, CoordinationPrincipal caller, long? beforeOrder, string session) {
         Require(caller.Role == "host", "wakes-role-denied");
         // The latest Stop hook is most likely to confirm recently submitted wakes.
         return WakePage(state.Wakes.Values.Where(w => (beforeOrder is null || w.Order < beforeOrder) && w.MachineId == caller.MachineId &&
-            w.Delivery?.Host == caller.Id && w.MatchesSession(session) && ClaudeWakeAwaitingObservation(w)).Select(WakeDeliveryView), newestFirst: true);
+            w.Delivery?.Host == caller.Id && MayObservePickup(state, caller, w) &&
+            w.MatchesSession(session) && ClaudeWakeAwaitingObservation(w)).Select(WakeDeliveryView), newestFirst: true);
     }
 
     internal static CodexArchiveGuard CodexArchiveGuardFor(CoordinationState state, CoordinationPrincipal caller, Guid threadId) {
@@ -297,7 +321,7 @@ public sealed partial class CoordinationEngine {
     /// <summary>Starts or records one wake delivery by the host on the session's machine. A sending or uncertain attempt is
     /// never restarted; only a negative observation (not-submitted) or a pre-send hold permits a new attempt id.</summary>
     public CoordinationWake RecordWakeDelivery(string id, CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) =>
-        RecordSessionDelivery(state.Wakes, id, command, caller);
+        StatusOnly(RecordSessionDelivery(state.Wakes, id, command, caller));
 
     internal CoordinationWake RecordThreadMessageDelivery(string id, CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) =>
         RecordSessionDelivery(state.ThreadMessages, id, command, caller);

@@ -16,7 +16,9 @@ public sealed partial class CoordinationStore {
         var session = CoordinationSessions.Native(watch.Provider, watch.Session);
         var identity = JsonSerializer.SerializeToUtf8Bytes(new { caller.Id, watch.Provider, session, scope, watch.Key });
         var consumer = "feed-" + Convert.ToHexStringLower(SHA256.HashData(identity));
-        var prefix = consumer + "-" + watch.After.ToString(System.Globalization.CultureInfo.InvariantCulture) + "-";
+        // A retained status or receipt may expose the id. Keep the cursor out of it.
+        var prefix = "feed-" + Convert.ToHexStringLower(SHA256.HashData(
+            JsonSerializer.SerializeToUtf8Bytes(new { consumer, watch.After }))) + "-";
         string WakeId(int cycle) => prefix + cycle.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var id = WakeId(watch.Cycle);
         // The destination sees only its own selectors. A contributor cannot inject instructions into a wake.
@@ -63,14 +65,16 @@ public sealed partial class CoordinationStore {
             """, row => (Id: row.GetString(0), Order: row.GetInt64(1), Project: row.GetString(2), Changed: row.GetBoolean(3)),
             new Dictionary<string, object?> { ["tick"] = tick ? 1 : 0 }, cancellationToken: token);
         foreach (var item in pending) {
-            if (state.PendingProjectWatches?.Contains(item.Id) == true && state.Wakes.TryGetValue(item.Id, out var wake)) {
+            if (state.PendingProjectWatches?.ContainsKey(item.Id) == true && state.Wakes.TryGetValue(item.Id, out var wake)) {
                 if (wake.State is "waiting" or "due" && wake.Delivery is null or { Stage: "held" }) {
                     if (!engine.WatchAuthorized(wake.Owner, wake.MachineId, item.Project)) {
                         if (!engine.RepositoryCatalogAvailable && engine.ExplicitRepositoryProjects?.ContainsKey(item.Project) != true)
                             engine.DeferProjectWatch(wake);
                         else engine.RevokeProjectWatch(wake);
+                    } else {
+                        engine.ResumeProjectWatch(wake);
+                        if (item.Changed && wake.State == "waiting" && wake.Order == item.Order) engine.ProjectChanged(wake);
                     }
-                    else if (item.Changed && wake.State == "waiting" && wake.Order == item.Order) engine.ProjectChanged(wake);
                 }
                 continue;
             }

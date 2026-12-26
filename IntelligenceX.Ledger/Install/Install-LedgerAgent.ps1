@@ -388,6 +388,34 @@ function Switch-Version([string]$Version, [string]$Previous) {
     Remove-OldVersions @((Split-Path $Version -Leaf), $Previous)
 }
 
+function Get-LedgerClientReferences([string[]]$ClientFiles) {
+    foreach ($file in $ClientFiles) {
+        if (Test-Path -LiteralPath $file -PathType Leaf -ErrorAction Stop) {
+            $content = [IO.File]::ReadAllText($file)
+            if ([IO.Path]::GetExtension($file) -ne '.json') {
+                # TOML allows both literal and escaped strings. Preserve both interpretations.
+                $content.Replace('\', '/')
+                $content.Replace('\\', '\').Replace('\', '/')
+                continue
+            }
+            # Decode the client's JSON first, including escaped Unicode and path separators.
+            $document = [System.Text.Json.JsonDocument]::Parse($content)
+            try {
+                $nodes = [Collections.Generic.Stack[System.Text.Json.JsonElement]]::new()
+                $nodes.Push($document.RootElement)
+                while ($nodes.Count) {
+                    $node = $nodes.Pop()
+                    switch ($node.ValueKind) {
+                        'Object' { foreach ($property in $node.EnumerateObject()) { $nodes.Push($property.Value) } }
+                        'Array' { foreach ($entry in $node.EnumerateArray()) { $nodes.Push($entry) } }
+                        'String' { $node.GetString().Replace('\', '/') }
+                    }
+                }
+            } finally { $document.Dispose() }
+        }
+    }
+}
+
 # Keeps the named versions and removes the rest. A folder that a running process uses (an MCP server of a
 # session that is still open) is left whole for a later install to remove. Matching on command lines covers
 # both an executable started from the folder and a dll hosted by dotnet, as on macOS and Linux.
@@ -401,29 +429,7 @@ function Remove-OldVersions([string[]]$Keep, [string[]]$ClientFiles) {
             (Join-Path $claudeHome '.claude.json'), (Join-Path $claudeHome 'settings.json'))
     }
     try {
-        $references = @(foreach ($file in $ClientFiles) {
-            if (Test-Path -LiteralPath $file -PathType Leaf -ErrorAction Stop) {
-                $content = [IO.File]::ReadAllText($file)
-                if ([IO.Path]::GetExtension($file) -ne '.json') {
-                    $content.Replace('\\', '\').Replace('\', '/')
-                    continue
-                }
-                # Decode the client's JSON first, including escaped Unicode and path separators.
-                $document = [System.Text.Json.JsonDocument]::Parse($content)
-                try {
-                    $nodes = [Collections.Generic.Stack[System.Text.Json.JsonElement]]::new()
-                    $nodes.Push($document.RootElement)
-                    while ($nodes.Count) {
-                        $node = $nodes.Pop()
-                        switch ($node.ValueKind) {
-                            'Object' { foreach ($property in $node.EnumerateObject()) { $nodes.Push($property.Value) } }
-                            'Array' { foreach ($entry in $node.EnumerateArray()) { $nodes.Push($entry) } }
-                            'String' { $node.GetString().Replace('\\', '\').Replace('\', '/') }
-                        }
-                    }
-                } finally { $document.Dispose() }
-            }
-        })
+        $references = @(Get-LedgerClientReferences $ClientFiles)
     } catch {
         Write-Host "Kept old versions because client configuration could not be checked."
         return

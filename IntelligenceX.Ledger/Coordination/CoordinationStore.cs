@@ -297,10 +297,10 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 var result = command(engine, state, archivedEntry);
                 if (projectWatch is not null && result is CoordinationWake { State: "waiting" } watch) {
                     await SaveProjectWatchAsync(tx, watch, projectWatch, ct);
-                    (state.PendingProjectWatches ??= []).Add(watch.Id);
+                    (state.PendingProjectWatches ??= []).TryAdd(watch.Id, new(projectWatch.Project));
                 }
                 if (state.PendingProjectWatches is { } pendingWatches) {
-                    foreach (var id in pendingWatches.ToArray()) {
+                    foreach (var id in pendingWatches.Keys.ToArray()) {
                         if (state.Wakes.TryGetValue(id, out var item) && item.State is not ("delivered" or "cancelled" or "refused"))
                             continue;
                         // Retire authorization and the compatibility marker in the same transaction. An

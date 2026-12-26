@@ -43,7 +43,7 @@ public sealed class LedgerCoordinationBackupTests(ITestOutputHelper output) {
             await restored.InitializeAsync();
             if (granted) {
                 Assert.Equal(original, await restored.ReadAsync(s => s.Wakes[original.Id]));
-                Assert.Equal(original.Id, Assert.Single((await restored.ReadAsync(s => s.PendingProjectWatches))!));
+                Assert.Equal(original.Id, Assert.Single((await restored.ReadAsync(s => s.PendingProjectWatches))!).Key);
             } else {
                 Assert.Equal("cancelled", await restored.ReadAsync(s => s.Wakes[original.Id].State));
             }

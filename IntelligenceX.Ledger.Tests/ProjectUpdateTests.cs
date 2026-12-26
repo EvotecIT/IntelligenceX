@@ -127,6 +127,9 @@ public sealed class ProjectUpdateTests {
             await Assert.ThrowsAsync<CoordinationConflictException>(() => store.WatchProjectAsync(caller, next, now, default));
             await store.ExecuteAsync((engine, _) => engine.CancelWake(first.Id, caller), now);
             Assert.Equal("cancelled", (await store.WatchProjectAsync(caller, watch, now, default)).State);
+            var retained = await store.ExecuteAsync((e, _) =>
+                e.WakeStatus(first.Id, host with { Id = "replacement", Projects = [] }), now);
+            Assert.DoesNotContain("sample", retained.Prompt);
             var second = await store.WatchProjectAsync(caller, next, now, default);
             Assert.NotEqual(first.Id, second.Id);
             Assert.Equal("waiting", second.State);

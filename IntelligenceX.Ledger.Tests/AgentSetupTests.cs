@@ -285,7 +285,9 @@ public sealed class AgentSetupTests : IDisposable {
         // the process runs from a host outside the folder and names a file inside it.
         var registered = Path.Combine(Folder("registered-José"), "server.dll");
         var client = Path.Combine(_root, "client.json");
-        File.WriteAllText(client, System.Text.Json.JsonSerializer.Serialize(new { args = new[] { registered } }));
+        File.WriteAllText(client, System.Text.Json.JsonSerializer.Serialize(new {
+            args = new[] { registered, @"\\server\share\versions\old\server.dll" }
+        }));
         Assert.Contains(@"Jos\u00E9", File.ReadAllText(client));
         var toml = Path.Combine(_root, "config.toml");
         File.WriteAllText(toml, "command = '" + Path.Combine(Folder("toml"), "server.dll") + "'");
@@ -298,7 +300,10 @@ public sealed class AgentSetupTests : IDisposable {
             // Loads only the function from the script, so nothing else in it runs.
             var command = $$"""
                 $ast = [System.Management.Automation.Language.Parser]::ParseFile('{{script.Replace("'", "''")}}', [ref]$null, [ref]$null)
-                $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Remove-OldVersions' }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+                $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -in 'Remove-OldVersions','Get-LedgerClientReferences' }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+                if (@(Get-LedgerClientReferences '{{client.Replace("'", "''")}}') -cnotcontains '//server/share/versions/old/server.dll') {
+                    throw 'Lost the network share prefix.'
+                }
                 $Versions = '{{versions.Replace("'", "''")}}'
                 Remove-OldVersions @('current', 'previous') -ClientFiles @('{{client.Replace("'", "''")}}','{{toml.Replace("'", "''")}}')
                 """;

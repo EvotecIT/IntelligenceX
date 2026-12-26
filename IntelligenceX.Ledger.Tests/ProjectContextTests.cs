@@ -131,10 +131,22 @@ public sealed class ProjectContextTests : IDisposable {
         await Assert.ThrowsAsync<CoordinationConflictException>(() => store.ExecuteAsync((e, _) =>
             e.RecordWakeDelivery(first.Id, new("attempt", "sending"), host), _clock.Now));
         Assert.Equal("due", await store.ReadAsync(s => s.Wakes[first.Id].State));
+        // A timer sweep during a long outage cannot spend the remaining pickup window.
+        _clock.Now += TimeSpan.FromDays(4);
+        await store.ApplyTimersAsync(_clock.Now, default);
         Save(definition);
         _clock.Now += TimeSpan.FromMinutes(1);
+        await store.ApplyTimersAsync(_clock.Now, default);
         var resumed = Assert.Single(await store.ExecuteAsync((e, _) => e.WakesToDeliver(host, 0).Items, _clock.Now));
         Assert.Equal(first.Id, resumed.Id);
+        Assert.Contains("example/dynamic", resumed.Prompt);
+        Assert.Equal(_clock.Now.AddMinutes(-1), resumed.DueAtUtc);
+        await store.ApplyTimersAsync(_clock.Now.AddHours(policy.Ask.WakeExpiryHours).AddMinutes(-1), default);
+        Assert.Equal("refused", await store.ReadAsync(s => s.Wakes[first.Id].State));
+        var replacement = host with { Id = "replacement", Projects = [] };
+        var retained = await store.ExecuteAsync((e, _) => e.WakeStatus(first.Id, replacement),
+            _clock.Now.AddHours(policy.Ask.WakeExpiryHours));
+        Assert.DoesNotContain("example/dynamic", retained.Prompt);
     }
 
     [Fact]
