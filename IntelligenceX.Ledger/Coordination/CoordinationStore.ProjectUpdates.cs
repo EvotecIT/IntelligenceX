@@ -12,7 +12,10 @@ public sealed partial class CoordinationStore {
             caller.Role == "client" && caller.RequesterId is null && caller.AllowsProject(project)), "project-required-or-denied");
         var key = caller.ProjectKeyForSubmission(project);
         // Keep history attached to a repository when the catalog changes its short identifier.
-        return caller.RepositoryAliases?.FirstOrDefault(pair => pair.Value == key).Key ?? key;
+        var repository = caller.RepositoryAliases?.FirstOrDefault(pair => pair.Value == key).Key;
+        Require(caller.RepositoryCatalogAvailable || repository is not null &&
+            caller.ExplicitRepositoryProjects?.GetValueOrDefault(repository) == key, "project-directory-unavailable");
+        return repository ?? key;
     }
 
     private static bool ValidText(string? value, int maximum) =>
@@ -88,6 +91,7 @@ public sealed partial class CoordinationStore {
         if (consumer is not null) {
             var receipt = await db.ExecuteScalarAsync("""
                 SELECT revision FROM project_receipts WHERE project=@project AND principal=@principal AND consumer=@consumer
+                    AND updated >= unixepoch('now','-90 days')
                 """, new Dictionary<string, object?> { ["project"] = project, ["principal"] = caller.Id, ["consumer"] = consumer }, token);
             after = Math.Max(after, Convert.ToInt64(receipt, CultureInfo.InvariantCulture));
         }

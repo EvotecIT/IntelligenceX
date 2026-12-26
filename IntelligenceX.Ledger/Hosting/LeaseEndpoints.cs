@@ -30,7 +30,8 @@ internal static class LeaseEndpoints {
             if (status.Reporter == "reporter-silent") return "load-unknown";
             // A probe is optional. Before the first sample (including bootstrap) enforce configured slots and
             // reservations only. Once telemetry exists, its loss must not look like additional capacity.
-            if (status.Probe is { SampledAtUtc: null, Reason: "not-reported" or "not-configured" }) return null;
+            if (status.Resources is { HasLoadHistory: false } && status.Probe is { State: "unavailable",
+                SampledAtUtc: null, Reason: "not-reported" or "not-configured" or "transport-unavailable" or "pairing-pending" }) return null;
             return status.Resources is null or { Reason: "load-unknown" } ? "load-unknown" : null;
         } catch (Exception error) when (error is not OperationCanceledException) {
             return "load-unknown";

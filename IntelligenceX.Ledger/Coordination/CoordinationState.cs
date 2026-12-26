@@ -29,6 +29,10 @@ public sealed record CoordinationState {
     public Dictionary<string, CoordinationQuestion> Questions { get; init; } = [];
     /// <summary>Sessions waiting to be woken once, by wake id. Closed wakes are dropped after the retention period.</summary>
     public Dictionary<string, CoordinationWake> Wakes { get; init; } = [];
+    // Legacy writers reject unknown projection fields. Keep them from treating an outstanding
+    // project subscription as an ordinary timer without checking access to the project.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public HashSet<string>? PendingProjectWatches { get; set; }
     // Stored separately so an older agent or writer can never reinterpret a message as an ordinary wake.
     internal Dictionary<string, CoordinationWake> ThreadMessages { get; set; } = [];
     // Keep discussions outside the strict legacy projection. Most commands never need their contents.

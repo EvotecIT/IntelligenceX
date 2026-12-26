@@ -11,7 +11,7 @@ public sealed record ProjectReceipt(string Project, string Consumer, long Revisi
 
 /// <summary>One wake on an update or a requested timeout, whichever comes first.</summary>
 public sealed record ProjectWatch(string Project, long After, double TimeoutMinutes, string Provider, string Session,
-    string? Key = null, string? Address = null);
+    string? Key = null, string? Address = null, int Cycle = 0);
 
 public sealed partial class LedgerReadClient {
     public Task<CoordinationWake> WatchProjectAsync(ProjectWatch watch, CancellationToken token = default) =>

@@ -95,7 +95,8 @@ Choose an expiry in the next 90 days. Replace the illustrative timestamp before 
 - `ix_ask.question(project, question, commit)` checks for one current exact answer.
   A conflict returns the alternatives. On a miss the default is to return without starting work.
   After checking maintained evidence, an authorized caller may supply `delegate=true`, a stable
-  request ID, branch and commit for a quick ask. Normal routing, permissions and costs apply.
+  request ID, branch, commit and either `capability` or `machine` for a quick ask.
+  Normal routing, permissions and costs apply.
   Share the resulting verified answer explicitly if appropriate.
 
 For ongoing work, read `project_changes` with a stable `consumer` per project and reader.
@@ -106,7 +107,9 @@ A new reader starts at zero. Resync after a long absence or a restore.
 Use `project_watch` with the project, last processed `after`, optional key, `timeoutMinutes`
 and `apply=true`. The current session receives one notice on a matching update or timeout.
 Both client and host need project access. Reuse the same arguments on retry. Inspect or cancel
-with `wake_status` or `wake_cancel`. Read the new data and advance the cursor before rearming.
+with `wake_status` or `wake_cancel`. Read the new data before rearming. If the cursor is
+unchanged after delivery or cancellation, increment `cycle` by one, starting from zero.
+Use zero again when the cursor advances. Never rearm an uncertain delivery.
 The notice contains the selection, never another contributor's instructions.
 
 Each project allows 2,048 active keys and 8,192 retained keys. Inactive records become
@@ -152,6 +155,15 @@ Use one active writer. Stop it, disable automatic restarts and use the native st
 verify the data, credentials, endpoints, pending deliveries and grants before resuming.
 The restored coordination policy starts paused. Never resubmit an uncertain external action.
 
+Before downgrading to a writer without project watches, pause new registrations at the
+clients. Let pending watches finish or cancel each unstarted watch with `wake_cancel`.
+Reconcile uncertain deliveries first. On a stopped backup, inspect the pending IDs with
+`SELECT json_extract(json, '$.pendingProjectWatches') FROM coordination_state WHERE id=1`
+in the coordination database. Continue only when this returns NULL. Older writers reject
+the projection while this field is present. If necessary restart the watch-aware version
+to finish reconciliation. Never remove the field by hand. During restore the destination
+writer checks pending subscriptions against its configured principals before delivery.
+
 An optional `writerFence` in service settings provides an additional startup check during
 **supervised** transfer. Use it only with a single shared file whose storage enforces coherent
 exclusive opens across every participating host. Test the storage first. Give each writer a
@@ -163,10 +175,19 @@ The service holds the file open exclusively while running.
 dotnet IntelligenceX.Ledger.dll writer-transfer --config /private/service.json --to writer-b --epoch 1
 ```
 
-Preview with the stopped owner's configuration. Add `--apply` after fencing the old service
+Record the current and proposed owner and epoch in the private recovery log before
+transfer. Preview with the stopped owner's configuration. Add `--apply` after fencing the old service
 and verifying the target restore. Start the new owner with its own configuration. Confirm
 health from clients and verify that the previous owner cannot start. A transfer increments
 the epoch. Use the current owner and epoch for any later transfer. A missing permit, stale
 epoch or unreachable share must stop the procedure. Never use synchronized file copies
 or automatic promotion on network timeout. The file cannot establish backup freshness
 or guarantee exclusion after storage loses a lock. Keep independent operator fencing in place.
+
+If a transfer leaves a malformed permit, keep every writer stopped and independently
+fenced. Disable restarts and verify exclusive storage access. Preserve the damaged file,
+reconcile the databases and transfer log, and choose one verified owner. With all
+writers still stopped, provision the private permit again using the initial format and
+an epoch greater than every recorded or attempted epoch. If the highest epoch or the
+owner is uncertain, stop recovery. Verify the permit with a transfer preview from the
+chosen owner, start only that writer and check health before restoring its supervisor.

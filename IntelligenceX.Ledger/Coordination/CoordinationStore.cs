@@ -12,6 +12,9 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     private readonly SemaphoreSlim _gate = new(1, 1);
     private FileStream? _writerLease;
     private DateTimeOffset _nextDiscussionSweep;
+    // A verified, offline restore has no target credentials yet. Preserve subscriptions for
+    // the destination writer to check before offering any delivery.
+    internal bool StagingRestore { get; init; }
     internal string? LocalAskMachine { get; init; }
     internal IReadOnlyDictionary<string, string>? LocalRepositoryAliases { get; init; }
     internal Context.ProjectContextService? ProjectContext { get; init; }
@@ -285,16 +288,22 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null),
                     ModelCatalogs = ModelCatalogs(now)
                 };
-                if (!preview && (checkProjectWatches || state.Wakes.Values.Any(w => w.Id.StartsWith("feed-", StringComparison.Ordinal)
-                    && w.State is "waiting" or "due" && w.Delivery is null or { Stage: "held" })))
+                if (!preview && !StagingRestore && (checkProjectWatches || state.PendingProjectWatches is not null))
                     await CheckProjectWatchesAsync(tx, state, engine, checkProjectWatches, ct);
                 if (sweep && discussions != "{}") engine.SweepDiscussions();
                 // A preview runs on its own copy and leaves the live state, and so every row written from it, unchanged.
                 if (!preview) engine.PreserveBranchRepositoryIdentities();
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));
                 var result = command(engine, state, archivedEntry);
-                if (projectWatch is not null && result is CoordinationWake { State: "waiting" } watch)
+                if (projectWatch is not null && result is CoordinationWake { State: "waiting" } watch) {
                     await SaveProjectWatchAsync(tx, watch, projectWatch, ct);
+                    (state.PendingProjectWatches ??= []).Add(watch.Id);
+                }
+                if (state.PendingProjectWatches is { } pendingWatches) {
+                    pendingWatches.RemoveWhere(id => !state.Wakes.TryGetValue(id, out var item) ||
+                        item.State is "delivered" or "cancelled" or "refused");
+                    if (pendingWatches.Count == 0) state.PendingProjectWatches = null;
+                }
 
                 if (askTitle is not null) {
                     var args = new Dictionary<string, object?> { ["request"] = requestId, ["title"] = askTitle };

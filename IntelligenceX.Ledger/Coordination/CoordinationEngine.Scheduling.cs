@@ -185,8 +185,10 @@ public sealed partial class CoordinationEngine {
                 var waiting = work with { Reason = reason, Blocker = diagnostic };
                 state.Work[r.Id] = waiting;
                 NotifyBlocked(waiting);
-                // Ready work cannot repeatedly bypass an earlier conflicting request, including an exclusive benchmark.
-                foreach (var candidate in candidates) blocked.Add(candidate.Id);
+                // Reserve the queue position for capacity conflicts. A policy hold that cannot clear
+                // by freeing capacity should still let a light request progress on that host.
+                foreach (var candidate in candidates)
+                    if (!LoadHeld(r, candidate.Id)) blocked.Add(candidate.Id);
                 continue;
             }
             var assignee = needsWorker ? workers.FirstOrDefault(w => w.MachineId == machine.Id) : null;

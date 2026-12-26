@@ -41,6 +41,19 @@ public sealed class CoordinationLongRunningGrantTests {
         Assert.Equal(1, state.Work[queued.Request.Id].Generation);
     }
 
+    [Fact]
+    public void LoadHeldBuildLeavesRoomForALightHelperOnTheSameMachine() {
+        var state = CreateState();
+        var engine = At(state, 1);
+        var host = state.Hosts["helper-host"];
+        engine.ObserveHost(host with { ObservedAtUtc = Now.AddSeconds(1), LoadHold = "memory-pressure" }, HelperHost);
+        var build = Help("build") with { Kind = "build", ReturnTo = null, RequiredProvider = null, Resources = new(BuildSlots: 1, CpuUnits: 1) };
+        Assert.Equal("machine-busy", engine.Submit(build, Requester).Reason);
+        var light = Help("light") with { Resources = new(AgentSlots: 1, CpuUnits: 1) };
+        Assert.Equal("admitted", engine.Submit(light, Requester).State);
+        Assert.Equal("queued", state.Work["build"].State);
+    }
+
     private static (CoordinationState State, CoordinationWork Work) StartedHelper() {
         var state = CreateState();
         var e = new CoordinationEngine(state, Now);

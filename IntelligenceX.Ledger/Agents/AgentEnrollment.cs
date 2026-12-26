@@ -76,7 +76,7 @@ internal static class AgentEnrollment {
         }
         var host = Principal("host", machine + "-host");
         var sessions = Principal("client", machine + "-sessions");
-        var serialized = configuration.ToJsonString(Indented);
+        var serialized = changed ? configuration.ToJsonString(Indented) : string.Empty;
         if (principals.Count > Coordination.CoordinationConfiguration.MaximumPrincipals ||
             System.Text.Encoding.UTF8.GetByteCount(serialized) > Coordination.CoordinationConfiguration.MaximumConfigurationBytes)
             throw new InvalidOperationException("Enrollment would exceed service configuration limits.");

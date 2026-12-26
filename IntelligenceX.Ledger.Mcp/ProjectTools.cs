@@ -36,14 +36,14 @@ public sealed class ProjectTools(LedgerReadClient client, LocalRoute? localRoute
         CancellationToken token = default) => client.ProjectFeedAsync(project, consumer, key, after, token: token);
 
     [McpServerTool(Name = "project_watch", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Wake this session once on project changes after a revision or at the requested timeout (up to 7 days). Optional key limits the subscription. Same session, scope and cursor reuse one wake. Use wake_status or wake_cancel with returned id. Requires apply=true.")]
+    [Description("Wake this session once on project changes after a revision or at the requested timeout (up to 7 days). Optional key limits the subscription. Retries reuse one wake. After delivery or cancellation at an unchanged cursor increment cycle by one. Reset cycle to zero when after changes. Use wake_status or wake_cancel with returned id. Requires apply=true.")]
     public Task<CoordinationWake> Watch(string project, long after, double timeoutMinutes, string? key = null,
-        string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, bool apply = false,
+        string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, bool apply = false, int cycle = 0,
         CancellationToken token = default) {
         if (!apply) throw new ArgumentException("Set apply=true to register a wake.");
         var (provider, session) = CoordinationTools.RerouteSession(sessionId, sessionProvider);
         return CoordinationTools.CommandAsync(client.WatchProjectAsync(new(project, after, timeoutMinutes, provider, session,
-            key, sessionAddress), token));
+            key, sessionAddress, cycle), token));
     }
 
     [McpServerTool(Name = "project_ack", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -53,9 +53,9 @@ public sealed class ProjectTools(LedgerReadClient client, LocalRoute? localRoute
             throw new ArgumentException("Set apply=true to advance the subscription.");
 
     [McpServerTool(Name = "question", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Look up an exact project question and optional full lowercase commit. Use brief for live facts and knowledge_search for enrolled documents. No model by default. Only with authorized delegate=true, an explicit id, branch and commit, submit a quick ask on a miss. Never delegate a conflicting answer automatically.")]
+    [Description("Look up an exact project question and optional full lowercase commit. Use brief for live facts and knowledge_search for enrolled documents. No model by default. Only with authorized delegate=true, an explicit id, branch, commit and either machine or capability, submit a quick ask on a miss. Never delegate a conflicting answer automatically.")]
     public async Task<object> Question(string project, string question, string? commit = null, bool @delegate = false,
-        string? id = null, string? branch = null, string? machine = null, string? provider = null,
+        string? id = null, string? branch = null, string? machine = null, string? provider = null, string? capability = null,
         string? sessionId = null, string? sessionProvider = null, CancellationToken token = default) {
         var matches = await client.ProjectFeedAsync(project, question: question, commit: commit, token: token).ConfigureAwait(false);
         if (matches.Items.Length == 1) return new { state = "reference", answer = matches.Items[0] };
@@ -63,7 +63,9 @@ public sealed class ProjectTools(LedgerReadClient client, LocalRoute? localRoute
         if (!@delegate) return new { state = "unanswered", next = "knowledge_search or ask_preview" };
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(branch) || commit is null)
             throw new ArgumentException("A stable request id, branch and commit are required for delegation.");
-        var work = await new AskTools(client, localRoute).Ask(question, machine, provider, "quick", id: id,
+        if (string.IsNullOrWhiteSpace(machine) && string.IsNullOrWhiteSpace(capability))
+            throw new ArgumentException("Select a machine or routing capability for delegation.");
+        var work = await new AskTools(client, localRoute).Ask(question, machine, provider, "quick", capability: capability, id: id,
             project: project, branch: branch, commit: commit, sessionId: sessionId, sessionProvider: sessionProvider, token: token)
             .ConfigureAwait(false);
         return new { work.Request.Id, work.State, work.Machine, work.Provider, work.Blocker };

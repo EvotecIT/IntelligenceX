@@ -67,6 +67,71 @@ public sealed class ProjectUpdateTests {
         } finally { Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task MissingCatalogCannotForkAnExistingFeedByShortName() {
+        var root = LedgerTestPaths.NewDirectory("alias-feed");
+        Directory.CreateDirectory(root);
+        var aliases = new Dictionary<string, string> { ["org/widget"] = "widget" };
+        var caller = new CoordinationPrincipal("client", "client", "", ["widget"]) { RepositoryAliases = aliases };
+        var offline = caller with { RepositoryAliases = null, RepositoryCatalogAvailable = false };
+        var now = DateTimeOffset.UtcNow;
+        try {
+            using var store = new CoordinationStore(Path.Combine(root, "store.db"), new(1, [new("node", 1, 1, 1, 512, ["test"])]));
+            await store.InitializeAsync();
+            var update = new ProjectUpdate("widget", "build", "task", "value", "guide", 0, now.AddHours(1));
+            var first = await store.UpdateProjectAsync(caller, update, now, default);
+            await Assert.ThrowsAsync<CoordinationConflictException>(() => store.UpdateProjectAsync(offline, update, now, default));
+            await Assert.ThrowsAsync<CoordinationConflictException>(() =>
+                store.ProjectFeedAsync(offline, "widget", null, null, 0, null, null, now, default));
+            var pinned = offline with { RepositoryAliases = aliases, ExplicitRepositoryProjects = aliases };
+            var page = await store.ProjectFeedAsync(pinned, "widget", null, null, 0, null, null, now, default);
+            Assert.Equal(first, Assert.Single(page.Items));
+        } finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task QuestionCanDelegateOnAMissByCapabilityAlone() {
+        var secret = new string('a', 32);
+        await CoordinationHttpTests.WithService(new() {
+            InitialPolicy = new(1, [new("node", 2, 1, 4, 4096, ["test"], AllowedCreateProviders: ["codex"])]),
+            Principals = [new("client", "client", secret, ["sample"], "node")]
+        }, async (endpoint, _, token) => {
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, secret));
+            var tools = new ProjectTools(client);
+            var work = await tools.Question("sample", "What changed?", new string('a', 40), true, "question-1", "main",
+                capability: "test", provider: "codex", sessionId: "thread-a", sessionProvider: "codex", token: token);
+            Assert.Equal("question-1", JsonSerializer.SerializeToElement(work).GetProperty("Id").GetString());
+        });
+    }
+
+    [Fact]
+    public async Task WatchTimeoutAllowsOneExplicitRenewalAtTheSameRevision() {
+        var root = LedgerTestPaths.NewDirectory("watch-cycle");
+        Directory.CreateDirectory(root);
+        var policy = new CoordinationPolicy(1, [new("node", 1, 1, 1, 512, ["test"])]);
+        var caller = new CoordinationPrincipal("client", "client", "client-secret", ["sample"], "node");
+        var host = new CoordinationPrincipal("host", "host", "host-secret", ["sample"], "node");
+        var now = DateTimeOffset.UtcNow;
+        try {
+            using var store = new CoordinationStore(Path.Combine(root, "store.db"), policy, [caller, host]);
+            await store.InitializeAsync();
+            var watch = new ProjectWatch("sample", 0, 1, "codex", "thread-a");
+            var next = watch with { Cycle = 1 };
+            var first = await store.WatchProjectAsync(caller, watch, now, default);
+            now = now.AddMinutes(2);
+            await store.ApplyTimersAsync(now, default);
+            Assert.Equal("due", await store.ReadAsync(s => s.Wakes[first.Id].State));
+            await Assert.ThrowsAsync<CoordinationConflictException>(() => store.WatchProjectAsync(caller, next, now, default));
+            await store.ExecuteAsync((engine, _) => engine.CancelWake(first.Id, caller), now);
+            Assert.Equal("cancelled", (await store.WatchProjectAsync(caller, watch, now, default)).State);
+            var second = await store.WatchProjectAsync(caller, next, now, default);
+            Assert.NotEqual(first.Id, second.Id);
+            Assert.Equal("waiting", second.State);
+            Assert.Equal(second.Id, (await store.WatchProjectAsync(caller, next, now, default)).Id);
+            Assert.Single(await store.ReadAsync(s => s.Wakes.Values.Where(w => w.State == "waiting").ToArray()));
+        } finally { Directory.Delete(root, true); }
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(2)]
@@ -106,6 +171,11 @@ public sealed class ProjectUpdateTests {
             principals[revoked] = principals[revoked] with { Projects = [] };
             Assert.Empty(await reopened.ExecuteAsync((engine, _) => engine.WakesToDeliver(principals[2], 0).Items, now.AddSeconds(6)));
             Assert.Equal("cancelled", await reopened.ReadAsync(s => s.Wakes[id].State));
+            var renewal = watch with { Cycle = 1 };
+            await Assert.ThrowsAsync<CoordinationConflictException>(() =>
+                reopened.WatchProjectAsync(caller, renewal, now.AddSeconds(7), default));
+            principals[revoked] = principals[revoked] with { Projects = ["sample"] };
+            Assert.Equal("waiting", (await reopened.WatchProjectAsync(caller, renewal, now.AddSeconds(8), default)).State);
         } finally { Directory.Delete(root, true); }
     }
 
@@ -221,6 +291,12 @@ public sealed class ProjectUpdateTests {
             var remaining = await reopened.ProjectFeedAsync(caller, "sample", "mine", null, 0, null, null, now, default);
             Assert.Equal(cursor, remaining.After);
             Assert.Equal("key-8", Assert.Single(remaining.Items).Update.Key);
+            using (var sqlite = new DBAClientX.SQLite()) {
+                await using var db = await sqlite.OpenSessionAsync(path);
+                await db.ExecuteNonQueryAsync("UPDATE project_receipts SET updated=unixepoch('now','-91 days')");
+            }
+            var resync = await reopened.ProjectFeedAsync(caller, "sample", "mine", null, 0, null, null, now, default);
+            Assert.Equal("key-0", resync.Items.First().Update.Key);
             Assert.Empty((await reopened.ProjectFeedAsync(caller, "sample", null, null, 0, "what", null,
                 now.AddHours(2), default)).Items);
         } finally { Directory.Delete(root, true); }

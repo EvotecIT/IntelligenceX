@@ -126,7 +126,7 @@ public sealed class LedgerTools(LedgerReadClient client) {
         if (pr is { } number) {
             var pull = await client.PullRequestReadinessAsync(project, number, token);
             sections["pull"] = new { pull.Pr, pull.State, pull.HeadSha, pull.BaseSha, pull.Checks, pull.FailingChecks,
-                pull.PendingCheckCount, pull.Verdict, pull.Reasons };
+                pull.FailingCheckCount, pull.Truncated, pull.PendingCheckCount, pull.Verdict, pull.Reasons };
         }
         return ProjectBrief.Delta(project, sections, since, DateTimeOffset.UtcNow);
     }

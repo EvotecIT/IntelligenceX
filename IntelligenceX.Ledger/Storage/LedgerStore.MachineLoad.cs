@@ -60,6 +60,7 @@ public sealed partial class LedgerStore {
             now - window.Observed <= TimeSpan.FromMinutes(policy.Load.SampleFreshMinutes);
         var sustained = fresh && now - window!.AlertSince >= TimeSpan.FromMinutes(policy.Load.AlertMinutes);
         var reason = capacity is null ? "machine-capacity-unconfigured" : !capacity.Enabled ? "machine-disabled" :
+            (capacity.BuildSlots > 0 || capacity.TestSlots > 0) &&
             builds >= capacity.BuildSlots && tests >= (capacity.TestSlots ?? capacity.BuildSlots) ? "slots-full" :
             rows.Any(row => row.State == "active" && KeyClass(row.Lease.Key) == "bench") && builds + tests >= policy.Bench.HeavySlotsWhileActive ? "benchmark-active" :
             sampleFresh && probe.MemoryPressure is { } pressure && policy.Load.HeavyMemoryPressure.Contains(pressure, StringComparer.OrdinalIgnoreCase) ? "memory-pressure" :
@@ -68,7 +69,7 @@ public sealed partial class LedgerStore {
             sampleFresh && probe.CpuUse is not null ? "capacity-available" : "load-unknown";
         return new(capacity?.BuildSlots ?? 0, capacity?.TestSlots ?? capacity?.BuildSlots ?? 0, builds, tests, queued,
             reason switch { "capacity-available" => "yes", "load-unknown" => "unknown", _ => "no" }, reason, sustained) {
-            AgentSlots = capacity?.AgentSlots ?? 0, LiveAgents = agents
+            AgentSlots = capacity?.AgentSlots ?? 0, LiveAgents = agents, HasLoadHistory = window is not null
         };
     }
 }

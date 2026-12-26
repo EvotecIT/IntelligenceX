@@ -97,7 +97,7 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
         var key = CoordinationProjects.ProjectKey(repository);
         var alias = BuildRepositoryAliases(snapshot.Catalog).GetValueOrDefault(key);
         return snapshot.Catalog.Projects.Any(p => p.Id == alias &&
-            string.Equals(p.Repository, repository, StringComparison.OrdinalIgnoreCase)) ? alias! : id;
+            p.Repository is { } enrolled && CoordinationProjects.ProjectKey(enrolled) == key) ? alias! : id;
     }
 
     /// <summary>Returns one project with optional bounded supporting excerpts.</summary>

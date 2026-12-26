@@ -34,15 +34,17 @@ public sealed class ProjectContextTests : IDisposable {
         Assert.Null(await service.SearchAsync("unknown", "buffered"));
     }
 
-    [Fact]
-    public async Task PortableSnapshotResolvesQualifiedRepositoryAndRejectsTamperingOrAmbiguity() {
+    [Theory]
+    [InlineData("example/app")]
+    [InlineData("Example/App.git")]
+    public async Task PortableSnapshotResolvesQualifiedRepositoryAndRejectsTamperingOrAmbiguity(string repository) {
         var source = Source("guide", "# Operations\nCheck heartbeat freshness.");
         var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(source.Path)));
         Directory.CreateDirectory(Path.Combine(_root, "knowledge"));
         var relative = $"knowledge/{digest}.md";
         var path = Path.Combine(_root, relative);
         File.Move(source.Path, path);
-        var project = Project("legacy", source with { Path = relative, Sha256 = digest }) with { Repository = "example/app" };
+        var project = Project("legacy", source with { Path = relative, Sha256 = digest }) with { Repository = repository };
         Save(project);
         var context = new ProjectContextService(CatalogPath, _clock);
         var hit = Assert.Single((await context.SearchAsync("Example/App", "heartbeat"))!.Hits);

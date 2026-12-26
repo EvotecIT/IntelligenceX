@@ -99,7 +99,7 @@ public static partial class LedgerBackup {
                 // This modifies only the verified staging copy, before any service can open the restore.
                 var state = await ReadCoordinationAsync(Path.Combine(staging, "coordination.sqlite"), token);
                 VerifyResults(staging, state);
-                using var store = new CoordinationStore(Path.Combine(staging, "coordination.sqlite"), state.Policy);
+                using var store = new CoordinationStore(Path.Combine(staging, "coordination.sqlite"), state.Policy) { StagingRestore = true };
                 await store.InitializeAsync(token);
                 await store.ExecuteAsync((engine, state) => {
                     var recovery = new CoordinationPrincipal("backup-restore", "operator", "", []);

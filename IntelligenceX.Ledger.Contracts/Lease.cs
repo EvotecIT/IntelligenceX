@@ -65,6 +65,8 @@ public sealed record MachineResourceStatus(int BuildSlots, int TestSlots, int Bu
     string CanStartHeavy, string Reason, bool SustainedHighCpu) {
     public int AgentSlots { get; init; }
     public int LiveAgents { get; init; }
+    /// <summary>Whether this machine has reported a usable load sample, even before a restart.</summary>
+    [JsonIgnore] public bool HasLoadHistory { get; init; }
 }
 public sealed record MachineSession(string Id, string Provider, string? Title, string Origin,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FreshAdvice = null);

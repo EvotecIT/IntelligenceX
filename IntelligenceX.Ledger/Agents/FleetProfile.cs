@@ -29,13 +29,13 @@ internal static class FleetProfile {
         Console.WriteLine($"{view.Project}   {view.AsOfUtc:u}   Policy {view.PolicyRevision}   " +
             (view.AdmissionEnabled ? "Admission open" : "Admission paused"));
         var width = Math.Max(7, view.Machines.Select(m => m.Id.Length).DefaultIfEmpty().Max());
-        Console.WriteLine($"{"Machine".PadRight(width)}   Agent           Reporter          Slots   Builds  Age/s   Peak/s  Routes and holds");
+        Console.WriteLine($"{"Machine".PadRight(width)}   Agent           Reporter          Slots   Builds  Age/s   Peak/s  Agent build   Routes and holds");
         static string Number(int? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?";
         foreach (var m in view.Machines) {
             var routes = m.Providers is null ? "unknown" : string.Join(", ", m.Providers);
             Console.WriteLine($"{m.Id.PadRight(width)}   {m.Agent,-15} {m.Reporter,-17} {m.Occupied}/{m.Slots,-5} " +
                 $"{m.Builds}/{m.BuildSlots,-5} {Number(m.HeartbeatAgeSeconds),-7} {Number(m.PeakGapSeconds),-7} " +
-                $"{routes} {(m.Enabled ? m.Hold : "disabled")}");
+                $"{m.Version ?? "unknown",-13} {routes} {(m.Enabled ? m.Hold : "disabled")}");
         }
         Console.WriteLine($"Retained requests   {string.Join("   ", view.States.Select(s => $"{s.Key} {s.Value}"))}");
         Console.WriteLine($"Queue p95 {Number(view.P95QueueSeconds)}s   Oldest waiting {Number(view.OldestQueuedSeconds)}s   " +
