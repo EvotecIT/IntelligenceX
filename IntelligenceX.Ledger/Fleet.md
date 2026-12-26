@@ -58,8 +58,10 @@ A document refresh does not establish a new observation time for those facts.
 
 The reader accepts existing absolute paths or `knowledge/<sha256>.md` with a matching
 `sha256` field. A missing, linked or altered file produces a coverage warning.
-Use the exact project ID or an unambiguous owner/repository. Directory freshness is
-independent of document integrity. A short ID can stay usable when a repository name is ambiguous.
+Use the exact catalog ID or an owner/repository that identifies one enrollment. If several
+components share a repository, select one by catalog ID. Coordination grants and work can
+use a different ID for the same repository. Catalog lookup does not change those mappings.
+Directory freshness is independent of document integrity.
 
 ## Record work and reuse answers
 

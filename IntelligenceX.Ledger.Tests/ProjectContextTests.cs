@@ -34,6 +34,23 @@ public sealed class ProjectContextTests : IDisposable {
         Assert.Null(await service.SearchAsync("unknown", "buffered"));
     }
 
+    [Fact]
+    public async Task KnowledgeUsesUniqueEnrollmentWithoutRemappingCoordinationAccess() {
+        var guide = Project("widget-docs", Source("guide", "Check heartbeat freshness.")) with { Repository = "example/app.git" };
+        Save(guide, Project("dispatch"));
+        var context = new ProjectContextService(CatalogPath, _clock,
+            new Dictionary<string, string> { ["Example/App"] = "dispatch" });
+        Assert.Equal("widget-docs", (await context.ProjectAsync("EXAMPLE/APP", null))!.Id);
+        Assert.Equal("widget-docs", Assert.Single((await context.SearchAsync("example/app", "heartbeat"))!.Hits).ProjectId);
+        Assert.Equal("dispatch", (await context.RepositoryAliasesAsync(default)).Aliases["example/app"]);
+        Save(guide, Project("dispatch") with { Repository = "Example/App" });
+        _clock.Now += TimeSpan.FromMinutes(1);
+        Assert.Null(await context.ProjectAsync("example/app", null));
+        Assert.Null(await context.SearchAsync("example/app", "heartbeat"));
+        Assert.Equal("widget-docs", (await context.ProjectAsync("widget-docs", null))!.Id);
+        Assert.Equal("dispatch", (await context.RepositoryAliasesAsync(default)).Aliases["example/app"]);
+    }
+
     [Theory]
     [InlineData("example/app")]
     [InlineData("Example/App.git")]
