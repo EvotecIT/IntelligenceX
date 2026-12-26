@@ -9,6 +9,9 @@ using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
 
+// BusyWriterDoesNotBlockEitherReadEndpoint measures the accounting deadline while the writer gate is held.
+// Keep parallel test workloads from delaying the cancellation timer and its continuations.
+[Collection("Ledger stability")]
 public sealed class SessionReadTests : IDisposable {
     private readonly string _root = LedgerTestPaths.NewDirectory("session-reads");
     private string Database => Path.Combine(_root, "ledger.sqlite");
