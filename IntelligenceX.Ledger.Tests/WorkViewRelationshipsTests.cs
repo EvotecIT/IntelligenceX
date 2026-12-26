@@ -55,7 +55,9 @@ public sealed class WorkViewRelationshipsTests : IDisposable {
         }, Now);
         Assert.Equal(0, await store.RecordLinksAsync([SessionLineageSource.Link(started, binding)!]));
 
-        var runtime = new LedgerRuntime(store, Settings(), coordination);
+        // Each assertion checks the transition just ingested. A busy runner may otherwise serve the previous
+        // snapshot while its refresh runs, which is valid for a live reader but not the state under test.
+        var runtime = new LedgerRuntime(store, Settings(), coordination) { FreshViewWait = TimeSpan.FromMinutes(1) };
         var context = new ProjectContextService(null);
         var running = await runtime.WorkAsync(context, Now, default);
         var row = Assert.Single(running.Items, row => row.Item.Id == helper.ItemId);

@@ -130,6 +130,23 @@ function Get-AgentProcess {
     return $process
 }
 
+# Read the arguments structurally because plutil can reformat the file when an operator changes ProcessType.
+# An absent value means this is not our job. Only Standard is carried forward as an override.
+function Get-OwnedMacProcessType([switch]$ForInstall) {
+    if (-not (Test-Path -LiteralPath $Plist)) { return }
+    $json = & /usr/bin/plutil -convert json -o - $Plist
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the agent LaunchAgent definition.' }
+    $job = $json | ConvertFrom-Json -AsHashtable
+    $argv = $job['ProgramArguments']
+    if ($job['Label'] -cne $Label -or $argv -isnot [array] -or $argv.Count -ne 5 -or
+        $argv[2] -cne 'agent' -or $argv[3] -cne '--config' -or $argv[4] -cne $AgentConfig) {
+        if ($ForInstall) { throw 'The existing LaunchAgent belongs to another installation.' }
+        return
+    }
+    if ($job['ProcessType'] -ceq 'Standard') { return 'Standard' }
+    return 'Background'
+}
+
 # The startup task or LaunchAgent, only when it launches exactly this install (the launch arguments Start-Agent writes);
 # another install's is left alone, including one whose folder merely starts with this one's.
 function Test-OwnStartup {
@@ -138,8 +155,13 @@ function Test-OwnStartup {
         $arguments = "//B //Nologo `"$(Join-Path $ServiceRoot 'Start-LedgerAgent.vbs')`""
         return [bool]($task -and @($task.Actions | Where-Object { [string]::Equals($_.Arguments, $arguments, [StringComparison]::OrdinalIgnoreCase) }))
     }
-    $config = '<string>agent</string><string>--config</string><string>' + [Security.SecurityElement]::Escape($AgentConfig) + '</string>'
-    return (Test-Path -LiteralPath $Plist) -and (Get-Content -LiteralPath $Plist -Raw).Contains($config)
+    if ($Action -ne 'Stop') { return $null -ne (Get-OwnedMacProcessType -ForInstall) }
+    try { return $null -ne (Get-OwnedMacProcessType) }
+    catch {
+        # Never unload an unverified job. The process receipt is independent of the LaunchAgent.
+        Write-Warning 'Cannot verify the LaunchAgent. Leaving it loaded and checking the agent process receipt.'
+        return $false
+    }
 }
 
 # Stops the startup entry (when it is this install's) and the agent process its receipt names. Returns that process's id.
@@ -203,6 +225,7 @@ function Start-Agent([string]$Version) {
             '/usr/local/bin') + ($env:PATH -split ':') + @('/usr/bin', '/bin', '/usr/sbin', '/sbin') |
             Where-Object { $_ } | Select-Object -Unique
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $Plist)
+        $processType = (Get-OwnedMacProcessType -ForInstall) ?? 'Background'
         Set-Content -LiteralPath $Plist -Encoding utf8NoBOM -Value @"
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -210,7 +233,7 @@ function Start-Agent([string]$Version) {
 <key>Label</key><string>$Label</string>
 <key>ProgramArguments</key><array><string>$(& $escape $Dotnet)</string><string>$(& $escape $assembly)</string><string>agent</string><string>--config</string><string>$(& $escape $AgentConfig)</string></array>
 <key>EnvironmentVariables</key><dict><key>DOTNET_ROOT</key><string>$(& $escape (Split-Path $Dotnet))</string><key>HOME</key><string>$(& $escape $HOME)</string><key>PATH</key><string>$(& $escape ($path -join ':'))</string></dict>
-<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>30</integer><key>ProcessType</key><string>Background</string>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>30</integer><key>ProcessType</key><string>$processType</string>
 <key>StandardOutPath</key><string>$(& $escape $Log)</string><key>StandardErrorPath</key><string>$(& $escape $Log)</string>
 </dict></plist>
 "@
@@ -346,6 +369,7 @@ function Remove-OutgoingClaudeWakeHook([string]$SettingsPath, [string]$Command, 
 
 function Switch-Version([string]$Version, [string]$Previous) {
     Wait-RunningTurn
+    if ($IsMacOS) { $null = Get-OwnedMacProcessType -ForInstall }
     $result = Invoke-AgentInstall $Version -Change
     # Older installers do not know FileChanged. The current installer already replaces the entry if it uses it.
     if ($Previous -match '^[0-9a-f]{40}$' -and $Previous -cne (Split-Path $Version -Leaf)) {
@@ -393,6 +417,7 @@ function Remove-OldVersions([string[]]$Keep) {
     }
 }
 
+if ($IsMacOS -and $Action -in 'Install', 'Rollback') { $null = Get-OwnedMacProcessType -ForInstall }
 $installed = Read-Json $Receipt
 $current = if ($installed) { $installed.current } else { $null }
 $recordedPrevious = if ($installed) { $installed.previous } else { $null }
