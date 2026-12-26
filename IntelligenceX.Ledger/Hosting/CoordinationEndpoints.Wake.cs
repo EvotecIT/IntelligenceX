@@ -10,8 +10,10 @@ internal static partial class CoordinationEndpoints {
             // Said now instead of waiting days for checks nobody can read, and before the new wake replaces an older one.
             // Anything invalid is left to the engine, and a repeated id gets its existing wake.
             if (readiness is not null && caller.Role == "client" && wake is { Id: not null, Repo: { } repo, Pr: > 0 and var pr } &&
-                CoordinationProjects.GitHubProject(repo) is not null && !await store.ReadAsync(state => state.Wakes.ContainsKey(wake.Id), ct))
+                CoordinationProjects.GitHubProject(repo) is not null && !await store.ReadAsync(state => state.Wakes.ContainsKey(wake.Id), ct)) {
+                CoordinationValidation.Require(caller.AllowsProject(repo), "project-not-authorized");
                 CoordinationValidation.Require(!await readiness.CannotWatchAsync(repo, pr, ct), PullRequestReadinessService.RepositoryNotReadable);
+            }
             return Results.Ok(await store.ExecuteAsync((engine, _) => engine.Wake(wake, caller), DateTimeOffset.UtcNow, ct));
         });
         app.MapGet(Prefix + "/wakes", async (long? afterOrder, string? sessionId, HttpContext http, CancellationToken ct) =>

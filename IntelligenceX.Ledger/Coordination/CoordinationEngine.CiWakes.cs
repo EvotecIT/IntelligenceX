@@ -6,7 +6,16 @@ public sealed partial class CoordinationEngine {
     // After an earlier result, timeout and access notices still retire on close.
     private const string RearmedNotice = "ci-rearmed-notice";
 
-    internal static bool Unsent(CoordinationWake wake) =>
+    private bool CiAuthorized(CoordinationWake wake) => wake.Repo is not { } repo || configuredPrincipals is null ||
+        WatchAuthorized(wake.Owner, wake.MachineId, repo);
+
+    // Take the evidence for a claim that could still come back unsent. Only the writer
+    // transaction after the GitHub read can decide whether it is safe to retire.
+    internal CoordinationWake[] CiCandidates() => state.Wakes.Values.Where(w =>
+        w.Repo is not null && w.Pr is not null && (w.State is "waiting" or "due" || UnconfirmedCodexWake(w) && !PickupExpired(w)) &&
+        CiAuthorized(w)).ToArray();
+
+    private static bool Unsent(CoordinationWake wake) =>
         wake.State is "waiting" or "due" && wake.Delivery is null or { Stage: "held" };
 
     private static bool SameCiTarget(CoordinationWake wake, string owner, string machine, string provider, string session, string repo, int pr) =>
@@ -21,7 +30,7 @@ public sealed partial class CoordinationEngine {
         var head = read is { State: "open", RecheckedAfterObservedHead: true, ChecksHeadSha: null }
             ? read.HeadSha : null;
         foreach (var wake in state.Wakes.Values.Where(w => Unsent(w) && w.Pr == pr && w.CreatedAtUtc <= cutoff &&
-                     string.Equals(w.Repo, repo, StringComparison.OrdinalIgnoreCase)).ToArray()) {
+                     string.Equals(w.Repo, repo, StringComparison.OrdinalIgnoreCase) && CiAuthorized(w)).ToArray()) {
             if (wake.DueAtUtc > cutoff) continue;
             // A rearmed wait has already fired once. Only a first close is a notification.
             if (closed && (heads.ContainsKey(wake.Order) ||

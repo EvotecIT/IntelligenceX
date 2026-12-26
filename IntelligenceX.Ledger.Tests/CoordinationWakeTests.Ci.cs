@@ -114,6 +114,56 @@ public sealed partial class CoordinationWakeTests {
     }
 
     [Fact]
+    public async Task AClaimReturnedDuringTheReadIsStillRetiredByTheObservedMerge() {
+        var directory = LedgerTestPaths.NewDirectory("ci-return-during-read");
+        try {
+            using var store = new CoordinationStore(Path.Combine(directory, "coordination.sqlite"), CreateState().Policy);
+            await store.InitializeAsync();
+            var wake = await store.ExecuteAsync((engine, _) => engine.Wake(Ci(), Sessions), Now);
+            await Observe(store, Green, Now, []);
+            await store.ExecuteAsync((engine, _) => engine.RecordWakeDelivery(wake.Id, new("claim", "sending"), PcHost), Now.AddMinutes(2));
+            var snapshot = await store.CiWatchesAsync(default);
+            Assert.Equal([("evotecit/sample", 7)], snapshot.Pulls);
+            await store.ExecuteAsync((engine, _) => engine.RecordWakeDelivery(wake.Id,
+                new("claim", "not-submitted", "codex-thread-busy"), PcHost), Now.AddMinutes(3));
+            await Observe(store, Green with { State = "merged" }, Now.AddMinutes(2), snapshot.Heads);
+            Assert.Equal("cancelled", await store.ReadAsync(s => s.Wakes[wake.Id].State));
+        } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
+    }
+
+    [Fact]
+    public void CiWakesRespectClientAndHostAccessAtRegistrationObservationAndClaim() {
+        var state = CreateState();
+        var client = Sessions with { Projects = ["sample"] };
+        var host = PcHost with { Projects = ["sample"] };
+        var scoped = new CoordinationEngine(state, Now, [client, host]);
+        Assert.Equal("project-not-authorized", Assert.Throws<CoordinationConflictException>(() => scoped.Wake(Ci(), client)).Message);
+        state.Policy.AllowedRepositoryOwners = ["evotecit"];
+        var wake = scoped.Wake(Ci(), client);
+        var heads = new Dictionary<long, string>();
+        scoped.ObserveCiWakes(Green.Repo, Green.Pr, Green, WakeWatcher.Outcome(Green), Now, heads);
+        var due = Assert.Single(scoped.WakesToDeliver(host, 0).Items);
+        heads.Add(due.Order, Green.HeadSha!);
+        state.Policy.AllowedRepositoryOwners = [];
+        var hostDenied = new CoordinationEngine(state, Now, [Sessions, host]);
+        var clientDenied = new CoordinationEngine(state, Now, [client, host with { Projects = ["evotecit/sample"] }]);
+        foreach (var engine in new[] { hostDenied, clientDenied }) {
+            Assert.Empty(engine.CiCandidates());
+            var failed = Green with { Checks = "failing", FailingCheckCount = 1 };
+            engine.ObserveCiWakes(Green.Repo, Green.Pr, failed, WakeWatcher.Outcome(failed), Now, heads);
+            Assert.Equal(due.Outcome, state.Wakes[wake.Id].Outcome);
+            Assert.Empty(engine.WakesToDeliver(host, 0).Items);
+            Assert.Equal("project-not-authorized", Assert.Throws<CoordinationConflictException>(() =>
+                engine.RecordWakeDelivery(wake.Id, new("claim", "sending"), host)).Message);
+        }
+        var allowed = new CoordinationEngine(state, Now, [client, host]) {
+            RepositoryAliases = new Dictionary<string, string> { ["evotecit/sample"] = "sample" }
+        };
+        Assert.Equal(due, Assert.Single(allowed.CiCandidates()));
+        Assert.Equal(due, Assert.Single(allowed.WakesToDeliver(host, 0).Items));
+    }
+
+    [Fact]
     public async Task CloseStillRetiresARearmedWaitWhenItsTimerFiresDuringTheRead() {
         var directory = LedgerTestPaths.NewDirectory("ci-close-timeout");
         try {

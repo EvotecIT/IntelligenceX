@@ -194,7 +194,10 @@ Codex and read its result.
 
 A session that only has to wait (for CI, or for a reviewer's window) asks the Ledger to wake it and ends its turn.
 `wake` takes `ci: "owner/repo#N"` or `afterMinutes`, plus the prompt the session wants to receive. The service reads
-each watched pull request every minute through the same cached GitHub read as `pr_ready`, with no model involved. A
+each watched pull request every minute through the same cached GitHub read as `pr_ready`, with no model involved.
+The requesting client and the machine's delivery hosts need project access to the repository through the
+configured project grants, repository mapping or allowed repository owners. Check those grants before
+upgrading a deployment that used machine enrollment alone for CI wakes. A
 CI wake becomes due when the checks on the current head have all passed, as soon as one of them fails, or when the
 pull request is merged or closed. A failure is reported while other checks still run, so the fix can start at once;
 the session reads the checks again just before pushing and fixes other failures in the same push. A head that moves during the read waits for the next pass. A timed wake is
@@ -221,7 +224,8 @@ results without a recorded head remain available until replaced, cancelled or ex
 reserves room for the longest possible CI reason before claiming, so a nearly full inbox can defer
 a notice until the next hook.
 
-Before reverting to a writer that predates this behavior, drain or cancel both unsent CI results and
+Before reverting to a writer that predates this behavior, settle outstanding delivery attempts first,
+including uncertain attempts that might return unsent. Then drain or cancel both unsent CI results and
 waits that already fired and are waiting again after a push. The older writer stops checking due
 results for closure and treats rearmed waits as first waits, which can restart the pickup window
 and emit a close notification. Upgraded clients use the result the writer actually grants, but only

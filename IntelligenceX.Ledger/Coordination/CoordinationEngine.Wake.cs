@@ -94,6 +94,9 @@ public sealed partial class CoordinationEngine {
                 existing.Pr == request.Pr && existing.AfterMinutes == request.AfterMinutes, "wake-id-conflict");
             return WakeDeliveryView(existing);
         }
+        if (request.Repo is { } repository)
+            Require(PrincipalCovers(caller, repository) && (configuredPrincipals is null ||
+                WatchAuthorized(caller.Id, caller.MachineId, repository)), "project-not-authorized");
         var replaced = ci ? state.Wakes.Values.Where(w => Unsent(w) && SameCiTarget(w, caller.Id, caller.MachineId!,
             request.SessionProvider, session, request.Repo!, request.Pr!.Value)).ToArray() : [];
         // Due wakes count until delivered or expired. The count is taken after the replacement, so replacing a wake at the
@@ -133,7 +136,7 @@ public sealed partial class CoordinationEngine {
     /// <summary>Every pull request that waiting wakes watch, for the service's checks reader. The wake limits keep the list
     /// bounded; each read is cached for a minute.</summary>
     public (string Repo, int Pr)[] WatchedPullRequests() => state.Wakes.Values
-        .Where(w => w.State == "waiting" && w.Repo is not null && w.Pr is not null)
+        .Where(w => w.State == "waiting" && w.Repo is not null && w.Pr is not null && CiAuthorized(w))
         .Select(w => (w.Repo!.ToLowerInvariant(), w.Pr!.Value)).Distinct().ToArray();
 
     /// <summary>Makes the waiting wakes on the pull request due with the checks' outcome. Called by the service once the
@@ -142,7 +145,7 @@ public sealed partial class CoordinationEngine {
     public int ChecksFinished(string repo, int pr, string outcome, DateTimeOffset observedAtUtc) {
         Require(Text(outcome), "invalid-wake-outcome");
         var due = state.Wakes.Values.Where(w => w.State == "waiting" && w.Pr == pr && w.CreatedAtUtc <= observedAtUtc &&
-            string.Equals(w.Repo, repo, StringComparison.OrdinalIgnoreCase)).ToArray();
+            string.Equals(w.Repo, repo, StringComparison.OrdinalIgnoreCase) && CiAuthorized(w)).ToArray();
         foreach (var wake in due) MakeDue(wake, outcome);
         return due.Length;
     }
@@ -263,7 +266,7 @@ public sealed partial class CoordinationEngine {
         var occupiedCodexSessions = state.Wakes.Values.Where(w => w.MachineId == caller.MachineId && CodexWakeOccupiesQueue(w))
             .Select(w => w.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return WakePage(state.Wakes.Values.Where(w => w.Order > afterOrder && w.State == "due" && w.MachineId == caller.MachineId &&
-            !_deferredWatches.Contains(w.Id) && (w.Pr is null || !PickupExpired(w)) && (sessionId is null || w.MatchesSession(sessionId)) &&
+            !_deferredWatches.Contains(w.Id) && (w.Pr is null || !PickupExpired(w) && CiAuthorized(w)) && (sessionId is null || w.MatchesSession(sessionId)) &&
             (w.Provider != "codex" || !occupiedCodexSessions.Contains(w.SessionId)) &&
             w.Delivery is null or { Stage: "held" }));
     }
@@ -380,6 +383,7 @@ public sealed partial class CoordinationEngine {
             // otherwise prove that it never printed the replacement.
             Require(expectedOrder is null || expectedOrder == wake.Order, "wake-order-changed");
             if (current is { Stage: "sending" } && current.AttemptId == command.AttemptId && current.Host == caller.Id) return wake;
+            Require(CiAuthorized(wake), "project-not-authorized");
             Require(wake.Pr is null || !PickupExpired(wake), "wake-pickup-expired");
             Require(wake.Message is null || wake.ExpiresAtUtc > now, "message-delivery-expired");
             Require(wake.Message is null || NoticeAllowed(wake),

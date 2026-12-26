@@ -8,8 +8,7 @@ public sealed partial class CoordinationStore {
     // needs neither a new projection format nor assumptions about the text of a wake.
     internal async Task<((string Repo, int Pr)[] Pulls, Dictionary<long, string> Heads,
         Dictionary<string, DateTimeOffset> Rearmed)> CiWatchesAsync(CancellationToken token) {
-        var wakes = await ReadAsync(state => state.Wakes.Values.Where(w => w.Repo is not null && w.Pr is not null &&
-            CoordinationEngine.Unsent(w)).ToArray(), token).ConfigureAwait(false);
+        var wakes = await ExecuteAsync((engine, _) => engine.CiCandidates(), DateTimeOffset.UtcNow, token).ConfigureAwait(false);
         // A rearmed wake keeps its previous due order until the next outcome.
         var orders = wakes.Select(w => w.Order).ToArray();
         Dictionary<long, string> heads = [];
