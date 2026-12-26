@@ -11,17 +11,19 @@ namespace IntelligenceX.Ledger.Agents;
 /// Preview is the default. The service reads principals when it starts, so a new one needs a service restart, and the
 /// machine must be in the live coordination policy for its heartbeats to be accepted.</summary>
 internal static class AgentEnrollment {
-    private const string Usage = "Usage: IntelligenceX.Ledger agent-enroll --service <service.json> --machine <id> --out <folder> [--local] [--apply]";
+    private const string Usage = "Usage: IntelligenceX.Ledger agent-enroll --service <service.json> --machine <id> --out <folder> [--project <name>]... [--local] [--apply]";
     private static readonly JsonSerializerOptions Indented = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     public static int Run(string[] args) {
         string? service = null, machine = null, output = null;
         bool local = false, apply = false;
+        var projects = new List<string>();
         for (var i = 1; i < args.Length; i++) {
             switch (args[i]) {
                 case "--service" when i + 1 < args.Length: service = args[++i]; break;
                 case "--machine" when i + 1 < args.Length: machine = args[++i]; break;
                 case "--out" when i + 1 < args.Length: output = args[++i]; break;
+                case "--project" when i + 1 < args.Length: projects.Add(args[++i]); break;
                 case "--local": local = true; break;
                 case "--apply": apply = true; break;
                 default: Console.Error.WriteLine(Usage); return 2;
@@ -29,7 +31,7 @@ internal static class AgentEnrollment {
         }
         if (service is null || machine is null || output is null) { Console.Error.WriteLine(Usage); return 2; }
         try {
-            var result = Enroll(Path.GetFullPath(service), machine, Path.GetFullPath(output), local, apply);
+            var result = Enroll(Path.GetFullPath(service), machine, Path.GetFullPath(output), local, apply, projects.ToArray());
             Console.WriteLine(JsonSerializer.Serialize(result, Indented));
             return 0;
         } catch (InvalidOperationException error) {
@@ -41,20 +43,29 @@ internal static class AgentEnrollment {
     internal sealed record Result(bool Applied, string Machine, string HostPrincipal, string SessionsPrincipal, bool ConfigurationChanged,
         string Endpoint, string[] Files, string? Next);
 
-    internal static Result Enroll(string servicePath, string machine, string output, bool local, bool apply) {
+    internal static Result Enroll(string servicePath, string machine, string output, bool local, bool apply, string[]? grants = null) {
         var service = JsonNode.Parse(File.ReadAllText(servicePath))!.AsObject();
         var configurationPath = service["coordinationConfigPath"]?.GetValue<string>()
             ?? throw new InvalidOperationException("The service has no coordinationConfigPath.");
         var configuration = JsonNode.Parse(File.ReadAllText(configurationPath))!.AsObject();
         var principals = configuration["principals"]!.AsArray();
         if (!Coordination.CoordinationValidation.Id(machine)) throw new InvalidOperationException("Invalid machine id " + machine + ".");
-        var projects = principals.Select(p => p!.AsObject()).Where(p => p["role"]?.GetValue<string>() == "host")
-            .SelectMany(p => p["projects"]!.AsArray().Select(x => x!.GetValue<string>())).Distinct(StringComparer.Ordinal).ToArray();
+        // A newly enrolled machine must never inherit the union of private projects on other machines.
+        var projects = (grants ?? []).Distinct(StringComparer.Ordinal).ToArray();
+        if (projects.Length > 128 || !projects.All(Coordination.CoordinationValidation.ProjectId))
+            throw new InvalidOperationException("Invalid explicit project list.");
         var changed = false;
         JsonObject Principal(string role, string id) {
             var found = principals.Select(p => p!.AsObject()).FirstOrDefault(p => p["role"]?.GetValue<string>() == role &&
                 p["machineId"]?.GetValue<string>() == machine && (role == "host" || p["id"]?.GetValue<string>() == id));
-            if (found is not null) return found;
+            if (found is not null) {
+                if (projects.Length > 0 && !projects.ToHashSet(StringComparer.Ordinal).SetEquals(
+                    found["projects"]!.AsArray().Select(x => x!.GetValue<string>())))
+                    throw new InvalidOperationException("Existing principal has different grants. Review the service configuration.");
+                return found;
+            }
+            if (!Coordination.CoordinationValidation.Id(id) || principals.Any(p => p!["id"]?.GetValue<string>() == id))
+                throw new InvalidOperationException("Invalid or conflicting principal identity.");
             changed = true;
             var created = new JsonObject {
                 ["id"] = id, ["role"] = role, ["token"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)),
@@ -65,6 +76,10 @@ internal static class AgentEnrollment {
         }
         var host = Principal("host", machine + "-host");
         var sessions = Principal("client", machine + "-sessions");
+        var serialized = configuration.ToJsonString(Indented);
+        if (principals.Count > Coordination.CoordinationConfiguration.MaximumPrincipals ||
+            System.Text.Encoding.UTF8.GetByteCount(serialized) > Coordination.CoordinationConfiguration.MaximumConfigurationBytes)
+            throw new InvalidOperationException("Enrollment would exceed service configuration limits.");
 
         var port = service["port"]?.GetValue<int>() ?? 7348;
         string endpoint;
@@ -87,7 +102,7 @@ internal static class AgentEnrollment {
         if (apply) {
             if (changed) {
                 File.Copy(configurationPath, configurationPath + ".before-enroll-" + machine, overwrite: true);
-                LocalFiles.WriteAtomic(configurationPath, configuration.ToJsonString(Indented));
+                LocalFiles.WriteAtomic(configurationPath, serialized);
             }
             Directory.CreateDirectory(output);
             LocalFiles.WriteAtomic(files[0], Client(host).ToJsonString(Indented));

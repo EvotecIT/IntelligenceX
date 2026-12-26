@@ -146,9 +146,8 @@ public sealed record CoordinationHost(string MachineId, string BootId, DateTimeO
     /// only through renew receipts.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CoordinationActiveGrant[]? ActiveGrants { get; init; }
-    /// <summary>Set by the service from the machine's reporter: why new helpers wait there (memory-pressure or
-    /// sustained-cpu). A busy machine keeps every helper it is running and admits a new one only when it runs none, so
-    /// one helper can always work through a long sequence. Whatever a host sends here is replaced.</summary>
+    /// <summary>Service-owned admission signal. Heavy requests wait for capacity and fresh load evidence.
+    /// Existing grants continue to renew independently of the load hold.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LoadHold { get; init; }
 }

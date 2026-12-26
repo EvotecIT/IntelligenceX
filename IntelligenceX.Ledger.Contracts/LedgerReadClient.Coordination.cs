@@ -85,6 +85,11 @@ public sealed partial class LedgerReadClient {
         PostAsync("hosts/model-usage", snapshot, LedgerReadJson.Default.ModelUsageSnapshot, LedgerReadJson.Default.CoordinationAcknowledgement, token);
     public Task<CoordinationAcknowledgement> HostAsync(CoordinationHost host, CancellationToken token = default) =>
         PostAsync("hosts", host, LedgerReadJson.Default.CoordinationHost, LedgerReadJson.Default.CoordinationAcknowledgement, token);
+
+    /// <summary>Report the running executable's build separately from the durable grant state.</summary>
+    public Task<CoordinationAcknowledgement> HostAsync(CoordinationHost host, CancellationToken token, Guid buildId) =>
+        PostAsync("hosts", host, LedgerReadJson.Default.CoordinationHost, LedgerReadJson.Default.CoordinationAcknowledgement, token,
+            buildId: buildId);
     public Task<CoordinationAcknowledgement> WorkerAsync(CoordinationWorker worker, CancellationToken token = default) =>
         PostAsync("workers", worker, LedgerReadJson.Default.CoordinationWorker, LedgerReadJson.Default.CoordinationAcknowledgement, token);
     /// <summary>Prepares a source only while the worker has no occupied or unconsumed assignment.
@@ -100,7 +105,7 @@ public sealed partial class LedgerReadClient {
             LedgerReadJson.Default.CoordinationWorkerStatus, token);
 
     private async Task<TResult> PostAsync<T, TResult>(string route, T value, JsonTypeInfo<T> inputType,
-        JsonTypeInfo<TResult> outputType, CancellationToken token, int maximumBytes = 65536) {
+        JsonTypeInfo<TResult> outputType, CancellationToken token, int maximumBytes = 65536, Guid? buildId = null) {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(value, inputType);
         if (bytes.Length > maximumBytes) throw new InvalidDataException("Coordination command exceeds its bound.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -108,6 +113,7 @@ public sealed partial class LedgerReadClient {
         using var content = new ByteArrayContent(bytes);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var message = new HttpRequestMessage(HttpMethod.Post, "api/coordination/v1/" + route) { Content = content };
+        if (buildId.HasValue) message.Headers.Add("X-Ledger-Version", buildId.Value.ToString("N"));
         using var response = await SendAsync(_commands, message, deadline.Token).ConfigureAwait(false);
         if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
             await ThrowCommandRejectionAsync(response, deadline.Token).ConfigureAwait(false);

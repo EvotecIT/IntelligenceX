@@ -1,0 +1,228 @@
+using System.Text.Json;
+using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Coordination;
+using IntelligenceX.Ledger.Mcp;
+using Xunit;
+
+namespace IntelligenceX.Ledger.Tests;
+
+public sealed class ProjectUpdateTests {
+    [Fact]
+    public async Task DashboardCountsOnlyMeasuredCompletionsAndNormalizesCacheReadConventions() {
+        var root = LedgerTestPaths.NewDirectory("metrics");
+        Directory.CreateDirectory(root);
+        var now = DateTimeOffset.UtcNow;
+        try {
+            using var store = new CoordinationStore(Path.Combine(root, "store.db"), new(1, [new("node", 1, 1, 1, 512, ["test"])]));
+            await store.InitializeAsync();
+            var reader = new CoordinationPrincipal("client", "client", "", ["sample"]);
+            await store.ExecuteAsync((_, state) => {
+                void Add(string id, string provider, long input, long cached, long output, long total, string requester = "client") {
+                    var request = CoordinationLifecycleTests.Help(id);
+                    state.Work[id] = new(request with { Checkpoint = request.Checkpoint with { Project = "sample" } },
+                        requester, state.Work.Count + 1, "succeeded", now);
+                    state.Usage[id] = [new("worker", provider, "model", input, cached, output, total, "node", now)];
+                }
+                Add("one", "claude", 30, 100, 8, 138);
+                Add("two", "codex", 70, 50, 2, 72);
+                Add("missing", "codex", 0, 0, 0, 0);
+                Add("other", "codex", 500, 0, 20, 520, "different");
+                return true;
+            }, now);
+            var view = await store.DashboardAsync(reader, "sample", now, _ => "healthy", default);
+            Assert.Equal((3, 2), (view.Completed, view.MeasuredCompletions));
+            Assert.Equal(105M, view.TokensPerCompletion);
+            Assert.Equal(50M, view.UncachedInput);
+            Assert.Equal(10M, view.Output);
+        } finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(128)]
+    public async Task FleetDashboardIncludesEveryConfiguredHostAndQualifiesMissingObservations(int count) {
+        var root = LedgerTestPaths.NewDirectory("fleet");
+        Directory.CreateDirectory(root);
+        var now = DateTimeOffset.UtcNow;
+        try {
+            var machines = Enumerable.Range(1, count).Select(i =>
+                new MachineCapacity($"builder-{i}", 1, 1, 4, 1024, ["build"])).ToArray();
+            using var store = new CoordinationStore(Path.Combine(root, "store.db"), new(1, machines));
+            await store.InitializeAsync();
+            var host = new CoordinationPrincipal("host", "host", "", [], "builder-1");
+            var user = new CoordinationPrincipal("user", "client", "", ["sample"]);
+            await store.ExecuteAsync((e, _) => {
+                e.ObserveHost(new("builder-1", "boot", now, ["build"], CreatableProviders: ["codex"]), host);
+                return true;
+            }, now);
+            store.RecordPulse("builder-1", now.AddSeconds(-15), "old");
+            store.RecordPulse("builder-1", now, "current");
+            var view = await store.DashboardAsync(user, "sample", now.AddSeconds(3), _ => "healthy", default);
+            Assert.Equal(count, view.Machines.Length);
+            var active = Assert.Single(view.Machines, m => m.Agent == "healthy");
+            Assert.Equal((3, 15, "current"), (active.HeartbeatAgeSeconds, active.PeakGapSeconds, active.Version));
+            Assert.Equal("codex", Assert.Single(active.Providers!));
+            Assert.All(view.Machines.Where(m => m != active), m => Assert.Null(m.HeartbeatAgeSeconds));
+        } finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task KeyWatchGroupsChangesAcrossRestartAndSuppressesDeliveryAfterRevocation(int revoked) {
+        var root = LedgerTestPaths.NewDirectory("watch");
+        Directory.CreateDirectory(root);
+        var path = Path.Combine(root, "store.db");
+        var policy = new CoordinationPolicy(1, [new("node", 1, 1, 1, 512, ["test"])]);
+        var caller = new CoordinationPrincipal("client", "client", "client-secret", ["sample"], "node");
+        var host = new CoordinationPrincipal("host", "host", "host-secret", ["sample"], "node");
+        CoordinationPrincipal[] principals = [caller, host, host with { Id = "next", Token = "new-host-secret" }];
+        var now = DateTimeOffset.UtcNow;
+        try {
+            var watch = new ProjectWatch("sample", 0, 60, "codex", "thread-a", "build");
+            string id;
+            using (var store = new CoordinationStore(path, policy, principals)) {
+                await store.InitializeAsync();
+                id = (await store.WatchProjectAsync(caller, watch, now, default)).Id;
+                Assert.Equal(id, (await store.WatchProjectAsync(caller, watch, now, default)).Id);
+                await store.UpdateProjectAsync(caller, new("sample", "other", "task", "private", "source", 0,
+                    now.AddDays(1)), now, default);
+                await store.ApplyTimersAsync(now.AddSeconds(1), default);
+                Assert.Equal("waiting", await store.ReadAsync(s => s.Wakes[id].State));
+            }
+            using var reopened = new CoordinationStore(path, policy, principals);
+            await reopened.InitializeAsync();
+            var update = new ProjectUpdate("sample", "build", "task", "untrusted", "source", 0, now.AddDays(1));
+            var first = await reopened.UpdateProjectAsync(caller, update, now.AddSeconds(2), default);
+            await reopened.UpdateProjectAsync(caller, update with { ExpectedRevision = first.Revision, Text = "private" },
+                now.AddSeconds(3), default);
+            await reopened.ApplyTimersAsync(now.AddSeconds(4), default);
+            await reopened.ApplyTimersAsync(now.AddSeconds(5), default);
+            var due = Assert.Single(await reopened.ReadAsync(s => s.Wakes.Values.ToArray()));
+            Assert.Equal((id, "due"), (due.Id, due.State));
+            Assert.DoesNotContain("private", due.Outcome + due.Prompt);
+            Assert.DoesNotContain("untrusted", due.Outcome);
+            principals[revoked] = principals[revoked] with { Projects = [] };
+            Assert.Empty(await reopened.ExecuteAsync((engine, _) => engine.WakesToDeliver(principals[2], 0).Items, now.AddSeconds(6)));
+            Assert.Equal("cancelled", await reopened.ReadAsync(s => s.Wakes[id].State));
+        } finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task SharedFeedProtectsOwnershipAndReusesOnlyOneCurrentAnswerForExactRevision() {
+        var aliceToken = new string('a', 32);
+        var bobToken = new string('b', 32);
+        await CoordinationHttpTests.WithService(new() {
+            InitialPolicy = new(1, [new("node", 2, 1, 4, 4096, ["test"])]),
+            Principals = [new("alice", "client", aliceToken, ["org/widget", "private"]),
+                new("bob", "client", bobToken, ["org/widget"])]
+        }, async (endpoint, settings, token) => {
+            using var alice = LedgerReadClient.ForCoordination(new(endpoint, aliceToken));
+            using var bob = LedgerReadClient.ForCoordination(new(endpoint, bobToken));
+            var tools = new ProjectTools(bob);
+            var sha = new string('c', 40);
+            var update = new ProjectUpdate("Org/Widget", "build", "answer", "Use the SDK", "guide.md", 0,
+                DateTimeOffset.UtcNow.AddDays(1), sha, Question: "Jak zbudować?");
+            var first = await alice.UpdateProjectAsync(update, token);
+            Assert.True(first.Revision > 0);
+            Assert.Equal(first, await alice.UpdateProjectAsync(update, token));
+            await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
+                alice.UpdateProjectAsync(update with { Text = "stale" }, token));
+            await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
+                bob.UpdateProjectAsync(update with { ExpectedRevision = first.Revision }, token));
+            var conflict = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() =>
+                tools.Update(update with { ExpectedRevision = first.Revision }, true, token));
+            Assert.Contains("project-author-conflict", conflict.Message);
+            Assert.Contains("rejected", conflict.Message);
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => bob.ProjectFeedAsync("private", token: token));
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => reader.ProjectFeedAsync("org/widget", token: token));
+            var answer = JsonSerializer.SerializeToElement(await tools.Question("org/widget", update.Question!, sha, token: token));
+            Assert.Equal("reference", answer.GetProperty("state").GetString());
+            var miss = JsonSerializer.SerializeToElement(await tools.Question("org/widget", update.Question!, new string('d', 40), token: token));
+            Assert.Equal("unanswered", miss.GetProperty("state").GetString());
+            var dashboard = await tools.Dashboard("org/widget", token);
+            Assert.Equal((1L, 1L), (dashboard.AnswerHits, dashboard.AnswerMisses));
+            Assert.Null(dashboard.TokensPerCompletion);
+            Assert.Equal("not-reported", Assert.Single(dashboard.Machines).Agent);
+            Assert.Equal(0, (await alice.DashboardAsync("org/widget", token)).AnswerHits);
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => bob.DashboardAsync("private", token));
+            var brief = JsonSerializer.SerializeToElement(await tools.Brief("org/widget", token: token));
+            var since = brief.GetProperty("revision").GetString();
+            var repeat = JsonSerializer.SerializeToElement(await tools.Brief("org/widget", since, token: token));
+            Assert.True(repeat.GetProperty("unchanged").GetBoolean());
+            Assert.DoesNotContain("Use the SDK", brief.GetRawText());
+            var second = await alice.UpdateProjectAsync(update with { ExpectedRevision = first.Revision, Withdraw = true }, token);
+            var delta = JsonSerializer.SerializeToElement(await tools.Brief("org/widget", since, token: token));
+            Assert.True(delta.TryGetProperty("knowledge", out _));
+            Assert.False(delta.TryGetProperty("machines", out _));
+            Assert.Empty((await tools.Changes("org/widget", token: token)).Items);
+            var feed = await tools.Changes("org/widget", "listener", token: token);
+            Assert.Equal(second, Assert.Single(feed.Items));
+            await tools.Ack("org/widget", "listener", feed.Next, true, token);
+            Assert.Empty((await tools.Changes("org/widget", "listener", token: token)).Items);
+            Assert.Equal(second, Assert.Single((await alice.ProjectFeedAsync("org/widget", "listener", token: token)).Items));
+            for (int i = 1; i <= 9; i++)
+                await alice.UpdateProjectAsync(update with { Key = "task-" + i }, token);
+            var firstPage = JsonSerializer.SerializeToElement(await tools.Brief("org/widget", token: token));
+            var revision = firstPage.GetProperty("revision").GetString();
+            await alice.UpdateProjectAsync(update with { Key = "task-10" }, token);
+            var change = JsonSerializer.SerializeToElement(await tools.Brief("org/widget", revision, token: token));
+            Assert.Equal(10, change.GetProperty("knowledge").GetProperty("total").GetInt32());
+        });
+    }
+
+    [Fact]
+    public async Task AWithdrawalOutlivesTheOriginalAnswerAndRejectsLateCreateRetries() {
+        var root = LedgerTestPaths.NewDirectory("withdrawal");
+        Directory.CreateDirectory(root);
+        var now = DateTimeOffset.UtcNow;
+        try {
+            using var store = new CoordinationStore(Path.Combine(root, "store.db"), new(1, [new("node", 1, 1, 1, 512, ["test"])]));
+            await store.InitializeAsync();
+            var caller = new CoordinationPrincipal("client", "client", "", ["sample"]);
+            var original = new ProjectUpdate("sample", "answer", "answer", "value", "guide", 0, now.AddDays(90), Question: "q");
+            var first = await store.UpdateProjectAsync(caller, original, now, default);
+            await store.AcknowledgeProjectAsync(caller, new("sample", "consumer", first.Revision), default);
+            var withdrawal = await store.UpdateProjectAsync(caller, original with {
+                Withdraw = true, ExpectedRevision = first.Revision, ExpiresAtUtc = now.AddDays(2)
+            }, now.AddDays(1), default);
+            await store.UpdateProjectAsync(caller, original with { Key = "next" }, now.AddDays(10), default);
+            var feed = await store.ProjectFeedAsync(caller, "sample", "consumer", null, 0, null, null, now.AddDays(11), default);
+            Assert.Equal(withdrawal, feed.Items.First());
+            await Assert.ThrowsAsync<CoordinationConflictException>(() => store.UpdateProjectAsync(caller, original, now.AddDays(11), default));
+        } finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task ConsumerResumesAfterRestartAndAnExpiredAnswerCannotBeReused() {
+        var root = LedgerTestPaths.NewDirectory("feed");
+        Directory.CreateDirectory(root);
+        var path = Path.Combine(root, "store.db");
+        var policy = new CoordinationPolicy(1, [new("node", 1, 1, 1, 512, ["test"])]);
+        var caller = new CoordinationPrincipal("client", "client", "", ["sample"]);
+        var now = DateTimeOffset.UtcNow;
+        try {
+            long cursor;
+            using (var store = new CoordinationStore(path, policy)) {
+                await store.InitializeAsync();
+                for (int i = 0; i < 9; i++)
+                    await store.UpdateProjectAsync(caller, new("sample", $"key-{i}", "answer", "value", "guide", 0,
+                        now.AddHours(1), Question: "what"), now, default);
+                var page = await store.ProjectFeedAsync(caller, "sample", "mine", null, 0, null, null, now, default);
+                Assert.True(page.More);
+                Assert.Equal(8, page.Items.Length);
+                cursor = page.Next;
+                await store.AcknowledgeProjectAsync(caller, new("sample", "mine", cursor), default);
+            }
+            using var reopened = new CoordinationStore(path, policy);
+            await reopened.InitializeAsync();
+            var remaining = await reopened.ProjectFeedAsync(caller, "sample", "mine", null, 0, null, null, now, default);
+            Assert.Equal(cursor, remaining.After);
+            Assert.Equal("key-8", Assert.Single(remaining.Items).Update.Key);
+            Assert.Empty((await reopened.ProjectFeedAsync(caller, "sample", null, null, 0, "what", null,
+                now.AddHours(2), default)).Items);
+        } finally { Directory.Delete(root, true); }
+    }
+}

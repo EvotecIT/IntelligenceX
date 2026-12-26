@@ -126,6 +126,9 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
 
 /// <summary>Separate opt-in command credentials; Ledger observation credentials grant no command authority.</summary>
 public sealed record CoordinationConfiguration {
+    // Room for a host, a client, and additional scoped credentials per capacity entry.
+    internal const int MaximumPrincipals = 512;
+    internal const int MaximumConfigurationBytes = 1024 * 1024;
     public required CoordinationPrincipal[] Principals { get; init; }
     public required CoordinationPolicy InitialPolicy { get; init; }
     /// <summary>Maximum notices per shared task and participant pair. Zero keeps all discussions passive.</summary>

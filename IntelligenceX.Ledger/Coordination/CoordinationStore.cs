@@ -58,6 +58,15 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             CREATE TABLE IF NOT EXISTS coordination_branch_repository_identities(
               id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_problems(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS project_watches(
+              id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, project TEXT NOT NULL, name TEXT, after INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS project_entries(
+              revision INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, name TEXT NOT NULL,
+              author TEXT NOT NULL, observed TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(project,name));
+            CREATE INDEX IF NOT EXISTS project_feed ON project_entries(project,revision);
+            CREATE TABLE IF NOT EXISTS project_receipts(
+              project TEXT NOT NULL, principal TEXT NOT NULL, consumer TEXT NOT NULL, revision INTEGER NOT NULL,
+              updated INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY(project,principal,consumer));
             CREATE TABLE IF NOT EXISTS coordination_model_catalogs(machine TEXT PRIMARY KEY, json TEXT NOT NULL);
             """, cancellationToken: token);
         await db.RunInTransactionAsync(async (tx, ct) => {
@@ -165,7 +174,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     private async Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
         DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,
         bool checkLegacyImport = false, bool includePrWatches = false, string? discussionId = null, string? discussionBudget = null,
-        bool preview = false) {
+        bool preview = false, ProjectWatch? projectWatch = null, bool checkProjectWatches = false) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         var aliases = ProjectContext is null ? null : await ProjectContext.RepositoryAliasesAsync(token);
         await _gate.WaitAsync(token);
@@ -276,11 +285,17 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     RepositoryCatalogAvailable = aliases?.CatalogAvailable ?? (LocalAskMachine is null),
                     ModelCatalogs = ModelCatalogs(now)
                 };
+                if (!preview && (checkProjectWatches || state.Wakes.Values.Any(w => w.Id.StartsWith("feed-", StringComparison.Ordinal)
+                    && w.State is "waiting" or "due" && w.Delivery is null or { Stage: "held" })))
+                    await CheckProjectWatchesAsync(tx, state, engine, checkProjectWatches, ct);
                 if (sweep && discussions != "{}") engine.SweepDiscussions();
                 // A preview runs on its own copy and leaves the live state, and so every row written from it, unchanged.
                 if (!preview) engine.PreserveBranchRepositoryIdentities();
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));
                 var result = command(engine, state, archivedEntry);
+                if (projectWatch is not null && result is CoordinationWake { State: "waiting" } watch)
+                    await SaveProjectWatchAsync(tx, watch, projectWatch, ct);
+
                 if (askTitle is not null) {
                     var args = new Dictionary<string, object?> { ["request"] = requestId, ["title"] = askTitle };
                     if (alreadyRequested) {

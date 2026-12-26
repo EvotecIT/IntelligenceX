@@ -86,7 +86,7 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
     internal static readonly TimeSpan TimerInterval = TimeSpan.FromSeconds(15);
 
     protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(
-        LoopAsync(TimerInterval, () => store.ExecuteAsync((engine, _) => { engine.ApplyWakes(); return 0; }, DateTimeOffset.UtcNow, stop), stop),
+        LoopAsync(TimerInterval, () => store.ApplyTimersAsync(DateTimeOffset.UtcNow, stop), stop),
         LoopAsync(Interval, () => ChecksAsync(stop), stop));
 
     private static async Task LoopAsync(TimeSpan interval, Func<Task> pass, CancellationToken stop) {

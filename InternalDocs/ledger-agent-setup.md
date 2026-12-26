@@ -10,13 +10,17 @@ each can be repeated safely.
 
 ```powershell
 dotnet "$env:LOCALAPPDATA\IntelligenceX\Ledger\app\IntelligenceX.Ledger.dll" agent-enroll `
-    --service "$env:LOCALAPPDATA\IntelligenceX\Ledger\service.json" --machine builder --out <private folder> --apply
+    --service "$env:LOCALAPPDATA\IntelligenceX\Ledger\service.json" --machine builder --project example/widget --out <private folder> --apply
 ```
 
 This adds a host principal for the machine's agent service and a client principal for its sessions' ask tools, both
 scoped to that machine, unless they exist, and writes `host-client.json` and `sessions-client.json`. Use `--local` for
 the machine that hosts the service itself. The machine must already be in the coordination policy. A new principal is
 loaded when the service restarts, which the next runtime update does.
+
+Repeat `--project` for each explicit project. New principals start without explicit grants when the option
+is omitted. Fleet-wide projects and repository owners still apply. Existing principals retain their grants.
+Review [fleet configuration and recovery](../IntelligenceX.Ledger/Fleet.md) before an upgrade.
 
 Copy both files privately to the machine's `coordination` folder next to its reporter configuration
 (`%LOCALAPPDATA%\IntelligenceX\Ledger\coordination` or `~/.local/share/intelligencex-ledger/coordination`), mode 600 on

@@ -46,7 +46,12 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
     }
 
     [McpServerTool(Name = "coordination_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("One compact project answer: queue counts, admitted machine capacity and up to eight outstanding requests with next conditions. No local scanning or model polling is needed.")]
+    [Description("Queue counts, capacity, and actionable requests first. Use request_status for a specific request, full=true for legacy details or since for changed sections only.")]
+    public async Task<object> CompactStatus(string project, string? since = null, bool full = false, CancellationToken token = default) {
+        var summary = await Status(project, token).ConfigureAwait(false);
+        return full ? summary : ProjectBrief.Render(project, summary, since);
+    }
+
     public async Task<CoordinationSummary> Status(string project, CancellationToken token = default) {
         CoordinationSummary central;
         try { central = await client.CoordinationStatusAsync(project, token).ConfigureAwait(false); }
@@ -99,7 +104,9 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
         }).ToArray();
         const int limit = 8;
         var items = central.Items.Concat(local.Items.Select(work => work with { Route = "local" }))
-            .DistinctBy(work => work.Request.Id).OrderBy(work => work.RequestedAtUtc)
+            .DistinctBy(work => work.Request.Id).OrderBy(work => work.State is "succeeded" or "failed" or "cancelled")
+            .ThenByDescending(work => work.State == "question").ThenByDescending(work => work.Blocker?.NeedsAction == true)
+            .ThenBy(work => work.RequestedAtUtc)
             .ThenBy(work => work.Request.Id, StringComparer.Ordinal).Take(limit + 1).ToArray();
         return central with { Counts = counts, Machines = [.. machines, .. localMachines.Values], Items = items.Take(limit).ToArray(),
             Truncated = central.Truncated || local.Truncated || items.Length > limit, Route = "ledger+local" };
@@ -192,7 +199,7 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
     private async Task<T> OnAsync<T>(string requestId, Func<LedgerReadClient, Task<T>> call, CancellationToken token) =>
         await call(await For(requestId, token).ConfigureAwait(false)).ConfigureAwait(false);
 
-    private static async Task<T> CommandAsync<T>(Task<T> command) {
+    internal static async Task<T> CommandAsync<T>(Task<T> command) {
         try { return await command.ConfigureAwait(false); }
         catch (LedgerUnreachableException error) { throw Unreachable.Exception(error); }
         catch (CoordinationCommandRejectedException error) {

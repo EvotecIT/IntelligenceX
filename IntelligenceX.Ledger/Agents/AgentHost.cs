@@ -333,7 +333,8 @@ internal sealed partial class AgentService {
                 CreatableProviders: creatable) {
                     ProviderBlocks = _acceptsProviderBlocks && blocks.Count > 0 ? blocks : null,
                     ClaudeApp = _acceptsObservations ? ClaudeAppJobs.Route(_settings.HookState, DateTimeOffset.UtcNow) : null,
-                    Scratch = _acceptsScratch ? _settings.Scratch.Latest?.Summary : null, ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null }, stop).ConfigureAwait(false);
+                    Scratch = _acceptsScratch ? _settings.Scratch.Latest?.Summary : null, ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null },
+                stop, FleetProfile.BuildId).ConfigureAwait(false);
             _acceptsScratch = ack.AcceptsScratch;
             _acceptsObservations = ack.AcceptsObservations;
             _acceptsProviderBlocks = ack.AcceptsProviderBlocks;

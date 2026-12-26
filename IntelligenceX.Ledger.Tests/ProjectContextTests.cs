@@ -35,6 +35,30 @@ public sealed class ProjectContextTests : IDisposable {
     }
 
     [Fact]
+    public async Task PortableSnapshotResolvesQualifiedRepositoryAndRejectsTamperingOrAmbiguity() {
+        var source = Source("guide", "# Operations\nCheck heartbeat freshness.");
+        var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(source.Path)));
+        Directory.CreateDirectory(Path.Combine(_root, "knowledge"));
+        var relative = $"knowledge/{digest}.md";
+        var path = Path.Combine(_root, relative);
+        File.Move(source.Path, path);
+        var project = Project("legacy", source with { Path = relative, Sha256 = digest }) with { Repository = "example/app" };
+        Save(project);
+        var context = new ProjectContextService(CatalogPath, _clock);
+        var hit = Assert.Single((await context.SearchAsync("Example/App", "heartbeat"))!.Hits);
+        Assert.Equal("legacy", hit.ProjectId);
+        Assert.Equal(digest, hit.Revision);
+        File.AppendAllText(path, "Unreviewed change");
+        _clock.Now += TimeSpan.FromMinutes(1);
+        var changed = await context.ProjectAsync("EXAMPLE/APP", "heartbeat");
+        Assert.Empty(changed!.Knowledge);
+        Assert.Contains("legacy:source-mismatch:guide", changed.Coverage);
+        Save(project, Project("app"));
+        _clock.Now += TimeSpan.FromMinutes(1);
+        Assert.Null(await context.SearchAsync("example/app", "heartbeat"));
+    }
+
+    [Fact]
     public async Task ExcerptIncludesTheDecisionAfterALongMeasurementTable() {
         Save(Project("first", Source("one", "# Export experiment\n" +
             string.Concat(Enumerable.Repeat("| Plain export | timing | 25 ms |\n", 50)) +

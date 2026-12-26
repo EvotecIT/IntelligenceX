@@ -179,11 +179,33 @@ public sealed class AgentSetupTests : IDisposable {
         Assert.Equal(("builder-host", "builder-sessions"), (applied.HostPrincipal, applied.SessionsPrincipal));
         var principals = JsonNode.Parse(File.ReadAllText(configuration))!["principals"]!.AsArray();
         Assert.Equal(3, principals.Count);
+        Assert.Empty(principals[1]!["projects"]!.AsArray());
+        Assert.Empty(principals[2]!["projects"]!.AsArray());
+        Assert.Throws<InvalidOperationException>(() =>
+            AgentEnrollment.Enroll(service, "builder", output, local: true, apply: true, ["example/private"]));
         Assert.Equal("http://127.0.0.1:7348/", JsonNode.Parse(File.ReadAllText(Path.Combine(output, "sessions-client.json")))!["endpoint"]!.GetValue<string>());
 
         Assert.False(AgentEnrollment.Enroll(service, "builder", output, local: true, apply: true).ConfigurationChanged);
         Assert.Equal("pc-host", AgentEnrollment.Enroll(service, "workstation", output, local: true, apply: false).HostPrincipal);
         Assert.Throws<InvalidOperationException>(() => AgentEnrollment.Enroll(service, "not a machine", output, local: true, apply: false));
+    }
+
+    [Fact]
+    public void EnrollmentRefusesAnOversizedFinalConfigurationBeforePublishingAnyCredentials() {
+        Directory.CreateDirectory(_root);
+        var configuration = Path.Combine(_root, "configuration.json");
+        var principals = new JsonArray();
+        for (var i = 0; i < Coordination.CoordinationConfiguration.MaximumPrincipals - 1; i++)
+            principals.Add(new JsonObject { ["role"] = "client", ["id"] = $"client-{i}", ["machineId"] = "existing" });
+        var original = new JsonObject { ["principals"] = principals }.ToJsonString();
+        File.WriteAllText(configuration, original);
+        var service = Path.Combine(_root, "service.json");
+        File.WriteAllText(service, new JsonObject { ["coordinationConfigPath"] = configuration }.ToJsonString());
+        var output = Path.Combine(_root, "out");
+        var error = Assert.Throws<InvalidOperationException>(() => AgentEnrollment.Enroll(service, "new-host", output, true, true));
+        Assert.Contains("configuration limits", error.Message);
+        Assert.Equal(original, File.ReadAllText(configuration));
+        Assert.False(Directory.Exists(output));
     }
 
     [Fact]

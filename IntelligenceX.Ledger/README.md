@@ -4,6 +4,9 @@ Ledger collects metadata from local Codex and Claude artifacts and evaluates Wor
 
 Collection reads provider artifacts. Event ingestion, receipts and correctness marks write Ledger's own store. Keep configurations, tokens, certificate files, spools, reports and databases outside source control.
 
+See [Share project context and operate a fleet](Fleet.md) for portable document snapshots,
+compact briefings, shared updates, notifications, machine capacity, usage and supervised recovery.
+
 ## Run the service and reporter
 
 Build `IntelligenceX.Ledger.csproj` for .NET 10. A framework-dependent deployment needs the .NET 10 and ASP.NET Core runtimes. The same assembly provides these entry points:

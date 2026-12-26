@@ -146,6 +146,25 @@ public sealed partial class CoordinationEngine {
         return due.Length;
     }
 
+    internal bool WatchAuthorized(string owner, string? machine, string project) {
+        bool Allows(CoordinationPrincipal principal) => (principal.WithProjectPolicy(state.Policy) with {
+            RepositoryAliases = RepositoryAliases ?? principal.RepositoryAliases,
+            ExplicitRepositoryProjects = ExplicitRepositoryProjects ?? principal.ExplicitRepositoryProjects,
+            RepositoryCatalogAvailable = RepositoryCatalogAvailable
+        }).AllowsProject(project);
+        // Delivery is machine-wide. During credential rotation every host credential for that
+        // machine must be in scope, including a replacement that has not sent its first observation.
+        var hosts = configuredPrincipals?.Where(p => p.Role == "host" && p.MachineId == machine).ToArray();
+        return hosts is { Length: > 0 } && hosts.All(Allows) &&
+            configuredPrincipals!.Any(p => p.Role == "client" && p.Id == owner && p.MachineId == machine && Allows(p));
+    }
+
+    internal void RevokeProjectWatch(CoordinationWake wake) =>
+        Close(wake with { Prompt = "Project watch cancelled.", Outcome = null }, "cancelled", "service");
+
+    internal void ProjectChanged(CoordinationWake wake) =>
+        MakeDue(wake, "A watched project update changed. Read the current evidence before acting.");
+
     private void MakeDue(CoordinationWake wake, string outcome) {
         state.Wakes[wake.Id] = wake with { State = "due", Outcome = outcome, DueAtUtc = now, Order = state.Sequence + 1 };
         Note(wake.Id, "wake-due", "service", 0);
