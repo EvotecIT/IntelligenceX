@@ -1,6 +1,11 @@
+using System.Net;
+using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Hosting;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
@@ -88,6 +93,57 @@ public sealed partial class CoordinationWakeTests {
             Assert.Equal("other", Assert.Single(await store.ExecuteAsync((engine, _) =>
                 engine.WakesToDeliver(PcHost, 0).Items, Now.AddMinutes(4))).Id);
             Assert.Empty((await store.CiWatchesAsync(default)).Pulls);
+        } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
+    }
+
+    [Fact]
+    public async Task ClaudeHookReleasesAChangedClaimWithoutPrintingAndPicksUpTheNewVerdictNextTime() {
+        var directory = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("claude-ci-claim")).FullName;
+        var session = Guid.NewGuid().ToString("D");
+        var engine = new CoordinationEngine(CreateState(), Now);
+        var wake = engine.Wake(Ci() with { SessionProvider = "claude", SessionId = session }, Sessions);
+        var failed = Green with { Checks = "failing", FailingCheckCount = 1 };
+        engine.ObserveCiWakes(failed.Repo, failed.Pr, failed, WakeWatcher.Outcome(failed), Now, new Dictionary<long, string>());
+        var first = engine.WakeStatus(wake.Id, Sessions);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0));
+        await using var app = builder.Build();
+        app.MapGet("/api/coordination/v1/results", () => new CoordinationResultPage([], null));
+        app.MapGet("/api/coordination/v1/questions", () => new CoordinationQuestionPage([], null));
+        app.MapGet("/api/coordination/v1/wakes", () => engine.WakesToDeliver(PcHost, 0, session));
+        app.MapPost("/api/coordination/v1/wakes/{id}/delivery", (string id, CoordinationWakeDeliveryCommand command) => {
+            if (command.Stage == "sending" && engine.WakeStatus(id, Sessions).Order == first.Order)
+                engine.ObserveCiWakes(Green.Repo, Green.Pr, Green, WakeWatcher.Outcome(Green), Now,
+                    new Dictionary<long, string> { [first.Order] = Green.HeadSha! });
+            return engine.RecordWakeDelivery(id, command, PcHost);
+        });
+        try {
+            await app.StartAsync();
+            var host = Path.Combine(directory, "host.json");
+            var config = Path.Combine(directory, "agent.json");
+            await File.WriteAllTextAsync(host, JsonSerializer.Serialize(new CoordinationClientSettings(app.Urls.Single(), new string('h', 32)), LedgerJson.Options));
+            await File.WriteAllTextAsync(config, JsonSerializer.Serialize(new {
+                machineId = "pc", coordinationConfig = host, stateDirectory = directory
+            }));
+            await File.WriteAllTextAsync(Path.Combine(directory, "boot.json"), """{"BootId":"fixture-boot"}""");
+            async Task<string> Hook(string name, int exit, string? prompt = null) {
+                using var output = new StringWriter();
+                var input = JsonSerializer.Serialize(new { session_id = session, hook_event_name = name, prompt,
+                    file_path = LedgerInbox.WakeSignalPath(directory, session) });
+                Assert.Equal(exit, await LedgerInbox.RunAsync(config, new StringReader(input), output));
+                return output.ToString();
+            }
+            await Hook("SessionStart", 0);
+            var trigger = await Hook("FileChanged", 2);
+            Assert.Empty(await Hook("UserPromptSubmit", 0, trigger));
+            var released = Assert.Single(engine.WakesToDeliver(PcHost, 0, session).Items);
+            Assert.True(released.Order > first.Order);
+            Assert.Null(released.Delivery);
+            var refreshed = await Hook("UserPromptSubmit", 0, trigger);
+            Assert.Contains(WakeWatcher.Outcome(Green)!, refreshed);
+            Assert.DoesNotContain("failing", refreshed);
+            Assert.Equal("queued", engine.WakeStatus(wake.Id, Sessions).State);
         } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(directory); }
     }
 
