@@ -139,6 +139,8 @@ public sealed class AgentSetupTests : IDisposable {
     [InlineData("  enabled: false\n  transport: stdio\n  command: {0}\n  args: {1}\n", "", false)]
     [InlineData("  enabled: true\n  disabled_tools: lease_acquire\n  command: {0}\n  args: {1}\n", "", false)]
     [InlineData("  enabled: true\n  command: {0}\n  args: {1}\n  cwd: /work\n", "", false)]
+    [InlineData("  Scope: User config\n  Status: Failed to connect\n  Issue: CONNECTION_CLOSED: Connection closed\n  Type: stdio\n  Command: {0}\n  Args: {1}\n  Environment:\n", "", true)]
+    [InlineData("  Scope: User config\n  Issue: CONNECTION_CLOSED: Connection closed\n  Command: {0}\n  Args: {1}\n  Environment:\n    MODE=test\n", "", false)]
     [InlineData("  Scope: Project config\n  Command: {0}\n  Args: {1}\n", "", false)]
     [InlineData("  Scope: User config\n  Command: {0}\n  Args: {1}\n  Environment:\n    TOKEN=x\n", "", false)]
     public void ReadToolsRegisteredFromAnOlderVersionMoveToTheNewOne(string output, string elsewhere, bool moves) {
@@ -179,11 +181,33 @@ public sealed class AgentSetupTests : IDisposable {
         Assert.Equal(("builder-host", "builder-sessions"), (applied.HostPrincipal, applied.SessionsPrincipal));
         var principals = JsonNode.Parse(File.ReadAllText(configuration))!["principals"]!.AsArray();
         Assert.Equal(3, principals.Count);
+        Assert.Empty(principals[1]!["projects"]!.AsArray());
+        Assert.Empty(principals[2]!["projects"]!.AsArray());
+        Assert.Throws<InvalidOperationException>(() =>
+            AgentEnrollment.Enroll(service, "builder", output, local: true, apply: true, ["example/private"]));
         Assert.Equal("http://127.0.0.1:7348/", JsonNode.Parse(File.ReadAllText(Path.Combine(output, "sessions-client.json")))!["endpoint"]!.GetValue<string>());
 
         Assert.False(AgentEnrollment.Enroll(service, "builder", output, local: true, apply: true).ConfigurationChanged);
         Assert.Equal("pc-host", AgentEnrollment.Enroll(service, "workstation", output, local: true, apply: false).HostPrincipal);
         Assert.Throws<InvalidOperationException>(() => AgentEnrollment.Enroll(service, "not a machine", output, local: true, apply: false));
+    }
+
+    [Fact]
+    public void EnrollmentRefusesAnOversizedFinalConfigurationBeforePublishingAnyCredentials() {
+        Directory.CreateDirectory(_root);
+        var configuration = Path.Combine(_root, "configuration.json");
+        var principals = new JsonArray();
+        for (var i = 0; i < Coordination.CoordinationConfiguration.MaximumPrincipals - 1; i++)
+            principals.Add(new JsonObject { ["role"] = "client", ["id"] = $"client-{i}", ["machineId"] = "existing" });
+        var original = new JsonObject { ["principals"] = principals }.ToJsonString();
+        File.WriteAllText(configuration, original);
+        var service = Path.Combine(_root, "service.json");
+        File.WriteAllText(service, new JsonObject { ["coordinationConfigPath"] = configuration }.ToJsonString());
+        var output = Path.Combine(_root, "out");
+        var error = Assert.Throws<InvalidOperationException>(() => AgentEnrollment.Enroll(service, "new-host", output, true, true));
+        Assert.Contains("configuration limits", error.Message);
+        Assert.Equal(original, File.ReadAllText(configuration));
+        Assert.False(Directory.Exists(output));
     }
 
     [Fact]
@@ -259,6 +283,14 @@ public sealed class AgentSetupTests : IDisposable {
         foreach (var name in new[] { "current", "previous", "unused" }) File.WriteAllText(Path.Combine(Folder(name), "a.dll"), "x");
         // Stands in for the MCP server of a session that is still open. Like dotnet hosting the MCP dll on macOS,
         // the process runs from a host outside the folder and names a file inside it.
+        var registered = Path.Combine(Folder("registered-José"), "server.dll");
+        var client = Path.Combine(_root, "client.json");
+        File.WriteAllText(client, System.Text.Json.JsonSerializer.Serialize(new {
+            args = new[] { registered, @"\\server\share\versions\old\server.dll" }
+        }));
+        Assert.Contains(@"Jos\u00E9", File.ReadAllText(client));
+        var toml = Path.Combine(_root, "config.toml");
+        File.WriteAllText(toml, "command = '" + Path.Combine(Folder("toml"), "server.dll") + "'");
         var hosted = Path.Combine(Folder("in-use"), "server.ps1");
         File.WriteAllText(hosted, "Start-Sleep 120");
         var started = new List<System.Diagnostics.Process>();
@@ -268,15 +300,19 @@ public sealed class AgentSetupTests : IDisposable {
             // Loads only the function from the script, so nothing else in it runs.
             var command = $$"""
                 $ast = [System.Management.Automation.Language.Parser]::ParseFile('{{script.Replace("'", "''")}}', [ref]$null, [ref]$null)
-                $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Remove-OldVersions' }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+                $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -in 'Remove-OldVersions','Get-LedgerClientReferences' }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+                if (@(Get-LedgerClientReferences '{{client.Replace("'", "''")}}') -cnotcontains '//server/share/versions/old/server.dll') {
+                    throw 'Lost the network share prefix.'
+                }
                 $Versions = '{{versions.Replace("'", "''")}}'
-                Remove-OldVersions @('current', 'previous')
+                Remove-OldVersions @('current', 'previous') -ClientFiles @('{{client.Replace("'", "''")}}','{{toml.Replace("'", "''")}}')
                 """;
             var (exit, output, errors) = await RunAsync(pwsh, started, "-NoProfile", "-NonInteractive", "-Command", command);
             Assert.True(exit == 0, errors);
             Assert.Equal("", errors.Trim());
             Assert.Contains("Kept in-use: 1 running process(es)", output);
-            Assert.Equal(["current", "in-use", "previous"], Directory.GetDirectories(versions).Select(path => Path.GetFileName(path)!).Order().ToArray());
+            Assert.Equal(["current", "in-use", "previous", "registered-José", "toml"],
+                Directory.GetDirectories(versions).Select(path => Path.GetFileName(path)!).Order().ToArray());
             Assert.True(File.Exists(hosted));
         } finally {
             foreach (var process in started) {

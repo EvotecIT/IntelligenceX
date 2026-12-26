@@ -388,10 +388,52 @@ function Switch-Version([string]$Version, [string]$Previous) {
     Remove-OldVersions @((Split-Path $Version -Leaf), $Previous)
 }
 
+function Get-LedgerClientReferences([string[]]$ClientFiles) {
+    foreach ($file in $ClientFiles) {
+        if (Test-Path -LiteralPath $file -PathType Leaf -ErrorAction Stop) {
+            $content = [IO.File]::ReadAllText($file)
+            if ([IO.Path]::GetExtension($file) -ne '.json') {
+                # TOML allows both literal and escaped strings. Preserve both interpretations.
+                $content.Replace('\', '/')
+                $content.Replace('\\', '\').Replace('\', '/')
+                continue
+            }
+            # Decode the client's JSON first, including escaped Unicode and path separators.
+            $document = [System.Text.Json.JsonDocument]::Parse($content)
+            try {
+                $nodes = [Collections.Generic.Stack[System.Text.Json.JsonElement]]::new()
+                $nodes.Push($document.RootElement)
+                while ($nodes.Count) {
+                    $node = $nodes.Pop()
+                    switch ($node.ValueKind) {
+                        'Object' { foreach ($property in $node.EnumerateObject()) { $nodes.Push($property.Value) } }
+                        'Array' { foreach ($entry in $node.EnumerateArray()) { $nodes.Push($entry) } }
+                        'String' { $node.GetString().Replace('\', '/') }
+                    }
+                }
+            } finally { $document.Dispose() }
+        }
+    }
+}
+
 # Keeps the named versions and removes the rest. A folder that a running process uses (an MCP server of a
 # session that is still open) is left whole for a later install to remove. Matching on command lines covers
 # both an executable started from the folder and a dll hosted by dotnet, as on macOS and Linux.
-function Remove-OldVersions([string[]]$Keep) {
+function Remove-OldVersions([string[]]$Keep, [string[]]$ClientFiles) {
+    # A CLI lookup can time out or decline to move a customized registration. Its server may
+    # be idle now and still be needed when the user next opens a session.
+    if (!$ClientFiles) {
+        $codexHome = $env:CODEX_HOME ? $env:CODEX_HOME : (Join-Path $HOME '.codex')
+        $claudeHome = $env:CLAUDE_CONFIG_DIR ? $env:CLAUDE_CONFIG_DIR : (Join-Path $HOME '.claude')
+        $ClientFiles = @((Join-Path $codexHome 'config.toml'), (Join-Path $HOME '.claude.json'),
+            (Join-Path $claudeHome '.claude.json'), (Join-Path $claudeHome 'settings.json'))
+    }
+    try {
+        $references = @(Get-LedgerClientReferences $ClientFiles)
+    } catch {
+        Write-Host "Kept old versions because client configuration could not be checked."
+        return
+    }
     $listErrors = $null
     $running = @(@(if ($IsWindows) {
             Get-CimInstance Win32_Process -ErrorAction SilentlyContinue -ErrorVariable listErrors |
@@ -407,6 +449,11 @@ function Remove-OldVersions([string[]]$Keep) {
     }
     foreach ($folder in Get-ChildItem -LiteralPath $Versions -Directory | Where-Object { $_.Name -notin $Keep }) {
         $prefix = $folder.FullName.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+        $reference = $prefix.Replace('\', '/')
+        if ($references | Where-Object { $_.Contains($reference, [StringComparison]::OrdinalIgnoreCase) }) {
+            Write-Host "Kept $($folder.Name) because a client configuration still refers to it."
+            continue
+        }
         $users = @($running | Where-Object { $_.Contains($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count
         if ($users -gt 0) {
             Write-Host "Kept $($folder.Name): $users running process(es) still use it; a later install removes it."

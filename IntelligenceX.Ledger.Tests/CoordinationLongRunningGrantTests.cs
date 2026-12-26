@@ -22,6 +22,38 @@ public sealed class CoordinationLongRunningGrantTests {
 
     private static CoordinationActiveGrant Running(CoordinationWork work) => new(work.Request.Id, work.Generation, work.GrantId!);
 
+    [Theory]
+    [InlineData("memory-pressure")]
+    [InlineData("sustained-cpu")]
+    [InlineData("load-unknown")]
+    [InlineData("benchmark-active")]
+    public void ExternalPressureDefersEvenTheFirstHeavyGrantUntilRecovery(string reason) {
+        var state = CreateState();
+        var engine = At(state, 1);
+        var host = state.Hosts["helper-host"];
+        engine.ObserveHost(host with { ObservedAtUtc = Now.AddSeconds(1), LoadHold = reason }, HelperHost);
+        var queued = engine.Submit(Help(), Requester);
+        Assert.Equal("queued", queued.State);
+        Assert.Equal("machine-busy", queued.Reason);
+        Assert.Null(queued.GrantId);
+        At(state, 2).ObserveHost(host with { ObservedAtUtc = Now.AddSeconds(2) }, HelperHost);
+        Assert.Equal("admitted", state.Work[queued.Request.Id].State);
+        Assert.Equal(1, state.Work[queued.Request.Id].Generation);
+    }
+
+    [Fact]
+    public void LoadHeldBuildLeavesRoomForALightHelperOnTheSameMachine() {
+        var state = CreateState();
+        var engine = At(state, 1);
+        var host = state.Hosts["helper-host"];
+        engine.ObserveHost(host with { ObservedAtUtc = Now.AddSeconds(1), LoadHold = "memory-pressure" }, HelperHost);
+        var build = Help("build") with { Kind = "build", ReturnTo = null, RequiredProvider = null, Resources = new(BuildSlots: 1, CpuUnits: 1) };
+        Assert.Equal("machine-busy", engine.Submit(build, Requester).Reason);
+        var light = Help("light") with { Resources = new(AgentSlots: 1, CpuUnits: 1) };
+        Assert.Equal("admitted", engine.Submit(light, Requester).State);
+        Assert.Equal("queued", state.Work["build"].State);
+    }
+
     private static (CoordinationState State, CoordinationWork Work) StartedHelper() {
         var state = CreateState();
         var e = new CoordinationEngine(state, Now);
@@ -168,7 +200,7 @@ public sealed class CoordinationLongRunningGrantTests {
         }
         Observe(e, 0, "memory-pressure");
         CoordinationRequest Create(string id) => Help(id) with { ReadOnly = true, Resources = new(AgentSlots: 1, CpuUnits: 1) };
-        // One helper is always allowed, so a long sequence of work can run on a busy machine.
+        // One lightweight helper can still make progress on a busy host.
         Assert.Equal("admitted", e.Submit(Create("train"), Requester).State);
         Assert.Equal("queued", e.Submit(Create("other"), Requester).State);
         Assert.Equal("machine-busy", state.Work["other"].Reason);

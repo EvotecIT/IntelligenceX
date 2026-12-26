@@ -14,7 +14,7 @@ internal static class ProjectContextEndpoints {
             Results.Ok(await context.ProjectsAsync(token)));
         app.MapGet("/api/coordination/v1/projects/{id}", async (string id, string? query, CancellationToken token) => {
             try {
-                var project = await context.ProjectAsync(id, query, token);
+                var project = await context.ProjectAsync(id.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase), query, token);
                 return project is null ? Results.NotFound() : Results.Ok(project);
             } catch (ProjectDirectoryUnavailableException) { return Results.Json(new { error = "project-directory-unavailable" }, statusCode: 503); }
             catch (ArgumentException) { return Results.BadRequest(new { error = "invalid-query" }); }

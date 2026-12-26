@@ -182,6 +182,13 @@ public sealed partial class CoordinationEngine {
         Put(queued, "requested", caller.Id);
         Schedule();
         var result = state.Work[ask.Id];
+        if (result.Reroute is null && result.Machine is { } placed && ask.MachineId is null) {
+            var actual = CheckModel(provider!, [placed], model, effort, fromAsk: ask.Model is not null);
+            LastAskPreview = LastAskPreview with {
+                Machine = placed, Model = actual.Model, RequestedModel = ask.Model is not null && actual.Model != ask.Model ? ask.Model : null,
+                Check = actual.Verified ? "verified" : "unverified"
+            };
+        }
         if (result.Reroute is not null) {
             var selected = result.Request;
             var checkedFallback = CheckModel(selected.RequiredProvider!, [selected.MachineId!], selected.Helper!.Model, selected.Helper.Effort, true);

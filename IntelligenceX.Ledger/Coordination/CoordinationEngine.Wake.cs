@@ -118,8 +118,9 @@ public sealed partial class CoordinationEngine {
         return WakeDeliveryView(wake);
     }
 
-    private static bool WakeVisible(CoordinationWake wake, CoordinationPrincipal caller) =>
-        caller.Role == "operator" || caller.Id == wake.Owner || caller.Role == "host" && caller.MachineId == wake.MachineId;
+    private bool WakeVisible(CoordinationWake wake, CoordinationPrincipal caller) =>
+        caller.Role == "operator" || caller.Id == wake.Owner || caller.Role == "host" &&
+        caller.MachineId == wake.MachineId && !_deferredWatches.Contains(wake.Id);
 
     /// <summary>Cancels a wake that has not started delivery.</summary>
     public CoordinationWake CancelWake(string id, CoordinationPrincipal caller) {
@@ -146,6 +147,48 @@ public sealed partial class CoordinationEngine {
         return due.Length;
     }
 
+    private bool PrincipalCovers(CoordinationPrincipal principal, string project) =>
+        (principal.WithProjectPolicy(state.Policy) with {
+            RepositoryAliases = RepositoryAliases ?? principal.RepositoryAliases,
+            ExplicitRepositoryProjects = ExplicitRepositoryProjects ?? principal.ExplicitRepositoryProjects,
+            RepositoryCatalogAvailable = RepositoryCatalogAvailable
+        }).AllowsProject(project);
+
+    internal bool HostsCover(string? machine, string project) {
+        // Delivery is machine-wide. During credential rotation every host credential for that
+        // machine must be in scope, including a replacement that has not sent its first observation.
+        var hosts = configuredPrincipals?.Where(p => p.Role == "host" && p.MachineId == machine).ToArray();
+        return hosts is { Length: > 0 } && hosts.All(p => PrincipalCovers(p, project));
+    }
+
+    internal bool WatchAuthorized(string owner, string? machine, string project) =>
+        HostsCover(machine, project) && configuredPrincipals!.Any(p =>
+            p.Role == "client" && p.Id == owner && p.MachineId == machine && PrincipalCovers(p, project));
+
+    // Per transaction only. Re-evaluate the current catalog before each delivery or claim.
+    private readonly HashSet<string> _deferredWatches = new(StringComparer.Ordinal);
+
+    internal void DeferProjectWatch(CoordinationWake wake) {
+        _deferredWatches.Add(wake.Id);
+        if (wake.State == "due" && state.PendingProjectWatches is { } watches &&
+            watches[wake.Id] is { DeferredSince: null } current)
+            watches[wake.Id] = current with { DeferredSince = now };
+    }
+
+    internal void ResumeProjectWatch(CoordinationWake wake) {
+        if (state.PendingProjectWatches is not { } watches ||
+            watches[wake.Id] is not { DeferredSince: { } since } current) return;
+        watches[wake.Id] = current with { DeferredSince = null };
+        if (wake.State == "due" && wake.DueAtUtc is { } due && now > since)
+            state.Wakes[wake.Id] = wake with { DueAtUtc = due + (now - since) };
+    }
+
+    internal void RevokeProjectWatch(CoordinationWake wake) =>
+        Close(wake with { Outcome = null }, "cancelled", "service");
+
+    internal void ProjectChanged(CoordinationWake wake) =>
+        MakeDue(wake, "A watched project update changed. Read the current evidence before acting.");
+
     private void MakeDue(CoordinationWake wake, string outcome) {
         state.Wakes[wake.Id] = wake with { State = "due", Outcome = outcome, DueAtUtc = now, Order = state.Sequence + 1 };
         Note(wake.Id, "wake-due", "service", 0);
@@ -170,6 +213,7 @@ public sealed partial class CoordinationEngine {
         var unconfirmed = TimeSpan.FromMinutes(state.Policy.Ask.DeliveryUnconfirmedMinutes);
         var retain = TimeSpan.FromDays(state.Policy.RetainFinishedDays);
         foreach (var wake in state.Wakes.Values.Concat(state.ThreadMessages.Values).ToArray()) {
+            if (wake.Message is null && _deferredWatches.Contains(wake.Id)) continue;
             if (wake.State == "waiting" && wake.Message is not null) {
                 if (wake.ExpiresAtUtc <= now) Close(wake with { Outcome = "original-observation-expired" }, "refused", "service");
             } else if (wake.State == "waiting" && wake.Repo is null && wake.DueAtUtc is { } at && at <= now)
@@ -209,11 +253,13 @@ public sealed partial class CoordinationEngine {
         var occupiedCodexSessions = state.Wakes.Values.Where(w => w.MachineId == caller.MachineId && CodexWakeOccupiesQueue(w))
             .Select(w => w.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return WakePage(state.Wakes.Values.Where(w => w.Order > afterOrder && w.State == "due" && w.MachineId == caller.MachineId &&
-            (sessionId is null || w.MatchesSession(sessionId)) &&
+            !_deferredWatches.Contains(w.Id) && (sessionId is null || w.MatchesSession(sessionId)) &&
             (w.Provider != "codex" || !occupiedCodexSessions.Contains(w.SessionId)) &&
             w.Delivery is null or { Stage: "held" }));
     }
 
+    // Watch authorization gates new sends. After a send, the original claimant can
+    // reconcile the selector-free notice just like an ordinary wake.
     /// <summary>Reads queued Codex wakes this host may confirm by observing the recipient's history.</summary>
     internal static CoordinationWakePage WakesAwaitingCodexPickup(CoordinationState state, CoordinationPrincipal caller, long afterOrder) {
         Require(caller.Role == "host", "wakes-role-denied");
@@ -226,7 +272,8 @@ public sealed partial class CoordinationEngine {
         Require(caller.Role == "host", "wakes-role-denied");
         // The latest Stop hook is most likely to confirm recently submitted wakes.
         return WakePage(state.Wakes.Values.Where(w => (beforeOrder is null || w.Order < beforeOrder) && w.MachineId == caller.MachineId &&
-            w.Delivery?.Host == caller.Id && w.MatchesSession(session) && ClaudeWakeAwaitingObservation(w)).Select(WakeDeliveryView), newestFirst: true);
+            w.Delivery?.Host == caller.Id &&
+            w.MatchesSession(session) && ClaudeWakeAwaitingObservation(w)).Select(WakeDeliveryView), newestFirst: true);
     }
 
     internal static CodexArchiveGuard CodexArchiveGuardFor(CoordinationState state, CoordinationPrincipal caller, Guid threadId) {
@@ -280,6 +327,7 @@ public sealed partial class CoordinationEngine {
         CoordinationWakeDeliveryCommand command, CoordinationPrincipal caller) {
         Require(table.TryGetValue(id, out var wake) && caller.Role == "host" && wake.MachineId == caller.MachineId,
             "wake-delivery-owner-conflict");
+        Require(wake.Message is not null || !_deferredWatches.Contains(id), "project-directory-unavailable");
         Require(wake.Message is null || caller.AllowsProject(wake.Message.Project), "project-not-authorized");
         var nativeClaim = command.Stage == "sending" && command.EvidenceRef == ClaudeClaim(wake);
         var claudeWake = wake.Provider == "claude";

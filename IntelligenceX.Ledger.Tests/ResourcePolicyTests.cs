@@ -112,6 +112,48 @@ public sealed class ResourcePolicyTests : IDisposable {
     }
 
     [Fact]
+    public async Task AgentOnlyMachineDoesNotReportZeroBuildCapacityAsOccupied() {
+        var policy = new CoordinationPolicy(1, [new("synthetic", 4, 0, 8, 8192, ["help"]) { TestSlots = 0 }]);
+        using var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(policy));
+        await store.InitializeAsync();
+        await store.UpdateReporterHealthAsync(new("synthetic", "reporter", "v1", Now, []) {
+            Probe = new("available") { SampledAtUtc = Now, CpuUse = .2 }
+        });
+        Assert.Equal("capacity-available", (await store.MachineStatusAsync("synthetic", "healthy", Now)).Resources!.Reason);
+    }
+
+    [Theory]
+    [InlineData("transport-unavailable", false)]
+    [InlineData("pairing-pending", false)]
+    [InlineData("transport-unavailable", true)]
+    public async Task OptionalProbeOnlyFallsBackToPolicyUntilFirstUsableSample(string reason, bool memoryOnly) {
+        var settings = new Hosting.LedgerSettings {
+            ReadToken = "read", WriteToken = "write", DataDirectory = _root,
+            ExpectedReporters = new() { ["synthetic"] = ["reporter"] }
+        };
+        var now = DateTimeOffset.UtcNow;
+        using (var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy))) {
+            await store.InitializeAsync();
+            await store.UpdateReporterHealthAsync(new("synthetic", "reporter", "v1", now.AddSeconds(-2), []) {
+                Probe = new("unavailable", reason)
+            });
+            Assert.Null(await Hosting.LeaseEndpoints.HelperLoadHoldAsync(store, settings, "synthetic", default));
+            await store.UpdateReporterHealthAsync(new("synthetic", "reporter", "v1", now.AddSeconds(-1), []) {
+                Probe = new("available") { SampledAtUtc = now.AddSeconds(-1), CpuUse = memoryOnly ? null : .2,
+                    MemoryPressure = memoryOnly ? "critical" : null }
+            });
+            if (memoryOnly)
+                Assert.Equal("memory-pressure", await Hosting.LeaseEndpoints.HelperLoadHoldAsync(store, settings, "synthetic", default));
+        }
+        using var restarted = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy));
+        await restarted.InitializeAsync();
+        await restarted.UpdateReporterHealthAsync(new("synthetic", "reporter", "v1", now, []) {
+            Probe = new("unavailable", reason)
+        });
+        Assert.Equal("load-unknown", await Hosting.LeaseEndpoints.HelperLoadHoldAsync(restarted, settings, "synthetic", default));
+    }
+
+    [Fact]
     public async Task MachineThatStopsAnsweringItsProbeReportsUnknownLoadAndKeepsSlotAdmission() {
         using var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy));
         await store.InitializeAsync();

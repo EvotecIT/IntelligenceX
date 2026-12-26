@@ -36,10 +36,23 @@ public sealed partial class CoordinationEngine {
         (long)demand.CpuUnits + used.CpuUnits <= m.CpuUnits && demand.MemoryMiB <= m.MemoryMiB - used.MemoryMiB &&
         (demand.Processors is null || demand.Processors.All(p => m.BenchmarkProcessors?.Contains(p) == true && used.Processors?.Contains(p) != true));
 
-    /// <summary>True when the machine reports load (memory pressure or sustained CPU) and already runs a helper, so a new
-    /// helper waits. The slots in policy are a ceiling, not a target; one helper is always allowed.</summary>
-    private bool LoadHeld(CoordinationRequest request, string machine) => request.Resources.AgentSlots > 0 &&
-        state.Hosts.TryGetValue(machine, out var host) && host.LoadHold is not null && Used(machine).AgentSlots > 0;
+    // A build or benchmark can saturate a host before its first helper starts.
+    private static bool Heavy(ResourceDemand demand) => demand.Exclusive || demand.BuildSlots > 0 ||
+        demand.CpuUnits > 1 || demand.Processors is { Length: > 0 };
+
+    private bool LoadHeld(CoordinationRequest request, string machine) {
+        if (!state.Hosts.TryGetValue(machine, out var host) || host.LoadHold is null) return false;
+        if (request.Kind is "build" or "test" or "benchmark" || Heavy(request.Resources) ||
+            request.Resources.MemoryMiB > 0 && host.LoadHold is "memory-pressure" or "load-unknown") return true;
+        return host.LoadHold != "load-unknown" && request.Resources.AgentSlots > 0 && Used(machine).AgentSlots > 0;
+    }
+
+    private double Utilization(MachineCapacity machine) {
+        var used = Used(machine.Id);
+        return Math.Max(Math.Max((double)used.AgentSlots / Math.Max(1, machine.AgentSlots),
+            (double)used.BuildSlots / Math.Max(1, machine.BuildSlots)),
+            Math.Max((double)used.CpuUnits / machine.CpuUnits, (double)used.MemoryMiB / machine.MemoryMiB));
+    }
 
     /// <summary>Admitted work that no host has bound, submitted or run, and that its host, in an observation made after
     /// the grant lapsed, reports holding nothing for. The host records a grant before it creates anything for it, so
@@ -155,7 +168,9 @@ public sealed partial class CoordinationEngine {
                 (r.Resources.Processors is null || r.Resources.Processors.All(p => state.Hosts[m.Id].Processors?.Contains(p) == true)) &&
                 (!needsWorker || workers.Any(w => w.MachineId == m.Id) || CreationProvider(r, m, state.Hosts[m.Id]) is not null))
                 .OrderBy(m => m.Id, StringComparer.Ordinal).ToArray();
-            var ready = candidates.Where(m => !blocked.Contains(m.Id) && Fits(r.Resources, m, Used(m.Id)) && !LoadHeld(r, m.Id)).ToArray();
+            var ready = candidates.Where(m => !blocked.Contains(m.Id) && Fits(r.Resources, m, Used(m.Id)) && !LoadHeld(r, m.Id))
+                .OrderBy(m => state.Hosts[m.Id].LoadHold is not null)
+                .ThenBy(Utilization).ToArray();
             var machine = ready.FirstOrDefault(m => !needsWorker || workers.Any(w => w.MachineId == m.Id)) ?? ready.FirstOrDefault();
             if (machine is null) {
                 var reason = candidates.Length == 0
@@ -170,8 +185,10 @@ public sealed partial class CoordinationEngine {
                 var waiting = work with { Reason = reason, Blocker = diagnostic };
                 state.Work[r.Id] = waiting;
                 NotifyBlocked(waiting);
-                // Ready work cannot repeatedly bypass an earlier conflicting request, including an exclusive benchmark.
-                foreach (var candidate in candidates) blocked.Add(candidate.Id);
+                // Reserve the queue position for capacity conflicts. A policy hold that cannot clear
+                // by freeing capacity should still let a light request progress on that host.
+                foreach (var candidate in candidates)
+                    if (!LoadHeld(r, candidate.Id)) blocked.Add(candidate.Id);
                 continue;
             }
             var assignee = needsWorker ? workers.FirstOrDefault(w => w.MachineId == machine.Id) : null;

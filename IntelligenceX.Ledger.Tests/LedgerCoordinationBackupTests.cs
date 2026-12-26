@@ -15,6 +15,45 @@ using static IntelligenceX.Ledger.Tests.CoordinationLifecycleTests;
 namespace IntelligenceX.Ledger.Tests;
 
 public sealed class LedgerCoordinationBackupTests(ITestOutputHelper output) {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StoppedRestoreDefersWatchAuthorizationUntilTargetPrincipalsAreKnown(bool granted) {
+        var root = LedgerTestPaths.NewDirectory("watch-restore");
+        Directory.CreateDirectory(root);
+        try {
+            var source = Path.Combine(root, "source");
+            using (var ledger = new LedgerStore(Path.Combine(source, "ledger.sqlite"), new(new())))
+                await ledger.InitializeAsync();
+            var client = new CoordinationPrincipal("client", "client", "", ["sample"], "source-host");
+            var host = SourceHost with { Projects = ["sample"] };
+            var watch = new ProjectWatch("sample", 0, 60, "codex", "watcher");
+            var now = DateTimeOffset.UtcNow;
+            CoordinationWake original;
+            using (var store = new CoordinationStore(Path.Combine(source, "coordination.sqlite"), Policy, [client, host])) {
+                await store.InitializeAsync();
+                original = await store.WatchProjectAsync(client, watch, now, default);
+            }
+            var backup = Path.Combine(root, "backup");
+            var target = Path.Combine(root, "target");
+            await LedgerBackup.CreateStoppedAsync(source, backup);
+            await LedgerBackup.RestoreAsync(backup, target);
+            using var restored = new CoordinationStore(Path.Combine(target, "coordination.sqlite"), Policy,
+                [client, granted ? host : SourceHost]);
+            await restored.InitializeAsync();
+            if (granted) {
+                Assert.Equal(original, await restored.ReadAsync(s => s.Wakes[original.Id]));
+                Assert.Equal(original.Id, Assert.Single((await restored.ReadAsync(s => s.PendingProjectWatches))!).Key);
+            } else {
+                Assert.Equal("cancelled", await restored.ReadAsync(s => s.Wakes[original.Id].State));
+            }
+            await restored.ApplyTimersAsync(now.AddHours(1), default);
+            Assert.Equal(granted ? "due" : "cancelled", await restored.ReadAsync(s => s.Wakes[original.Id].State));
+            if (granted) await restored.ExecuteAsync((engine, _) => engine.CancelWake(original.Id, client), now.AddHours(1));
+            Assert.Null(await restored.ReadAsync(s => s.PendingProjectWatches));
+        } finally { Directory.Delete(root, true); }
+    }
+
     [Fact]
     public async Task NormalStartupWithLegacyConfigExcludesASecondWriterWithoutEnablingRetainedCoordination() {
         var root = LedgerTestPaths.NewDirectory("backup-startup");

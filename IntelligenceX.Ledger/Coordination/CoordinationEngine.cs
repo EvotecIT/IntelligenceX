@@ -254,6 +254,8 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         var envelope = new CoordinationSummary(now, state.Policy.Revision,
             work.GroupBy(w => w.State).ToDictionary(g => g.Key, g => g.Count()),
             state.Policy.Machines.Select(m => new MachineAdmission(m.Id, Used(m.Id), m, Fresh(m.Id))).ToArray(), [], false);
-        return CoordinationWorkPages.CompleteSummary(envelope, work.Where(Pending), limit);
+        return CoordinationWorkPages.CompleteSummary(envelope, work.Where(Pending)
+            .OrderBy(item => Terminal.Contains(item.State)).ThenByDescending(item => item.State == "question")
+            .ThenByDescending(item => item.Blocker?.NeedsAction == true), limit);
     }
 }

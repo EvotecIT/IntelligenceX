@@ -143,6 +143,14 @@ public sealed class ModelCatalogTests : IDisposable {
         admission.Ask(Ask("any-sol") with { MachineId = null, Capability = "shared", Model = "sol", Effort = "low" }, Sessions);
         Assert.Equal("gpt-6.3-sol", admission.LastAskPreview!.Model);
 
+        foreach (var node in state.Policy.Machines)
+            engine.ObserveHost(new(node.Id, "boot", Now, ["shared"], CreatableProviders: ["codex"]),
+                new(node.Id + "-host", "host", "unused", ["sample"], node.Id));
+        var portable = Ask("shared-first") with { MachineId = null, Capability = "shared", Model = "sol", Effort = "low" };
+        Assert.Equal("mac", engine.Ask(portable, Sessions).Machine);
+        Assert.Equal("pc", engine.Ask(portable with { Id = "shared-second" }, Sessions).Machine);
+        Assert.Equal(("pc", "gpt-6.2-sol", "verified"), (engine.LastAskPreview!.Machine, engine.LastAskPreview.Model, engine.LastAskPreview.Check));
+
         var request = new CoordinationRequest("help", "goal", "help", "shared", null, null, new(AgentSlots: 1),
             new("sample", "main", Commit, null, "ask", "ask"), [], 1, "ask", "codex", Helper: new("sol", "high"));
         Assert.Equal(["mac", "studio"], new[] { "pc", "mac", "studio" }.Where(machine => engine.ModelPlaceable(request, machine)));

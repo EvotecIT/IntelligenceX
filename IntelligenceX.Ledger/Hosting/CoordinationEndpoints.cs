@@ -8,14 +8,15 @@ namespace IntelligenceX.Ledger.Hosting;
 internal static partial class CoordinationEndpoints {
     private const string Prefix = "/api/coordination/v1";
     internal static CoordinationConfiguration Load(string path, LedgerSettings settings) {
-        if (new FileInfo(path).Length > 262144) throw new InvalidDataException("Coordination configuration exceeds its bound.");
+        if (new FileInfo(path).Length > CoordinationConfiguration.MaximumConfigurationBytes)
+            throw new InvalidDataException("Coordination configuration exceeds its bound.");
         var config = JsonSerializer.Deserialize<CoordinationConfiguration>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web) {
             UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
         }) ?? throw new InvalidDataException("Missing coordination configuration.");
         CoordinationValidation.Policy(config.InitialPolicy);
         if (config.DiscussionExchangeLimit is < 0 or > 12)
             throw new InvalidDataException("discussionExchangeLimit must be between 0 and 12.");
-        if (config.Principals is not { Length: > 0 and <= 256 } || config.Principals.Any(p =>
+        if (config.Principals is not { Length: > 0 and <= CoordinationConfiguration.MaximumPrincipals } || config.Principals.Any(p =>
             !CoordinationValidation.Id(p.Id) || p.Role is not ("client" or "host" or "operator") || p.Token is null || p.Token.Length < 32 ||
             p.Token.Any(char.IsWhiteSpace) || p.Token == settings.ReadToken || p.Token == settings.WriteToken || p.Token == settings.OwnerToken || p.Token == settings.TopicToken ||
             p.Token == settings.ContextToken || settings.ContextSources.ContainsValue(p.Token) ||
@@ -30,7 +31,7 @@ internal static partial class CoordinationEndpoints {
     }
 
     internal static CoordinationPrincipal Caller(HttpContext context) => (CoordinationPrincipal)context.Items[typeof(CoordinationPrincipal)]!;
-    internal static bool OwnsRoute(PathString path) => new[] { "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/pr-watches", "/messages", "/discussions", "/images", "/imports", "/problems", "/models" }
+    internal static bool OwnsRoute(PathString path) => new[] { "/updates", "/goals", "/requests", "/hosts", "/workers", "/requesters", "/policy", "/summary", "/changes", "/results", "/retirements", "/ask", "/questions", "/usage", "/lease-approvals", "/wakes", "/pr-watches", "/messages", "/discussions", "/images", "/imports", "/problems", "/models" }
         .Any(suffix => path.StartsWithSegments(Prefix + suffix));
 
     internal static async Task<bool> AuthenticateAsync(HttpContext context, string bearer, CoordinationConfiguration config,
@@ -63,7 +64,7 @@ internal static partial class CoordinationEndpoints {
     internal static void Map(WebApplication app, CoordinationStore store, string dataDirectory,
         Func<SessionLink, CancellationToken, Task>? bound = null, Func<string, CancellationToken, Task<string?>>? loadHold = null,
         PrWatchMergeExecutor? merges = null, IReadOnlyDictionary<string, string>? bootstrapCheckoutAliases = null,
-        Storage.LedgerStore? sessionReads = null, PullRequestReadinessService? readiness = null) {
+        Storage.LedgerStore? sessionReads = null, PullRequestReadinessService? readiness = null, LedgerSettings? settings = null) {
         var artifacts = new CoordinationArtifactStore(Path.Combine(dataDirectory, "coordination-results"));
         store.Archived = artifacts.ArchiveEntries;
         MapArtifacts(app, store, artifacts);
@@ -77,6 +78,27 @@ internal static partial class CoordinationEndpoints {
         MapPrWatches(app, store, merges, readiness);
         MapThreadMessages(app, store);
         MapDiscussions(app, store, sessionReads);
+        app.MapGet(Prefix + "/updates/dashboard", async (string project, HttpContext http, CancellationToken ct) => {
+            var now = DateTimeOffset.UtcNow;
+            var heartbeats = sessionReads is null ? null : await sessionReads.HeartbeatsAsync(ct);
+            string Reporter(string id) {
+                if (settings is null || heartbeats is null || !settings.ExpectedReporters.TryGetValue(id, out var expected))
+                    return "not-configured";
+                return expected.All(r => heartbeats.TryGetValue(r, out var at) && now - at <= settings.Rules.ReporterTimeout)
+                    ? "healthy" : expected.Any(heartbeats.ContainsKey) ? "reporter-silent" : "not-enrolled";
+            }
+            return Results.Ok(await store.DashboardAsync(Caller(http), project, now, Reporter, ct));
+        });
+        app.MapPost(Prefix + "/updates/watch", async (ProjectWatch watch, HttpContext http, CancellationToken ct) =>
+            Results.Ok(await store.WatchProjectAsync(Caller(http), watch, DateTimeOffset.UtcNow, ct)));
+        app.MapPost(Prefix + "/updates", async (ProjectUpdate update, HttpContext http, CancellationToken ct) =>
+            Results.Ok(await store.UpdateProjectAsync(Caller(http), update, DateTimeOffset.UtcNow, ct)));
+        app.MapPost(Prefix + "/updates/ack", async (ProjectReceipt receipt, HttpContext http, CancellationToken ct) =>
+            Results.Ok(await store.AcknowledgeProjectAsync(Caller(http), receipt, ct)));
+        app.MapGet(Prefix + "/updates", async (string project, string? consumer, string? key, long? after,
+            string? question, string? commit, HttpContext http, CancellationToken ct) =>
+            Results.Ok(await store.ProjectFeedAsync(Caller(http), project, consumer, key, after ?? 0, question, commit,
+                DateTimeOffset.UtcNow, ct)));
         app.MapGet(Prefix + "/requests/checkout-project", (string project, string repository, HttpContext http) => {
             var caller = Caller(http);
             var matches = CoordinationProjects.RepositoryOwner(repository) is not null && caller.AllowsProject(repository) &&
@@ -146,7 +168,7 @@ internal static partial class CoordinationEndpoints {
         app.MapPost(Prefix + "/hosts", async (CoordinationHost host, HttpContext http, CancellationToken ct) => {
             // The load hold comes from the machine's own reporter, never from the host's observation.
             var hold = loadHold is null || !CoordinationValidation.Id(host?.MachineId) ? null : await loadHold(host!.MachineId, ct);
-            return Results.Ok(await store.ExecuteAsync((e, state) => {
+            var acknowledgement = await store.ExecuteAsync((e, state) => {
                 var caller = Caller(http);
                 e.ObserveHost(host! with { LoadHold = hold }, caller);
                 return new CoordinationAcknowledgement(true, state.Policy.GrantSeconds) {
@@ -159,7 +181,9 @@ internal static partial class CoordinationEndpoints {
                         .Where(pair => caller.HasExplicitRepositoryMapping(pair.Key, pair.Value))
                         .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
                 };
-            }, DateTimeOffset.UtcNow, ct));
+            }, DateTimeOffset.UtcNow, ct);
+            store.RecordPulse(host!.MachineId, DateTimeOffset.UtcNow, http.Request.Headers["X-Ledger-Version"].FirstOrDefault());
+            return Results.Ok(acknowledgement);
         });
         // The policy narrowed to the calling host's own machine, for the local store it runs while the Ledger can't be reached.
         app.MapGet(Prefix + "/hosts/policy", async (HttpContext http, CancellationToken ct) => {

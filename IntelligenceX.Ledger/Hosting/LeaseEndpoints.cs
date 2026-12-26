@@ -19,14 +19,22 @@ internal static class LeaseEndpoints {
         return await store.MachineStatusAsync(id, state, now, agent, ct);
     }
 
-    /// <summary>The load reason that holds new helpers on a machine (memory pressure or sustained CPU), or null. A read
-    /// that fails holds nothing, so a heartbeat never fails for it.</summary>
+    /// <summary>Keep metadata-only operation possible when a configured reporter loses telemetry.
+    /// Hosts without a configured reporter retain policy-only scheduling.</summary>
     internal static async Task<string?> HelperLoadHoldAsync(LedgerStore store, LedgerSettings settings, string id, CancellationToken ct) {
         try {
-            var reason = (await ReadMachineStatusAsync(store, settings, id, DateTimeOffset.UtcNow, ct))?.Resources?.Reason;
-            return reason is "memory-pressure" or "sustained-cpu" ? reason : null;
+            var status = await ReadMachineStatusAsync(store, settings, id, DateTimeOffset.UtcNow, ct);
+            if (status is null) return null;
+            if (status.Resources?.Reason is "memory-pressure" or "sustained-cpu" or "slots-full" or "benchmark-active")
+                return status.Resources.Reason;
+            if (status.Reporter == "reporter-silent") return "load-unknown";
+            // A probe is optional. Before the first sample (including bootstrap) enforce configured slots and
+            // reservations only. Once telemetry exists, its loss must not look like additional capacity.
+            if (status.Resources is { HasLoadHistory: false } && status.Probe is { State: "unavailable",
+                SampledAtUtc: null, Reason: "not-reported" or "not-configured" or "transport-unavailable" or "pairing-pending" }) return null;
+            return status.Resources is null or { Reason: "load-unknown" } ? "load-unknown" : null;
         } catch (Exception error) when (error is not OperationCanceledException) {
-            return null;
+            return "load-unknown";
         }
     }
 

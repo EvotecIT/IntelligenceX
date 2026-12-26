@@ -27,6 +27,8 @@ public sealed record KnowledgeSource {
     public required string Id { get; init; }
     public required string Title { get; init; }
     public required string Path { get; init; }
+    /// <summary>Portable snapshots use knowledge/&lt;lowercase sha256&gt;.md next to the catalog.</summary>
+    public string? Sha256 { get; init; }
     public required string SourceRef { get; init; }
     public string Outcome { get; init; } = "reference";
     public DateTimeOffset? VerifiedAtUtc { get; init; }

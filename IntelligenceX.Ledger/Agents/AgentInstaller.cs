@@ -226,6 +226,9 @@ internal static class AgentInstaller {
             var (name, value) = line.IndexOf(':') is > 0 and var colon ? (line[..colon].ToLowerInvariant(), line[(colon + 1)..].Trim()) : (line, "");
             if (name == "command") command = value;
             else if (name == "args") arguments = value;
+            // Claude adds this diagnostic when the registered DLL has already been retired.
+            // Keep checking the scope, command, arguments and all customization lines below.
+            else if (name == "issue" && value.StartsWith("CONNECTION_CLOSED:", StringComparison.Ordinal)) continue;
             else if ((name, value) is not (("", _) or ("enabled", "true") or ("transport" or "type", "stdio") or ("cwd" or "env", "-") or
                 ("environment", "") or ("status" or "remove" or "to remove this server, run", _)) &&
                 !(name == "scope" && value.StartsWith("User ", StringComparison.Ordinal))) return null;

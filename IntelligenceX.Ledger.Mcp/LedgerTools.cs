@@ -101,10 +101,40 @@ public sealed class LedgerTools(LedgerReadClient client) {
     [Description("Read up to 100 no-progress sessions with unpushed commits or uncommitted files. Requires an observed checkout at the session commit, scanned within 30 minutes. For all stuck sessions, use work_status with verdict=stuck.")]
     public Task<StalledWork[]> StalledWork(CancellationToken cancellationToken = default) => client.StalledWorkAsync(cancellationToken);
 
+    [McpServerTool(Name = "brief", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description("Answer from current repository activity and enrolled knowledge, optionally one machine or pull request. Pass owner/repository, optional search terms, and since for changes only. Check incomplete coverage and refresh before writes. No model or delegation.")]
+    public async Task<object> Brief(string repo, string? query = null, string? machine = null, int? pr = null,
+        string? since = null, CancellationToken token = default) {
+        var project = CoordinationProjects.GitHubProject(repo) ?? throw new ArgumentException("Expected owner/repository.");
+        var activity = await client.RepoActivityAsync(project, token);
+        var sections = new Dictionary<string, object> {
+            ["activity"] = new { activity.Summary, activity.Coverage, activity.CheckoutsOmitted }
+        };
+        try {
+            var context = await ReadLookup.FindAsync(client.ProjectAsync(project, query, token));
+            sections["knowledge"] = context is null ? new { state = "not-enrolled" } :
+                new { context.Id, context.Revision, context.AsOfUtc, context.Coverage, context.Knowledge };
+        } catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable) {
+            sections["knowledge"] = new { state = "unavailable" };
+        }
+        if (machine is not null) {
+            var status = await ReadLookup.FindAsync(client.MachineStatusAsync(machine, token));
+            sections["machine"] = status is null ? new { machine, state = "unknown" } :
+                new { machine, status.Reporter, agent = status.Agent?.State, providers = status.Agent?.CreatableProviders,
+                    status.Resources, status.LiveSessions };
+        }
+        if (pr is { } number) {
+            var pull = await client.PullRequestReadinessAsync(project, number, token);
+            sections["pull"] = new { pull.Pr, pull.State, pull.HeadSha, pull.BaseSha, pull.Checks, pull.FailingChecks,
+                pull.FailingCheckCount, pull.Truncated, pull.PendingCheckCount, pull.Verdict, pull.Reasons };
+        }
+        return ProjectBrief.Delta(project, sections, since, DateTimeOffset.UtcNow);
+    }
+
     [McpServerTool(Name = "project_context", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Read project responsibility/dependency evidence and optional maintained knowledge. Omit project for compact discovery. Shows up to three claims by default; request a larger maxResponsibilities when needed. Coverage identifies omitted facts.")]
     public async Task<object> ProjectContext(
-        [Description("Exact enrolled project identifier; omit to discover enrolled projects.")] string? project = null,
+        [Description("Enrolled project identifier or owner/repository; omit to discover enrolled projects.")] string? project = null,
         [Description("Optional topic to retrieve from this project's maintained sources.")] string? query = null,
         [Description("Maximum observed claims to return, from 1 to 64; defaults to 3.")] int maxResponsibilities = 3,
         CancellationToken cancellationToken = default) {

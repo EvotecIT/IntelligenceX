@@ -29,6 +29,11 @@ public sealed record CoordinationState {
     public Dictionary<string, CoordinationQuestion> Questions { get; init; } = [];
     /// <summary>Sessions waiting to be woken once, by wake id. Closed wakes are dropped after the retention period.</summary>
     public Dictionary<string, CoordinationWake> Wakes { get; init; } = [];
+    // Legacy writers reject unknown projection fields. Keep them from treating an outstanding
+    // project subscription as an ordinary timer without checking access to the project.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, ProjectWatchState>? PendingProjectWatches { get; set; }
+    public sealed record ProjectWatchState(DateTimeOffset? DeferredSince = null);
     // Stored separately so an older agent or writer can never reinterpret a message as an ordinary wake.
     internal Dictionary<string, CoordinationWake> ThreadMessages { get; set; } = [];
     // Keep discussions outside the strict legacy projection. Most commands never need their contents.
@@ -126,6 +131,9 @@ public sealed record CoordinationPrincipal(string Id, string Role, string Token,
 
 /// <summary>Separate opt-in command credentials; Ledger observation credentials grant no command authority.</summary>
 public sealed record CoordinationConfiguration {
+    // Room for a host, a client, and additional scoped credentials per capacity entry.
+    internal const int MaximumPrincipals = 512;
+    internal const int MaximumConfigurationBytes = 1024 * 1024;
     public required CoordinationPrincipal[] Principals { get; init; }
     public required CoordinationPolicy InitialPolicy { get; init; }
     /// <summary>Maximum notices per shared task and participant pair. Zero keeps all discussions passive.</summary>

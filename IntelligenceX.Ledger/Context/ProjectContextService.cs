@@ -92,10 +92,19 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
             .ToDictionary(group => group.Key, group => group.Single().Project, StringComparer.Ordinal);
     }
 
+    private string Resolve(Snapshot snapshot, string id) {
+        if (CoordinationProjects.GitHubProject(id) is not { } repository) return id;
+        var key = CoordinationProjects.ProjectKey(repository);
+        var alias = BuildRepositoryAliases(snapshot.Catalog).GetValueOrDefault(key);
+        return snapshot.Catalog.Projects.Any(p => p.Id == alias &&
+            p.Repository is { } enrolled && CoordinationProjects.ProjectKey(enrolled) == key) ? alias! : id;
+    }
+
     /// <summary>Returns one project with optional bounded supporting excerpts.</summary>
     public async Task<ProjectContextView?> ProjectAsync(string id, string? query, CancellationToken token = default) {
         var snapshot = await LoadAsync(token);
         RequireDirectory(snapshot);
+        id = Resolve(snapshot, id);
         var project = snapshot.Catalog.Projects.FirstOrDefault(x => x.Id == id);
         if (project is null) return null;
         var hits = query is null ? [] : Search(snapshot, id, query).Hits.Take(2).ToArray();
@@ -106,6 +115,7 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
     public async Task<KnowledgeSearchView?> SearchAsync(string project, string query, CancellationToken token = default) {
         var snapshot = await LoadAsync(token);
         RequireDirectory(snapshot);
+        project = Resolve(snapshot, project);
         return snapshot.Catalog.Projects.Any(x => x.Id == project) ? Search(snapshot, project, query) : null;
     }
 
@@ -185,11 +195,22 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
                 foreach (var source in project.Sources) {
                     token.ThrowIfCancellationRequested();
                     try {
-                        var size = ValidateFile(source.Path, MaximumDocumentBytes);
+                        var path = source.Path;
+                        if (source.Sha256 is { } digest) {
+                            if (digest.Length != 64 || !digest.All(char.IsAsciiHexDigitLower) ||
+                                path != $"knowledge/{digest}.md")
+                                throw new InvalidDataException("Invalid snapshot path.");
+                            path = Path.Combine(Path.GetDirectoryName(catalogPath)!, path);
+                        }
+                        var size = ValidateFile(path, MaximumDocumentBytes);
                         bytes += size;
                         if (bytes > MaximumTotalBytes) throw new InvalidDataException("Enrolled source budget exceeded.");
-                        var content = await ReadBoundedAsync(source.Path, MaximumDocumentBytes, token);
+                        var content = await ReadBoundedAsync(path, MaximumDocumentBytes, token);
                         var revision = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+                        if (source.Sha256 is not null && revision != source.Sha256) {
+                            coverage.Add(project.Id + ":source-mismatch:" + source.Id);
+                            continue;
+                        }
                         var enrolled = new List<Section>();
                         AddSections(enrolled, project.Id, source, revision, Encoding.UTF8.GetString(content));
                         if (sections.Count + enrolled.Count > 10_000) throw new InvalidDataException("Enrolled section budget exceeded.");

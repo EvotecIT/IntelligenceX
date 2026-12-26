@@ -17,6 +17,7 @@ public sealed partial class LedgerStore {
                 CREATE TABLE IF NOT EXISTS lease_history(id TEXT PRIMARY KEY,key TEXT NOT NULL,
                   machine TEXT NOT NULL,started TEXT NOT NULL,ended TEXT NOT NULL,json TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS machine_load(machine TEXT PRIMARY KEY,json TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS machine_memory_observed(machine TEXT PRIMARY KEY);
                 """, cancellationToken: ct);
             var legacy = await tx.QueryAsListAsync("SELECT json FROM leases", row => Read<Lease>(row.GetString(0)), cancellationToken: ct);
             var observed = DateTimeOffset.UtcNow;

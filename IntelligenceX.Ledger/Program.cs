@@ -19,6 +19,27 @@ public static class Program {
         version.IndexOf('+') is var plus and >= 0 ? version[(plus + 1)..] : null;
 
     public static async Task<int> Main(string[] args) {
+        if (args is ["catalog-check", "--catalog", var catalogFile]) {
+            var directory = await new ProjectContextService(Path.GetFullPath(catalogFile)).ProjectsAsync();
+            var unavailable = directory.Coverage.Where(note => note.Contains(":source-", StringComparison.Ordinal)
+                || note.StartsWith("project-directory-", StringComparison.Ordinal)).ToArray();
+            Console.WriteLine(JsonSerializer.Serialize(new { projects = directory.Projects.Length, unavailable }, LedgerJson.Options));
+            return unavailable.Length == 0 && directory.Projects.Length > 0 ? 0 : 1;
+        }
+        if (args is ["fleet-dashboard", "--config", var clientFile, "--project", var project])
+            return await Agents.FleetProfile.ShowDashboardAsync(clientFile, project);
+        if (args is ["fleet-profile", "--config", var agentFile])
+            return Agents.FleetProfile.Print(Agents.AgentHost.Load(agentFile));
+        if (args is ["writer-transfer", "--config", var serviceFile, "--to", var target, "--epoch", var epoch, ..] &&
+            (args.Length == 7 || args is [.., "--apply"] && args.Length == 8) &&
+            long.TryParse(epoch, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var expected)) {
+            var service = LedgerSettings.Load(serviceFile);
+            var fence = service.WriterFence ?? throw new InvalidDataException("No writer fence configured.");
+            using var stopped = LedgerBackup.AcquireServiceLease(service.DataDirectory);
+            var next = fence.Transfer(target, expected, args.Length == 8);
+            Console.WriteLine(JsonSerializer.Serialize(new { from = fence.Id, target, next, applied = args.Length == 8 }, LedgerJson.Options));
+            return 0;
+        }
         if (args.Length == 5 && args[0] == "backup" && args[1] == "--config" && args[3] == "--out") {
             var configuration = LedgerSettings.Load(args[2]);
             var coordinated = configuration.CoordinationConfigPath is not null ||
@@ -88,6 +109,7 @@ public static class Program {
         ReportPriority(priority);
         var settings = LedgerSettings.Load(args[2]);
         Directory.CreateDirectory(settings.DataDirectory);
+        using var fenceLease = settings.WriterFence?.Acquire(out _);
         using var writerLease = LedgerBackup.AcquireServiceLease(settings.DataDirectory);
         var startup = new StartupProgress(settings.DataDirectory);
         startup.Report(new("opening-coordination"));
@@ -228,7 +250,7 @@ public static class Program {
         Catalog.WorkCatalogEndpoints.Map(app, catalog, runtime);
         if (coordinationStore is not null) {
             CoordinationEndpoints.Map(app, coordinationStore, settings.DataDirectory, (link, ct) => store.RecordLinksAsync([link], ct),
-                (machine, ct) => LeaseEndpoints.HelperLoadHoldAsync(store, settings, machine, ct), merges, sessionReads: store, readiness: readiness);
+                (machine, ct) => LeaseEndpoints.HelperLoadHoldAsync(store, settings, machine, ct), merges, sessionReads: store, readiness: readiness, settings: settings);
         }
         app.MapGet(prefix + "/policy", async (CancellationToken ct) => Results.Ok(await ReadPolicy(ct)));
         app.MapPost(prefix + "/events", async (LedgerEvent[] events, CancellationToken ct) => {
