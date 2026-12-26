@@ -110,6 +110,9 @@ Both client and host need project access. Reuse the same arguments on retry. Ins
 with `wake_status` or `wake_cancel`. Read the new data before rearming. If the cursor is
 unchanged after delivery or cancellation, increment `cycle` by one, starting from zero.
 Use zero again when the cursor advances. Never rearm an uncertain delivery.
+The writer keeps the last cycle number and settlement flag under a hashed subscription
+and cursor ID after the wake expires. Only the next cycle can be registered then.
+A late retry of an expired cycle is rejected.
 Keep the returned wake ID with the project, key and cursor in your session. Match it to
 the notice before reading changes. The notice omits those filters and all contributor text.
 After a send, only the claiming host can confirm pickup, even if its project access changes.
@@ -143,7 +146,9 @@ resource-heavy requests wait under pressure, even for the first job. Hosts witho
 use capacity policy during bootstrap. A silent reporter or stale sample holds heavy work.
 Running grants continue to renew. A quiet queue alone does not establish that a machine is idle.
 
-The dashboard combines fleet capacity with retained requests visible to the caller.
+Operators can see all configured machines. Project clients see machine details only
+where all configured host credentials cover that project. The dashboard combines
+that capacity with retained requests visible to the caller.
 It shows the 95th percentile of observed admission waits and the oldest current wait.
 Only successful requests with positive worker usage count toward tokens per measured completion.
 Input excludes cache reads. Output and wake counters can overlap. Answer lookups and peak
@@ -163,7 +168,16 @@ Reconcile uncertain deliveries first. On a stopped backup, inspect the pending I
 `SELECT json_extract(json, '$.pendingProjectWatches') FROM coordination_state WHERE id=1`
 in the coordination database. Continue only when this returns NULL. Older writers reject
 the projection while this field is present. If necessary restart the watch-aware version
-to finish reconciliation. Never remove the field by hand. During restore the destination
+to finish reconciliation. Never remove the field by hand.
+
+If the original host is lost during a send, keep the compatible writer running. Preserve
+its backup and the wake ID and check the destination session for a matching pickup.
+Recover the original host identity only after fencing the lost host. A different host
+cannot confirm the attempt. If recovery is impossible, defer the downgrade until the
+marker clears through retention. Expiry is no proof of delivery. Do not retry the
+external action or restore an old snapshot over newer writes to unblock a downgrade.
+
+During restore the destination
 writer checks pending subscriptions against its configured principals before delivery.
 
 An optional `writerFence` in service settings provides an additional startup check during

@@ -32,17 +32,36 @@ public sealed partial class CoordinationStore {
             // A timeout can leave the cursor unchanged. Advance a cycle explicitly only after
             // the prior wake settled. A lost response must never register a second wake.
             if (!state.Wakes.ContainsKey(id)) {
-                if (watch.Cycle > 0) {
-                    Require(state.Wakes.TryGetValue(WakeId(watch.Cycle - 1), out var prior) &&
-                        prior.Owner == caller.Id && prior.Provider == watch.Provider && prior.MatchesSession(session) &&
-                        prior.State is "delivered" or "cancelled" or "refused", "previous-watch-not-settled");
-                }
-                Require(!state.Wakes.Values.Any(w => w.Id.StartsWith(prefix, StringComparison.Ordinal) &&
-                    w.State is "waiting" or "due" or "uncertain"), "project-watch-in-progress");
+                Require(!state.Wakes.Values.Any(w => state.PendingProjectWatches?.ContainsKey(w.Id) == true &&
+                    w.Id.StartsWith(prefix, StringComparison.Ordinal)), "project-watch-in-progress");
+            } else if (state.Wakes[id].State == "waiting") {
+                Require(state.PendingProjectWatches?.ContainsKey(id) == true, "wake-id-conflict");
             }
             return engine.Wake(request, caller);
         }, now, token, null,
-            projectWatch: watch with { Project = scope });
+            projectWatch: new(id, prefix, watch with { Project = scope }));
+    }
+
+    private sealed record WatchRegistration(string Id, string Prefix, ProjectWatch Watch);
+
+    // Keep only the last cycle for each opaque subscription and cursor. Full wake retention
+    // must neither prohibit the next cycle nor turn a very late retry into a second send.
+    private static async Task CheckWatchCycleAsync(SQLiteAsyncSession tx, WatchRegistration registration, CancellationToken token) {
+        var next = await tx.ExecuteScalarAsync("""
+            SELECT CASE WHEN settled = 1 THEN cycle + 1 ELSE -1 END FROM project_watch_cycles WHERE prefix=@prefix
+            """, new Dictionary<string, object?> { ["prefix"] = registration.Prefix }, token);
+        Require(Convert.ToInt64(next, System.Globalization.CultureInfo.InvariantCulture) == registration.Watch.Cycle,
+            "previous-watch-not-settled");
+    }
+
+    private static async Task RecordWatchCycleAsync(SQLiteAsyncSession tx, string id, bool settled, CancellationToken token) {
+        var index = id.LastIndexOf('-') + 1;
+        await tx.ExecuteNonQueryAsync("""
+            INSERT OR REPLACE INTO project_watch_cycles(prefix,cycle,settled) VALUES(@prefix,@cycle,@settled)
+            """, new Dictionary<string, object?> {
+                ["prefix"] = id[..index], ["cycle"] = int.Parse(id.AsSpan(index), System.Globalization.CultureInfo.InvariantCulture),
+                ["settled"] = settled ? 1 : 0
+            }, token);
     }
 
     internal Task<int> ApplyTimersAsync(DateTimeOffset now, CancellationToken token) =>

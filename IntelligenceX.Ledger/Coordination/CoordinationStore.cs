@@ -61,6 +61,8 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             CREATE TABLE IF NOT EXISTS coordination_branch_repository_identities(
               id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_problems(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS project_watch_cycles(
+              prefix TEXT PRIMARY KEY, cycle INTEGER NOT NULL, settled INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS project_watches(
               id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, project TEXT NOT NULL, name TEXT, after INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS project_entries(
@@ -177,7 +179,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     private async Task<T> ExecuteAsync<T>(string? requestId, Func<CoordinationEngine, CoordinationState, CoordinationArchiveEntry?, T> command,
         DateTimeOffset now, CancellationToken token, string? askTitle, string[]? dependencyIds = null, string? messageId = null,
         bool checkLegacyImport = false, bool includePrWatches = false, string? discussionId = null, string? discussionBudget = null,
-        bool preview = false, ProjectWatch? projectWatch = null, bool checkProjectWatches = false) {
+        bool preview = false, WatchRegistration? projectWatch = null, bool checkProjectWatches = false) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         var aliases = ProjectContext is null ? null : await ProjectContext.RepositoryAliasesAsync(token);
         await _gate.WaitAsync(token);
@@ -294,15 +296,18 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 // A preview runs on its own copy and leaves the live state, and so every row written from it, unchanged.
                 if (!preview) engine.PreserveBranchRepositoryIdentities();
                 var alreadyRequested = requestId is not null && (archivedEntry is not null || state.Work.ContainsKey(requestId));
+                if (projectWatch is not null && !state.Wakes.ContainsKey(projectWatch.Id))
+                    await CheckWatchCycleAsync(tx, projectWatch, ct);
                 var result = command(engine, state, archivedEntry);
                 if (projectWatch is not null && result is CoordinationWake { State: "waiting" } watch) {
-                    await SaveProjectWatchAsync(tx, watch, projectWatch, ct);
+                    await SaveProjectWatchAsync(tx, watch, projectWatch.Watch, ct);
                     (state.PendingProjectWatches ??= []).TryAdd(watch.Id, new());
                 }
                 if (state.PendingProjectWatches is { } pendingWatches) {
                     foreach (var id in pendingWatches.Keys.ToArray()) {
                         if (state.Wakes.TryGetValue(id, out var item) && item.State is not ("delivered" or "cancelled" or "refused"))
                             continue;
+                        await RecordWatchCycleAsync(tx, id, settled: item is not null, ct);
                         // Retire authorization and the compatibility marker in the same transaction. An
                         // ordinary wake may reuse this id as soon as the old wake passes retention.
                         await tx.ExecuteNonQueryAsync("DELETE FROM project_watches WHERE id=@id",

@@ -34,10 +34,13 @@ public sealed partial class CoordinationStore {
         var scope = FeedProject(caller, project);
         var key = caller.ProjectKey(project);
         return ReadAsync(state => {
-            var engine = new CoordinationEngine(state, now);
+            var engine = new CoordinationEngine(state, now, configuredPrincipals) {
+                RepositoryAliases = caller.RepositoryAliases, ExplicitRepositoryProjects = caller.ExplicitRepositoryProjects,
+                RepositoryCatalogAvailable = caller.RepositoryCatalogAvailable
+            };
             var view = engine.Summary(null, limit: 0, include: w =>
                 (caller.Role == "operator" || w.Requester == caller.Id) && caller.ProjectKey(w.Request.Checkpoint.Project) == key);
-            var machines = view.Machines.Select(m => {
+            var machines = view.Machines.Where(m => caller.Role == "operator" || engine.HostsCover(m.Id, scope)).Select(m => {
                 var host = state.Hosts.GetValueOrDefault(m.Id);
                 var status = CoordinationEngine.AgentStatus(host, state.Policy.GrantSeconds, now);
                 var pulse = _pulses.GetValueOrDefault(m.Id);

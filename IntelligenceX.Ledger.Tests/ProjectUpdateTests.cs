@@ -48,7 +48,8 @@ public sealed class ProjectUpdateTests {
         try {
             var machines = Enumerable.Range(1, count).Select(i =>
                 new MachineCapacity($"builder-{i}", 1, 1, 4, 1024, ["build"])).ToArray();
-            using var store = new CoordinationStore(Path.Combine(root, "store.db"), new(1, machines));
+            using var store = new CoordinationStore(Path.Combine(root, "store.db"), new(1, machines),
+                [new("host", "host", "", ["other"], "builder-1")]);
             await store.InitializeAsync();
             var host = new CoordinationPrincipal("host", "host", "", [], "builder-1");
             var user = new CoordinationPrincipal("user", "client", "", ["sample"]);
@@ -58,7 +59,11 @@ public sealed class ProjectUpdateTests {
             }, now);
             store.RecordPulse("builder-1", now.AddSeconds(-15), "old");
             store.RecordPulse("builder-1", now, "current");
-            var view = await store.DashboardAsync(user, "sample", now.AddSeconds(3), _ => "healthy", default);
+            var limited = await store.DashboardAsync(user, "sample", now, _ => throw new InvalidOperationException(), default);
+            Assert.Empty(limited.Machines);
+            var allowed = await store.DashboardAsync(user with { Projects = ["other"] }, "other", now, _ => "healthy", default);
+            Assert.Equal("builder-1", Assert.Single(allowed.Machines).Id);
+            var view = await store.DashboardAsync(user with { Role = "operator" }, "sample", now.AddSeconds(3), _ => "healthy", default);
             Assert.Equal(count, view.Machines.Length);
             var active = Assert.Single(view.Machines, m => m.Agent == "healthy");
             Assert.Equal((3, 15, "current"), (active.HeartbeatAgeSeconds, active.PeakGapSeconds, active.Version));
@@ -140,6 +145,12 @@ public sealed class ProjectUpdateTests {
             await store.ExecuteAsync((e, _) => e.CancelWake(second.Id, caller), now);
             now = now.AddDays(policy.RetainFinishedDays + 1);
             await store.ApplyTimersAsync(now, default);
+            await Assert.ThrowsAsync<CoordinationConflictException>(() => store.WatchProjectAsync(caller, next, now, default));
+            await Assert.ThrowsAsync<CoordinationConflictException>(() =>
+                store.WatchProjectAsync(caller, next with { Cycle = 3 }, now, default));
+            var renewed = await store.WatchProjectAsync(caller, next with { Cycle = 2 }, now, default);
+            Assert.Equal("waiting", renewed.State);
+            await store.ExecuteAsync((e, _) => e.CancelWake(renewed.Id, caller), now);
             var other = caller with { Id = "other", Projects = [] };
             await store.ExecuteAsync((e, _) => e.Wake(new(first.Id, "ordinary", "codex", "thread-b", AfterMinutes: 1), other), now);
             await store.ApplyTimersAsync(now.AddMinutes(1), default);
@@ -224,6 +235,7 @@ public sealed class ProjectUpdateTests {
             await Assert.ThrowsAsync<CoordinationConflictException>(() =>
                 reopened.WatchProjectAsync(caller, renewal, now.AddSeconds(7), default));
             principals[revoked] = principals[revoked] with { Projects = ["sample"] };
+            Assert.Equal("cancelled", (await reopened.WatchProjectAsync(caller, watch, now.AddSeconds(8), default)).State);
             Assert.Equal("waiting", (await reopened.WatchProjectAsync(caller, renewal, now.AddSeconds(8), default)).State);
         } finally { Directory.Delete(root, true); }
     }
@@ -235,7 +247,8 @@ public sealed class ProjectUpdateTests {
         await CoordinationHttpTests.WithService(new() {
             InitialPolicy = new(1, [new("node", 2, 1, 4, 4096, ["test"])]),
             Principals = [new("alice", "client", aliceToken, ["org/widget", "private"]),
-                new("bob", "client", bobToken, ["org/widget"])]
+                new("bob", "client", bobToken, ["org/widget"]),
+                new("agent", "host", new string('h', 32), ["org/widget"], "node")]
         }, async (endpoint, settings, token) => {
             using var alice = LedgerReadClient.ForCoordination(new(endpoint, aliceToken));
             using var bob = LedgerReadClient.ForCoordination(new(endpoint, bobToken));
@@ -266,6 +279,7 @@ public sealed class ProjectUpdateTests {
             Assert.Null(dashboard.TokensPerCompletion);
             Assert.Equal("not-reported", Assert.Single(dashboard.Machines).Agent);
             Assert.Equal(0, (await alice.DashboardAsync("org/widget", token)).AnswerHits);
+            Assert.Empty((await alice.DashboardAsync("private", token)).Machines);
             await Assert.ThrowsAnyAsync<HttpRequestException>(() => bob.DashboardAsync("private", token));
             var brief = JsonSerializer.SerializeToElement(await tools.Brief("org/widget", token: token));
             var since = brief.GetProperty("revision").GetString();

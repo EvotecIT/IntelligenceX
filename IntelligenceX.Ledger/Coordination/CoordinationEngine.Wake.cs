@@ -147,18 +147,23 @@ public sealed partial class CoordinationEngine {
         return due.Length;
     }
 
-    internal bool WatchAuthorized(string owner, string? machine, string project) {
-        bool Allows(CoordinationPrincipal principal) => (principal.WithProjectPolicy(state.Policy) with {
+    private bool PrincipalCovers(CoordinationPrincipal principal, string project) =>
+        (principal.WithProjectPolicy(state.Policy) with {
             RepositoryAliases = RepositoryAliases ?? principal.RepositoryAliases,
             ExplicitRepositoryProjects = ExplicitRepositoryProjects ?? principal.ExplicitRepositoryProjects,
             RepositoryCatalogAvailable = RepositoryCatalogAvailable
         }).AllowsProject(project);
+
+    internal bool HostsCover(string? machine, string project) {
         // Delivery is machine-wide. During credential rotation every host credential for that
         // machine must be in scope, including a replacement that has not sent its first observation.
         var hosts = configuredPrincipals?.Where(p => p.Role == "host" && p.MachineId == machine).ToArray();
-        return hosts is { Length: > 0 } && hosts.All(Allows) &&
-            configuredPrincipals!.Any(p => p.Role == "client" && p.Id == owner && p.MachineId == machine && Allows(p));
+        return hosts is { Length: > 0 } && hosts.All(p => PrincipalCovers(p, project));
     }
+
+    internal bool WatchAuthorized(string owner, string? machine, string project) =>
+        HostsCover(machine, project) && configuredPrincipals!.Any(p =>
+            p.Role == "client" && p.Id == owner && p.MachineId == machine && PrincipalCovers(p, project));
 
     // Per transaction only. Re-evaluate the current catalog before each delivery or claim.
     private readonly HashSet<string> _deferredWatches = new(StringComparer.Ordinal);
@@ -179,7 +184,7 @@ public sealed partial class CoordinationEngine {
     }
 
     internal void RevokeProjectWatch(CoordinationWake wake) =>
-        Close(wake with { Prompt = "Project watch cancelled.", Outcome = null }, "cancelled", "service");
+        Close(wake with { Outcome = null }, "cancelled", "service");
 
     internal void ProjectChanged(CoordinationWake wake) =>
         MakeDue(wake, "A watched project update changed. Read the current evidence before acting.");
