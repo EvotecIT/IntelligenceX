@@ -92,12 +92,18 @@ public sealed class ProjectContextService(string? catalogPath, TimeProvider? tim
             .ToDictionary(group => group.Key, group => group.Single().Project, StringComparer.Ordinal);
     }
 
-    private string Resolve(Snapshot snapshot, string id) {
+    private static string Resolve(Snapshot snapshot, string id) {
         if (CoordinationProjects.GitHubProject(id) is not { } repository) return id;
-        var key = CoordinationProjects.ProjectKey(repository);
-        var alias = BuildRepositoryAliases(snapshot.Catalog).GetValueOrDefault(key);
-        return snapshot.Catalog.Projects.Any(p => p.Id == alias &&
-            p.Repository is { } enrolled && CoordinationProjects.ProjectKey(enrolled) == key) ? alias! : id;
+        // Coordination mappings name grants and work. A read-only catalog can use another
+        // identifier for the same repository or enroll several components of it.
+        var matches = snapshot.Catalog.Projects.Where(p =>
+            string.Equals(CoordinationProjects.GitHubProject(p.Repository), repository, StringComparison.OrdinalIgnoreCase))
+            .Take(2).ToArray();
+        return matches.Length switch {
+            0 => id,
+            1 => matches[0].Id,
+            _ => throw new AmbiguousProjectException()
+        };
     }
 
     /// <summary>Returns one project with optional bounded supporting excerpts.</summary>

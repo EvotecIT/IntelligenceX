@@ -115,12 +115,12 @@ public sealed partial class LedgerReadClient : IDisposable {
     /// <summary>Obtains compact project context and optional relevant knowledge.</summary>
     public Task<ProjectContextView> ProjectAsync(string project, string? query = null, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/projects/" + Uri.EscapeDataString(project) +
-            (query is null ? "" : "?query=" + Uri.EscapeDataString(query)), LedgerReadJson.Default.ProjectContextView, token);
+            (query is null ? "" : "?query=" + Uri.EscapeDataString(query)), LedgerReadJson.Default.ProjectContextView, token, readRejection: true);
 
     /// <summary>Searches maintained sources within one enrolled project.</summary>
     public Task<KnowledgeSearchView> SearchAsync(string project, string query, CancellationToken token = default) =>
         GetAsync("api/coordination/v1/knowledge?project=" + Uri.EscapeDataString(project) + "&query=" +
-            Uri.EscapeDataString(query), LedgerReadJson.Default.KnowledgeSearchView, token);
+            Uri.EscapeDataString(query), LedgerReadJson.Default.KnowledgeSearchView, token, readRejection: true);
 
     private async Task<T> GetAsync<T>(string route, JsonTypeInfo<T> type, CancellationToken token, bool acceptUnavailable = false,
         int maximumBytes = LedgerJson.MaximumResponseBytes, bool readRejection = false) {

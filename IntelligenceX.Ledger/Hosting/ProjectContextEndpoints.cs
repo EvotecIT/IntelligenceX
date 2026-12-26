@@ -16,14 +16,16 @@ internal static class ProjectContextEndpoints {
             try {
                 var project = await context.ProjectAsync(id.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase), query, token);
                 return project is null ? Results.NotFound() : Results.Ok(project);
-            } catch (ProjectDirectoryUnavailableException) { return Results.Json(new { error = "project-directory-unavailable" }, statusCode: 503); }
+            } catch (AmbiguousProjectException) { return Results.Conflict(new { error = "ambiguous-project" }); }
+            catch (ProjectDirectoryUnavailableException) { return Results.Json(new { error = "project-directory-unavailable" }, statusCode: 503); }
             catch (ArgumentException) { return Results.BadRequest(new { error = "invalid-query" }); }
         });
         app.MapGet("/api/coordination/v1/knowledge", async (string project, string query, CancellationToken token) => {
             try {
                 var found = await context.SearchAsync(project, query, token);
                 return found is null ? Results.NotFound() : Results.Ok(found);
-            } catch (ProjectDirectoryUnavailableException) { return Results.Json(new { error = "project-directory-unavailable" }, statusCode: 503); }
+            } catch (AmbiguousProjectException) { return Results.Conflict(new { error = "ambiguous-project" }); }
+            catch (ProjectDirectoryUnavailableException) { return Results.Json(new { error = "project-directory-unavailable" }, statusCode: 503); }
             catch (ArgumentException) { return Results.BadRequest(new { error = "invalid-query" }); }
         });
     }

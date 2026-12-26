@@ -387,6 +387,18 @@ public sealed class CoordinationHttpTests {
             var coordination = new CoordinationTools(client);
             var ask = new AskTools(client);
             var ledger = new LedgerTools(reader);
+            const string shared = "example/sample";
+            var brief = JsonSerializer.SerializeToElement(await ledger.Brief(shared, token: token), Json);
+            Assert.Equal("ambiguous", brief.GetProperty("knowledge").GetProperty("state").GetString());
+            var absent = JsonSerializer.SerializeToElement(await ledger.Brief("example/absent", token: token), Json);
+            Assert.Equal("not-enrolled", absent.GetProperty("knowledge").GetProperty("state").GetString());
+            foreach (var lookup in new[] { await ledger.ProjectContext(shared, cancellationToken: token),
+                         await ledger.KnowledgeSearch(shared, "term", token) }) {
+                var response = JsonSerializer.SerializeToElement(lookup, Json);
+                Assert.Equal("ambiguous", response.GetProperty("state").GetString());
+                Assert.Contains("project_context", response.GetProperty("next").GetString());
+            }
+            Assert.Equal("sample", (await reader.ProjectAsync("sample", token: token)).Id);
             const string missing = "missing-id";
 
             var result = JsonSerializer.SerializeToElement(await coordination.Result(missing, token), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
@@ -421,7 +433,8 @@ public sealed class CoordinationHttpTests {
             var catalog = Path.Combine(settings.DataDirectory, "catalog.json");
             File.WriteAllText(catalog, JsonSerializer.Serialize(new Context.ProjectCatalog {
                 ObservedAtUtc = DateTimeOffset.UtcNow,
-                Projects = [new() { Id = "sample", Name = "Sample", Repository = "example/sample" }]
+                Projects = [new() { Id = "sample", Name = "Sample", Repository = "example/sample" },
+                    new() { Id = "component", Name = "Component", Repository = "Example/Sample.git" }]
             }, Json));
             File.WriteAllText(Path.Combine(settings.DataDirectory, "settings.json"),
                 JsonSerializer.Serialize(settings with { ProjectCatalogPath = catalog }, Json));
