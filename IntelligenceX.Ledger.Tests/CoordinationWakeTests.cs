@@ -9,7 +9,7 @@ namespace IntelligenceX.Ledger.Tests;
 public sealed partial class CoordinationWakeTests {
     private static readonly DateTimeOffset Now = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly CoordinationPrincipal Sessions = new("pc-sessions", "client", "unused", ["sample", "evotecit/sample"], "pc");
-    private static readonly CoordinationPrincipal PcHost = new("pc-host", "host", "unused", ["sample"], "pc");
+    private static readonly CoordinationPrincipal PcHost = new("pc-host", "host", "unused", ["sample", "evotecit/sample"], "pc");
     private static readonly CoordinationPrincipal MacHost = new("mac-host", "host", "unused", ["sample"], "mac");
 
     private static CoordinationState CreateState() => new() { Policy = new(1, [
