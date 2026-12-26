@@ -3,8 +3,8 @@ using IntelligenceX.Ledger.Contracts;
 namespace IntelligenceX.Ledger.Coordination;
 
 public sealed partial class CoordinationEngine {
-    // A timeout after a prior check result can still retire on close, but cannot follow more pushes.
-    private const string RearmedTimeout = "ci-rearmed-timeout";
+    // After an earlier result, timeout and access notices still retire on close.
+    private const string RearmedNotice = "ci-rearmed-notice";
 
     internal static bool Unsent(CoordinationWake wake) =>
         wake.State is "waiting" or "due" && wake.Delivery is null or { Stage: "held" };
@@ -29,7 +29,7 @@ public sealed partial class CoordinationEngine {
                 continue;
             }
             if (wake.State == "due") {
-                if (head is null || !heads.TryGetValue(wake.Order, out var previous) || previous == RearmedTimeout) continue;
+                if (head is null || !heads.TryGetValue(wake.Order, out var previous) || previous == RearmedNotice) continue;
                 if (string.Equals(previous, head, StringComparison.OrdinalIgnoreCase)) {
                     // A retry can pass without a push. Refresh the reason, never the pickup window.
                     if (outcome is not null && outcome != wake.Outcome)

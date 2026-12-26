@@ -212,10 +212,19 @@ full commit recorded at the due event. A new head reopens the wait with its orig
 or close cancels the unsent result. If closing was the first event, that notification still goes through. The
 service never recalls input already sent to a native queue. A new verdict on the same commit updates
 the unsent reason. The first result starts the pickup window. Neither retries nor pushes extend it.
+Cancelling a replacement does not revive its predecessor, even if a host later confirms that it never
+sent the older input. Register a new wake to resume that follow-up.
 
 Upgrade delivery agents and Claude hooks before the writer. They send the due order with each CI claim
 so the writer can reject an outdated inbox page before taking ownership. Older clients can send the earlier text. Existing due
-results without a recorded head remain available until replaced, cancelled or expired.
+results without a recorded head remain available until replaced, cancelled or expired. A Claude hook
+reserves room for the longest possible CI reason before claiming, so a nearly full inbox can defer
+a notice until the next hook.
+
+Before reverting to a writer that predates this behavior, drain or cancel CI waits that already fired
+and are waiting again after a push. The older writer treats them as first waits, which can restart
+the pickup window and emit a close notification. Upgraded clients use the result the writer actually
+grants, but only the upgraded writer enforces retirement.
 
 One session may hold `ask.maximumWakes` waiting and due wakes, whatever other sessions on
 the machine hold. `wake_cancel` cancels one that hasn't started delivery. A Claude wake stays due until the owning

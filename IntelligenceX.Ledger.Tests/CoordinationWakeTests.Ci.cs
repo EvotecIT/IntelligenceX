@@ -64,11 +64,12 @@ public sealed partial class CoordinationWakeTests {
         }, Now.AddMinutes(1));
 
     [Theory]
-    [InlineData("closed", false)]
-    [InlineData("merged", false)]
-    [InlineData("closed", true)]
-    [InlineData("merged", true)]
-    public async Task BusySessionRetiresOldResultsAfterRestartButKeepsAnExplicitClosureWake(string terminal, bool rearm) {
+    [InlineData("closed", false, false)]
+    [InlineData("merged", false, false)]
+    [InlineData("closed", true, false)]
+    [InlineData("merged", true, false)]
+    [InlineData("merged", true, true)]
+    public async Task BusySessionRetiresOldResultsAfterRestartButKeepsAnExplicitClosureWake(string terminal, bool rearm, bool loseAccess) {
         var directory = LedgerTestPaths.NewDirectory("ci-retirement");
         var path = Path.Combine(directory, "coordination.sqlite");
         var policy = CreateState().Policy;
@@ -94,6 +95,14 @@ public sealed partial class CoordinationWakeTests {
                 await Observe(store, Green with { HeadSha = new string('b', 40), Checks = "pending" }, Now.AddMinutes(2), heads);
                 Assert.Equal("waiting", await store.ReadAsync(s => s.Wakes["wake-1"].State));
                 heads = (await store.CiWatchesAsync(default)).Heads;
+            }
+            if (loseAccess) {
+                var unreadable = new PullRequestReadiness { Repo = Green.Repo, Pr = Green.Pr, State = "unknown",
+                    Reasons = [PullRequestReadinessService.RepositoryNotReadable] };
+                await Observe(store, unreadable, Now.AddMinutes(2), heads);
+                Assert.Equal(WakeWatcher.Outcome(unreadable), await store.ReadAsync(s => s.Wakes["wake-1"].Outcome));
+                (pulls, heads) = await store.CiWatchesAsync(default);
+                Assert.Equal([("evotecit/sample", 7)], pulls);
             }
             await store.ExecuteAsync((engine, _) => engine.Wake(Ci("other") with { SessionId = "thread-b" }, Sessions), Now.AddMinutes(2));
             await Observe(store, closed, Now.AddMinutes(3), heads);

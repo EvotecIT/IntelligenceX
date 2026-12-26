@@ -191,12 +191,13 @@ public sealed partial class CoordinationEngine {
 
     private void ExpireCiWake(CoordinationWake wake) =>
         MakeDue(wake, "The checks on " + wake.Repo + "#" + wake.Pr + " did not finish within " +
-            Minutes(wake.ExpiresAtUtc - wake.CreatedAtUtc) + "; this wake expired.",
-            wake.DueAtUtc is not null ? RearmedTimeout : null);
+            Minutes(wake.ExpiresAtUtc - wake.CreatedAtUtc) + "; this wake expired.");
 
     private void MakeDue(CoordinationWake wake, string outcome, string? evidence = null) {
         // The first CI result starts the pickup window. A retry or another head cannot extend it.
-        var due = wake.Pr is not null && wake.DueAtUtc is { } first ? first : now;
+        var first = wake.Pr is not null ? wake.DueAtUtc : null;
+        if (first is not null) evidence ??= RearmedNotice;
+        var due = first ?? now;
         state.Wakes[wake.Id] = wake with { State = "due", Outcome = outcome, DueAtUtc = due, Order = state.Sequence + 1 };
         Note(wake.Id, "wake-due", "service", 0, evidence);
     }
