@@ -6,7 +6,7 @@ using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
 
-public sealed class CoordinationWakeTests {
+public sealed partial class CoordinationWakeTests {
     private static readonly DateTimeOffset Now = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly CoordinationPrincipal Sessions = new("pc-sessions", "client", "unused", ["sample"], "pc");
     private static readonly CoordinationPrincipal PcHost = new("pc-host", "host", "unused", ["sample"], "pc");

@@ -1,0 +1,37 @@
+using IntelligenceX.Ledger.Contracts;
+
+namespace IntelligenceX.Ledger.Coordination;
+
+public sealed partial class CoordinationEngine {
+    internal static bool Unsent(CoordinationWake wake) =>
+        wake.State is "waiting" or "due" && wake.Delivery is null or { Stage: "held" };
+
+    private static bool SameCiTarget(CoordinationWake wake, string owner, string machine, string provider, string session, string repo, int pr) =>
+        wake.Owner == owner && wake.MachineId == machine && wake.Provider == provider && wake.MatchesSession(session) &&
+        wake.Pr == pr && string.Equals(wake.Repo, repo, StringComparison.OrdinalIgnoreCase);
+
+    // Recheck the claim and the exact due event inside the writer transaction. The host can have
+    // claimed the input, or the session can have replaced it, while GitHub was being read.
+    internal void ObserveCiWakes(string repo, int pr, PullRequestReadiness read, string? outcome, DateTimeOffset cutoff,
+        IReadOnlyDictionary<long, string> heads) {
+        var closed = read.State is "merged" or "closed";
+        var head = read is { State: "open", RecheckedAfterObservedHead: true, ChecksHeadSha: null }
+            ? read.HeadSha : null;
+        foreach (var wake in state.Wakes.Values.Where(w => Unsent(w) && w.Pr == pr && w.CreatedAtUtc <= cutoff &&
+                     string.Equals(w.Repo, repo, StringComparison.OrdinalIgnoreCase)).ToArray()) {
+            if (wake.State == "due") {
+                if (!(wake.DueAtUtc <= cutoff) || !heads.TryGetValue(wake.Order, out var previous)) continue;
+                if (closed) {
+                    Close(wake with { Outcome = outcome }, "cancelled", "service");
+                    continue;
+                }
+                if (head is null || string.Equals(previous, head, StringComparison.OrdinalIgnoreCase)) continue;
+                // The subscription follows the PR. Keep the original deadline and wait for the new
+                // head rather than discarding the only follow-up after somebody else pushes.
+                state.Wakes[wake.Id] = wake with { State = "waiting", DueAtUtc = null, Outcome = null };
+                Note(wake.Id, "wake-rearmed", "service", 0, head);
+            }
+            if (outcome is not null) MakeDue(state.Wakes[wake.Id], outcome, head);
+        }
+    }
+}

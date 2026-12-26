@@ -22,7 +22,8 @@ public sealed partial class CoordinationEngine {
 
     private static bool CodexBackgroundHold(string? evidence) =>
         evidence is "codex-background-connection-unavailable" or "codex-background-resume-unavailable" or
-            "codex-background-queue-busy" or "codex-background-queue-unavailable";
+            "codex-background-queue-busy" or "codex-background-queue-unavailable" or "codex-thread-busy" or
+            "codex-thread-writer-held" or "codex-thread-state-unavailable";
 
     private static bool CodexQueueEvidence(string? evidence) =>
         evidence is "codex-queued-resumed" or "codex-queued-for-holder" or "codex-queued-not-resumed";
@@ -76,7 +77,7 @@ public sealed partial class CoordinationEngine {
         : wake;
 
     /// <summary>Records a wake for a session on the caller's machine. An identical retry returns the existing wake; any
-    /// other reuse of the id is rejected. A newer wake for the same session and pull request replaces a waiting one.</summary>
+    /// other reuse of the id is rejected. A newer CI wake replaces any unsent one for that session and pull request.</summary>
     public CoordinationWake Wake(CoordinationWakeRequest request, CoordinationPrincipal caller) {
         Require(caller.Role == "client" && Id(caller.MachineId) && caller.RequesterId is null, "wake-role-denied");
         var ci = request?.Repo is not null || request?.Pr is not null;
@@ -93,9 +94,8 @@ public sealed partial class CoordinationEngine {
                 existing.Pr == request.Pr && existing.AfterMinutes == request.AfterMinutes, "wake-id-conflict");
             return WakeDeliveryView(existing);
         }
-        // A newer CI wake for the same session (provider and id) and pull request replaces the waiting one.
-        var replaced = ci ? state.Wakes.Values.Where(w => w.State == "waiting" && w.Owner == caller.Id && w.Provider == request.SessionProvider &&
-            w.MatchesSession(session) && string.Equals(w.Repo, request.Repo, StringComparison.OrdinalIgnoreCase) && w.Pr == request.Pr).ToArray() : [];
+        var replaced = ci ? state.Wakes.Values.Where(w => Unsent(w) && SameCiTarget(w, caller.Id, caller.MachineId!,
+            request.SessionProvider, session, request.Repo!, request.Pr!.Value)).ToArray() : [];
         // Due wakes count until delivered or expired. The count is taken after the replacement, so replacing a wake at the
         // limit is allowed.
         Require(WithinWakeLimit(caller.Id, request.SessionProvider, session, replaced.Length), "wake-limit-reached");
@@ -126,7 +126,7 @@ public sealed partial class CoordinationEngine {
     public CoordinationWake CancelWake(string id, CoordinationPrincipal caller) {
         Require(state.Wakes.TryGetValue(id, out var wake) && (caller.Role == "operator" || caller.Id == wake.Owner), "wake-not-found");
         if (wake.State == "cancelled") return wake;
-        Require(wake.State is "waiting" or "due" && wake.Delivery is null or { Stage: "held" }, "wake-delivery-started");
+        Require(Unsent(wake), "wake-delivery-started");
         return Close(wake, "cancelled", caller.Id);
     }
 
@@ -189,9 +189,9 @@ public sealed partial class CoordinationEngine {
     internal void ProjectChanged(CoordinationWake wake) =>
         MakeDue(wake, "A watched project update changed. Read the current evidence before acting.");
 
-    private void MakeDue(CoordinationWake wake, string outcome) {
+    private void MakeDue(CoordinationWake wake, string outcome, string? head = null) {
         state.Wakes[wake.Id] = wake with { State = "due", Outcome = outcome, DueAtUtc = now, Order = state.Sequence + 1 };
-        Note(wake.Id, "wake-due", "service", 0);
+        Note(wake.Id, "wake-due", "service", 0, head);
     }
 
     private CoordinationWake Close(CoordinationWake wake, string closed, string principal) {
@@ -414,6 +414,11 @@ public sealed partial class CoordinationEngine {
                 wake = wake with { Delivery = wake.Message?.Mode == "queue" || wake.Message is null && wake.Provider == "codex" && CodexBackgroundHold(command.EvidenceRef)
                     ? new(command.AttemptId, "held", caller.Id, command.EvidenceRef) : null };
                 if (confirmedUnsent) wake = wake with { State = "due", ClosedAtUtc = null };
+                // A replacement may have arrived while this host owned the send.
+                if (wake is { Repo: { } repo, Pr: { } pr } && state.Wakes.Values.FirstOrDefault(other =>
+                    other.Order > wake.Order && other.CreatedAtUtc >= wake.CreatedAtUtc &&
+                    SameCiTarget(other, wake.Owner, wake.MachineId, wake.Provider, wake.SessionId, repo, pr)) is { } newer)
+                    return Close(wake with { Outcome = "Replaced by wake " + newer.Id + "." }, "cancelled", "service");
             }
             else {
                 var storedStage = command.Stage == "queued" ? "uncertain" : command.Stage;

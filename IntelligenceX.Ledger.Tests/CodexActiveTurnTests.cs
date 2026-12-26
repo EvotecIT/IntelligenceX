@@ -94,6 +94,11 @@ public sealed class CodexActiveTurnTests {
             var log = Path.Combine(directory, "rollout-2026-11-01T11-00-00-224949cf-f9b9-4bad-abc5-bbab1e3ad725.jsonl");
             File.WriteAllText(log, Event("task_started", 1) + (last is null ? "" : Event(last, 2)));
             Assert.Equal(stopped, CodexRunner.StoppedByUser(log, CancellationToken.None));
+            if (last is null)
+                Assert.Equal("codex-thread-busy", Assert.Throws<CodexDeliveryRefusedException>(() =>
+                    CodexRunner.CheckCiHolder(log, CancellationToken.None)).Message);
+            else
+                CodexRunner.CheckCiHolder(log, CancellationToken.None);
             Assert.True(CodexRunner.PassingHold(Assert.Throws<CodexDeliveryRefusedException>(() =>
                 CodexRunner.StoppedByUser(Path.Combine(directory, "missing.jsonl"), CancellationToken.None)).Message));
         } finally { Directory.Delete(directory, recursive: true); }

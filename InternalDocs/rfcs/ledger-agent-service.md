@@ -206,7 +206,13 @@ Codex can start an idle turn through the app server. If another writer holds the
 unavailable, the wake stays due in Ledger. Other due wakes for that chat wait during a send and while a retained
 native queue receipt awaits confirmation. Confirmation includes pickup through Steer during a running turn. A delivery left sending past
 `ask.deliveryUnconfirmedMinutes` becomes uncertain and is never resent. A newer CI wake for the same session and pull
-request replaces a waiting one. One session may hold `ask.maximumWakes` waiting and due wakes, whatever other sessions on
+request replaces any waiting or unsent due one from that client on that machine. While a Codex turn is running,
+the agent leaves CI input in Ledger for another attempt. The service keeps checking unsent results against the
+full commit recorded at the due event. A new head reopens the wait with its original deadline. A subsequent merge
+or close cancels the unsent result. If closing was the first event, that notification still goes through. The
+service never recalls input already sent to a native queue.
+
+One session may hold `ask.maximumWakes` waiting and due wakes, whatever other sessions on
 the machine hold. `wake_cancel` cancels one that hasn't started delivery. A Claude wake stays due until the owning
 session's hook claims it, or closes with `wake-not-picked-up` after another `ask.wakeExpiryHours`. Closed wakes are
 dropped after `retainFinishedDays`.

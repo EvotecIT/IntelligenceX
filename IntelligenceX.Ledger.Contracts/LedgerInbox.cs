@@ -288,7 +288,7 @@ public static partial class LedgerInbox {
                     : await ledger.WakesAsync(token, after, session).ConfigureAwait(false);
                 foreach (var wake in wakes.Items.Where(w => (w.Message != null) == messages &&
                     w.MachineId == machineId && w.Provider == "claude" && w.MatchesSession(session))) {
-                    Task Record(CoordinationWakeDeliveryCommand command, CancellationToken ct) => messages
+                    Task<CoordinationWake> Record(CoordinationWakeDeliveryCommand command, CancellationToken ct) => messages
                         ? ledger.ThreadMessageDeliveryAsync(wake.Id, command, ct) : ledger.WakeDeliveryAsync(wake.Id, command, ct);
                     var attempt = (messages ? "message-" : "hook-") + Hash(wake.Id, wake.Delivery?.AttemptId, run)[..32];
                     var nativeWake = evidence == "claude-hook-rewake";
@@ -303,10 +303,20 @@ public static partial class LedgerInbox {
                     inFlight = undo;
                     inFlightPart = part;
                     try {
-                        await Record(new(attempt, "sending", messages ? CoordinationWakeDeliveryCommand.ClaudeMessageClaim :
+                        var claimed = await Record(new(attempt, "sending", messages ? CoordinationWakeDeliveryCommand.ClaudeMessageClaim :
                             nativeWake ? CoordinationWakeDeliveryCommand.ClaudeNativeClaim : null) {
                             QueueTranscriptStartByte = transcriptStart
                         }, token).ConfigureAwait(false);
+                        // The reserved text may describe a previous head. Release this claim
+                        // and let the next hook budget the current outcome from scratch.
+                        if (wake.Pr is not null && claimed.Order != wake.Order) {
+                            collected.Undo.Remove(undo);
+                            collected.Release.Add(undo);
+                            budget.Release(part);
+                            inFlight = null;
+                            inFlightPart = null;
+                            continue;
+                        }
                     }
                     catch (CoordinationCommandRejectedException) { collected.Undo.Remove(undo); budget.Release(part); inFlight = null; inFlightPart = null; continue; }
                     inFlight = null;

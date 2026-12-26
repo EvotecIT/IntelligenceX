@@ -100,7 +100,7 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
     }
 
     private async Task ChecksAsync(CancellationToken stop) {
-        var watched = await store.ExecuteAsync((engine, _) => engine.WatchedPullRequests(), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
+        var (watched, heads) = await store.CiWatchesAsync(stop).ConfigureAwait(false);
         var transitions = await store.PrWatchAsync(engine => engine.WatchedPullRequestTransitions(), DateTimeOffset.UtcNow, stop)
             .ConfigureAwait(false);
         var subscriptions = transitions.ToHashSet();
@@ -118,12 +118,15 @@ internal sealed class WakeWatcher(CoordinationStore store, PullRequestReadinessS
                 if (merges?.EnabledFor(repo) == true && (read.Verdict == "ready" || ReviewSeverity.OnlyMinorThreadsHold(read)))
                     await MergeIfAuthorizedAsync(repo, pr, stop).ConfigureAwait(false);
             }
-            if (Outcome(read) is not { } outcome) return;
-            if (subscriptions.Contains((repo, pr)) && read.Reasons.Contains(PullRequestReadinessService.RepositoryNotReadable))
+            var outcome = Outcome(read);
+            if (outcome is not null && subscriptions.Contains((repo, pr)) && read.Reasons.Contains(PullRequestReadinessService.RepositoryNotReadable))
                 await store.PrWatchAsync(engine => engine.PullRequestNotReadable(repo, pr, outcome), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
+            if (!watched.Contains((repo, pr)) || outcome is null && heads.Count == 0) return;
             var cutoff = read.CheckedAtUtc < started ? read.CheckedAtUtc : started;
-            await store.ExecuteAsync((engine, _) => engine.ChecksFinished(repo, pr, outcome, cutoff), DateTimeOffset.UtcNow, stop)
-                .ConfigureAwait(false);
+            await store.ExecuteAsync((engine, _) => {
+                engine.ObserveCiWakes(repo, pr, read, outcome, cutoff, heads);
+                return 0;
+            }, DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
         }, stop).ConfigureAwait(false);
     }
 
