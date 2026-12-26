@@ -403,7 +403,25 @@ function Remove-OldVersions([string[]]$Keep, [string[]]$ClientFiles) {
     try {
         $references = @(foreach ($file in $ClientFiles) {
             if (Test-Path -LiteralPath $file -PathType Leaf -ErrorAction Stop) {
-                [IO.File]::ReadAllText($file).Replace('\\', '\').Replace('\', '/')
+                $content = [IO.File]::ReadAllText($file)
+                if ([IO.Path]::GetExtension($file) -ne '.json') {
+                    $content.Replace('\\', '\').Replace('\', '/')
+                    continue
+                }
+                # Decode the client's JSON first, including escaped Unicode and path separators.
+                $document = [System.Text.Json.JsonDocument]::Parse($content)
+                try {
+                    $nodes = [Collections.Generic.Stack[System.Text.Json.JsonElement]]::new()
+                    $nodes.Push($document.RootElement)
+                    while ($nodes.Count) {
+                        $node = $nodes.Pop()
+                        switch ($node.ValueKind) {
+                            'Object' { foreach ($property in $node.EnumerateObject()) { $nodes.Push($property.Value) } }
+                            'Array' { foreach ($entry in $node.EnumerateArray()) { $nodes.Push($entry) } }
+                            'String' { $node.GetString().Replace('\\', '\').Replace('\', '/') }
+                        }
+                    }
+                } finally { $document.Dispose() }
             }
         })
     } catch {

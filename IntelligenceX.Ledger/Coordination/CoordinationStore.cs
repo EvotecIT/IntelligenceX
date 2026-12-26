@@ -300,8 +300,15 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                     (state.PendingProjectWatches ??= []).Add(watch.Id);
                 }
                 if (state.PendingProjectWatches is { } pendingWatches) {
-                    pendingWatches.RemoveWhere(id => !state.Wakes.TryGetValue(id, out var item) ||
-                        item.State is "delivered" or "cancelled" or "refused");
+                    foreach (var id in pendingWatches.ToArray()) {
+                        if (state.Wakes.TryGetValue(id, out var item) && item.State is not ("delivered" or "cancelled" or "refused"))
+                            continue;
+                        // Retire authorization and the compatibility marker in the same transaction. An
+                        // ordinary wake may reuse this id as soon as the old wake passes retention.
+                        await tx.ExecuteNonQueryAsync("DELETE FROM project_watches WHERE id=@id",
+                            new Dictionary<string, object?> { ["id"] = id }, ct);
+                        pendingWatches.Remove(id);
+                    }
                     if (pendingWatches.Count == 0) state.PendingProjectWatches = null;
                 }
 

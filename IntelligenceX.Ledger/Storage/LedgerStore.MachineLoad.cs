@@ -14,8 +14,16 @@ public sealed partial class LedgerStore {
 
     private static async Task UpdateLoadAsync(SQLiteAsyncSession db, ReporterHealth health, CoordinationPolicy policy, CancellationToken token) {
         var probe = health.Probe;
-        if (probe?.State != "available" || probe.CpuUse is null || probe.SampledAtUtc is not { } sampled ||
+        if (probe?.State != "available" || probe.SampledAtUtc is not { } sampled ||
             health.ObservedAtUtc - sampled > TimeSpan.FromMinutes(policy.Load.SampleFreshMinutes)) return;
+        // A memory-only probe cannot start or extend a CPU window. Preserve the fact that
+        // this machine has supplied load telemetry even after a later transport failure.
+        if (probe.CpuUse is null) {
+            if (probe.MemoryPressure is not null || probe.MemoryUsedBytes is not null || probe.MemoryTotalBytes is not null)
+                await db.ExecuteNonQueryAsync("INSERT OR IGNORE INTO machine_memory_observed(machine) VALUES(@machine)",
+                    new Dictionary<string, object?> { ["machine"] = health.MachineId }, token);
+            return;
+        }
         var previous = await ReadLoadAsync(db, health.MachineId, token);
         if (previous is not null && sampled <= previous.Observed) return;
         var continuous = previous is not null && SameLoadThresholds(previous, policy) &&
@@ -69,7 +77,10 @@ public sealed partial class LedgerStore {
             sampleFresh && probe.CpuUse is not null ? "capacity-available" : "load-unknown";
         return new(capacity?.BuildSlots ?? 0, capacity?.TestSlots ?? capacity?.BuildSlots ?? 0, builds, tests, queued,
             reason switch { "capacity-available" => "yes", "load-unknown" => "unknown", _ => "no" }, reason, sustained) {
-            AgentSlots = capacity?.AgentSlots ?? 0, LiveAgents = agents, HasLoadHistory = window is not null
+            AgentSlots = capacity?.AgentSlots ?? 0, LiveAgents = agents,
+            HasLoadHistory = window is not null || await db.ExecuteScalarAsync(
+                "SELECT 1 FROM machine_memory_observed WHERE machine=@machine",
+                new Dictionary<string, object?> { ["machine"] = machine }, token) is not (null or DBNull)
         };
     }
 }

@@ -117,6 +117,9 @@ public sealed class ProjectUpdateTests {
             await store.InitializeAsync();
             var watch = new ProjectWatch("sample", 0, 1, "codex", "thread-a");
             var next = watch with { Cycle = 1 };
+            await Assert.ThrowsAsync<CoordinationConflictException>(() =>
+                store.WatchProjectAsync(caller, watch with { TimeoutMinutes = double.Epsilon }, now, default));
+            Assert.Empty(await store.ReadAsync(s => s.Wakes.Values.ToArray()));
             var first = await store.WatchProjectAsync(caller, watch, now, default);
             now = now.AddMinutes(2);
             await store.ApplyTimersAsync(now, default);
@@ -129,6 +132,13 @@ public sealed class ProjectUpdateTests {
             Assert.Equal("waiting", second.State);
             Assert.Equal(second.Id, (await store.WatchProjectAsync(caller, next, now, default)).Id);
             Assert.Single(await store.ReadAsync(s => s.Wakes.Values.Where(w => w.State == "waiting").ToArray()));
+            await store.ExecuteAsync((e, _) => e.CancelWake(second.Id, caller), now);
+            now = now.AddDays(policy.RetainFinishedDays + 1);
+            await store.ApplyTimersAsync(now, default);
+            var other = caller with { Id = "other", Projects = [] };
+            await store.ExecuteAsync((e, _) => e.Wake(new(first.Id, "ordinary", "codex", "thread-b", AfterMinutes: 1), other), now);
+            await store.ApplyTimersAsync(now.AddMinutes(1), default);
+            Assert.Equal("ordinary", Assert.Single(await store.ExecuteAsync((e, _) => e.WakesToDeliver(host, 0).Items, now.AddMinutes(1))).Prompt);
         } finally { Directory.Delete(root, true); }
     }
 

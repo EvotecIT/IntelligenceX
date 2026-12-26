@@ -11,7 +11,8 @@ public sealed partial class CoordinationStore {
         DateTimeOffset now, CancellationToken token) {
         var scope = FeedProject(caller, watch.Project);
         Require(watch.After >= 0 && watch.Cycle >= 0 && (watch.Key is null || Id(watch.Key)) && Id(watch.Session) &&
-            watch.Provider is "codex" or "claude", "invalid-project-watch");
+            watch.Provider is "codex" or "claude" && watch.TimeoutMinutes is > 0 and <= 10080 &&
+            now.AddMinutes(watch.TimeoutMinutes) > now, "invalid-project-watch");
         var session = CoordinationSessions.Native(watch.Provider, watch.Session);
         var identity = JsonSerializer.SerializeToUtf8Bytes(new { caller.Id, watch.Provider, session, scope, watch.Key });
         var consumer = "feed-" + Convert.ToHexStringLower(SHA256.HashData(identity));
@@ -62,9 +63,13 @@ public sealed partial class CoordinationStore {
             """, row => (Id: row.GetString(0), Order: row.GetInt64(1), Project: row.GetString(2), Changed: row.GetBoolean(3)),
             new Dictionary<string, object?> { ["tick"] = tick ? 1 : 0 }, cancellationToken: token);
         foreach (var item in pending) {
-            if (state.Wakes.TryGetValue(item.Id, out var wake)) {
+            if (state.PendingProjectWatches?.Contains(item.Id) == true && state.Wakes.TryGetValue(item.Id, out var wake)) {
                 if (wake.State is "waiting" or "due" && wake.Delivery is null or { Stage: "held" }) {
-                    if (!engine.WatchAuthorized(wake.Owner, wake.MachineId, item.Project)) engine.RevokeProjectWatch(wake);
+                    if (!engine.WatchAuthorized(wake.Owner, wake.MachineId, item.Project)) {
+                        if (!engine.RepositoryCatalogAvailable && engine.ExplicitRepositoryProjects?.ContainsKey(item.Project) != true)
+                            engine.DeferProjectWatch(wake);
+                        else engine.RevokeProjectWatch(wake);
+                    }
                     else if (item.Changed && wake.State == "waiting" && wake.Order == item.Order) engine.ProjectChanged(wake);
                 }
                 continue;

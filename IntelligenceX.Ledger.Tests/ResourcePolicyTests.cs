@@ -123,9 +123,10 @@ public sealed class ResourcePolicyTests : IDisposable {
     }
 
     [Theory]
-    [InlineData("transport-unavailable")]
-    [InlineData("pairing-pending")]
-    public async Task OptionalProbeOnlyFallsBackToPolicyUntilFirstUsableSample(string reason) {
+    [InlineData("transport-unavailable", false)]
+    [InlineData("pairing-pending", false)]
+    [InlineData("transport-unavailable", true)]
+    public async Task OptionalProbeOnlyFallsBackToPolicyUntilFirstUsableSample(string reason, bool memoryOnly) {
         var settings = new Hosting.LedgerSettings {
             ReadToken = "read", WriteToken = "write", DataDirectory = _root,
             ExpectedReporters = new() { ["synthetic"] = ["reporter"] }
@@ -138,8 +139,11 @@ public sealed class ResourcePolicyTests : IDisposable {
             });
             Assert.Null(await Hosting.LeaseEndpoints.HelperLoadHoldAsync(store, settings, "synthetic", default));
             await store.UpdateReporterHealthAsync(new("synthetic", "reporter", "v1", now.AddSeconds(-1), []) {
-                Probe = new("available") { SampledAtUtc = now.AddSeconds(-1), CpuUse = .2 }
+                Probe = new("available") { SampledAtUtc = now.AddSeconds(-1), CpuUse = memoryOnly ? null : .2,
+                    MemoryPressure = memoryOnly ? "critical" : null }
             });
+            if (memoryOnly)
+                Assert.Equal("memory-pressure", await Hosting.LeaseEndpoints.HelperLoadHoldAsync(store, settings, "synthetic", default));
         }
         using var restarted = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy));
         await restarted.InitializeAsync();

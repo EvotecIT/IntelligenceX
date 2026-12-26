@@ -108,6 +108,36 @@ public sealed class ProjectContextTests : IDisposable {
     }
 
     [Fact]
+    public async Task CatalogOutageDefersWatchAndRefusesClaimsUntilTheAliasIsConfirmed() {
+        var definition = Project("legacy") with { Repository = "Example/Dynamic" };
+        Save(definition);
+        var context = new ProjectContextService(CatalogPath, _clock);
+        var policy = new CoordinationPolicy(1, [new("node", 1, 1, 1, 512, ["test"])]);
+        var caller = new CoordinationPrincipal("client", "client", "", ["legacy"], "node") {
+            RepositoryAliases = (await context.RepositoryAliasesAsync(default)).Aliases
+        };
+        var host = new CoordinationPrincipal("host", "host", "", ["legacy"], "node");
+        using var store = new CoordinationStore(Path.Combine(_root, "coordination.sqlite"), policy,
+            [caller with { RepositoryAliases = null }, host]) { ProjectContext = context };
+        await store.InitializeAsync();
+        var watch = new ProjectWatch("legacy", 0, 1, "codex", "thread-a");
+        var first = await store.WatchProjectAsync(caller, watch, _clock.Now, default);
+        _clock.Now += TimeSpan.FromMinutes(1);
+        await store.ApplyTimersAsync(_clock.Now, default);
+        Assert.Equal("due", await store.ReadAsync(s => s.Wakes[first.Id].State));
+        File.Delete(CatalogPath);
+        _clock.Now += TimeSpan.FromMinutes(1);
+        Assert.Empty(await store.ExecuteAsync((e, _) => e.WakesToDeliver(host, 0).Items, _clock.Now));
+        await Assert.ThrowsAsync<CoordinationConflictException>(() => store.ExecuteAsync((e, _) =>
+            e.RecordWakeDelivery(first.Id, new("attempt", "sending"), host), _clock.Now));
+        Assert.Equal("due", await store.ReadAsync(s => s.Wakes[first.Id].State));
+        Save(definition);
+        _clock.Now += TimeSpan.FromMinutes(1);
+        var resumed = Assert.Single(await store.ExecuteAsync((e, _) => e.WakesToDeliver(host, 0).Items, _clock.Now));
+        Assert.Equal(first.Id, resumed.Id);
+    }
+
+    [Fact]
     public async Task MissingCatalogCannotAdmitNewWorkUnderAnAliasOfAnExistingRepository() {
         Save(Project("legacy") with { Repository = "Example/Dynamic" });
         var service = new ProjectContextService(CatalogPath, _clock, new Dictionary<string, string> {

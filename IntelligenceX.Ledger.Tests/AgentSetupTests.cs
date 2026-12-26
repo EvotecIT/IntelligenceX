@@ -283,9 +283,12 @@ public sealed class AgentSetupTests : IDisposable {
         foreach (var name in new[] { "current", "previous", "unused" }) File.WriteAllText(Path.Combine(Folder(name), "a.dll"), "x");
         // Stands in for the MCP server of a session that is still open. Like dotnet hosting the MCP dll on macOS,
         // the process runs from a host outside the folder and names a file inside it.
-        var registered = Path.Combine(Folder("registered"), "server.dll");
+        var registered = Path.Combine(Folder("registered-José"), "server.dll");
         var client = Path.Combine(_root, "client.json");
-        File.WriteAllText(client, System.Text.Json.JsonSerializer.Serialize(new { command = registered }));
+        File.WriteAllText(client, System.Text.Json.JsonSerializer.Serialize(new { args = new[] { registered } }));
+        Assert.Contains(@"Jos\u00E9", File.ReadAllText(client));
+        var toml = Path.Combine(_root, "config.toml");
+        File.WriteAllText(toml, "command = '" + Path.Combine(Folder("toml"), "server.dll") + "'");
         var hosted = Path.Combine(Folder("in-use"), "server.ps1");
         File.WriteAllText(hosted, "Start-Sleep 120");
         var started = new List<System.Diagnostics.Process>();
@@ -297,13 +300,14 @@ public sealed class AgentSetupTests : IDisposable {
                 $ast = [System.Management.Automation.Language.Parser]::ParseFile('{{script.Replace("'", "''")}}', [ref]$null, [ref]$null)
                 $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Remove-OldVersions' }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
                 $Versions = '{{versions.Replace("'", "''")}}'
-                Remove-OldVersions @('current', 'previous') -ClientFiles '{{client.Replace("'", "''")}}'
+                Remove-OldVersions @('current', 'previous') -ClientFiles @('{{client.Replace("'", "''")}}','{{toml.Replace("'", "''")}}')
                 """;
             var (exit, output, errors) = await RunAsync(pwsh, started, "-NoProfile", "-NonInteractive", "-Command", command);
             Assert.True(exit == 0, errors);
             Assert.Equal("", errors.Trim());
             Assert.Contains("Kept in-use: 1 running process(es)", output);
-            Assert.Equal(["current", "in-use", "previous", "registered"], Directory.GetDirectories(versions).Select(path => Path.GetFileName(path)!).Order().ToArray());
+            Assert.Equal(["current", "in-use", "previous", "registered-José", "toml"],
+                Directory.GetDirectories(versions).Select(path => Path.GetFileName(path)!).Order().ToArray());
             Assert.True(File.Exists(hosted));
         } finally {
             foreach (var process in started) {
