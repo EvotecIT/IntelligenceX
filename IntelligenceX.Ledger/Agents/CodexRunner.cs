@@ -475,7 +475,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     /// <summary>Delivers text to an existing thread. A scheduled wake queues behind its running turn.</summary>
     public async Task<(CodexDelivery Delivery, CodexAppServer Server, TurnWatch Watch)> DeliverAsync(string threadId, string text,
-        CancellationToken token, CodexDeliveryMode mode = CodexDeliveryMode.Existing) {
+        CancellationToken token, CodexDeliveryMode mode = CodexDeliveryMode.Existing, bool holdWhileBusy = false) {
         if (mode == CodexDeliveryMode.WakeAfterTurn && OperatingSystem.IsMacOS() && controlSocket is null)
             await CodexLocalDaemon.TryStartAsync(Executable, token).ConfigureAwait(false);
         var addressed = mode is CodexDeliveryMode.Now or CodexDeliveryMode.Queue;
@@ -489,6 +489,8 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             var thread = (await server.CallAsync("thread/read", new JsonObject { ["threadId"] = threadId, ["includeTurns"] = false },
                 CallTimeout, token).ConfigureAwait(false)).GetProperty("thread");
             var running = await LastTurnAsync().ConfigureAwait(false);
+            if (holdWhileBusy && running.ValueKind == JsonValueKind.Object && Status(running) == "inProgress")
+                throw new CodexDeliveryRefusedException("codex-thread-busy");
             if (addressed && await ArchivedAsync(server, threadId, token, requireComplete: true).ConfigureAwait(false))
                 throw new CodexDeliveryRefusedException("codex-thread-archived");
             // How often the thread already holds this exact text as user input, before anything is queued. Only deliveries
@@ -505,6 +507,9 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             } catch (CodexRpcException error) when (ActiveWriter(error)) {
                 if (mode == CodexDeliveryMode.Now)
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
+                // A private server can report a running turn as interrupted. Only leave a
+                // revocable CI wake with the desktop holder after its turn has ended.
+                if (holdWhileBusy) CheckCiHolder(thread.TryGetProperty("path", out var path) ? path.GetString() : null, token);
                 // The desktop app keeps every open chat's writer, also between turns, so waiting for its release would wait
                 // until the user closes the chat. On Windows it offers no daemon either: its own queue is the only way in.
                 if (mode == CodexDeliveryMode.Queue || mode == CodexDeliveryMode.WakeAfterTurn && !server.Live && OperatingSystem.IsWindows())
@@ -522,8 +527,10 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 // No turn/start has been sent yet. A failed read or a proven
                 // queue refusal must remain eligible for a later attempt.
                 var current = await LastTurnAsync().ConfigureAwait(false);
-                if (current.ValueKind == JsonValueKind.Object && Status(current) == "inProgress")
+                if (current.ValueKind == JsonValueKind.Object && Status(current) == "inProgress") {
+                    if (holdWhileBusy) throw new CodexDeliveryRefusedException("codex-thread-busy");
                     return await QueueInsteadAsync(server, watch, threadId, text, model, known, began, mode, token).ConfigureAwait(false);
+                }
                 await EnsureNativeQueueEmptyAsync(server, threadId, token).ConfigureAwait(false);
             }
             try {
@@ -541,7 +548,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
                 watch.Follow(started);
                 return (new("turn", started, model), server, watch);
             } catch (CodexRpcException error) when (ActiveWriter(error) || mode == CodexDeliveryMode.WakeAfterTurn && ActiveTurnRefusal(error)) {
-                if (addressed)
+                if (addressed || holdWhileBusy)
                     throw new CodexDeliveryRefusedException("codex-thread-writer-held");
                 return await QueueInsteadAsync(server, watch, threadId, text, model, known, began, mode, token).ConfigureAwait(false);
             } catch (Exception error) when (error is TimeoutException or System.Net.WebSockets.WebSocketException ||
@@ -605,11 +612,22 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     /// <summary>True when the thread's last turn was stopped by its user. Another client's running turn also reads as
     /// interrupted through a private server, so the thread's own log decides.</summary>
-    internal static bool StoppedByUser(string? log, CancellationToken token) {
+    internal static bool StoppedByUser(string? log, CancellationToken token) =>
+        HolderSession(log, token).LastTurnOutcome == AgentTurnOutcome.Interrupted;
+
+    internal static void CheckCiHolder(string? log, CancellationToken token) {
+        var window = new AgentSessionReadWindow();
+        var session = HolderSession(log, token, window);
+        if (window.HadIncompleteRecord) throw new CodexDeliveryRefusedException(StateUnavailable);
+        if (session.TurnOpen == true) throw new CodexDeliveryRefusedException("codex-thread-busy");
+        if (session.LastTurnOutcome == AgentTurnOutcome.Unknown) throw new CodexDeliveryRefusedException(StateUnavailable);
+    }
+
+    private static AgentSessionState HolderSession(string? log, CancellationToken token, AgentSessionReadWindow? window = null) {
         if (log is null || !File.Exists(log)) throw new CodexDeliveryRefusedException(StateUnavailable);
         try {
             var root = new SourceRootRecord("ledger-delivery", "codex", UsageSourceKind.LocalLogs, Path.GetDirectoryName(log)!);
-            return CodexAgentSessionReader.Read(log, root, _ => { }, token).Session.LastTurnOutcome == AgentTurnOutcome.Interrupted;
+            return CodexAgentSessionReader.Read(log, root, _ => { }, token, window: window).Session;
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
             throw new CodexDeliveryRefusedException(StateUnavailable);
         }

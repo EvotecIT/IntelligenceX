@@ -60,10 +60,15 @@ internal sealed partial class AgentService {
         var attempt = kind + "-" + LocalFiles.Hash(wake.Id, wake.Delivery?.AttemptId)[..32];
         var pending = Unsent(new(kind, wake.Id, 0, 0, attempt, "uncertain", "delivery-interrupted"));
         try {
-            await BeginAsync(pending, () => wake.Message is null ? _ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending"), stop)
-                : _ledger.ThreadMessageDeliveryAsync(wake.Id, new(attempt, "sending"), stop)).ConfigureAwait(false);
-        } catch (CoordinationCommandRejectedException error) when (error.ErrorCode == "codex-wake-awaiting-pickup") {
-            // Another wake claimed this chat after the due feed was read. Nothing was sent.
+            await BeginAsync(pending, async () => {
+                // A rolled-back writer can ignore expectedOrder. Use the record it actually claimed.
+                var claimed = await (wake.Message is null
+                    ? _ledger.WakeDeliveryAsync(wake.Id, new(attempt, "sending"), wake.Pr is not null ? wake.Order : null, stop)
+                    : _ledger.ThreadMessageDeliveryAsync(wake.Id, new(attempt, "sending"), stop)).ConfigureAwait(false);
+                if (wake.Pr is not null) wake = claimed;
+            }).ConfigureAwait(false);
+        } catch (CoordinationCommandRejectedException error) when (error.ErrorCode is "codex-wake-awaiting-pickup" or "wake-order-changed") {
+            // The chat or its CI result changed after the due feed was read. Nothing was sent.
             return;
         }
         SaveReceipt(pending);
@@ -126,7 +131,7 @@ internal sealed partial class AgentService {
     private async Task<(string Stage, string Evidence)> SendWakeToSessionAsync(CoordinationWake wake, CoordinationReturnBinding to,
         string text, CodexDeliveryMode mode, CancellationToken stop) {
         if (mode == CodexDeliveryMode.WakeAfterTurn)
-            return await SendToSessionAsync(wake.Id, to, text, stop, usage: false, mode).ConfigureAwait(false);
+            return await SendToSessionAsync(wake.Id, to, text, stop, usage: false, mode, holdWhileBusy: wake.Pr is not null).ConfigureAwait(false);
         var remaining = wake.ExpiresAtUtc - DateTimeOffset.UtcNow;
         if (remaining <= TimeSpan.Zero) return ("refused", "target-did-not-accept-before-deadline");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -215,7 +220,7 @@ internal sealed partial class AgentService {
     /// steered into the running turn) through the app server. Claude sessions collect theirs through their own hook.</summary>
     private async Task<(string Stage, string Evidence)> SendToSessionAsync(string requestId, CoordinationReturnBinding to, string text,
         CancellationToken stop, bool usage = true, CodexDeliveryMode mode = CodexDeliveryMode.Existing,
-        CancellationToken? followToken = null) {
+        CancellationToken? followToken = null, bool holdWhileBusy = false) {
         var addressed = mode is CodexDeliveryMode.Now or CodexDeliveryMode.Queue;
         var retryKey = (addressed ? MessageRetryPrefix : "deliver:") + requestId;
         // One delivery per thread at a time. A turn this agent started stays open on its private server, which holds the
@@ -228,7 +233,7 @@ internal sealed partial class AgentService {
         }
         var followed = false;
         try {
-            var (delivery, server, watch) = await _codex.DeliverAsync(to.SessionId, text, stop, mode).ConfigureAwait(false);
+            var (delivery, server, watch) = await _codex.DeliverAsync(to.SessionId, text, stop, mode, holdWhileBusy).ConfigureAwait(false);
             Succeeded(retryKey);
             if (delivery.Route is "queue" or "queue-app" or "queue-held" or "queue-parked") {
                 if (usage) await RecordUsageAsync(requestId, "wake", "codex", delivery.Model, TurnTokens.None, null, to.SessionId, stop).ConfigureAwait(false);
@@ -266,9 +271,11 @@ internal sealed partial class AgentService {
             return ("uncertain", "codex-delivery-unresolved");
         } catch (CodexDeliveryRefusedException error) {
             if (mode == CodexDeliveryMode.WakeAfterTurn &&
-                error.Message is "codex-background-connection-unavailable" or "codex-background-resume-unavailable" or
-                    "codex-background-queue-busy" or "codex-background-queue-unavailable") {
-                Backoff(retryKey);
+                (error.Message is "codex-background-connection-unavailable" or "codex-background-resume-unavailable" or
+                    "codex-background-queue-busy" or "codex-background-queue-unavailable" ||
+                    holdWhileBusy && CodexRunner.PassingHold(error.Message))) {
+                if (error.Message == "codex-thread-busy") Defer(retryKey);
+                else Backoff(retryKey);
                 return ("not-submitted", error.Message);
             }
             if (mode == CodexDeliveryMode.Queue && CodexRunner.PassingHold(error.Message)) {

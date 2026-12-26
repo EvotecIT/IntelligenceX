@@ -194,7 +194,10 @@ Codex and read its result.
 
 A session that only has to wait (for CI, or for a reviewer's window) asks the Ledger to wake it and ends its turn.
 `wake` takes `ci: "owner/repo#N"` or `afterMinutes`, plus the prompt the session wants to receive. The service reads
-each watched pull request every minute through the same cached GitHub read as `pr_ready`, with no model involved. A
+each watched pull request every minute through the same cached GitHub read as `pr_ready`, with no model involved.
+The requesting client and the machine's delivery hosts need project access to the repository through the
+configured project grants, repository mapping or allowed repository owners. Check those grants before
+upgrading a deployment that used machine enrollment alone for CI wakes. A
 CI wake becomes due when the checks on the current head have all passed, as soon as one of them fails, or when the
 pull request is merged or closed. A failure is reported while other checks still run, so the fix can start at once;
 the session reads the checks again just before pushing and fixes other failures in the same push. A head that moves during the read waits for the next pass. A timed wake is
@@ -206,7 +209,29 @@ Codex can start an idle turn through the app server. If another writer holds the
 unavailable, the wake stays due in Ledger. Other due wakes for that chat wait during a send and while a retained
 native queue receipt awaits confirmation. Confirmation includes pickup through Steer during a running turn. A delivery left sending past
 `ask.deliveryUnconfirmedMinutes` becomes uncertain and is never resent. A newer CI wake for the same session and pull
-request replaces a waiting one. One session may hold `ask.maximumWakes` waiting and due wakes, whatever other sessions on
+request replaces any waiting or unsent due one from that client on that machine. While a Codex turn is running,
+the agent leaves CI input in Ledger for another attempt. The service keeps checking unsent results against the
+full commit recorded at the due event. A new head reopens the wait with its original deadline. A subsequent merge
+or close cancels the unsent result. If closing was the first event, that notification still goes through. The
+service never recalls input already sent to a native queue. A new verdict on the same commit updates
+the unsent reason. The first result starts the pickup window. Neither retries nor pushes extend it.
+Cancelling a replacement does not revive its predecessor, even if a host later confirms that it never
+sent the older input. Register a new wake to resume that follow-up.
+
+Upgrade delivery agents and Claude hooks before the writer. They send the due order with each CI claim
+so the writer can reject an outdated inbox page before taking ownership. Older clients can send the earlier text. Existing due
+results without a recorded head remain available until replaced, cancelled or expired. A Claude hook
+reserves room for the longest possible CI reason before claiming, so a nearly full inbox can defer
+a notice until the next hook.
+
+Before reverting to a writer that predates this behavior, settle outstanding delivery attempts first,
+including uncertain attempts that might return unsent. Then drain or cancel both unsent CI results and
+waits that already fired and are waiting again after a push. The older writer stops checking due
+results for closure and treats rearmed waits as first waits, which can restart the pickup window
+and emit a close notification. Upgraded clients use the result the writer actually grants, but only
+the upgraded writer enforces retirement.
+
+One session may hold `ask.maximumWakes` waiting and due wakes, whatever other sessions on
 the machine hold. `wake_cancel` cancels one that hasn't started delivery. A Claude wake stays due until the owning
 session's hook claims it, or closes with `wake-not-picked-up` after another `ask.wakeExpiryHours`. Closed wakes are
 dropped after `retainFinishedDays`.

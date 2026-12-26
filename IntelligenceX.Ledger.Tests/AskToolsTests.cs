@@ -8,6 +8,9 @@ using Xunit;
 
 namespace IntelligenceX.Ledger.Tests;
 
+// Exercise real loopback refusal and dropped connections without parallel workloads
+// starving the connection timer before Windows can report the socket error.
+[Collection("Ledger stability")]
 public sealed class AskToolsTests {
     [Fact]
     public async Task AnOversizedBriefReportsTheByteCountBeforeResolvingTheSessionOrSending() {

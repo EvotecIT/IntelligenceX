@@ -52,8 +52,14 @@ public sealed partial class LedgerReadClient {
             LedgerReadJson.Default.CoordinationWakePage, token);
 
     /// <summary>Starts or records one wake delivery (host).</summary>
-    public async Task<CoordinationWake> WakeDeliveryAsync(string id, CoordinationWakeDeliveryCommand command, CancellationToken token = default) {
+    public Task<CoordinationWake> WakeDeliveryAsync(string id, CoordinationWakeDeliveryCommand command, CancellationToken token = default) =>
+        WakeDeliveryAsync(id, command, null, token);
+
+    // Older writers ignore the query parameter and never refresh an existing due result.
+    internal async Task<CoordinationWake> WakeDeliveryAsync(string id, CoordinationWakeDeliveryCommand command, long? expectedOrder,
+        CancellationToken token) {
         var route = "wakes/" + Uri.EscapeDataString(id) + "/delivery";
+        if (expectedOrder is { } order) route += "?expectedOrder=" + order.ToString(System.Globalization.CultureInfo.InvariantCulture);
         Task<CoordinationWake> RecordAsync(CoordinationWakeDeliveryCommand receipt) => PostAsync(route, receipt,
             LedgerReadJson.Default.CoordinationWakeDeliveryCommand, LedgerReadJson.Default.CoordinationWake, token);
         try {

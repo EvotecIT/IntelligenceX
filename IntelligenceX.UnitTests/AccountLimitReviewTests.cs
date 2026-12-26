@@ -6,6 +6,11 @@ using Xunit;
 
 namespace IntelligenceX.UnitTests;
 
+// Thread-pool starvation from parallel test collections can outlast the outer guard.
+[CollectionDefinition("Account discovery deadline", DisableParallelization = true)]
+public sealed class AccountDiscoveryDeadlineCollection { }
+
+[Collection("Account discovery deadline")]
 public sealed class AccountLimitReviewTests {
     [Fact]
     public async Task OverallAccountDeadlineIncludesSavedAccountDiscovery() {
