@@ -33,7 +33,7 @@ public sealed record CoordinationState {
     // project subscription as an ordinary timer without checking access to the project.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, ProjectWatchState>? PendingProjectWatches { get; set; }
-    public sealed record ProjectWatchState(string Project, DateTimeOffset? DeferredSince = null);
+    public sealed record ProjectWatchState(DateTimeOffset? DeferredSince = null);
     // Stored separately so an older agent or writer can never reinterpret a message as an ordinary wake.
     internal Dictionary<string, CoordinationWake> ThreadMessages { get; set; } = [];
     // Keep discussions outside the strict legacy projection. Most commands never need their contents.

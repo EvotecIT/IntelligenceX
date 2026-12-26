@@ -110,7 +110,9 @@ Both client and host need project access. Reuse the same arguments on retry. Ins
 with `wake_status` or `wake_cancel`. Read the new data before rearming. If the cursor is
 unchanged after delivery or cancellation, increment `cycle` by one, starting from zero.
 Use zero again when the cursor advances. Never rearm an uncertain delivery.
-The notice contains the selection, never another contributor's instructions.
+Keep the returned wake ID with the project, key and cursor in your session. Match it to
+the notice before reading changes. The notice omits those filters and all contributor text.
+After a send, only the claiming host can confirm pickup, even if its project access changes.
 
 Each project allows 2,048 active keys and 8,192 retained keys. Inactive records become
 eligible for cleanup after 91 days. Reuse stable keys. Consumer positions expire after

@@ -130,6 +130,8 @@ public sealed class ProjectUpdateTests {
             var retained = await store.ExecuteAsync((e, _) =>
                 e.WakeStatus(first.Id, host with { Id = "replacement", Projects = [] }), now);
             Assert.DoesNotContain("sample", retained.Prompt);
+            // A previous writer reads this exact record without applying status redactions.
+            Assert.Equal(retained.Prompt, await store.ReadAsync(s => s.Wakes[first.Id].Prompt));
             var second = await store.WatchProjectAsync(caller, next, now, default);
             Assert.NotEqual(first.Id, second.Id);
             Assert.Equal("waiting", second.State);
@@ -142,6 +144,40 @@ public sealed class ProjectUpdateTests {
             await store.ExecuteAsync((e, _) => e.Wake(new(first.Id, "ordinary", "codex", "thread-b", AfterMinutes: 1), other), now);
             await store.ApplyTimersAsync(now.AddMinutes(1), default);
             Assert.Equal("ordinary", Assert.Single(await store.ExecuteAsync((e, _) => e.WakesToDeliver(host, 0).Items, now.AddMinutes(1))).Prompt);
+        } finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task OriginalClaimantCanConfirmAnOpaqueWatchAfterLosingProjectAccess() {
+        var root = LedgerTestPaths.NewDirectory("watch-pickup");
+        Directory.CreateDirectory(root);
+        var policy = new CoordinationPolicy(1, [new("node", 1, 1, 1, 512, ["test"])]);
+        var caller = new CoordinationPrincipal("client", "client", "client-secret", ["sample"], "node");
+        var host = new CoordinationPrincipal("host", "host", "host-secret", ["sample"], "node");
+        CoordinationPrincipal[] principals = [caller, host];
+        var now = DateTimeOffset.UtcNow;
+        try {
+            using var store = new CoordinationStore(Path.Combine(root, "store.db"), policy, principals);
+            await store.InitializeAsync();
+            var watch = new ProjectWatch("sample", 45678, 1, "codex", "thread-a", "private-key");
+            var id = (await store.WatchProjectAsync(caller, watch, now, default)).Id;
+            await store.ExecuteAsync((e, _) => e.Wake(new("other", "ordinary", "codex", "thread-a", AfterMinutes: 2), caller), now);
+            now = now.AddMinutes(1);
+            await store.ApplyTimersAsync(now, default);
+            var due = Assert.Single(await store.ExecuteAsync((e, _) => e.WakesToDeliver(host, 0).Items, now));
+            await store.ExecuteAsync((e, _) => e.RecordWakeDelivery(id, new("claim", "sending"), host), now);
+            await store.ExecuteAsync((e, _) => e.RecordWakeDelivery(id, new("claim", "queued", "codex-queued-for-holder"), host), now);
+            var revoked = principals[1] = host with { Projects = [] };
+            now = now.AddMinutes(1);
+            await store.ApplyTimersAsync(now, default);
+            Assert.Empty(await store.ExecuteAsync((e, _) => e.WakesToDeliver(revoked, 0).Items, now));
+            Assert.Empty(await store.ReadAsync(s => CoordinationEngine.WakesAwaitingCodexPickup(s, revoked with { Id = "other" }, 0).Items));
+            var pickup = Assert.Single(await store.ReadAsync(s => CoordinationEngine.WakesAwaitingCodexPickup(s, revoked, 0).Items));
+            Assert.Equal((id, due.Prompt), (pickup.Id, pickup.Prompt));
+            foreach (var filter in new[] { "sample", "45678", "private-key" }) Assert.DoesNotContain(filter, pickup.Prompt);
+            await store.ExecuteAsync((e, _) => e.RecordWakeDelivery(id, new("claim", "observed", "codex-turn-pickup"), revoked), now);
+            Assert.Equal("other", Assert.Single(await store.ExecuteAsync((e, _) => e.WakesToDeliver(revoked, 0).Items, now)).Id);
+            Assert.Null(await store.ReadAsync(s => s.PendingProjectWatches));
         } finally { Directory.Delete(root, true); }
     }
 

@@ -36,7 +36,7 @@ public sealed class ProjectTools(LedgerReadClient client, LocalRoute? localRoute
         CancellationToken token = default) => client.ProjectFeedAsync(project, consumer, key, after, token: token);
 
     [McpServerTool(Name = "project_watch", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Wake this session once on project changes after a revision or at the requested timeout (up to 7 days). Optional key limits the subscription. Retries reuse one wake. After delivery or cancellation at an unchanged cursor increment cycle by one. Reset cycle to zero when after changes. Use wake_status or wake_cancel with returned id. Requires apply=true.")]
+    [Description("Wake this session once on project changes after a revision or at the requested timeout (up to 7 days). Optional key limits the subscription. Retries reuse one wake. After delivery or cancellation at an unchanged cursor increment cycle by one. Reset cycle to zero when after changes. Keep the returned id with the filters. Notices omit filters. Use the id with wake_status or wake_cancel. Requires apply=true.")]
     public Task<CoordinationWake> Watch(string project, long after, double timeoutMinutes, string? key = null,
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, bool apply = false, int cycle = 0,
         CancellationToken token = default) {

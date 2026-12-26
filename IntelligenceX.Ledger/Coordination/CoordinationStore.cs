@@ -297,7 +297,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 var result = command(engine, state, archivedEntry);
                 if (projectWatch is not null && result is CoordinationWake { State: "waiting" } watch) {
                     await SaveProjectWatchAsync(tx, watch, projectWatch, ct);
-                    (state.PendingProjectWatches ??= []).TryAdd(watch.Id, new(projectWatch.Project));
+                    (state.PendingProjectWatches ??= []).TryAdd(watch.Id, new());
                 }
                 if (state.PendingProjectWatches is { } pendingWatches) {
                     foreach (var id in pendingWatches.Keys.ToArray()) {
