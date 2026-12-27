@@ -27,9 +27,10 @@ internal sealed partial class ScratchCleanupStore {
                 string kind;
                 if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
                     kind = InternalLink(entry, path) ? "internal-link" : "unverified-link";
-                else if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase))
+                else if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) {
                     kind = GitKind(entry, path);
-                else {
+                    if (entry is DirectoryInfo) pending.Push(entry.FullName);
+                } else {
                     if (entry is DirectoryInfo) pending.Push(entry.FullName);
                     continue;
                 }
@@ -46,7 +47,7 @@ internal sealed partial class ScratchCleanupStore {
     }
 
     private static bool Inside(string path, string root) {
-        return path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        return path.StartsWith(root + Path.DirectorySeparatorChar, ArchiveCleanupStore.PathComparison);
     }
 
     private static bool InternalLink(FileSystemInfo entry, string root) {

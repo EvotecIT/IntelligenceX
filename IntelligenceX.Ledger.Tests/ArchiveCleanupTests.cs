@@ -890,7 +890,8 @@ public sealed class ArchiveCleanupTests : IDisposable {
         File.WriteAllBytes(Path.Combine(child.FullName, "data"), [1, 2]);
         var outside = CreateDirectory("external");
         File.WriteAllText(Path.Combine(outside, "keep"), "untouched");
-        try { Directory.CreateSymbolicLink(Path.Combine(ticket.Path, "current"), "child"); }
+        var target = OperatingSystem.IsWindows() ? child.FullName.ToUpperInvariant() : "child";
+        try { Directory.CreateSymbolicLink(Path.Combine(ticket.Path, "current"), target); }
         catch (Exception e) when (OperatingSystem.IsWindows() && e is IOException or UnauthorizedAccessException) { return; }
         Assert.Equal(2, Assert.Single(store.Inventory(DateTimeOffset.UtcNow, default).Items).Bytes);
         Directory.CreateSymbolicLink(Path.Combine(ticket.Path, "external"), outside);
@@ -905,6 +906,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var findings = store.Inspect(ticket.Id, default).Findings;
         Assert.Contains(findings, f => f.Kind == "unverified-git-pointer");
         Assert.Contains(findings, f => f.Kind == "unknown-git-directory");
+        Assert.Contains(findings, f => f.Path == Path.Combine("child", ".git", "HEAD") && f.Kind == "unverified-link");
         store.Apply(ticket.Id, "delete");
         store.Sweep(default);
         Assert.Equal("deleted", store.Apply(ticket.Id, "status").State);
