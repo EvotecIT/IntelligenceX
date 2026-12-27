@@ -10,6 +10,12 @@ public sealed partial class CoordinationEngine {
     private bool RetentionAllowed(CoordinationWork work) =>
         state.Goals.TryGetValue(work.Request.GoalId, out var goal) && !goal.Paused && !goal.Stopped;
 
+    // A previous writer could accept a worker's acknowledgment after an operator close.
+    // Preserve both records and keep the conflict in view until an operator reviews the store.
+    internal static bool ConflictingDisposition(CoordinationWork work, CoordinationResultOutbox? result) =>
+        (result?.State == Unverified || work.Stages?.ContainsKey(Unverified) == true) &&
+        (result?.ConsumedAtUtc is not null || work.Stages?.ContainsKey("accepted") == true);
+
     private bool RetiredUnverified(CoordinationWork work) => IsAsk(work) && work.Stages?.ContainsKey(Unverified) == true &&
         state.ResultOutbox.GetValueOrDefault(work.Request.Id) is { State: Unverified, ConsumedAtUtc: null } &&
         state.Retirements.GetValueOrDefault(work.Request.Id)?.CompletedAtUtc is not null;

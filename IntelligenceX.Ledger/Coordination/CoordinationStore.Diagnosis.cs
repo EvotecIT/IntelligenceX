@@ -45,7 +45,8 @@ public sealed partial class CoordinationStore {
         var result = state.ResultOutbox.GetValueOrDefault(id);
         var retirement = state.Retirements.GetValueOrDefault(id);
         var cleanup = retirement is null ? null : retirement.CompletedAtUtc.HasValue ? "complete" : retirement.WaitingOn ?? "pending";
-        var delivery = result?.ConsumedAtUtc is not null ? "consumed" :
+        var delivery = CoordinationEngine.ConflictingDisposition(work, result) ? "disposition-conflict" :
+            result?.ConsumedAtUtc is not null ? "consumed" :
             work.Stages?.ContainsKey(CoordinationEngine.Unverified) == true ? CoordinationEngine.Unverified : result?.State;
         var evidence = result?.EvidenceRef switch {
             "codex-queued-not-resumed" => "queued-not-resumed",
@@ -58,6 +59,7 @@ public sealed partial class CoordinationStore {
             _ => "recorded"
         };
         var next = delivery switch {
+            "disposition-conflict" => "review-close-and-consumption-evidence",
             "sending" or "uncertain" => evidence is "queued-not-resumed" or "queued" or "steered" or "hook-attached"
                 ? "verify-original-turn-before-consumption" : "reconcile-original-attempt-without-resend",
             "submitted" => "consume-in-original-requester",

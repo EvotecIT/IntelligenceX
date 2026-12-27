@@ -22,7 +22,8 @@ public sealed partial class CoordinationEngine {
         state.Retirements.GetValueOrDefault(work.Request.Id)?.CompletedAtUtc ?? DateTimeOffset.MinValue
     }.Max();
 
-    private bool Finished(CoordinationWork work) => Terminal.Contains(work.State) && (
+    private bool Finished(CoordinationWork work) => Terminal.Contains(work.State) &&
+        !ConflictingDisposition(work, state.ResultOutbox.GetValueOrDefault(work.Request.Id)) && (
         work.Stages?.ContainsKey("accepted") == true &&
             (!state.ResultOutbox.TryGetValue(work.Request.Id, out var result) || result.ConsumedAtUtc is not null) ||
         RetiredUnverified(work) && RetentionAllowed(work)) &&

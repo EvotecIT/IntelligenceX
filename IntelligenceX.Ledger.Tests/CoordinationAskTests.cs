@@ -619,11 +619,12 @@ public sealed partial class CoordinationAskTests {
     }
 
     /// <summary>Runs an ask to a delivered result and a retired helper, as the two hosts do.</summary>
-    internal static void Complete(CoordinationEngine engine, CoordinationState state, string id, bool uncertain = false) {
-        var work = engine.Ask(Ask(id), Sessions);
+    internal static void Complete(CoordinationEngine engine, CoordinationState state, string id, bool uncertain = false,
+        string session = "requester-thread") {
+        var work = engine.Ask(Ask(id) with { ReturnSessionId = session }, Sessions);
         var receipt = StartHelper(engine, work, "thread-" + id);
         engine.Receipt(id, "terminal", receipt with { ResultRef = "result-" + id, Succeeded = true, ExclusionVerified = true }, MacHost);
-        engine.ObserveWorker(new("codex-requester-thread", "pc", "codex", true, null, Now, "requester-thread", BootId: "boot"), PcHost);
+        engine.ObserveWorker(new("codex-" + session, "pc", "codex", true, null, Now, session, BootId: "boot"), PcHost);
         engine.BeginResultDelivery(id, work.Generation, "deliver-" + id, PcHost);
         engine.RecordResultDelivery(id, work.Generation, new("deliver-" + id, uncertain ? "uncertain" : "submitted", uncertain ? "codex-queued-not-resumed" : "codex-turn"), PcHost);
         engine.RecordUsage(id, new("worker", "codex", "gpt-6", 10, 0, 1, 11, "mac", Now), MacHost);
@@ -642,7 +643,9 @@ public sealed partial class CoordinationAskTests {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);
         const string id = "unverified";
-        Complete(engine, state, id, uncertain: true);
+        var thread = Guid.NewGuid();
+        Complete(engine, state, id, uncertain: true, session: thread.ToString("D"));
+        Assert.True(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
         var op = new CoordinationPrincipal("reviewer", "operator", "unused", ["sample"]);
         var review = new UnverifiedDisposition(state.Work[id].Generation, "result-" + id, "deliver-" + id, "review-42");
         Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review, Sessions));
@@ -663,6 +666,7 @@ public sealed partial class CoordinationAskTests {
         Assert.Null(engine.CloseUnverified(id, review, op).ConsumedAtUtc);
         Assert.Empty(engine.Summary(null).Items);
         Assert.Single(engine.Summary(null).Counts);
+        Assert.False(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
         var closed = state.ResultOutbox[id];
         var recipient = closed.ReturnTo;
         state.Workers[recipient.WorkerId] = state.Workers[recipient.WorkerId] with { Candidate = recipient.Candidate };
@@ -681,6 +685,13 @@ public sealed partial class CoordinationAskTests {
         heldEngine.Schedule();
         Assert.Empty(heldEngine.Archived);
         engine.SetGoal(stopped with { Stopped = false }, op, stopped.Revision);
+        var legacy = Reload(state);
+        legacy.ResultOutbox[id] = closed with { ConsumedAtUtc = Now };
+        legacy.Work[id].Stages!["accepted"] = Now;
+        var conflict = new CoordinationEngine(legacy, cutoff);
+        conflict.Schedule();
+        Assert.Empty(conflict.Archived);
+        Assert.Equal("disposition-conflict", CoordinationStore.Classify(legacy, legacy.Work[id], cutoff).Delivery);
         var later = new CoordinationEngine(state, cutoff);
         later.Schedule();
         var archived = Assert.Single(later.Archived);

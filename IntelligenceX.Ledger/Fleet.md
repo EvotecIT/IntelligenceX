@@ -259,9 +259,11 @@ reference, attempt ID and an opaque review reference. The operation records
 `closed-unverified` and fences further sends. It leaves consumption and acceptance
 unset. Normal retention still applies, including dependency and goal holds.
 A later acknowledgment cannot replace this final disposition. Wait until the
-writer upgrade is stable before closing attempts. A previous writer may show
-closed entries as pending again and defers their archival until the upgrade
-is restored. The diagnostic read never invokes this operation.
+writer upgrade is stable before closing attempts. Once a result is closed,
+keep older writers offline for that store. They cannot enforce this restriction
+and can accept a late worker acknowledgment. Use a compatible writer for
+recovery. If both records exist, the doctor reports `disposition-conflict`
+and automatic retention keeps the evidence for review. The diagnostic read never invokes this operation.
 
 ## Inspect GitHub Actions
 
