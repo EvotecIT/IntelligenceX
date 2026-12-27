@@ -128,6 +128,7 @@ public static class Program {
         using var coordinationStore = coordination is null ? null : new CoordinationStore(
             Path.Combine(settings.DataDirectory, "coordination.sqlite"), coordination.InitialPolicy, coordination.Principals) {
                 ProjectContext = contextService, DiscussionExchangeLimit = coordination.DiscussionExchangeLimit,
+                ExpectedReporters = settings.ExpectedReporters,
                 WriterId = settings.WriterFence?.Id, WriterEpoch = writerEpoch > 0 ? writerEpoch : null
             };
         if (coordinationStore is not null) await coordinationStore.InitializeAsync();
@@ -169,7 +170,9 @@ public static class Program {
         builder.Services.AddHostedService(_ => new GitHubUsageRecorder(githubUsage, store));
         var catalog = settings.WorkCatalog is null ? null : new Catalog.WorkCatalogService(settings.WorkCatalog, store, settings, usage: githubUsage);
         if (catalog is not null) builder.Services.AddHostedService(_ => catalog);
-        var readiness = new PullRequestReadinessService(store, githubUsage, settings.GitHub);
+        var readiness = new PullRequestReadinessService(store, githubUsage, settings.GitHub) {
+            ActionsHistoryRepositories = settings.ActionsHistoryRepositories
+        };
         var merges = new PrWatchMergeExecutor(settings.PullRequestMerges, Path.Combine(settings.DataDirectory, "coordination-results"));
         var runtime = new LedgerRuntime(store, settings, coordinationStore);
         if (coordinationStore is not null) builder.Services.AddHostedService(_ => new WakeWatcher(coordinationStore, readiness, merges, runtime));

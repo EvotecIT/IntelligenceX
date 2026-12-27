@@ -5,7 +5,10 @@ public sealed record FleetNode(string Id, string Agent, string Reporter, string[
     int Occupied, int Slots, int Builds, int BuildSlots, int? HeartbeatAgeSeconds, int? PeakGapSeconds,
     int? PendingCleanup, string? Version, bool Enabled) {
     public ComponentBuild? AgentBuild { get; init; }
+    /// <summary>Populated only when a machine has one enrolled reporter.</summary>
     public ComponentBuild? ReporterBuild { get; init; }
+    /// <summary>One entry per enrolled reporter. Null means its build has not been observed.</summary>
+    public Dictionary<string, ComponentBuild?> ReporterBuilds { get; init; } = [];
     public Dictionary<string, string>? ProviderBlocks { get; init; }
     public ScratchSummary? Cleanup { get; init; }
 }

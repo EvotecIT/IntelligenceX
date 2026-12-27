@@ -108,7 +108,7 @@ public sealed partial class LedgerStore {
             """, row => row.GetString(0), args, cancellationToken: token);
         coverage.AddRange(freshness.Order(StringComparer.Ordinal));
         var missing = await db.QueryAsListAsync("""
-            SELECT DISTINCT json_extract(i.json,'$.machineId') FROM session_status s JOIN items i ON i.id=s.item
+            SELECT DISTINCT s.machine FROM session_status s JOIN items i ON i.id=s.item
               LEFT JOIN repository_sessions r ON r.item=s.item WHERE r.item IS NULL
               AND ((s.open=1 AND s.archived=0)
                 OR julianday(json_extract(i.json,'$.session.lastActivityAtUtc'))>=julianday(@cutoff))

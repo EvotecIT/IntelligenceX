@@ -6,6 +6,14 @@ namespace IntelligenceX.Ledger.Coordination;
 public sealed partial class CoordinationEngine {
     internal const string Unverified = "closed-unverified";
 
+    // Resuming advances the control revision. Retention needs active controls, never renewed permission to send.
+    private bool RetentionAllowed(CoordinationWork work) =>
+        state.Goals.TryGetValue(work.Request.GoalId, out var goal) && !goal.Paused && !goal.Stopped;
+
+    private bool RetiredUnverified(CoordinationWork work) => IsAsk(work) && work.Stages?.ContainsKey(Unverified) == true &&
+        state.ResultOutbox.GetValueOrDefault(work.Request.Id) is { State: Unverified, ConsumedAtUtc: null } &&
+        state.Retirements.GetValueOrDefault(work.Request.Id)?.CompletedAtUtc is not null;
+
     /// <summary>Retain an explicit negative disposition without manufacturing delivery, acceptance or consumption.
     /// The original attempt stays fenced. Only ordinary retention may move the record to the archive.</summary>
     internal CoordinationResultOutbox CloseUnverified(string id, UnverifiedDisposition command, CoordinationPrincipal caller) {
@@ -19,7 +27,7 @@ public sealed partial class CoordinationEngine {
             Require(result.HeldOn == command.ReviewRef, "disposition-conflict");
             return result;
         }
-        Require(DeliveryAllowed(work) && state.Retirements.GetValueOrDefault(id)?.CompletedAtUtc is not null &&
+        Require(RetentionAllowed(work) && state.Retirements.GetValueOrDefault(id)?.CompletedAtUtc is not null &&
             !state.Work.Values.Any(other => other.Request.Dependencies.Contains(id) ||
                 other.Request.Checkpoint.PredecessorRequest == id || other.Request.ReturnTo?.ParentRequestId == id) &&
             !state.Questions.Values.Any(q => q.RequestId == id && q.State == "asked" && q.Kind == "question"),
@@ -138,6 +146,7 @@ public sealed partial class CoordinationEngine {
             (caller.RequesterId is not null || caller.AllowsProject(result.Candidate.Project)) &&
             resultRef == result.ResultRef && candidate is not null && SameCandidate(candidate, result.Candidate),
             "result-consumption-conflict");
+        Require(result.State != Unverified, "result-already-closed");
         if (result.ConsumedAtUtc is not null) return result;
         result = result with { ConsumedAtUtc = now };
         state.ResultOutbox[id] = result;

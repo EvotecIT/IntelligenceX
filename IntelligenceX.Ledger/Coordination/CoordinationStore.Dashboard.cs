@@ -46,11 +46,13 @@ public sealed partial class CoordinationStore {
                 var host = state.Hosts.GetValueOrDefault(m.Id);
                 var status = CoordinationEngine.AgentStatus(host, state.Policy.GrantSeconds, now);
                 var pulse = _pulses.GetValueOrDefault(m.Id);
+                var observed = ReporterBuilds(m.Id);
                 return new FleetNode(m.Id, status.State, reporter(m.Id), status.CreatableProviders,
                     m.Fresh ? host?.LoadHold : null, m.Used.AgentSlots, m.Capacity.AgentSlots, m.Used.BuildSlots,
                     m.Capacity.BuildSlots, host is null ? null : Seconds(now - host.ObservedAtUtc), pulse.Gap,
                     status.Scratch?.Pending, pulse.Version, m.Capacity.Enabled) {
-                        AgentBuild = pulse.Build, ReporterBuild = _reporters.GetValueOrDefault(m.Id),
+                        AgentBuild = pulse.Build, ReporterBuild = observed.Count == 1 ? observed.Values.Single() : null,
+                        ReporterBuilds = observed,
                         ProviderBlocks = m.Fresh ? host?.ProviderBlocks : null, Cleanup = status.Scratch
                     };
             }).OrderBy(m => m.Id, StringComparer.Ordinal).ToArray();

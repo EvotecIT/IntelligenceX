@@ -6,6 +6,22 @@ namespace IntelligenceX.Ledger.Tests;
 
 public sealed class ActionsHistoryTests {
     [Fact]
+    public async Task HistoryRequiresExplicitEnrollmentBeforeAnyCredentialLookup() {
+        var root = LedgerTestPaths.NewDirectory("actions-history");
+        Directory.CreateDirectory(root);
+        try {
+            using var store = new Storage.LedgerStore(Path.Combine(root, "ledger.sqlite"), new(new()));
+            var service = new PullRequestReadinessService(store, enabled: false) {
+                ActionsHistoryRepositories = ["Example/Project"]
+            };
+            Assert.False(new PullRequestReadinessService(store).SharesHistory("example/project"));
+            Assert.Equal("history-not-enabled", (await service.ReadActionsHistoryAsync("example/other", 1, default)).State);
+            Assert.Equal("history-not-enabled", (await service.ReadActionsHistoryAsync("another/project", 1, default, run: 1)).State);
+            Assert.Equal("access-unavailable", (await service.ReadActionsHistoryAsync("example/project", 1, default)).State);
+        } finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void DurationsPreserveUnknownsAndSeparateQueueFromExecution() {
         var now = DateTimeOffset.UtcNow;
         var job = PullRequestReadinessService.Timing(new(12, "compile", 2, "completed", "success", now, now.AddSeconds(4),

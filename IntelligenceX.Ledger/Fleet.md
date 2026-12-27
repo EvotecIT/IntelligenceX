@@ -249,23 +249,38 @@ individual reasons. Review Git checkouts, active work and incomplete ownership
 evidence before removing anything.
 
 A queued input or hook attachment still needs native pickup evidence. If an old
-attempt cannot be confirmed, verify its exact destination and result first. A
-requester that actually used the result can record consumption. If consumption
+attempt cannot be confirmed, verify its exact destination and result first.
+For a machine-enrolled ask, the destination confirms delivery and Ledger records
+consumption. Reading the result alone leaves it pending. Only an enrolled worker
+matching the original requester can record consumption directly. If consumption
 cannot be established and the helper has already retired, an operator may use
 `LedgerReadClient.CloseUnverifiedAsync` with the request ID, generation, result
 reference, attempt ID and an opaque review reference. The operation records
 `closed-unverified` and fences further sends. It leaves consumption and acceptance
 unset. Normal retention still applies, including dependency and goal holds.
-The diagnostic read never invokes this operation.
+A later acknowledgment cannot replace this final disposition. Wait until the
+writer upgrade is stable before closing attempts. A previous writer may show
+closed entries as pending again and defers their archival until the upgrade
+is restored. The diagnostic read never invokes this operation.
 
 ## Inspect GitHub Actions
+
+History is off by default. In the writer settings, use
+`"actionsHistoryRepositories": ["example/project"]` to share a repository's
+workflow, job and step details with **every holder of the Ledger read token**.
+The writer uses its GitHub credentials. Only include repositories that all
+readers may inspect. An unlisted repository returns `history-not-enabled`.
+Existing job lookups retain runner evidence without the additional timing
+details. Remove the setting before rolling back to a writer that rejects it.
 
 Use `actions_runs` on the read MCP server with a repository and optional workflow
 ID, branch, head SHA, event or status. Use `status=completed` for finished runs.
 Pass a run ID and attempt to `actions_run` for job IDs and steps. The first page
 defaults to the latest attempt. Pass the returned attempt and `nextPage` on each
 subsequent read to stay on the same rerun. `actions_job` inspects one job and
-retains its runner evidence.
+retains its runner evidence. A filtered search reaching GitHub's 1,000-result
+limit reports `truncated`. Narrow the query or page through unfiltered runs
+for older history.
 
 `actions_timing` ranks the longest queues, jobs and steps on a page. Queue time
 runs from job creation to start. Execution runs from start to completion.

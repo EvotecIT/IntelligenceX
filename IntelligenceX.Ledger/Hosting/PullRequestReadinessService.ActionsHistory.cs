@@ -4,6 +4,10 @@ using IntelligenceX.Telemetry.GitHub;
 namespace IntelligenceX.Ledger.Hosting;
 
 internal sealed partial class PullRequestReadinessService {
+    internal string[] ActionsHistoryRepositories { get; init; } = [];
+    internal bool SharesHistory(string repository) =>
+        ActionsHistoryRepositories.Contains(repository, StringComparer.OrdinalIgnoreCase);
+
     private static double? Duration(DateTimeOffset? start, DateTimeOffset? end) =>
         start.HasValue && end >= start ? (end.Value - start.Value).TotalSeconds : null;
 
@@ -23,6 +27,7 @@ internal sealed partial class PullRequestReadinessService {
             new[] { branch, headSha, status, trigger }.Any(v => v?.Length > 256 || v?.Any(char.IsControl) == true))
             throw new ArgumentException("Invalid Actions query.");
         ActionsHistory Missing(string state) => new(repository, state, DateTimeOffset.UtcNow, page, RunId: run);
+        if (!SharesHistory(repository)) return Missing("history-not-enabled");
         if (!enabled) return Missing("access-unavailable");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));

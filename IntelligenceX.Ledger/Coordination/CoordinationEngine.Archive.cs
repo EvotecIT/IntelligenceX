@@ -25,8 +25,7 @@ public sealed partial class CoordinationEngine {
     private bool Finished(CoordinationWork work) => Terminal.Contains(work.State) && (
         work.Stages?.ContainsKey("accepted") == true &&
             (!state.ResultOutbox.TryGetValue(work.Request.Id, out var result) || result.ConsumedAtUtc is not null) ||
-        IsAsk(work) && DeliveryAllowed(work) && work.Stages?.ContainsKey(Unverified) == true &&
-            state.ResultOutbox.GetValueOrDefault(work.Request.Id) is { State: Unverified, ConsumedAtUtc: null }) &&
+        RetiredUnverified(work) && RetentionAllowed(work)) &&
         (!state.Retirements.TryGetValue(work.Request.Id, out var retirement) || retirement.CompletedAtUtc is not null);
 
     /// <summary>Moves requests that finished more than the policy's retention ago out of the live state, so each command

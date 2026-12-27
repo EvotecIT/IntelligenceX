@@ -121,6 +121,29 @@ public sealed class GitHubActionsRunnerInventoryTests {
         Assert.Equal(new string('a', 254) + "\u2026", result.Items[0].Name);
     }
 
+    [Theory]
+    [InlineData("completed", 1000, "prev", null, true)]
+    [InlineData("completed", 1500, null, null, true)]
+    [InlineData("completed", 1500, "next", 41, true)]
+    [InlineData(null, 1500, "next", 41, false)]
+    [InlineData("completed", 999, "prev", null, false)]
+    public async Task FilteredSearchCapIsDistinctFromPagination(string? status, int total, string? relation, int? next, bool truncated) {
+        using var github = new GitHubDashboardService("fixture", new Replies(_ => {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(JsonSerializer.Serialize(new {
+                    total_count = total, workflow_runs = Enumerable.Range(976, Math.Min(25, total - 975)).Select(id => new {
+                        id, name = "ci", run_attempt = 1, status = "completed"
+                    })
+                }))
+            };
+            if (relation is not null) response.Headers.Add("Link", "<https://example.test/>; rel=\"" + relation + "\"");
+            return response;
+        }));
+        var page = await github.FetchRunsAsync("example/project", 40, null, null, status, null, default);
+        Assert.Equal(next, page.Next);
+        Assert.Equal(truncated, page.Truncated);
+    }
+
     [Fact]
     public async Task ExactAttemptIsVerifiedEvenForACompletedRun() {
         using var github = new GitHubDashboardService("fixture", new Replies(request => {

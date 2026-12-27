@@ -94,9 +94,9 @@ internal sealed partial class PrDeliveryHost {
         OwnershipHold(activity, owner, now) is null;
 
     internal static string? OwnershipHold(RepositoryActivity activity, string owner, DateTimeOffset now) {
-        if (activity.Checkouts is null || activity.CheckoutsOmitted > 0) return "checkout-inventory-incomplete";
         if (activity.ExpectedCheckoutMachines is not { Length: > 0 } expected ||
             activity.CheckoutScans is not { Length: > 0 } scans) return "checkout-scans-missing";
+        if (activity.Checkouts is null || activity.CheckoutsOmitted > 0) return "checkout-inventory-incomplete";
         if (scans.Any(scan => scan.Truncated)) return "checkout-scan-truncated";
         if (scans.Any(scan => scan.ObservedAtUtc < now.AddMinutes(-20))) return "checkout-scan-stale";
         if (expected.Append(owner).Except(scans.Select(scan => scan.Machine), StringComparer.Ordinal).Any())

@@ -5,9 +5,17 @@ using IntelligenceX.Ledger.Context;
 namespace IntelligenceX.Ledger.Coordination;
 
 public sealed partial class CoordinationStore {
-    private readonly ConcurrentDictionary<string, ComponentBuild> _reporters = new();
-    internal void RecordReporter(string machine, ComponentBuild build) =>
-        _reporters.AddOrUpdate(machine, build, (_, prior) => prior.SeenAtUtc > build.SeenAtUtc ? prior : build);
+    internal IReadOnlyDictionary<string, string[]> ExpectedReporters { get; init; } = new Dictionary<string, string[]>();
+    private readonly ConcurrentDictionary<(string Machine, string Reporter), (DateTimeOffset Seen, ComponentBuild? Build)> _reporters = new();
+
+    internal void RecordReporter(string machine, string reporter, DateTimeOffset seen, string? header) {
+        var observation = (seen, ComponentBuild.Read(header, seen));
+        _reporters.AddOrUpdate((machine, reporter), observation, (_, prior) => prior.Seen > seen ? prior : observation);
+    }
+
+    private Dictionary<string, ComponentBuild?> ReporterBuilds(string machine) =>
+        (ExpectedReporters.GetValueOrDefault(machine) ?? []).Distinct(StringComparer.Ordinal)
+            .ToDictionary(id => id, id => _reporters.GetValueOrDefault((machine, id)).Build, StringComparer.Ordinal);
 
     private async Task<(string? Revision, string[]? Coverage)> CatalogEvidenceAsync(string project, CancellationToken token) {
         try {

@@ -49,7 +49,7 @@ public sealed partial class GitHubDashboardService {
         var query = string.Concat(filters.Where(p => !string.IsNullOrEmpty(p.Value)).Select(p => "&" + p.Key + "=" + Uri.EscapeDataString(p.Value!)));
         if (workflow <= 0) throw new ArgumentOutOfRangeException(nameof(workflow));
         var path = ActionsRepositoryPath(repository) + (workflow.HasValue ? "/workflows/" + workflow.Value.ToString(CultureInfo.InvariantCulture) : "");
-        return ActionPageAsync(path + "/runs", "workflow_runs", page, 25, query, ParseActionRun, token);
+        return ActionPageAsync(path + "/runs", "workflow_runs", page, 25, query, ParseActionRun, token, filteredRuns: query.Length > 0);
     }
 
     private static GitHubActionRun ParseActionRun(JsonElement row) =>
@@ -88,7 +88,7 @@ public sealed partial class GitHubDashboardService {
     }
 
     private async Task<GitHubActionsPage<T>> ActionPageAsync<T>(string path, string field, int page, int size, string query,
-        Func<JsonElement, T> parse, CancellationToken token) {
+        Func<JsonElement, T> parse, CancellationToken token, bool filteredRuns = false) {
         if (page is < 1 or > 10000) throw new ArgumentOutOfRangeException(nameof(page));
         using var response = await _http.GetAsync(path + "?per_page=" + size.ToString(CultureInfo.InvariantCulture) +
             "&page=" + page.ToString(CultureInfo.InvariantCulture) + query, token).ConfigureAwait(false);
@@ -100,7 +100,11 @@ public sealed partial class GitHubDashboardService {
         var rows = root.GetProperty(field);
         if (rows.GetArrayLength() > size || total < 0) throw new InvalidOperationException("Invalid Actions page.");
         var items = rows.EnumerateArray().Select(parse).ToArray();
-        var more = response.Headers.Contains("Link") ? AgentHasNext(response) : items.Length == size && page * size < total;
-        return new(total, page, page < 10000 && more ? page + 1 : null, items, page == 10000 && more);
+        // Filtered workflow searches expose at most 1,000 results. A full last page cannot prove completeness.
+        const int searchLimit = 1000;
+        var capped = filteredRuns && total >= searchLimit;
+        var more = response.Headers.Contains("Link") ? AgentHasNext(response) :
+            items.Length == size && page * size < total && (!filteredRuns || page * size < searchLimit);
+        return new(total, page, page < 10000 && more ? page + 1 : null, items, capped || page == 10000 && more);
     }
 }

@@ -21,6 +21,10 @@ public sealed class PrDeliveryTests {
         };
         bool Covered(RepositoryActivity value) => PrDeliveryHost.HasOwnershipCoverage(value, "owner", now);
         Assert.True(Covered(activity));
+        Assert.Equal("checkout-scans-missing", PrDeliveryHost.OwnershipHold(
+            activity with { CheckoutScans = null, Checkouts = null }, "owner", now));
+        Assert.Equal("checkout-inventory-incomplete", PrDeliveryHost.OwnershipHold(
+            activity with { Checkouts = null }, "owner", now));
         Assert.False(Covered(activity with { ExpectedCheckoutMachines = null }));
         Assert.False(Covered(activity with { CheckoutScans = [new("owner", now)] }));
         Assert.False(Covered(activity with { CheckoutScans = [new("owner", now), new("peer", now.AddMinutes(-21))] }));

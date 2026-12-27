@@ -249,7 +249,8 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
     public CoordinationSummary Summary(string? project, int limit = 8, Func<CoordinationWork, bool>? include = null) {
         var work = state.Work.Values.Where(w => (project is null || w.Request.Checkpoint.Project == project) &&
             (include is null || include(w))).OrderBy(w => w.Order).ToArray();
-        bool Pending(CoordinationWork w) => !Terminal.Contains(w.State) || w.Stages?.ContainsKey("accepted") != true ||
+        bool Pending(CoordinationWork w) => !Terminal.Contains(w.State) ||
+            w.Stages?.ContainsKey("accepted") != true && !RetiredUnverified(w) ||
             state.Retirements.TryGetValue(w.Request.Id, out var retirement) && retirement.CompletedAtUtc is null;
         var envelope = new CoordinationSummary(now, state.Policy.Revision,
             work.GroupBy(w => w.State).ToDictionary(g => g.Key, g => g.Count()),

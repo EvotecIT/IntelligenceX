@@ -69,7 +69,9 @@ public sealed class ProjectUpdateTests {
             var machines = Enumerable.Range(1, count).Select(i =>
                 new MachineCapacity($"builder-{i}", 1, 1, 4, 1024, ["build"])).ToArray();
             using var store = new CoordinationStore(Path.Combine(root, "store.db"), new(1, machines),
-                [new("host", "host", "", ["other"], "builder-1")]);
+                [new("host", "host", "", ["other"], "builder-1")]) {
+                ExpectedReporters = new Dictionary<string, string[]> { ["builder-1"] = ["first", "second", "unknown"] }
+            };
             await store.InitializeAsync();
             var host = new CoordinationPrincipal("host", "host", "", [], "builder-1");
             var user = new CoordinationPrincipal("user", "client", "", ["sample"]);
@@ -80,7 +82,10 @@ public sealed class ProjectUpdateTests {
             store.RecordPulse("builder-1", now.AddSeconds(-15), "old");
             var source = new string('a', 40);
             store.RecordPulse("builder-1", now, "current", $"1.0+{source}/10.0.1/linux-arm64");
-            store.RecordReporter("builder-1", new(source, "1.1", "10.0", "linux-arm64", now));
+            store.RecordReporter("builder-1", "first", now, $"1.1+{source}/10.0/linux-arm64");
+            store.RecordReporter("builder-1", "second", now, $"1.0+{source}/10.0/linux-arm64");
+            store.RecordReporter("builder-1", "first", now.AddSeconds(-1), null);
+            store.RecordReporter("builder-2", "unknown", now, $"1.2+{source}/10.0/linux-arm64");
             Assert.Null(ComponentBuild.Read("invalid/extra/components/here", now));
             var limited = await store.DashboardAsync(user, "sample", now, _ => throw new InvalidOperationException(), default);
             Assert.Empty(limited.Machines);
@@ -92,7 +97,10 @@ public sealed class ProjectUpdateTests {
             Assert.Equal((3, 15, "current"), (active.HeartbeatAgeSeconds, active.PeakGapSeconds, active.Version));
             Assert.Equal("codex", Assert.Single(active.Providers!));
             Assert.Equal(source, active.AgentBuild?.Commit);
-            Assert.Equal("1.1", active.ReporterBuild?.Product);
+            Assert.Null(active.ReporterBuild);
+            Assert.Equal("1.1", active.ReporterBuilds["first"]?.Product);
+            Assert.Equal("1.0", active.ReporterBuilds["second"]?.Product);
+            Assert.Null(active.ReporterBuilds["unknown"]);
             Assert.All(view.Machines.Where(m => m != active), m => Assert.Null(m.HeartbeatAgeSeconds));
         } finally { Directory.Delete(root, true); }
     }
