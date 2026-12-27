@@ -124,7 +124,9 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
         Require(resolved.All(work => work is not null), "dependency-not-found");
         Require(resolved.All(work => SameProject(work!.Request.Checkpoint.Project, request.Checkpoint.Project)), "dependency-project-conflict");
         var archivedIds = request.Dependencies.Where(id => !state.Work.ContainsKey(id)).ToArray();
-        Require(archivedIds.All(id => DependencyAccepted(ArchivedDependencies[id])), "dependency-not-accepted");
+        // An operator close is final. No future acknowledgment can satisfy a dependent, even before archival.
+        Require(resolved.All(work => work!.Stages?.ContainsKey(Unverified) != true) &&
+            archivedIds.All(id => DependencyAccepted(ArchivedDependencies[id])), "dependency-not-accepted");
         Require(state.Work.Values.Count(w => w.State == "queued") < state.Policy.MaximumQueued, "queue-full");
         if (request.Checkpoint.PredecessorRequest is { } predecessor) {
             Require(state.Work.TryGetValue(predecessor, out var previous) && Terminal.Contains(previous.State) &&

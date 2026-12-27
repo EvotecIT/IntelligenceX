@@ -86,7 +86,7 @@ public sealed partial class CoordinationEngine {
     }
 
     private static bool DependencyAccepted(CoordinationWork work) =>
-        work.State == "succeeded" && work.Stages?.ContainsKey("accepted") == true;
+        work.State == "succeeded" && work.Stages?.ContainsKey("accepted") == true && !work.Stages.ContainsKey(Unverified);
 
     private static string ArchivedDependencyStage(string id) => "archive-dependency-accepted:" + id;
 

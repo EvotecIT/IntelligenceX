@@ -639,6 +639,31 @@ public sealed partial class CoordinationAskTests {
             JsonSerializerOptions.Web)!;
 
     [Fact]
+    public void ANewDependencyCannotPinAnOperatorClosedAskInTheLiveQueue() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        const string id = "unverified";
+        Complete(engine, state, id, uncertain: true);
+        var work = state.Work[id];
+        var goal = engine.SetGoal(new("build-goal", Sessions.Id, 0, false, false, "scope", ["pass"]), Sessions, 0);
+        var build = new CoordinationRequest("dependent", goal.Id, "build", "macos-shell", null, null,
+            new(BuildSlots: 1), work.Request.Checkpoint, [id], 1, goal.AuthorizationRef);
+        engine.CloseUnverified(id, new(work.Generation, "result-" + id, "deliver-" + id, "review-42"),
+            new("reviewer", "operator", "unused", ["sample"]));
+        Assert.Equal("dependency-not-accepted", Assert.Throws<CoordinationConflictException>(() =>
+            engine.Submit(build, Sessions)).Message);
+        Assert.False(state.Work.ContainsKey(build.Id));
+        var later = new CoordinationEngine(state, Now.AddDays(state.Policy.RetainFinishedDays + 1));
+        later.Schedule();
+        Assert.Equal(id, Assert.Single(later.Archived).RequestId);
+        var reopened = new CoordinationEngine(state, Now) { ArchivedDependencies = new Dictionary<string, CoordinationWork> {
+            [id] = later.Archived[0].Work
+        } };
+        Assert.Equal("dependency-not-accepted", Assert.Throws<CoordinationConflictException>(() =>
+            reopened.Submit(build, Sessions)).Message);
+    }
+
+    [Fact]
     public void OnlyReviewedRetiredAttemptsCanAgeOutWithoutAcknowledgement() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);
