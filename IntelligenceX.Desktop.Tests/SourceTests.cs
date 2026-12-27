@@ -29,6 +29,27 @@ public class SourceTests {
     }
 
     [Fact]
+    public async Task Partial_ledger_failure_preserves_work_and_refreshes_decisions_until_recovery() {
+        await using var source = new LedgerSource(new LedgerReadClient(new LedgerClientSettings {
+            Endpoint = "http://127.0.0.1:7348", ReadToken = new string('a', 32)
+        }), "desk");
+        var work = new LedgerWorkView(Now, 1, [new("desk", "healthy", Now, null, [])], [], [], [], false);
+        var owner = new OwnerDashboard(Now, Now, [], false, [], [], [], new() { ["waitingOnOwner"] = 1 });
+        var budget = Task.FromResult(new BudgetStatus([], 0));
+        Assert.Null((await source.ReadPartsAsync(Task.FromResult(work), Task.FromResult(owner), budget, default)).Problem);
+        var changed = owner with { Metrics = new() { ["waitingOnOwner"] = 2 } };
+        var degraded = await source.ReadPartsAsync(Task.FromException<LedgerWorkView>(new IOException()),
+            Task.FromResult(changed), budget, default);
+        Assert.Single(degraded.Machines);
+        Assert.Equal(2, degraded.NeedsNotListed);
+        Assert.Contains("work and machines", degraded.Problem);
+        var recovered = await source.ReadPartsAsync(Task.FromResult(work with { Machines = [] }),
+            Task.FromResult(changed), budget, default);
+        Assert.Empty(recovered.Machines);
+        Assert.Null(recovered.Problem);
+    }
+
+    [Fact]
     public void A_ledger_adds_machines_and_decisions_and_joins_local_sessions_by_their_native_id() {
         var id = Guid.NewGuid();
         LedgerWorkRow Row(string verdict, string reason, Guid session) => new("Fix search", null, new(session.ToString("N"), "session", "desk", "claude", verdict, reason,
