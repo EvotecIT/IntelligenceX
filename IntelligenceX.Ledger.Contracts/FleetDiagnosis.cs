@@ -23,7 +23,12 @@ public sealed record RequestDiagnosis(string Id, long Generation, string State, 
     string NextAction, string? CleanupAction);
 
 public sealed record FleetDiagnosis(ComponentBuild? Writer, int Protocol, string? CatalogRevision, string[] Coverage,
-    RequestDiagnosis[] Requests, long? NextOrder);
+    RequestDiagnosis[] Requests, long? NextOrder) {
+    public string? WriterId { get; init; }
+    public long? WriterEpoch { get; init; }
+    public int ProjectionVersion { get; init; }
+    public string[] Capabilities { get; init; } = [];
+}
 
 public sealed partial class LedgerReadClient {
     public async Task<FleetDashboard> DoctorAsync(string project, string? request = null, long after = 0, CancellationToken token = default) {

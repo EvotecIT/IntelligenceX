@@ -17,13 +17,19 @@ public sealed partial class CoordinationStore {
         catch (ProjectDirectoryUnavailableException) { return (null, null); }
     }
 
-    private static FleetDiagnosis Diagnose(CoordinationState state, CoordinationWork[] scoped, DateTimeOffset now,
+    internal string? WriterId { get; init; }
+    internal long? WriterEpoch { get; init; }
+
+    private FleetDiagnosis Diagnose(CoordinationState state, CoordinationWork[] scoped, DateTimeOffset now,
         string? request, long after, (string? Revision, string[]? Coverage) catalog) {
         const int limit = 32;
         var page = scoped.Where(w => w.Order > after && (request is null || w.Request.Id == request))
             .OrderBy(w => w.Order).Take(limit + 1).ToArray();
         return new(ComponentBuild.Read(ComponentBuild.Describe(), now), 1, catalog.Revision, catalog.Coverage ?? ["catalog-unavailable"],
-            page.Take(limit).Select(w => Classify(state, w, now)).ToArray(), page.Length > limit ? page[limit - 1].Order : null);
+            page.Take(limit).Select(w => Classify(state, w, now)).ToArray(), page.Length > limit ? page[limit - 1].Order : null) {
+                WriterId = WriterId, WriterEpoch = WriterEpoch, ProjectionVersion = Storage.LedgerStore.ProjectionVersion,
+                Capabilities = ["inbox-pickups", "recover-ask", "provider-blocks", "close-unverified", "actions-history"]
+            };
     }
 
     internal static RequestDiagnosis Classify(CoordinationState state, CoordinationWork work, DateTimeOffset now) {

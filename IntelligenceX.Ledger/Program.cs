@@ -99,6 +99,7 @@ public static class Program {
         if (LeaseApprovalCommand.Matches(args)) return await LeaseApprovalCommand.RunAsync(args);
         if (args.Length != 3 || args[1] != "--config" || args[0] is not ("serve" or "report" or "hook")) {
             Console.Error.WriteLine("Usage: IntelligenceX.Ledger serve|report|hook --config <local-json-file>\n" +
+                "       IntelligenceX.Ledger doctor --config <coordination-client> --project <project> [--request <id> | --after <order>]\n" +
                 "       IntelligenceX.Ledger " + PrSubmitCommand.Usage + "\n" +
                 "       IntelligenceX.Ledger agent|agent-check|inbox --config <agent-json-file>\n" +
                 "       IntelligenceX.Ledger auth-check --config <reporter-json-file>\n" +
@@ -117,7 +118,8 @@ public static class Program {
         ReportPriority(priority);
         var settings = LedgerSettings.Load(args[2]);
         Directory.CreateDirectory(settings.DataDirectory);
-        using var fenceLease = settings.WriterFence?.Acquire(out _);
+        long writerEpoch = 0;
+        using var fenceLease = settings.WriterFence?.Acquire(out writerEpoch);
         using var writerLease = LedgerBackup.AcquireServiceLease(settings.DataDirectory);
         var startup = new StartupProgress(settings.DataDirectory);
         startup.Report(new("opening-coordination"));
@@ -125,7 +127,8 @@ public static class Program {
         var contextService = new ProjectContextService(settings.ProjectCatalogPath, null, settings.CoordinationRepositoryProjects);
         using var coordinationStore = coordination is null ? null : new CoordinationStore(
             Path.Combine(settings.DataDirectory, "coordination.sqlite"), coordination.InitialPolicy, coordination.Principals) {
-                ProjectContext = contextService, DiscussionExchangeLimit = coordination.DiscussionExchangeLimit
+                ProjectContext = contextService, DiscussionExchangeLimit = coordination.DiscussionExchangeLimit,
+                WriterId = settings.WriterFence?.Id, WriterEpoch = writerEpoch > 0 ? writerEpoch : null
             };
         if (coordinationStore is not null) await coordinationStore.InitializeAsync();
         // Session, machine, budget and repository reads need only the committed policy, not the command writer.
@@ -214,8 +217,8 @@ public static class Program {
             return Results.NoContent();
         });
         app.MapGet(prefix + "/actions-runs", async (string repo, int? page, string? branch, string? headSha,
-            string? status, string? trigger, CancellationToken ct) =>
-            Results.Ok(await readiness.ReadActionsHistoryAsync(repo, page ?? 1, ct, branch, headSha, status, trigger)));
+            string? status, string? trigger, long? workflowId, CancellationToken ct) =>
+            Results.Ok(await readiness.ReadActionsHistoryAsync(repo, page ?? 1, ct, branch, headSha, status, trigger, workflowId: workflowId)));
         app.MapGet(prefix + "/actions-run-jobs", async (string repo, long runId, int? attempt, int? page, CancellationToken ct) =>
             Results.Ok(await readiness.ReadActionsHistoryAsync(repo, page ?? 1, ct, run: runId, attempt: attempt)));
         app.MapGet(prefix + "/actions-job", async (string repo, long jobId, CancellationToken ct) =>

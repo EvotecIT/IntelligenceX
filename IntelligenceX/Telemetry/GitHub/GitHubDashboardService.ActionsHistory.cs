@@ -9,7 +9,9 @@ using System.Threading.Tasks;
 namespace IntelligenceX.Telemetry.GitHub;
 
 internal sealed record GitHubActionRun(long Id, string Name, int Attempt, string Branch, string Sha, string Event,
-    string Status, string? Conclusion, DateTimeOffset? Created, DateTimeOffset? Started, DateTimeOffset? Updated);
+    string Status, string? Conclusion, DateTimeOffset? Created, DateTimeOffset? Started, DateTimeOffset? Updated) {
+    internal long? WorkflowId { get; init; }
+}
 
 internal sealed record GitHubStepTiming(int Number, string Name, string Status, string? Conclusion,
     DateTimeOffset? Started, DateTimeOffset? Completed);
@@ -17,7 +19,7 @@ internal sealed record GitHubStepTiming(int Number, string Name, string Status, 
 internal sealed record GitHubJobTiming(long Id, string Name, int? Attempt, string Status, string? Conclusion,
     DateTimeOffset? Created, DateTimeOffset? Started, DateTimeOffset? Completed, GitHubStepTiming[]? Steps, int Omitted);
 
-internal sealed record GitHubActionsPage<T>(int Total, int Page, int? Next, T[] Items);
+internal sealed record GitHubActionsPage<T>(int Total, int Page, int? Next, T[] Items, bool Truncated);
 
 public sealed partial class GitHubDashboardService {
     private static DateTimeOffset? ActionTime(JsonElement value, string name) =>
@@ -38,18 +40,38 @@ public sealed partial class GitHubDashboardService {
 
     private static string ActionName(JsonElement row) {
         var name = ReadString(row, "name");
-        return name.Length <= 256 ? name : name.Substring(0, 255) + "…";
+        return name.Length <= 256 ? name : name.Substring(0, char.IsHighSurrogate(name[254]) ? 254 : 255) + "\u2026";
     }
 
     internal Task<GitHubActionsPage<GitHubActionRun>> FetchRunsAsync(string repository, int page, string? branch,
-        string? sha, string? status, string? trigger, CancellationToken token) {
+        string? sha, string? status, string? trigger, CancellationToken token, long? workflow = null) {
         var filters = new Dictionary<string, string?> { ["branch"] = branch, ["head_sha"] = sha, ["status"] = status, ["event"] = trigger };
         var query = string.Concat(filters.Where(p => !string.IsNullOrEmpty(p.Value)).Select(p => "&" + p.Key + "=" + Uri.EscapeDataString(p.Value!)));
-        return ActionPageAsync(ActionsRepositoryPath(repository) + "/runs", "workflow_runs", page, 25, query,
-            row => new GitHubActionRun(row.GetProperty("id").GetInt64(), ActionName(row), row.GetProperty("run_attempt").GetInt32(),
-                ReadString(row, "head_branch"), ReadString(row, "head_sha"), ReadString(row, "event"), ReadString(row, "status"),
-                NormalizeOptional(ReadString(row, "conclusion")), ActionTime(row, "created_at"), ActionTime(row, "run_started_at"),
-                ActionTime(row, "updated_at")), token);
+        if (workflow <= 0) throw new ArgumentOutOfRangeException(nameof(workflow));
+        var path = ActionsRepositoryPath(repository) + (workflow.HasValue ? "/workflows/" + workflow.Value.ToString(CultureInfo.InvariantCulture) : "");
+        return ActionPageAsync(path + "/runs", "workflow_runs", page, 25, query, ParseActionRun, token);
+    }
+
+    private static GitHubActionRun ParseActionRun(JsonElement row) =>
+        new(row.GetProperty("id").GetInt64(), ActionName(row), row.GetProperty("run_attempt").GetInt32(),
+            ReadString(row, "head_branch"), ReadString(row, "head_sha"), ReadString(row, "event"), ReadString(row, "status"),
+            NormalizeOptional(ReadString(row, "conclusion")), ActionTime(row, "created_at"), ActionTime(row, "run_started_at"),
+            ActionTime(row, "updated_at")) {
+                WorkflowId = row.TryGetProperty("workflow_id", out var workflow) ? workflow.GetInt64() : null
+            };
+
+    internal async Task<GitHubActionRun> FetchRunAsync(string repository, long run, int? attempt, CancellationToken token) {
+        if (run <= 0 || attempt <= 0) throw new ArgumentOutOfRangeException(nameof(run));
+        var path = ActionsRepositoryPath(repository) + "/runs/" + run.ToString(CultureInfo.InvariantCulture) +
+            (attempt.HasValue ? "/attempts/" + attempt.Value.ToString(CultureInfo.InvariantCulture) : "");
+        using var response = await _http.GetAsync(path, token).ConfigureAwait(false);
+        if (await ActionsAccessUnavailableAsync(response).ConfigureAwait(false)) throw new GitHubActionsAccessException();
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+        var row = ParseActionRun(document.RootElement);
+        if (row.Id != run || row.Attempt <= 0 || attempt.HasValue && row.Attempt != attempt)
+            throw new InvalidOperationException("GitHub returned a different run or attempt.");
+        return row;
     }
 
     internal Task<GitHubActionsPage<GitHubJobTiming>> FetchRunJobsAsync(string repository, long run, int? attempt, int page,
@@ -78,6 +100,7 @@ public sealed partial class GitHubDashboardService {
         var rows = root.GetProperty(field);
         if (rows.GetArrayLength() > size || total < 0) throw new InvalidOperationException("Invalid Actions page.");
         var items = rows.EnumerateArray().Select(parse).ToArray();
-        return new(total, page, page < 10000 && items.Length == size && page * size < total ? page + 1 : null, items);
+        var more = response.Headers.Contains("Link") ? AgentHasNext(response) : items.Length == size && page * size < total;
+        return new(total, page, page < 10000 && more ? page + 1 : null, items, page == 10000 && more);
     }
 }

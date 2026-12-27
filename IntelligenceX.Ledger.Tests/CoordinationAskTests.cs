@@ -646,13 +646,21 @@ public sealed partial class CoordinationAskTests {
         Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review, op));
         state.Retirements[id] = retirement;
         engine.CloseUnverified(id, review, op);
+        engine = new CoordinationEngine(state, Now.AddMinutes(2));
         Assert.Null(engine.CloseUnverified(id, review, op).ConsumedAtUtc);
         Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review with { ReviewRef = "other" }, op));
         Assert.Throws<CoordinationConflictException>(() => engine.RecordResultDelivery(id, review.Generation,
             new(review.AttemptId, "not-submitted", "late"), PcHost));
         Assert.Throws<CoordinationConflictException>(() => engine.BeginResultDelivery(id, review.Generation, "replacement", PcHost));
         Assert.Empty(engine.Archived);
-        var later = new CoordinationEngine(state, Now.AddDays(state.Policy.RetainFinishedDays + 1));
+        var goal = state.Goals["ask-" + id];
+        state.Goals[goal.Id] = goal with { Paused = true };
+        var cutoff = Now.AddDays(state.Policy.RetainFinishedDays + 1);
+        var paused = new CoordinationEngine(state, cutoff);
+        paused.Schedule();
+        Assert.Empty(paused.Archived);
+        state.Goals[goal.Id] = goal;
+        var later = new CoordinationEngine(state, cutoff);
         later.Schedule();
         var archived = Assert.Single(later.Archived);
         Assert.Null(archived.Result!.ConsumedAtUtc);

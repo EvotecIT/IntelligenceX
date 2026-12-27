@@ -78,7 +78,10 @@ public sealed class ProjectUpdateTests {
                 return true;
             }, now);
             store.RecordPulse("builder-1", now.AddSeconds(-15), "old");
-            store.RecordPulse("builder-1", now, "current");
+            var source = new string('a', 40);
+            store.RecordPulse("builder-1", now, "current", $"1.0+{source}/10.0.1/linux-arm64");
+            store.RecordReporter("builder-1", new(source, "1.1", "10.0", "linux-arm64", now));
+            Assert.Null(ComponentBuild.Read("invalid/extra/components/here", now));
             var limited = await store.DashboardAsync(user, "sample", now, _ => throw new InvalidOperationException(), default);
             Assert.Empty(limited.Machines);
             var allowed = await store.DashboardAsync(user with { Projects = ["other"] }, "other", now, _ => "healthy", default);
@@ -88,6 +91,8 @@ public sealed class ProjectUpdateTests {
             var active = Assert.Single(view.Machines, m => m.Agent == "healthy");
             Assert.Equal((3, 15, "current"), (active.HeartbeatAgeSeconds, active.PeakGapSeconds, active.Version));
             Assert.Equal("codex", Assert.Single(active.Providers!));
+            Assert.Equal(source, active.AgentBuild?.Commit);
+            Assert.Equal("1.1", active.ReporterBuild?.Product);
             Assert.All(view.Machines.Where(m => m != active), m => Assert.Null(m.HeartbeatAgeSeconds));
         } finally { Directory.Delete(root, true); }
     }

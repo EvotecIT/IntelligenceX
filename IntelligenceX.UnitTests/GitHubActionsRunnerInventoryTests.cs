@@ -99,6 +99,42 @@ public sealed class GitHubActionsRunnerInventoryTests {
         await Assert.ThrowsAsync<InvalidOperationException>(() => github.FetchRunJobsAsync("example/project", 9, 3, 1, default));
     }
 
+    [Theory]
+    [InlineData(2, 1, "next", 3, false)]
+    [InlineData(2, 25, "prev", null, false)]
+    [InlineData(10000, 1, "next", null, true)]
+    public async Task LinkHeaderWinsOverPageSize(int page, int count, string relation, int? next, bool truncated) {
+        using var github = new GitHubDashboardService("fixture", new Replies(_ => {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(JsonSerializer.Serialize(new {
+                    total_count = 100, workflow_runs = Enumerable.Range(1, count).Select(id => new {
+                        id, name = new string('a', 254) + "\U0001f600123", run_attempt = 1, status = "completed"
+                    })
+                }))
+            };
+            response.Headers.Add("Link", "<https://example.test/>; rel=\"" + relation + "\"");
+            return response;
+        }));
+        var result = await github.FetchRunsAsync("example/project", page, null, null, null, null, default);
+        Assert.Equal(next, result.Next);
+        Assert.Equal(truncated, result.Truncated);
+        Assert.Equal(new string('a', 254) + "\u2026", result.Items[0].Name);
+    }
+
+    [Fact]
+    public async Task ExactAttemptIsVerifiedEvenForACompletedRun() {
+        using var github = new GitHubDashboardService("fixture", new Replies(request => {
+            Assert.Contains("/runs/9/attempts/", request.RequestUri!.AbsolutePath);
+            return new(HttpStatusCode.OK) {
+                Content = new StringContent(JsonSerializer.Serialize(new {
+                    id = 9, run_attempt = 3, workflow_id = 50, status = "completed", conclusion = "success"
+                }))
+            };
+        }));
+        Assert.Equal(50L, (await github.FetchRunAsync("example/project", 9, 3, default)).WorkflowId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => github.FetchRunAsync("example/project", 9, 2, default));
+    }
+
     private static object Runner(long id, string status, bool? busy, params string[] labels) =>
         new { id, status, busy, labels = labels.Select(name => new { name }) };
 
