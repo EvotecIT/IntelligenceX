@@ -15,3 +15,9 @@ public sealed record CoordinationRetirementPage(CoordinationRetirement[] Items, 
 
 /// <summary>A retirement discovery hold without native binding or cleanup action details.</summary>
 public sealed record CoordinationRetirementHold(string RequestId, string Reason);
+
+/// <summary>One unconfirmed attachment. Question zero denotes the result. No prompt or result text is returned.</summary>
+public sealed record InboxPickup(string RequestId, long Generation, int Question, string AttemptId, long? Offset, long Order);
+
+/// <summary>Pending native pickup evidence for one destination.</summary>
+public sealed record InboxPickupPage(InboxPickup[] Items, long? Before);

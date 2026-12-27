@@ -57,6 +57,9 @@ public sealed record MachineAgentStatus(string State,
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ScratchSummary? Scratch { get; init; }
     /// <summary>Total advertised routes, including any omitted by the response budget.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? CreatableProviderCount { get; init; }
+    /// <summary>Some advertised provider names were omitted from this response.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProvidersCapped => CreatableProviderCount > (CreatableProviders?.Length ?? 0);
 }
 
 /// <summary>Heavy-work capacity. <c>CanStartHeavy</c> is <c>yes</c>, <c>no</c>, or <c>unknown</c> when no fresh load sample

@@ -1,4 +1,5 @@
 using DBAClientX;
+using IntelligenceX.Ledger.Agents;
 using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
@@ -157,8 +158,11 @@ public sealed partial class CoordinationAskTests {
         Assert.Contains("request_result", Assert.Single(state.Questions.Values, q => q.Kind == "notice").Text);
     }
 
-    [Fact]
-    public void AResultQueuedIntoTheAskersOwnThreadSendsNoNoticeBehindIt() {
+    [Theory]
+    [InlineData("uncertain", "codex-queued-not-resumed")]
+    [InlineData("submitted", "codex-queued-in-app")]
+    [InlineData("submitted", "codex-steer-turn-1")]
+    public void AResultQueuedIntoTheAskersOwnThreadSendsNoNoticeBehindIt(string stage, string evidence) {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);
         var work = engine.Ask(Ask(), Sessions);
@@ -167,9 +171,23 @@ public sealed partial class CoordinationAskTests {
         engine.ObserveWorker(new("codex-requester-thread", "pc", "codex", true, null, Now, "requester-thread", BootId: "boot"), PcHost);
         engine.BeginResultDelivery("ask-1", work.Generation, "deliver-1", PcHost);
         // Queued while the thread was busy: the result waits there for the next turn, and a notice would queue behind it.
-        engine.RecordResultDelivery("ask-1", work.Generation, new("deliver-1", "uncertain", "codex-queued-not-resumed"), PcHost);
-        Assert.Equal("uncertain", state.ResultOutbox["ask-1"].State);
+        engine.RecordResultDelivery("ask-1", work.Generation, new("deliver-1", stage, evidence), PcHost);
+        var pending = state.ResultOutbox["ask-1"];
+        Assert.Equal("uncertain", pending.State);
+        Assert.Null(pending.ConsumedAtUtc);
         Assert.DoesNotContain(state.Questions.Values, q => q.Kind == "notice");
+        var artifact = new CoordinationArtifact("result-1", "Finished");
+        var input = AgentService.ResultText(pending, artifact, pending.AttemptId!);
+        var turns = JsonSerializer.SerializeToElement(new[] { new { id = "turn-1", startedAt = Now.ToUnixTimeSeconds(),
+            items = new[] { new { type = "userMessage", content = new[] { new { type = "text", text = input } } } } } });
+        Assert.Null(CodexRunner.WakePickupTurn(turns, AgentService.ResultText(pending, artifact, "older"), Now));
+        var turn = CodexRunner.WakePickupTurn(turns, input, Now);
+        Assert.Equal("turn-1", turn);
+        var restarted = new CoordinationEngine(state, Now.AddMinutes(2));
+        var observed = new CoordinationDeliveryReceipt(pending.AttemptId!, "submitted", "codex-turn-" + turn);
+        var confirmed = restarted.RecordResultDelivery("ask-1", work.Generation, observed, PcHost);
+        Assert.NotNull(confirmed.ConsumedAtUtc);
+        Assert.Equal(confirmed, restarted.RecordResultDelivery("ask-1", work.Generation, observed, PcHost));
     }
 
     [Fact]

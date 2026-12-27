@@ -25,8 +25,9 @@ public sealed partial class CoordinationEngine {
     /// A persisted sending/uncertain attempt cannot be retried, including after restart. A new attempt id is
     /// permitted only after explicit not-submitted reconciliation, or release of a pre-submission hold.</summary>
     public CoordinationResultOutbox BeginResultDelivery(string id, long generation, string attemptId,
-        CoordinationPrincipal caller) {
+        CoordinationPrincipal caller, long? transcriptStart = null) {
         var result = Result(id, generation);
+        Require(transcriptStart is null || transcriptStart >= 0 && result.ReturnTo.Provider == "claude", "invalid-delivery-checkpoint");
         DeliveryHost(result, caller);
         Require(Id(attemptId) && result.ConsumedAtUtc is null && result.State is "intent" or "held" && result.AttemptId != attemptId,
             "delivery-needs-reconciliation");
@@ -47,7 +48,7 @@ public sealed partial class CoordinationEngine {
             state.ResultDeliveryAttempts[id] = attempts = new(generation, []);
         attempts.AttemptIds.Add(attemptId);
         result = result with { State = "sending", AttemptId = attemptId, DeliveryHost = caller.Id, EvidenceRef = null, HeldOn = null,
-            SendingAtUtc = now };
+            SendingAtUtc = now, QueueTranscriptStartByte = transcriptStart };
         state.ResultOutbox[id] = result;
         Note(id, "result-sending", caller.Id, generation, attemptId);
         return result;
@@ -61,6 +62,12 @@ public sealed partial class CoordinationEngine {
         var result = Result(id, generation);
         DeliveryHost(result, caller);
         Require(Id(receipt.EvidenceRef) && Id(receipt.AttemptId), "invalid-delivery-receipt");
+        // Old hosts can replay acknowledgements after a writer upgrade. Only native pickup
+        // settles a queued, steered or attached result. Keep its original attempt for recovery.
+        if (receipt.Stage == "submitted" && (receipt.EvidenceRef == "claude-hook-prompt" ||
+            receipt.EvidenceRef.StartsWith("codex-queued-", StringComparison.Ordinal) ||
+            receipt.EvidenceRef.StartsWith("codex-steer-", StringComparison.Ordinal)))
+            receipt = receipt with { Stage = "uncertain" };
         if (result.EvidenceRef == receipt.EvidenceRef &&
             (receipt.Stage == "held" && result.State == "held" ||
              result.AttemptId == receipt.AttemptId && result.DeliveryHost == caller.Id &&
@@ -85,7 +92,9 @@ public sealed partial class CoordinationEngine {
         Note(id, "result-" + receipt.Stage, caller.Id, generation, receipt.EvidenceRef);
         // A result queued into the asker's own Codex thread waits there for its next turn; a notice about it would only be
         // queued behind it, so none is sent.
-        if (result.State == "uncertain" && receipt.EvidenceRef?.StartsWith("codex-queued-", StringComparison.Ordinal) != true)
+        if (result.State == "uncertain" && receipt.EvidenceRef != "claude-hook-prompt" &&
+            receipt.EvidenceRef?.StartsWith("codex-steer-", StringComparison.Ordinal) != true &&
+            receipt.EvidenceRef?.StartsWith("codex-queued-", StringComparison.Ordinal) != true)
             NoticeUncertainResult(id);
         if (result.ConsumedAtUtc is not null) Schedule();
         return result;

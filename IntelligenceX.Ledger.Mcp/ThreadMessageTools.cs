@@ -8,7 +8,7 @@ namespace IntelligenceX.Ledger.Mcp;
 
 /// <summary>Addressed delivery to an existing session through the destination host's normal client.</summary>
 [McpServerToolType]
-public sealed class ThreadMessageTools(LedgerReadClient client) {
+public sealed class ThreadMessageTools(LedgerReadClient client, LocalRoute? localRoute = null) {
     [McpServerTool(Name = "message", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Send user-authorized text to one exact existing session on an enrolled machine. Provide a stable id, project, machine, provider and full session UUID. mode=now allows 30 seconds for pickup. mode=queue allows later delivery and reaches a chat that is open in the Codex app; mode=now is refused there. Claude requires its enrolled native inbox. apply=true is required. Specify your own senderSessionId and senderProvider if the current client does not supply them. Acceptance is not delivery. Never reuse an id with changed text or routing.")]
     public Task<CoordinationThreadMessageStatus> Send(string id, string project, string machine, string provider,
@@ -16,6 +16,7 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
         CancellationToken token = default) {
         RequireApply(apply);
         var from = Sender(id, senderSessionId, senderProvider);
+        localRoute?.RequireDistinctInbox(from);
         return Command(client.SendThreadMessageAsync(new(id, Project(project), machine, provider, sessionId, text, mode, from.Provider, from.SessionId), token),
             id, "message", token);
     }
@@ -36,6 +37,7 @@ public sealed class ThreadMessageTools(LedgerReadClient client) {
         bool apply = false, string? senderSessionId = null, string? senderProvider = null, CancellationToken token = default) {
         RequireApply(apply);
         var from = Sender(id, senderSessionId, senderProvider);
+        localRoute?.RequireDistinctInbox(from);
         return Command(client.ReplyToThreadMessageAsync(originalId, new(id, text, mode, from.Provider, from.SessionId), token),
             id, "message_reply", token);
     }

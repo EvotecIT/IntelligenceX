@@ -369,7 +369,12 @@ internal sealed partial class AgentService {
         await RetryReceiptsAsync(stop).ConfigureAwait(false);
         await RetryUsageAsync(stop).ConfigureAwait(false);
         var claudeItems = new List<ClaudeInboxItem>();
-        foreach (var result in await PageAsync(after => _ledger.ResultsAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
+        var results = await PageAsync(after => _ledger.ResultsAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false);
+        var pickups = results.Where(r => r.ReturnTo.MachineId == _machineId && r.ReturnTo.Provider == "codex" &&
+            r is { State: "uncertain", ConsumedAtUtc: null, SendingAtUtc: not null } &&
+            r.AttemptId?.StartsWith("pickup-", StringComparison.Ordinal) == true).ToArray();
+        if (pickups.Length > 0) Start(ResultPickupKey, () => ConfirmResultsAsync(pickups, stop));
+        foreach (var result in results) {
             if (result.ReturnTo.MachineId != _machineId || result.ConsumedAtUtc is not null || result.State is not ("intent" or "held") ||
                 result.ReturnTo.Provider is not ("codex" or "claude")) continue;
             if (result.ReturnTo.Provider == "claude") {

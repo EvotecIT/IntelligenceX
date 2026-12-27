@@ -67,8 +67,11 @@ public sealed partial class CoordinationEngine {
     private static bool AwaitingCreatedWorker(CoordinationWork work) => Occupied.Contains(work.State) &&
         work.Request.Kind is "help" or "review" && work.Assignee is null && work.Provider is not null;
 
+    private static bool CanCreateWorker(CoordinationRequest request) =>
+        !request.ReuseSession && request.Kind is "help" or "review" && request.WorkerId is null;
+
     private static string? CreationProvider(CoordinationRequest request, MachineCapacity machine, CoordinationHost host) =>
-        !request.ReuseSession && request.Kind is "help" or "review" && request.WorkerId is null
+        CanCreateWorker(request)
             ? (machine.AllowedCreateProviders ?? []).Where(p => host.CreatableProviders?.Contains(p, StringComparer.Ordinal) == true &&
                 (request.RequiredProvider is null || request.RequiredProvider == p)).OrderBy(p => p, StringComparer.Ordinal).FirstOrDefault()
             : null;
@@ -116,12 +119,20 @@ public sealed partial class CoordinationEngine {
                  !SameCandidate(currentBinding.Candidate, currentWorker.Candidate));
             var requesterHeld = !RequesterReady(work);
             if (now > work.RenewByUtc && !bootChanged && !sourceChanged && !requesterHeld && !goal.Stopped && !goal.Paused &&
-                Authorized(work, goal) && NeverStarted(work)) {
-                // Admitted work whose host never took it up goes back to the queue instead of failing; it is admitted
-                // again, with a new grant, when a host can start it.
-                Put(work with { State = "queued", Machine = null, Assignee = null, Provider = null, GrantId = null, RenewByUtc = null,
-                    BootId = null, Reason = "grant-lapsed-before-start" }, "requeued", "service");
-                continue;
+                Authorized(work, goal) && work.State == "admitted" && work.ExecutionId is null) {
+                // A peer can schedule between expiry and the owning host's next sample. Keep the
+                // original expired grant occupied (and impossible to bind) for at most one grant period.
+                if (host is { ActiveGrants: not null } && host.ObservedAtUtc <= work.RenewByUtc &&
+                    now - work.RenewByUtc <= TimeSpan.FromSeconds(state.Policy.GrantSeconds) &&
+                    !host.ActiveGrants.Any(g => g.RequestId == work.Request.Id && g.Generation == work.Generation) &&
+                    !state.Bindings.ContainsKey(work.Request.Id)) continue;
+                if (NeverStarted(work)) {
+                    // Admitted work whose host never took it up goes back to the queue instead of failing; it is admitted
+                    // again, with a new grant, when a host can start it.
+                    Put(work with { State = "queued", Machine = null, Assignee = null, Provider = null, GrantId = null, RenewByUtc = null,
+                        BootId = null, Reason = "grant-lapsed-before-start" }, "requeued", "service");
+                    continue;
+                }
             }
             if (now > work.RenewByUtc || bootChanged || sourceChanged || requesterHeld || goal.Stopped || goal.Paused || !Authorized(work, goal))
                 Put(work with { State = "reconcile", Reason = bootChanged ? "boot-changed" : sourceChanged ? "worker-source-changed" : requesterHeld ? "requester-held" : goal.Stopped || goal.Paused ? "goal-held" :
@@ -179,7 +190,7 @@ public sealed partial class CoordinationEngine {
                 var diagnostic = Diagnose(r, reason);
                 if (diagnostic.NeedsAction && IsAsk(work)) {
                     var same = work.Blocker is { Episode: > 0 } previous && previous.Code == diagnostic.Code &&
-                        previous.Machine == diagnostic.Machine && previous.Provider == diagnostic.Provider;
+                        previous.Machine == diagnostic.Machine && previous.Provider == diagnostic.Provider && previous.Recovery == diagnostic.Recovery;
                     diagnostic = diagnostic with { Episode = same ? work.Blocker!.Episode : state.Sequence + 1 };
                 }
                 var waiting = work with { Reason = reason, Blocker = diagnostic };

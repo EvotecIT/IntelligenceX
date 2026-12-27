@@ -72,14 +72,28 @@ public sealed class CoordinationInboxFeedTests {
             Assert.DoesNotContain("Local helper result", resultTrigger.ToString(), StringComparison.Ordinal);
             Assert.Single((await host.ResultsAsync(0, "claude", desired)).Items);
 
-            var payload = JsonSerializer.Serialize(new { session_id = desired, hook_event_name = "UserPromptSubmit", prompt = resultTrigger.ToString() });
+            var transcript = Path.Combine(path, desired + ".jsonl");
+            var payload = JsonSerializer.Serialize(new { session_id = desired,
+                hook_event_name = "UserPromptSubmit", prompt = resultTrigger.ToString() });
             using var output = new StringWriter();
             await LedgerInbox.RunAsync(config, new StringReader(payload), output);
             Assert.Contains("Local helper result", output.ToString(), StringComparison.Ordinal);
             Assert.Contains("Local result notice", output.ToString(), StringComparison.Ordinal);
             Assert.Empty((await host.QuestionsAsync(0, "claude", desired)).Items);
             var recorded = await host.RequestAsync(id);
-            Assert.Equal("submitted", recorded.Result?.State);
+            Assert.Equal("uncertain", recorded.Result?.State);
+            var context = JsonDocument.Parse(output.ToString()).RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString();
+            var stop = JsonSerializer.Serialize(new { session_id = desired, transcript_path = transcript, hook_event_name = "Stop" });
+            File.WriteAllText(transcript, JsonSerializer.Serialize(new { type = "attachment", sessionId = desired, attachment =
+                new { type = "hook_additional_context", hookEvent = "UserPromptSubmit", content = new[] { context } } }) + "\n");
+            await LedgerInbox.RunAsync(config, new StringReader(stop), TextWriter.Null);
+            Assert.Null((await host.RequestAsync(id)).Result?.ConsumedAtUtc);
+            File.AppendAllText(transcript, JsonSerializer.Serialize(new { type = "assistant", sessionId = desired,
+                uuid = Guid.NewGuid(), requestId = "native" }) + "\n");
+            await LedgerInbox.RunAsync(config, new StringReader(stop), TextWriter.Null);
+            var delivered = await host.RequestAsync(id);
+            Assert.Equal("submitted", delivered.Result?.State);
+            Assert.Equal("submitted", Assert.Single(delivered.Questions!).Delivery?.Stage);
             using var repeated = new StringWriter();
             await LedgerInbox.RunAsync(config, new StringReader(payload), repeated);
             Assert.Empty(repeated.ToString());

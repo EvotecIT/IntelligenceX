@@ -12,6 +12,28 @@ using Xunit;
 namespace IntelligenceX.Ledger.Tests;
 
 public sealed partial class CoordinationWakeTests {
+    [Fact]
+    public void SameCommitRerunWithdrawsUnsentSuccessUntilItFinishes() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var original = engine.Wake(Ci(), Sessions);
+        Dictionary<long, string> heads = [];
+        void Read(PullRequestReadiness read) =>
+            engine.ObserveCiWakes(read.Repo, read.Pr, read, WakeWatcher.Outcome(read), Now, heads);
+        Read(Green);
+        var due = Assert.Single(engine.WakesToDeliver(PcHost, 0).Items);
+        heads.Add(due.Order, Green.HeadSha!);
+        Read(Green with { Checks = "pending", PendingCheckCount = 1, RecheckedAfterObservedHead = false });
+        Assert.Equal(due, engine.WakeStatus(due.Id, Sessions));
+        Read(Green with { Checks = "pending", PendingCheckCount = 1 });
+        Assert.Empty(engine.WakesToDeliver(PcHost, 0).Items);
+        var failed = Green with { Checks = "failing", FailingCheckCount = 1 };
+        Read(failed);
+        var current = Assert.Single(engine.WakesToDeliver(PcHost, due.Order).Items);
+        Assert.Equal((original.ExpiresAtUtc, due.DueAtUtc, WakeWatcher.Outcome(failed)),
+            (current.ExpiresAtUtc, current.DueAtUtc, current.Outcome));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

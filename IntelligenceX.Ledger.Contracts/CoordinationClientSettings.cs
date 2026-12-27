@@ -33,7 +33,11 @@ public sealed record CoordinationWorkspaceRemoval(bool DiscardContent);
 public sealed record CoordinationChanges(long NextCursor, CoordinationChange[] Changes);
 
 /// <summary>Persisted send intent for one exact result generation, before touching the native recipient.</summary>
-public sealed record CoordinationDeliveryIntent(long Generation, string AttemptId);
+public sealed record CoordinationDeliveryIntent(long Generation, string AttemptId) {
+    /// <summary>Start of the native transcript before the hook supplied this attempt.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? QueueTranscriptStartByte { get; init; }
+}
 
 /// <summary>Transport reconciliation for the already persisted result-delivery attempt.</summary>
 public sealed record CoordinationDeliveryCommand(long Generation, CoordinationDeliveryReceipt Receipt);

@@ -19,7 +19,7 @@ public sealed partial class CoordinationEngine {
         var recentAnswer = now.AddMinutes(-state.Policy.Ask.DeliveryUnconfirmedMinutes);
         foreach (var question in state.Questions.Values.Where(q => q.Order > afterOrder).OrderBy(q => q.Order)) {
             if (!state.Work.TryGetValue(question.RequestId, out var work) ||
-                !(question.State == "asked" && work.State == "question" || question.AnsweredAtUtc >= recentAnswer) ||
+                !(question.Kind == "notice" || question.State == "asked" && work.State == "question" || question.AnsweredAtUtc >= recentAnswer) ||
                 work.Request.ReturnTo is not { } target || !OwnsCodexQuestion(question, work, caller) ||
                 !AwaitingCodexQuestionPickup(question)) continue;
             items.Add(new(question, "question", target, work.Machine, work.Provider));
@@ -55,7 +55,7 @@ public sealed partial class CoordinationEngine {
     }
 
     private static bool OwnsCodexQuestion(CoordinationQuestion question, CoordinationWork work, CoordinationPrincipal caller) =>
-        caller.Role == "host" && question.Kind == "question" && question.Generation == work.Generation &&
+        caller.Role == "host" && question.Kind is "question" or "notice" && question.Generation == work.Generation &&
         work.Request.ReturnTo is { Provider: "codex" } target && target.MachineId == caller.MachineId &&
         question.Delivery?.Host == caller.Id;
 

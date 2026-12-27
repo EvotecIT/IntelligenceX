@@ -60,13 +60,31 @@ public sealed partial class CoordinationEngine {
     }
 
     private QueueDiagnostic Diagnose(CoordinationRequest request, string reason) {
+        if (!CanCreateWorker(request) && request.WorkerId is null && !request.ReuseSession && reason == "worker-unavailable")
+            return new(reason, request.MachineId, request.RequiredProvider, [], "Check the enrolled workers for this capability.", false);
         var machine = request.MachineId;
         if (machine is null) {
             var possible = state.Policy.Machines.Where(m => m.Enabled && m.Capabilities.Contains(request.Capability) &&
                 Fits(request.Resources, m, new()) && ModelPlaceable(request, m.Id) &&
                 (request.RequiredProvider is null || m.AllowedCreateProviders?.Contains(request.RequiredProvider) == true))
-                .Take(2).ToArray();
+                .OrderBy(m => m.Id, StringComparer.Ordinal).ToArray();
             if (possible.Length == 1) machine = possible[0].Id;
+            else if (possible.Length > 1 && reason == "worker-unavailable" && request.RequiredProvider is not null &&
+                CanCreateWorker(request)) {
+                // Use the named-machine diagnosis for each eligible route. Keep the response bounded
+                // even on large fleets, and show actionable routes first.
+                var routes = possible.Select(m => Diagnose(request with { MachineId = m.Id }, reason))
+                    .OrderByDescending(r => r.NeedsAction).ToArray();
+                var groups = routes.GroupBy(r => r.Code).ToArray();
+                var summary = string.Join(" ", groups.Select(group => {
+                    var first = group.First();
+                    var others = group.Count() > 1 ? $" (+{group.Count() - 1})" : "";
+                    return $"{first.Machine}{others} [{first.Code}] {first.Recovery}";
+                }));
+                return new(groups.Length == 1 ? groups[0].Key : "multiple-provider-blocks", null, request.RequiredProvider,
+                    routes.SelectMany(r => r.AvailableProviders).Distinct(StringComparer.Ordinal).Take(4).ToArray(),
+                    summary, routes.Any(r => r.NeedsAction));
+            }
         }
         var provider = request.RequiredProvider;
         var host = machine is not null && Fresh(machine) ? state.Hosts[machine] : null;
@@ -104,7 +122,7 @@ public sealed partial class CoordinationEngine {
 
     private void NotifyBlocked(CoordinationWork work) {
         if (!IsAsk(work) || work.Blocker is not { NeedsAction: true } blocker) return;
-        var message = $"Request {work.Request.Id} is queued on {blocker.Machine} ({blocker.Provider}, {blocker.Code}). " +
+        var message = $"Request {work.Request.Id} is queued on {blocker.Machine ?? "eligible machines"} ({blocker.Provider}, {blocker.Code}). " +
             blocker.Recovery + " Check request_status before acting.";
         if (!state.Questions.Values.Any(q => q.RequestId == work.Request.Id && q.Kind == "notice" && q.QueueBlock == QueueKey(work) && q.Text == message))
             AddQueueNotice(work, message);

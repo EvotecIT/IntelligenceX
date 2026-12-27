@@ -6,6 +6,28 @@ namespace IntelligenceX.Ledger.Tests;
 
 public sealed partial class CoordinationAskTests {
     [Fact]
+    public void MixedProviderBlocksExplainBothRoutesAndNotifyOnce() {
+        var state = CreateState();
+        for (var i = 0; i < 2; i++) {
+            var machine = state.Policy.Machines[i];
+            state.Policy.Machines[i] = machine with { AllowedCreateProviders = ["codex", "claude"], Capabilities = ["shell"] };
+            state.Hosts[machine.Id] = state.Hosts[machine.Id] with {
+                Capabilities = ["shell"], ProviderBlocks = new() { ["claude"] = i == 0 ? "signed-out" : "app-chat-closed" }
+            };
+        }
+        var engine = new CoordinationEngine(state, Now);
+        var work = engine.Ask(Ask() with { MachineId = null, Capability = "shell", Provider = "claude" }, Sessions);
+        Assert.NotNull(work.Blocker);
+        Assert.True(work.Blocker.NeedsAction);
+        Assert.Contains("pc", work.Blocker.Recovery);
+        Assert.Contains("mac", work.Blocker.Recovery);
+        engine.Schedule();
+        var notice = Assert.Single(engine.QuestionsToDeliver(PcHost, 0).Items);
+        Assert.Contains("app-chat-closed", notice.Question.Text);
+        Assert.Contains("provider-signed-out", notice.Question.Text);
+    }
+
+    [Fact]
     public void RecurringSignOutHasOneFreshNoticeAfterTheAppRouteCloses() {
         var state = CreateState();
         state.Policy.Machines[1] = state.Policy.Machines[1] with { AllowedCreateProviders = ["codex", "claude"] };

@@ -20,6 +20,27 @@ Use `full=true` on `coordination_status` for its previous response shape. The HT
 and the typed client still expose full details. Refresh facts before making changes.
 Local queue results during an outage can only describe work the local store knows.
 
+## Follow an assignment through delivery
+
+Read the execution state, result receipt and retirement on the same request. A helper can
+finish and release its workspace while its answer is still in a native queue. Leave an
+uncertain send alone. The destination agent can confirm a queued or steered Codex result
+when the exact input appears in the destination thread. Earlier untagged results still
+need their original requester to check the answer.
+
+The Claude prompt hook adds a receipt tag. Its Stop hook looks for the attachment
+followed by an assistant response in that session. Cancelling the prompt can leave
+an attachment without a response. While a background job shares its chat's inbox,
+return follow-ups in the job answer. The host cannot distinguish a self-addressed
+request from the job and one from the chat.
+
+For capability-based requests, inspect the blocker for each group of eligible hosts.
+A positive provider count with a shorter list means the compact response omitted names.
+Use the fleet dashboard to check the routes. A provider change still requires approval.
+
+A CI wake follows a verified rerun even on the same commit. Check the outcome, PR
+and expiry with `wake_status`. An unclaimed verdict can change while the recipient is busy.
+
 ## Move a catalog between machines
 
 Keep the enrollment file private. The following example selects a single file at a local Git ref.

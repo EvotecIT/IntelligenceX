@@ -234,9 +234,9 @@ public sealed partial class LedgerStore {
         var status = Compact(new MachineStatus(machine, reporterState, counts.Single().Item1, counts.Single().Item2, leases.ToArray(), total) {
                 Agent = agent, Probe = probe, Sessions = compact, Resources = await MachineResourcesAsync(db, machine, probe, policy, now, token)
             }, TrimMachineStatus, result => result.Leases.Length + result.Sessions.Length + (result.Probe.Volumes?.Length ?? 0) +
-                (result.Agent?.CreatableProviders?.Length ?? 0));
+                Math.Max(0, (result.Agent?.CreatableProviders?.Length ?? 0) - 2));
         if (Encoding.UTF8.GetByteCount(Json(status)) <= CompactResponseBytes) return status;
-        return status with {
+        status = status with {
             ProbeDetailsCapped = true,
             Probe = new(status.Probe.State) {
                 ObservedAtUtc = status.Probe.ObservedAtUtc, SampledAtUtc = status.Probe.SampledAtUtc,
@@ -244,6 +244,9 @@ public sealed partial class LedgerStore {
                 RunnerListening = status.Probe.RunnerListening
             }
         };
+        if (Encoding.UTF8.GetByteCount(Json(status)) > CompactResponseBytes && status.Agent is { Scratch: not null } current)
+            status = status with { Agent = current with { Scratch = null } };
+        return Compact(status, TrimMachineStatus, result => result.Agent?.CreatableProviders?.Length ?? 0);
     }
 
     private static MachineStatus TrimMachineStatus(MachineStatus status) {
