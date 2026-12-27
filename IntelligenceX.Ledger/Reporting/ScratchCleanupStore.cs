@@ -42,7 +42,7 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
             JsonSerializer.Deserialize<ScratchCleanupReceipt>(json, LedgerJson.Options) is not { } receipt ||
             receipt.Id != id || receipt.Machine != settings.MachineId || !ArchiveCheckout.SamePath(receipt.Path, Target(id)))
             throw new InvalidDataException("cleanup-ticket-not-found");
-        return receipt;
+        return receipt with { Next = Guidance(receipt.Reason, receipt.Next) };
     }
 
     private ScratchCleanupReceipt Save(ScratchCleanupReceipt next) {

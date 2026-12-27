@@ -52,6 +52,17 @@ internal sealed partial class ScratchCleanupStore {
         }
     }
 
+    private static string Guidance(string? reason, string fallback) => reason switch {
+        "path-identity-unconfirmed" or "scratch-identity-changed" or "claim-not-confirmed" or "removal-unconfirmed" =>
+            "Preserve both the original and .retiring paths. Verify ownership and the allocation marker before retrying.",
+        "git-checkout-present" => "Keep the checkout. Verify its owner, changes and unpublished work before separate Git cleanup.",
+        "linked-content" => "Inspect links without following them. Preserve their targets and verify ownership before retrying.",
+        "measurement-limit" => "The inventory scan reached its entry limit. Check this ticket separately before cleanup.",
+        "measurement-denied" => "Check access to the allocated directory before relying on its contents.",
+        "measurement-unavailable" => "Inspect the allocated directory and its marker before using it or requesting removal.",
+        _ => fallback
+    };
+
     private static ScratchTicket TicketView(ScratchCleanupReceipt receipt) => new(receipt.Id, receipt.Machine, receipt.Path,
         receipt.State, receipt.Next, receipt.Reason, receipt.Owner, receipt.CreatedUtc);
 
@@ -74,7 +85,8 @@ internal sealed partial class ScratchCleanupStore {
             if (items.Count == PageSize) return new(items.ToArray(), snapshot?.Summary, items[^1].Id);
             var prior = snapshot?.Items.FirstOrDefault(t => t.Id == id && t.State == ticket.State && t.Owner == owner);
             items.Add(TicketView(ticket) with {
-                Bytes = prior?.Bytes, LastWriteUtc = prior?.LastWriteUtc, Review = prior?.Review ?? false
+                Bytes = prior?.Bytes, LastWriteUtc = prior?.LastWriteUtc, Review = prior?.Review ?? false,
+                MeasurementIssue = prior?.MeasurementIssue, Next = Guidance(ticket.Reason ?? prior?.MeasurementIssue, ticket.Next)
             });
         }
         return new(items.ToArray(), snapshot?.Summary);
@@ -97,7 +109,13 @@ internal sealed partial class ScratchCleanupStore {
                             ticket = ticket with { Bytes = bytes, LastWriteUtc = last, Review = ticket.State == "allocated" && now - last >= ReviewAge };
                         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or OverflowException) {
                             incomplete++;
-                            ticket = ticket with { Reason = "measurement-unavailable" };
+                            var reason = e switch {
+                                InvalidDataException { Message: "git-checkout-present" or "linked-content" or
+                                    "path-identity-unconfirmed" or "scratch-identity-changed" or "measurement-limit" } => e.Message,
+                                UnauthorizedAccessException => "measurement-denied",
+                                _ => "measurement-unavailable"
+                            };
+                            ticket = ticket with { MeasurementIssue = reason, Next = Guidance(reason, ticket.Next) };
                         }
                     }
                     items.Add(ticket);
@@ -126,8 +144,9 @@ internal sealed partial class ScratchCleanupStore {
             if (folder.LastWriteTimeUtc > last) last = folder.LastWriteTimeUtc;
             foreach (var entry in folder.EnumerateFileSystemInfos()) {
                 token.ThrowIfCancellationRequested();
-                if (--remaining < 0 || entry.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
-                    entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
+                if (--remaining < 0) throw new InvalidDataException("measurement-limit");
+                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException("linked-content");
+                if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("git-checkout-present");
                 if (entry.LastWriteTimeUtc > last) last = entry.LastWriteTimeUtc;
                 if (entry is DirectoryInfo) pending.Push((entry.FullName, dir.Depth + 1));
                 else if (dir.Depth != 0 || entry.Name != Marker) bytes = checked(bytes + ((FileInfo)entry).Length);
