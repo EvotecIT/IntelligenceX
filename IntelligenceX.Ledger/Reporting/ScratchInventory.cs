@@ -55,7 +55,7 @@ internal sealed partial class ScratchCleanupStore {
     private static string Guidance(string? reason, string fallback) => reason switch {
         "path-identity-unconfirmed" or "scratch-identity-changed" or "claim-not-confirmed" or "removal-unconfirmed" =>
             "Preserve both the original and .retiring paths. Verify ownership and the allocation marker before retrying.",
-        "git-checkout-present" => "Keep the checkout. Verify its owner, changes and unpublished work before separate Git cleanup.",
+        "git-checkout-present" => "Keep the checkout. Run cleanup inspect with the ticket ID and verify ownership and unpublished work before deletion.",
         "linked-content" => "Inspect links without following them. Preserve their targets and verify ownership before retrying.",
         "measurement-limit" => "The inventory scan reached its entry limit. Check this ticket separately before cleanup.",
         "measurement-denied" => "Check access to the allocated directory before relying on its contents.",
@@ -145,8 +145,12 @@ internal sealed partial class ScratchCleanupStore {
             foreach (var entry in folder.EnumerateFileSystemInfos()) {
                 token.ThrowIfCancellationRequested();
                 if (--remaining < 0) throw new InvalidDataException("measurement-limit");
-                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException("linked-content");
                 if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("git-checkout-present");
+                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) {
+                    if (!InternalLink(entry, ticket.Path)) throw new InvalidDataException("linked-content");
+                    if (entry.LastWriteTimeUtc > last) last = entry.LastWriteTimeUtc;
+                    continue;
+                }
                 if (entry.LastWriteTimeUtc > last) last = entry.LastWriteTimeUtc;
                 if (entry is DirectoryInfo) pending.Push((entry.FullName, dir.Depth + 1));
                 else if (dir.Depth != 0 || entry.Name != Marker) bytes = checked(bytes + ((FileInfo)entry).Length);

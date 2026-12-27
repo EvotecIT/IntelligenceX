@@ -664,6 +664,111 @@ public sealed partial class CoordinationAskTests {
     }
 
     [Fact]
+    public void OperatorReviewLeavesPausedControlsAndNeverAcknowledgesTheDelivery() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        const string id = "paused-review";
+        var thread = Guid.NewGuid();
+        Complete(engine, state, id, uncertain: true, session: thread.ToString("D"));
+        state.ResultOutbox[id] = state.ResultOutbox[id] with { EvidenceRef = "direct-send-uncertain" };
+        var op = new CoordinationPrincipal("reviewer", "operator", "unused", ["sample"]);
+        var original = state.Goals["ask-" + id];
+        var held = engine.SetGoal(original with { Paused = true }, op, original.Revision);
+        var command = new PausedDisposition(held.Id, held.Revision,
+            new(state.Work[id].Generation, "result-" + id, "deliver-" + id, "review-42"));
+        Assert.Throws<CoordinationConflictException>(() => engine.ClosePausedUnverified(id, command, Sessions));
+        Assert.Throws<CoordinationConflictException>(() => engine.ClosePausedUnverified(id, command with { GoalRevision = 0 }, op));
+        Assert.Throws<CoordinationConflictException>(() => engine.ClosePausedUnverified(id, command with { GoalId = "other" }, op));
+        var result = engine.ClosePausedUnverified(id, command, op);
+        Assert.Equal("closed-unverified", result.State);
+        Assert.Null(result.ConsumedAtUtc);
+        Assert.Equal(held, state.Goals[held.Id]);
+        Assert.Equal(result, engine.ClosePausedUnverified(id, command, op));
+        Assert.True(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+        Assert.False(state.Work[id].Stages!.ContainsKey("accepted"));
+        Assert.False(engine.DeliveryAllowed(state.Work[id]));
+        var stopped = engine.SetGoal(held with { Stopped = true }, op, held.Revision);
+        Assert.True(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+        Assert.Throws<CoordinationConflictException>(() =>
+            engine.ClosePausedUnverified(id, command with { GoalRevision = stopped.Revision }, op));
+    }
+
+    [Theory]
+    [InlineData("codex-queued-not-resumed")]
+    [InlineData("codex-queued-resumed")]
+    [InlineData("codex-steer-turn")]
+    [InlineData("claude-hook-prompt")]
+    [InlineData("delivery-interrupted")]
+    [InlineData("delivery-unconfirmed")]
+    [InlineData("codex-delivery-unresolved")]
+    public void PausedReviewPreservesOutstandingNativePickup(string evidence) {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        const string id = "native-pending";
+        Complete(engine, state, id, uncertain: true);
+        var result = state.ResultOutbox[id] = state.ResultOutbox[id] with {
+            EvidenceRef = evidence, AttemptId = "result-" + LocalFiles.Hash(id, 1, null)[..32]
+        };
+        var op = new CoordinationPrincipal("reviewer", "operator", "unused", ["sample"]);
+        var original = state.Goals["ask-" + id];
+        var held = engine.SetGoal(original with { Paused = true }, op, original.Revision);
+        var command = new PausedDisposition(held.Id, held.Revision,
+            new(result.Generation, result.ResultRef, result.AttemptId!, "review-42"));
+        Assert.Throws<CoordinationConflictException>(() => engine.ClosePausedUnverified(id, command, op));
+        Assert.Equal(result, state.ResultOutbox[id]);
+        var recorded = engine.RecordResultDelivery(id, result.Generation,
+            new(result.AttemptId!, "submitted", "native-turn-seen"), PcHost);
+        Assert.NotNull(recorded.ConsumedAtUtc);
+        Assert.Equal(held, state.Goals[held.Id]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PickupReviewRequiresOneExactCompletedTurnForTheSameAttempt(bool tagged) {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        const string id = "pickup-review";
+        Complete(engine, state, id, uncertain: true);
+        var attempt = tagged ? "pickup-" + Guid.NewGuid().ToString("N") : "result-" + LocalFiles.Hash(id, 1, null)[..32];
+        var result = state.ResultOutbox[id] with { AttemptId = attempt, SendingAtUtc = Now, EvidenceRef = "codex-queued-not-resumed" };
+        var artifact = new CoordinationArtifact(result.ResultRef, "Finished");
+        var notice = tagged ? AgentService.ResultText(result, artifact, attempt) : CoordinationResultNotice.Format(result, artifact);
+        var key = Guid.NewGuid().ToString();
+        JsonElement Turns(string text, int count = 1, object? status = null, int seconds = 1) =>
+            JsonSerializer.SerializeToElement(Enumerable.Repeat(new { id = key, startedAt = Now.AddSeconds(seconds).ToUnixTimeSeconds(),
+                status = status ?? "completed", items = new[] { new { type = "userMessage", content = new[] { new { type = "text", text } } } } }, count));
+        var expected = new ResultReviewCommand.PickupMatch(key, tagged);
+        Assert.Equal(expected, ResultReviewCommand.Match(result, artifact, Turns(notice)));
+        Assert.Equal(expected, ResultReviewCommand.Match(result, artifact, Turns(notice, status: new { type = "completed" })));
+        Assert.Equal(tagged ? expected : null, ResultReviewCommand.Match(result, artifact, Turns(notice, seconds: 0)));
+        Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice + " ")));
+        Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice, 2)));
+        Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice, status: "interrupted")));
+        Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice, seconds: -1)));
+        Assert.Null(ResultReviewCommand.Match(result with { AttemptId = "different" }, artifact, Turns(notice)));
+        Assert.Null(ResultReviewCommand.Match(result, artifact with { ResultRef = "different" }, Turns(notice)));
+    }
+
+    [Fact]
+    public async Task PickupReviewRequiresTheSameAttemptInTheCurrentHostFeed() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        Complete(engine, state, "feed-review", uncertain: true);
+        var result = state.ResultOutbox["feed-review"];
+        var changed = result with { AttemptId = "different" };
+        Task<CoordinationResultPage> Read(long after) => Task.FromResult(after switch {
+            0 => new CoordinationResultPage([changed], 17),
+            17 => new CoordinationResultPage([result], null),
+            _ => throw new InvalidOperationException()
+        });
+        Assert.True(await ResultReviewCommand.OfferedAsync(result, Read));
+        Assert.False(await ResultReviewCommand.OfferedAsync(result with { Generation = result.Generation + 1 }, Read));
+        Assert.False(await ResultReviewCommand.OfferedAsync(result, _ => Task.FromResult(new CoordinationResultPage([], null))));
+        Assert.False(await ResultReviewCommand.OfferedAsync(result, _ => Task.FromResult(new CoordinationResultPage([changed], 17))));
+    }
+
+    [Fact]
     public void OnlyReviewedRetiredAttemptsCanAgeOutWithoutAcknowledgement() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);

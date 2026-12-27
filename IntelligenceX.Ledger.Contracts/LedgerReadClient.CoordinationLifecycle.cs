@@ -7,6 +7,10 @@ public sealed partial class LedgerReadClient {
     public Task<CoordinationResultOutbox> CloseUnverifiedAsync(string id, UnverifiedDisposition command, CancellationToken token = default) =>
         ResultCommandAsync(id, "close-unverified", command, LedgerReadJson.Default.UnverifiedDisposition, token);
 
+    /// <summary>Record a negative disposition for a retired ask under an exact paused goal revision, without resuming it.</summary>
+    public Task<CoordinationResultOutbox> ClosePausedUnverifiedAsync(string id, PausedDisposition command, CancellationToken token = default) =>
+        ResultCommandAsync(id, "close-paused-unverified", command, LedgerReadJson.Default.PausedDisposition, token);
+
     public Task<CoordinationWork> RerouteAsync(string id, ProviderReroute command, CancellationToken token = default) =>
         PostAsync("requests/" + Uri.EscapeDataString(id) + "/reroute", command,
             LedgerReadJson.Default.ProviderReroute, LedgerReadJson.Default.CoordinationWork, token);
@@ -102,3 +106,6 @@ public sealed partial class LedgerReadClient {
 
 /// <summary>Operator's exact historical review, conditional on the original delivery attempt.</summary>
 public sealed record UnverifiedDisposition(long Generation, string ResultRef, string AttemptId, string ReviewRef);
+
+/// <summary>Explicit operator review while the goal remains paused. A stopped goal cannot be reviewed this way.</summary>
+public sealed record PausedDisposition(string GoalId, long GoalRevision, UnverifiedDisposition Review);

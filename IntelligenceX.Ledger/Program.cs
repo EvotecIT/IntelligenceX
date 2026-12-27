@@ -19,6 +19,7 @@ public static class Program {
         version.IndexOf('+') is var plus and >= 0 ? version[(plus + 1)..] : null;
 
     public static async Task<int> Main(string[] args) {
+        if (args is ["review-result", ..]) return await Agents.ResultReviewCommand.RunAsync(args);
         if (args is ["catalog-check", "--catalog", var catalogFile]) {
             var directory = await new ProjectContextService(Path.GetFullPath(catalogFile)).ProjectsAsync();
             var unavailable = directory.Coverage.Where(note => note.Contains(":source-", StringComparison.Ordinal)
@@ -99,6 +100,7 @@ public static class Program {
         if (LeaseApprovalCommand.Matches(args)) return await LeaseApprovalCommand.RunAsync(args);
         if (args.Length != 3 || args[1] != "--config" || args[0] is not ("serve" or "report" or "hook")) {
             Console.Error.WriteLine("Usage: IntelligenceX.Ledger serve|report|hook --config <local-json-file>\n" +
+                "       " + Agents.ResultReviewCommand.Usage + "\n" +
                 "       IntelligenceX.Ledger doctor --config <coordination-client> --project <project> [--request <id> | --after <order>]\n" +
                 "       IntelligenceX.Ledger " + PrSubmitCommand.Usage + "\n" +
                 "       IntelligenceX.Ledger agent|agent-check|inbox --config <agent-json-file>\n" +

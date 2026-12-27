@@ -50,9 +50,15 @@ internal sealed class LocalCoordination : IAsyncDisposable {
 
     /// <summary>The local store's archive guard for a Codex chat, or an empty one when this machine has no local store.</summary>
     internal static async Task<CodexArchiveGuard> CodexArchiveGuardAsync(AgentSettings settings, Guid threadId, CancellationToken token) {
+        using var ledger = await OpenExistingHostAsync(settings, token).ConfigureAwait(false);
+        return ledger is null ? new(false) : await ledger.CodexArchiveGuardAsync(threadId, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Open the existing loopback host without enrolling, starting or falling back to another writer.</summary>
+    internal static async Task<LedgerReadClient?> OpenExistingHostAsync(AgentSettings settings, CancellationToken token) {
         var folder = Folder(settings);
         var folderState = ArchiveCleanupStore.PathState(folder);
-        if (folderState == "absent") return new(false);
+        if (folderState == "absent") return null;
         if (folderState != "directory-present") throw new IOException("Local coordination folder is unavailable.");
         // A stopped or disabled loopback store can still contain previously accepted work.
         string principalJson;
@@ -60,15 +66,14 @@ internal sealed class LocalCoordination : IAsyncDisposable {
             principalJson = await File.ReadAllTextAsync(Path.Combine(folder, "principals.json"), token).ConfigureAwait(false);
         } catch (FileNotFoundException) {
             try { File.GetAttributes(Path.Combine(folder, "coordination.sqlite")); }
-            catch (FileNotFoundException) { return new(false); }
+            catch (FileNotFoundException) { return null; }
             throw new IOException("Local coordination principals are unavailable.");
         }
         if (settings.LocalCoordinationPort <= 0 ||
             JsonSerializer.Deserialize<LocalTokens>(principalJson, Json) is not { Host.Length: >= 32 } credentials)
             throw new IOException("Local coordination is unavailable.");
-        using var ledger = LedgerReadClient.ForCoordination(new CoordinationClientSettings(
+        return LedgerReadClient.ForCoordination(new CoordinationClientSettings(
             $"http://127.0.0.1:{settings.LocalCoordinationPort}/", credentials.Host));
-        return await ledger.CodexArchiveGuardAsync(threadId, token).ConfigureAwait(false);
     }
 
     internal static string Folder(AgentSettings settings) => Path.Combine(settings.StateDirectory, "local-coordination");

@@ -265,6 +265,73 @@ and can accept a late worker acknowledgment. Use a compatible writer for
 recovery. If both records exist, the doctor reports `disposition-conflict`
 and automatic retention keeps the evidence for review. The diagnostic read never invokes this operation.
 
+### Review a historical result
+
+On the receiving host, run
+`review-result pickup --config <agent.json> --request <id>` for the central writer.
+Use `pickup-local` instead for a request owned by the machine's loopback
+writer. It uses the local host identity and never falls back to central service.
+The command reads the stored artifact and the destination thread's native user
+inputs. Only results with recorded Codex queue evidence qualify. The command
+requires a unique exact notice in a completed turn starting in the send second
+or later. A receipt also requires the current attempt tag and a matching entry
+in the receiving agent's delivery feed at preview and apply. A tag identifies
+the notice but cannot distinguish a pasted copy. Leave it pending if in doubt.
+For a first-generation, first-attempt legacy queue notice in a later second, the
+command shows a possible turn for the original requester to check. It issues
+no digest and refuses to apply an untagged match. It never resends input.
+Check the destination, attempt, result reference and turn in the preview.
+Repeat the command with `--apply <digest>` to check the evidence again and
+record the receipt. For an ask this also records consumption.
+
+If delivery cannot be confirmed and an authorized operator has reviewed a
+retired ask under a paused goal, use
+`review-result close-paused --config <operator-client.json> --request <id> --review <reference>`.
+Check the result, destination and goal revision before repeating with
+`--apply <digest>`. This records a negative disposition and keeps the pause,
+retention controls and original attempt intact. The result continues to block
+Codex chat archiving while paused or stopped. Use it for old direct sends.
+Native queue, steer and hook handoffs or interrupted sends stay open for late
+pickup. Stopped goals, dependencies and open questions still block closure.
+A writer that lacks the
+`close-paused-unverified` capability cannot perform the operation.
+Use a private review identifier without message text or credentials.
+
+## Inspect scratch before disposal
+
+Run `cleanup inspect --id <ticket>` on the allocating machine. It reads the
+marker and lists relative paths for links and Git metadata without running Git.
+An internal link points directly into the same allocation through ordinary
+directories. Inventory counts the target once. Outside, chained, dangling and
+parent-relative links stay unverified. A requested deletion unlinks entries
+without deleting through them.
+
+The report distinguishes checkout layouts, shallow or shared copies, Git
+pointers and incomplete object stores. An external pointer is never probed.
+These are clues for review. A shallow repository may contain local changes,
+and an incomplete store may be the only copy of a commit. Check the owner,
+published history and active use separately. If `truncated` is true, the
+entry or finding limit stopped the scan. Explicit deletion can remove every
+file in the ticket, including unpublished Git content.
+
+For .NET builds run `cleanup build-env --id <ticket>` from the allocating
+session. Add the returned JSON key/value pairs to the build child's environment
+only. This creates a private temporary directory and disables compiler sharing,
+MSBuild node reuse and the CLI build server for cooperative builds. For example,
+in Python with the Ledger executable on PATH and an allocated ticket ID:
+
+```python
+import json, os, subprocess
+
+settings = json.loads(subprocess.check_output(
+    ["IntelligenceX.Ledger", "cleanup", "build-env", "--id", ticket]))
+subprocess.run(["dotnet", "build", "--disable-build-servers"],
+               env={**os.environ, **settings}, check=True)
+```
+
+Wait for child processes to exit before requesting deletion. Other tools can
+still recreate temporary paths. Preserve both paths if this happens.
+
 ## Inspect GitHub Actions
 
 History is off by default. In the writer settings, use
