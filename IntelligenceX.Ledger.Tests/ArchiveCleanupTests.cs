@@ -897,6 +897,14 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("linked-content", Assert.Single(store.Inventory(DateTimeOffset.UtcNow, default).Items).MeasurementIssue);
         Assert.Equal(new[] { "internal-link", "unverified-link" },
             store.Inspect(ticket.Id, default).Findings.Select(f => f.Kind).Order(StringComparer.Ordinal));
+        File.WriteAllText(Path.Combine(ticket.Path, ".git"), "gitdir: external/../metadata");
+        var git = Directory.CreateDirectory(Path.Combine(child.FullName, ".git"));
+        Directory.CreateDirectory(Path.Combine(git.FullName, "objects"));
+        Directory.CreateDirectory(Path.Combine(git.FullName, "refs"));
+        File.CreateSymbolicLink(Path.Combine(git.FullName, "HEAD"), Path.Combine(outside, "keep"));
+        var findings = store.Inspect(ticket.Id, default).Findings;
+        Assert.Contains(findings, f => f.Kind == "unverified-git-pointer");
+        Assert.Contains(findings, f => f.Kind == "unknown-git-directory");
         store.Apply(ticket.Id, "delete");
         store.Sweep(default);
         Assert.Equal("deleted", store.Apply(ticket.Id, "status").State);

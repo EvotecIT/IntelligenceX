@@ -69,6 +69,8 @@ internal sealed partial class ScratchCleanupStore {
             if (count > 4096 || !bytes[..count].StartsWith("gitdir: "u8)) return "unknown-git-file";
             var target = System.Text.Encoding.UTF8.GetString(bytes[8..count]).Trim();
             if (target.Length == 0 || target.IndexOfAny(['\0','\r','\n']) >= 0) return "unknown-git-file";
+            if (target.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains(".."))
+                return "unverified-git-pointer";
             var path = Path.GetFullPath(target, file.DirectoryName!);
             if (!Inside(path, root)) return "external-git-pointer";
             return ArchiveCleanupStore.PathState(path) switch {
@@ -82,13 +84,23 @@ internal sealed partial class ScratchCleanupStore {
         var objects = Path.Combine(entry.FullName, "objects");
         var refs = Path.Combine(entry.FullName, "refs");
         if (ArchiveCleanupStore.PathState(objects) != "directory-present") return "unknown-git-directory";
-        if (!File.Exists(head)) return "incomplete-git-objects";
-        if (File.GetAttributes(head).HasFlag(FileAttributes.ReparsePoint) ||
+        var hasHead = PlainFile(head);
+        if (hasHead is false) return "incomplete-git-objects";
+        if (hasHead is not true ||
             ArchiveCleanupStore.PathState(refs) != "directory-present") return "unknown-git-directory";
-        if (File.Exists(Path.Combine(entry.FullName, "shallow"))) return "shallow-checkout";
-        if (ArchiveCleanupStore.PathState(Path.Combine(objects, "info")) == "directory-present" &&
-            File.Exists(Path.Combine(objects, "info", "alternates"))) return "shared-checkout";
-        return "checkout";
+        var shallow = PlainFile(Path.Combine(entry.FullName, "shallow"));
+        var info = ArchiveCleanupStore.PathState(Path.Combine(objects, "info"));
+        var shared = info == "directory-present" ? PlainFile(Path.Combine(objects, "info", "alternates"))
+            : info == "absent" ? false : (bool?)null;
+        if (shallow is null || shared is null) return "unknown-git-directory";
+        return shared.Value ? "shared-checkout" : shallow.Value ? "shallow-checkout" : "checkout";
+    }
+
+    private static bool? PlainFile(string path) {
+        try {
+            return (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 ? true : null;
+        } catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
     }
 
     // Only the child build should inherit these values. No shutdown of shared processes.
