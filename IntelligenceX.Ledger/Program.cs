@@ -213,6 +213,11 @@ public static class Program {
             await store.RecordCodexQueuesAsync(report, now, ct);
             return Results.NoContent();
         });
+        app.MapGet(prefix + "/actions-runs", async (string repo, int? page, string? branch, string? headSha,
+            string? status, string? trigger, CancellationToken ct) =>
+            Results.Ok(await readiness.ReadActionsHistoryAsync(repo, page ?? 1, ct, branch, headSha, status, trigger)));
+        app.MapGet(prefix + "/actions-run-jobs", async (string repo, long runId, int? attempt, int? page, CancellationToken ct) =>
+            Results.Ok(await readiness.ReadActionsHistoryAsync(repo, page ?? 1, ct, run: runId, attempt: attempt)));
         app.MapGet(prefix + "/actions-job", async (string repo, long jobId, CancellationToken ct) =>
             Results.Ok(await readiness.ReadActionsJobAsync(repo, jobId, ct)));
         app.MapGet(prefix + "/pr-feedback", async (string repo, int pr, string? since, string? revision, int? offset, CancellationToken ct) =>

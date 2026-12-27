@@ -72,6 +72,17 @@ public sealed class LedgerTools(LedgerReadClient client) {
     [Description("Read the current revisioned policy for session lifecycle, resource reservations, load and routing preferences.")]
     public Task<CoordinationPolicy> Policy(CancellationToken cancellationToken = default) => client.ReadPolicyAsync(cancellationToken);
 
+    [McpServerTool(Name = "actions_runs", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description("List GitHub Actions workflow runs, newest first. Filter by branch, headSha, status (e.g. completed) or triggering event. Follow nextPage and pass id and attempt to actions_run_jobs.")]
+    public Task<ActionsHistory> ActionsRuns(string repo, int page = 1, string? branch = null, string? headSha = null,
+        string? status = null, string? trigger = null, CancellationToken cancellationToken = default) =>
+        client.ActionsRunsAsync(repo, page, branch, headSha, status, trigger, cancellationToken);
+
+    [McpServerTool(Name = "actions_run_jobs", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description("List job IDs and step timings for one run and optional attempt (default latest). Follow nextPage. Measured job seconds sum this page only and may overlap. Null times are unknown.")]
+    public Task<ActionsHistory> ActionsRunJobs(string repo, long runId, int? attempt = null, int page = 1,
+        CancellationToken cancellationToken = default) => client.ActionsRunJobsAsync(repo, runId, attempt, page, cancellationToken);
+
     [McpServerTool(Name = "actions_job", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Read a GitHub Actions job by owner/repo and numeric job ID (after /job/ in the check URL). For queued self-hosted jobs, reports online busy, online idle, offline and unknown runner label matches in repository and organization inventories. Group and workflow eligibility are unverified. Missing inventory is unknown.")]
     public Task<ActionsJobStatus> ActionsJob(string repo, long jobId, CancellationToken cancellationToken = default) =>

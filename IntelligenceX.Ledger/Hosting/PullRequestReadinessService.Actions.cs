@@ -28,7 +28,7 @@ internal sealed partial class PullRequestReadinessService {
                 job = await fallback.FetchActionsJobAsync(repository, jobId, deadline.Token);
             }
             var result = new ActionsJobStatus(repository, jobId, "observed", job.ObservedAtUtc) {
-                RunId = job.RunId, Name = job.Name, JobStatus = job.Status, AssignedRunner = job.RunnerName, Labels = job.Labels
+                Timing = Timing(job.Timing), RunId = job.RunId, Name = job.Name, JobStatus = job.Status, AssignedRunner = job.RunnerName, Labels = job.Labels
             };
             if (job.Status != "queued" || !job.Labels.Contains("self-hosted", StringComparer.OrdinalIgnoreCase))
                 return result;
