@@ -839,6 +839,70 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Null(Assert.Single(result.Items).Bytes);
     }
 
+    [Fact]
+    public void BuildEnvironmentRequiresAnActiveOwnedTicketAndKeepsVariablesLocal() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var ticket = store.Allocate(owner);
+        var before = Environment.GetEnvironmentVariable("TEMP");
+        Assert.Throws<InvalidDataException>(() => store.BuildEnvironment(ticket.Id, new("claude", owner.SessionId)));
+        var values = store.BuildEnvironment(ticket.Id, owner);
+        Assert.Equal(before, Environment.GetEnvironmentVariable("TEMP"));
+        Assert.Equal(Path.Combine(ticket.Path, "build-temp"), values["TMPDIR"]);
+        Assert.True(Directory.Exists(values["TEMP"]));
+        Assert.Equal("1", values["MSBUILDDISABLENODEREUSE"]);
+        Assert.Equal("false", values["UseSharedCompilation"]);
+        store.Apply(ticket.Id, "delete");
+        Assert.Throws<InvalidDataException>(() => store.BuildEnvironment(ticket.Id, owner));
+    }
+
+    [Fact]
+    public void ScratchInspectionDistinguishesCheckoutShapesWithoutGrantingRemoval() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate();
+        foreach (var name in new[] { "full", "partial", "reference", "missing", "fixture" }) {
+            var folder = Directory.CreateDirectory(Path.Combine(ticket.Path, name));
+            var git = Path.Combine(folder.FullName, ".git");
+            if (name == "missing") File.WriteAllText(git, "gitdir: absent");
+            else {
+                Directory.CreateDirectory(Path.Combine(git, "objects", "info"));
+                if (name == "fixture") continue;
+                Directory.CreateDirectory(Path.Combine(git, "refs"));
+                File.WriteAllText(Path.Combine(git, "HEAD"), "ref: refs/heads/main");
+                if (name == "partial") File.WriteAllText(Path.Combine(git, "shallow"), "");
+                if (name == "reference") File.WriteAllText(Path.Combine(git, "objects", "info", "alternates"), "");
+            }
+        }
+        var scan = store.Inspect(ticket.Id, default);
+        Assert.False(scan.Truncated);
+        Assert.Equal(new[] { "checkout", "incomplete-git-objects", "shallow-checkout", "shared-checkout", "stale-git-pointer" },
+            scan.Findings.Select(f => f.Kind).Order(StringComparer.Ordinal));
+        Assert.Equal("allocated", store.Apply(ticket.Id, "status").State);
+        File.Delete(Path.Combine(ticket.Path, ".ix-ledger-scratch"));
+        Assert.Throws<InvalidDataException>(() => store.Inspect(ticket.Id, default));
+    }
+
+    [Fact]
+    public void InventoryCountsInternalTargetsOnceAndRemovalPreservesOutsideTargets() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate();
+        var child = Directory.CreateDirectory(Path.Combine(ticket.Path, "child"));
+        File.WriteAllBytes(Path.Combine(child.FullName, "data"), [1, 2]);
+        var outside = CreateDirectory("external");
+        File.WriteAllText(Path.Combine(outside, "keep"), "untouched");
+        try { Directory.CreateSymbolicLink(Path.Combine(ticket.Path, "current"), "child"); }
+        catch (Exception e) when (OperatingSystem.IsWindows() && e is IOException or UnauthorizedAccessException) { return; }
+        Assert.Equal(2, Assert.Single(store.Inventory(DateTimeOffset.UtcNow, default).Items).Bytes);
+        Directory.CreateSymbolicLink(Path.Combine(ticket.Path, "external"), outside);
+        Assert.Equal("linked-content", Assert.Single(store.Inventory(DateTimeOffset.UtcNow, default).Items).MeasurementIssue);
+        Assert.Equal(new[] { "internal-link", "unverified-link" },
+            store.Inspect(ticket.Id, default).Findings.Select(f => f.Kind).Order(StringComparer.Ordinal));
+        store.Apply(ticket.Id, "delete");
+        store.Sweep(default);
+        Assert.Equal("deleted", store.Apply(ticket.Id, "status").State);
+        Assert.Equal("untouched", File.ReadAllText(Path.Combine(outside, "keep")));
+    }
+
     private AgentSettings ScratchSettings() => new() {
         MachineId = "fixture", ReporterConfig = Path.Combine(_root, "reporter.json"),
         CoordinationConfig = Path.Combine(_root, "coordination.json"), StateDirectory = Path.Combine(_root, "state"),

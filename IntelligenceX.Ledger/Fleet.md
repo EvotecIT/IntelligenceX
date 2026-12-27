@@ -265,6 +265,41 @@ and can accept a late worker acknowledgment. Use a compatible writer for
 recovery. If both records exist, the doctor reports `disposition-conflict`
 and automatic retention keeps the evidence for review. The diagnostic read never invokes this operation.
 
+## Inspect scratch before disposal
+
+Run `cleanup inspect --id <ticket>` on the allocating machine. It reads the
+marker and lists relative paths for links and Git metadata without running Git.
+An internal link points directly into the same allocation through ordinary
+directories. Inventory counts the target once. Outside, chained, dangling and
+parent-relative links stay unverified. A requested deletion unlinks entries
+without deleting through them.
+
+The report distinguishes checkout layouts, shallow or shared copies, Git
+pointers and incomplete object stores. An external pointer is never probed.
+These are clues for review. A shallow repository may contain local changes,
+and an incomplete store may be the only copy of a commit. Check the owner,
+published history and active use separately. If `truncated` is true, the
+entry or finding limit stopped the scan. Explicit deletion can remove every
+file in the ticket, including unpublished Git content.
+
+For .NET builds run `cleanup build-env --id <ticket>` from the allocating
+session. Add the returned JSON key/value pairs to the build child's environment
+only. This creates a private temporary directory and disables compiler sharing,
+MSBuild node reuse and the CLI build server for cooperative builds. For example,
+in Python with the Ledger executable on PATH and an allocated ticket ID:
+
+```python
+import json, os, subprocess
+
+settings = json.loads(subprocess.check_output(
+    ["IntelligenceX.Ledger", "cleanup", "build-env", "--id", ticket]))
+subprocess.run(["dotnet", "build", "--disable-build-servers"],
+               env={**os.environ, **settings}, check=True)
+```
+
+Wait for child processes to exit before requesting deletion. Other tools can
+still recreate temporary paths. Preserve both paths if this happens.
+
 ## Inspect GitHub Actions
 
 History is off by default. In the writer settings, use
