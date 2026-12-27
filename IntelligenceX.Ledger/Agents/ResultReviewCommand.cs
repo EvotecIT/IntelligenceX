@@ -64,8 +64,9 @@ internal static class ResultReviewCommand {
                     !item.TryGetProperty("content", out var parts) || parts.ValueKind != JsonValueKind.Array ||
                     parts.GetArrayLength() != 1 || !parts[0].TryGetProperty("type", out var part) || part.GetString() != "text" ||
                     !parts[0].TryGetProperty("text", out var value) || value.GetString() != expected) continue;
-                if (match != null || !turn.TryGetProperty("status", out var status) || status.GetString() != "completed" ||
+                if (match != null || CodexRunner.Status(turn) != "completed" ||
                     !turn.TryGetProperty("startedAt", out var at) || !at.TryGetInt64(out var start) || start < sent.ToUnixTimeSeconds() ||
+                    (!tagged && start == sent.ToUnixTimeSeconds()) ||
                     !turn.TryGetProperty("id", out var key) || !Guid.TryParseExact(key.GetString(), "D", out var native) ||
                     native == Guid.Empty) return null;
                 match = key.GetString();

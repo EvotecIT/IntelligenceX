@@ -702,10 +702,12 @@ public sealed partial class CoordinationAskTests {
         var artifact = new CoordinationArtifact(result.ResultRef, "Finished");
         var notice = tagged ? AgentService.ResultText(result, artifact, attempt) : CoordinationResultNotice.Format(result, artifact);
         var key = Guid.NewGuid().ToString();
-        JsonElement Turns(string text, int count = 1, string status = "completed", int seconds = 1) =>
+        JsonElement Turns(string text, int count = 1, object? status = null, int seconds = 1) =>
             JsonSerializer.SerializeToElement(Enumerable.Repeat(new { id = key, startedAt = Now.AddSeconds(seconds).ToUnixTimeSeconds(),
-                status, items = new[] { new { type = "userMessage", content = new[] { new { type = "text", text } } } } }, count));
+                status = status ?? "completed", items = new[] { new { type = "userMessage", content = new[] { new { type = "text", text } } } } }, count));
         Assert.Equal(key, ResultReviewCommand.Match(result, artifact, Turns(notice)));
+        Assert.Equal(key, ResultReviewCommand.Match(result, artifact, Turns(notice, status: new { type = "completed" })));
+        Assert.Equal(tagged ? key : null, ResultReviewCommand.Match(result, artifact, Turns(notice, seconds: 0)));
         Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice + " ")));
         Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice, 2)));
         Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice, status: "interrupted")));
