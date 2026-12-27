@@ -5,7 +5,7 @@ namespace IntelligenceX.Ledger.Agents;
 
 /// <summary>Local, preview-first review. No supplied message or turn can stand in for native evidence.</summary>
 internal static class ResultReviewCommand {
-    internal const string Usage = "IntelligenceX.Ledger review-result pickup --config <agent.json> --request <id> [--apply <digest>]\n" +
+    internal const string Usage = "IntelligenceX.Ledger review-result pickup|pickup-local --config <agent.json> --request <id> [--apply <digest>]\n" +
         "       IntelligenceX.Ledger review-result close-paused --config <operator-client.json> --request <id> --review <reference> [--apply <digest>]";
 
     internal static async Task<int> RunAsync(string[] args) {
@@ -14,8 +14,8 @@ internal static class ResultReviewCommand {
         var command = apply ? args[..^2] : args;
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         try {
-            if (command is [_, "pickup", "--config", var agent, "--request", var id])
-                return await PickupAsync(AgentHost.Load(agent), id, digest, limit.Token);
+            if (command is [_, "pickup" or "pickup-local", "--config", var agent, "--request", var id])
+                return await PickupAsync(AgentHost.Load(agent), command[1], id, digest, limit.Token);
             if (command is [_, "close-paused", "--config", var config, "--request", var request, "--review", var review])
                 return await CloseAsync(config, request, review, digest, limit.Token);
             Console.Error.WriteLine(Usage);
@@ -28,8 +28,11 @@ internal static class ResultReviewCommand {
         }
     }
 
-    private static async Task<int> PickupAsync(AgentSettings settings, string id, string? digest, CancellationToken token) {
-        using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(settings.CoordinationConfig));
+    private static async Task<int> PickupAsync(AgentSettings settings, string action, string id, string? digest, CancellationToken token) {
+        using var client = action == "pickup-local"
+            ? await LocalCoordination.OpenExistingHostAsync(settings, token)
+            : LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(settings.CoordinationConfig));
+        if (client == null) return Held();
         var result = await client.ResultAsync(id, token);
         if (result.RequestId != id || result.ReturnTo.MachineId != settings.MachineId ||
             result.ReturnTo.Provider != "codex" || !Guid.TryParseExact(result.ReturnTo.SessionId, "D", out _) ||
@@ -39,7 +42,7 @@ internal static class ResultReviewCommand {
         var runner = new CodexRunner(settings.CodexExecutable, settings.CodexControlSocket);
         var turns = await runner.ReadTurnsAsync(result.ReturnTo.SessionId, sent, token);
         if (Match(result, artifact, turns) is not { } turn) return Held();
-        if (!Approve(new { action = "pickup", id, result.Generation, result.ResultRef, attempt, result.DeliveryHost,
+        if (!Approve(new { action, id, result.Generation, result.ResultRef, attempt, result.DeliveryHost,
             result.ReturnTo.SessionId, sent, turn }, digest)) return 0;
         var recorded = await client.ResultReceiptAsync(id, new(result.Generation, new(attempt, "submitted", "codex-turn-" + turn)), token);
         Console.WriteLine(JsonSerializer.Serialize(new { recorded.State, recorded.ConsumedAtUtc }));
@@ -83,7 +86,8 @@ internal static class ResultReviewCommand {
         var goal = await client.GoalAsync(view.Work.Request.GoalId, token);
         if (!goal.Paused || goal.Stopped) return Held();
         var command = new PausedDisposition(goal.Id, goal.Revision, new(result.Generation, result.ResultRef, attempt, review));
-        if (!Approve(new { action = "close-paused", id, result.ReturnTo.SessionId, command }, digest)) return 0;
+        if (!Approve(new { action = "close-paused", id, result.ReturnTo.SessionId, command,
+            warning = "The writer rechecks dependencies and open questions on apply and may refuse closure." }, digest)) return 0;
         var recorded = await client.ClosePausedUnverifiedAsync(id, command, token);
         Console.WriteLine(JsonSerializer.Serialize(new { recorded.State, recorded.ConsumedAtUtc }));
         return recorded is { State: "closed-unverified", ConsumedAtUtc: null } ? 0 : 1;

@@ -268,11 +268,14 @@ and automatic retention keeps the evidence for review. The diagnostic read never
 ### Review a historical result
 
 On the receiving host, run
-`review-result pickup --config <agent.json> --request <id>`.
+`review-result pickup --config <agent.json> --request <id>` for the central writer.
+Use `pickup-local` instead for a request owned by the machine's loopback
+writer. It uses the local host identity and never falls back to central service.
 The command reads the stored artifact and the destination thread's native user
 inputs. It requires a unique exact notice in a completed turn at or after the
 send time. It accepts a tagged attempt or a first-generation, first-attempt
-legacy queue notice. Ambiguous retries stay pending. It never resends input.
+legacy queue notice. Legacy turns must start in a later second than the send.
+Ambiguous retries stay pending. It never resends input.
 Check the destination, attempt, result reference and turn in the preview.
 Repeat the command with `--apply <digest>` to check the evidence again and
 record the receipt. For an ask this also records consumption.

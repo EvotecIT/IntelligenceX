@@ -1109,6 +1109,8 @@ public sealed class ArchiveCleanupTests : IDisposable {
         };
         var id = Guid.NewGuid();
         var folder = LocalCoordination.Folder(settings);
+        Assert.Null(await LocalCoordination.OpenExistingHostAsync(settings, CancellationToken.None));
+        Assert.False(Directory.Exists(folder));
         Assert.False(await LocalCoordination.HasPendingCodexArchiveWorkAsync(settings, id, CancellationToken.None));
         File.WriteAllText(folder, "A store path cannot be a file.");
         await Assert.ThrowsAsync<IOException>(() => LocalCoordination.HasPendingCodexArchiveWorkAsync(settings, id, CancellationToken.None));
@@ -1116,6 +1118,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "coordination.sqlite"), "Existing store without principals.");
         await Assert.ThrowsAsync<IOException>(() => LocalCoordination.HasPendingCodexArchiveWorkAsync(settings, id, CancellationToken.None));
+        await Assert.ThrowsAsync<IOException>(() => LocalCoordination.OpenExistingHostAsync(settings, CancellationToken.None));
     }
 
     private AgentSessionState NewChat() {
