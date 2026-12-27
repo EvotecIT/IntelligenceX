@@ -6,7 +6,9 @@ namespace IntelligenceX.Ledger.Hosting;
 internal static partial class CoordinationEndpoints {
     private static void MapAsk(WebApplication app, CoordinationStore store, CoordinationArtifactStore artifacts, CoordinationImageStore images) {
         // Archived requests keep their ids: a retry gets the archived work back, a different ask with the id is rejected.
-        app.MapPost(Prefix + "/ask", async (CoordinationAsk ask, HttpContext http, CancellationToken ct) => {
+        app.MapPost(Prefix + "/ask", (CoordinationAsk ask, HttpContext http, CancellationToken ct) => Submit(ask, http, ct, false));
+        app.MapPost(Prefix + "/ask/recover", (CoordinationAsk ask, HttpContext http, CancellationToken ct) => Submit(ask, http, ct, true));
+        async Task<IResult> Submit(CoordinationAsk ask, HttpContext http, CancellationToken ct, bool recoverOnly) {
             CoordinationValidation.Require(ask is not null && CoordinationValidation.Id(ask.Id), "invalid-ask");
             CoordinationValidation.Require(ask.Images is null || ask.Images.Length <= CoordinationImage.MaximumPerMessage &&
                 ask.Images.All(CoordinationImage.ValidId), "invalid-ask-images");
@@ -16,8 +18,8 @@ internal static partial class CoordinationEndpoints {
                 await store.ArchivedAsync(ask.Id, ct) is not null;
             CoordinationValidation.Require(known || ask.Images is null || ask.Images.All(images.Exists), "ask-image-unknown");
             return Results.Ok(await store.AskAsync(ask, Caller(http), DateTimeOffset.UtcNow, ct,
-                ask.Continues is { } earlier ? await PreviousResultAsync(store, artifacts, earlier, Caller(http), ct) : null));
-        });
+                ask.Continues is { } earlier ? await PreviousResultAsync(store, artifacts, earlier, Caller(http), ct) : null, recoverOnly));
+        }
         // Runs the ask's admission on a copy of the state, so the caller sees the model and effort it would get, or the
         // rejection it would get, and nothing is created.
         app.MapPost(Prefix + "/ask/preview", async (CoordinationAsk ask, HttpContext http, CancellationToken ct) => {

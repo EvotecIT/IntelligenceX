@@ -31,7 +31,12 @@ public sealed class LocalRoute {
     // Background helpers and their host share an MCP process. Until a job returns, neither
     // can safely claim this inbox for a new follow-up. Read the current claim on each call.
     internal void RequireDistinctInbox((string Provider, string SessionId) destination) {
-        if (_file is null || destination.Provider != "claude") return;
+        if (!SharedInbox(destination)) return;
+        throw new ModelContextProtocol.McpException("""{"outcome":"refused","reason":"shared-claude-job-inbox","hint":"Return follow-ups with the helper result or wait for the background job to finish."}""");
+    }
+
+    internal bool SharedInbox((string Provider, string SessionId) destination) {
+        if (_file is null || destination.Provider != "claude") return false;
         var root = Path.GetDirectoryName(Path.GetDirectoryName(_file))!;
         var config = Path.Combine(root, "agent.json");
         try {
@@ -43,11 +48,10 @@ public sealed class LocalRoute {
                 if (settings.RootElement.TryGetProperty("stateDirectory", out var path) && path.GetString() is { Length: > 0 } custom)
                     state = custom;
             }
-            if (!ClaudeAppJobs.SharesInbox(state, destination.SessionId)) return;
+            return ClaudeAppJobs.SharesInbox(state, destination.SessionId);
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) {
             throw new ModelContextProtocol.McpException("Cannot verify the Claude inbox owner.", error);
         }
-        throw new ModelContextProtocol.McpException("""{"outcome":"refused","reason":"shared-claude-job-inbox","hint":"Return follow-ups with the helper result or wait for the background job to finish."}""");
     }
 
     /// <summary>The local store as the client file describes it now, or null while there is none.</summary>

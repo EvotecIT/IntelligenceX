@@ -176,6 +176,12 @@ public sealed partial class CoordinationAskTests {
         Assert.Equal("uncertain", pending.State);
         Assert.Null(pending.ConsumedAtUtc);
         Assert.DoesNotContain(state.Questions.Values, q => q.Kind == "notice");
+        if (stage == "submitted") {
+            var legacy = pending with { State = "submitted", ConsumedAtUtc = Now };
+            state.ResultOutbox["ask-1"] = legacy;
+            Assert.Same(legacy, engine.RecordResultDelivery("ask-1", work.Generation, new("deliver-1", stage, evidence), PcHost));
+            state.ResultOutbox["ask-1"] = pending;
+        }
         var artifact = new CoordinationArtifact("result-1", "Finished");
         var input = AgentService.ResultText(pending, artifact, pending.AttemptId!);
         var turns = JsonSerializer.SerializeToElement(new[] { new { id = "turn-1", startedAt = Now.ToUnixTimeSeconds(),

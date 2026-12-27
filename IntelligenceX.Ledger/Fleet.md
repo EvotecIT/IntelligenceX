@@ -38,8 +38,9 @@ For capability-based requests, inspect the blocker for each group of eligible ho
 A positive provider count with a shorter list means the compact response omitted names.
 Use the fleet dashboard to check the routes. A provider change still requires approval.
 
-A CI wake follows a verified rerun even on the same commit. Check the outcome, PR
-and expiry with `wake_status`. An unclaimed verdict can change while the recipient is busy.
+An unsent, unexpired CI wake follows a verified rerun even on the same commit.
+Its deadline stays fixed. Check `wake_status` and register a new wake for a later
+rerun if the previous one was already claimed or expired.
 
 ## Move a catalog between machines
 

@@ -61,6 +61,8 @@ public sealed partial class CoordinationEngine {
         var result = Result(id, generation);
         DeliveryHost(result, caller);
         Require(Id(receipt.EvidenceRef) && Id(receipt.AttemptId), "invalid-delivery-receipt");
+        if (result.State == "submitted" && receipt.Stage == "submitted" && result.DeliveryHost == caller.Id &&
+            result.AttemptId == receipt.AttemptId && result.EvidenceRef == receipt.EvidenceRef) return result;
         // Old hosts can replay acknowledgements after a writer upgrade. Only native pickup
         // settles a queued, steered or attached result. Keep its original attempt for recovery.
         if (receipt.Stage == "submitted" && (receipt.EvidenceRef == "claude-hook-prompt" ||
