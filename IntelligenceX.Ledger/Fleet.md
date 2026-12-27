@@ -272,9 +272,12 @@ On the receiving host, run
 Use `pickup-local` instead for a request owned by the machine's loopback
 writer. It uses the local host identity and never falls back to central service.
 The command reads the stored artifact and the destination thread's native user
-inputs. It requires a unique exact notice in a completed turn at or after the
-send time. Only a notice tagged with the current attempt can produce a receipt.
-For a first-generation, first-attempt legacy notice in a later second, the
+inputs. Only results with recorded Codex queue evidence qualify. The command
+requires a unique exact notice in a completed turn starting in the send second
+or later. A receipt also requires the current attempt tag and a matching entry
+in the receiving agent's delivery feed at preview and apply. A tag identifies
+the notice but cannot distinguish a pasted copy. Leave it pending if in doubt.
+For a first-generation, first-attempt legacy queue notice in a later second, the
 command shows a possible turn for the original requester to check. It issues
 no digest and refuses to apply an untagged match. It never resends input.
 Check the destination, attempt, result reference and turn in the preview.
@@ -286,7 +289,8 @@ retired ask under a paused goal, use
 `review-result close-paused --config <operator-client.json> --request <id> --review <reference>`.
 Check the result, destination and goal revision before repeating with
 `--apply <digest>`. This records a negative disposition and keeps the pause,
-retention controls and original attempt intact. Use it for old direct sends.
+retention controls and original attempt intact. The result continues to block
+Codex chat archiving while paused or stopped. Use it for old direct sends.
 Native queue, steer and hook handoffs or interrupted sends stay open for late
 pickup. Stopped goals, dependencies and open questions still block closure.
 A writer that lacks the

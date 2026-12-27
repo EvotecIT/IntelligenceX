@@ -50,11 +50,23 @@ internal static class ResultReviewCommand {
                 warning = "Untagged text cannot prove pickup. The original requester must check the answer." }));
             return 0;
         }
+        // Historical review must never broaden the automatic receiving agent's feed.
+        if (!await OfferedAsync(result, after => client.ResultsAsync(token, after))) return Held();
         if (!Approve(new { action, id, result.Generation, result.ResultRef, attempt, result.DeliveryHost,
             result.ReturnTo.SessionId, sent, turn }, digest)) return 0;
         var recorded = await client.ResultReceiptAsync(id, new(result.Generation, new(attempt, "submitted", "codex-turn-" + turn)), token);
         Console.WriteLine(JsonSerializer.Serialize(new { recorded.State, recorded.ConsumedAtUtc }));
         return recorded.State == "submitted" ? 0 : 1;
+    }
+
+    internal static async Task<bool> OfferedAsync(CoordinationResultOutbox result, Func<long, Task<CoordinationResultPage>> read) {
+        long after = 0;
+        while (true) {
+            var page = await read(after);
+            if (page.Items.Contains(result)) return true;
+            if (page.NextOrder is not { } next || next <= after) return false;
+            after = next;
+        }
     }
 
     internal sealed record PickupMatch(string Turn, bool AttemptVerified);
