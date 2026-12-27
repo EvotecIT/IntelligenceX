@@ -265,6 +265,28 @@ and can accept a late worker acknowledgment. Use a compatible writer for
 recovery. If both records exist, the doctor reports `disposition-conflict`
 and automatic retention keeps the evidence for review. The diagnostic read never invokes this operation.
 
+### Review a historical result
+
+On the receiving host, run
+`review-result pickup --config <agent.json> --request <id>`.
+The command reads the stored artifact and the destination thread's native user
+inputs. It requires a unique exact notice in a completed turn at or after the
+send time. It accepts a tagged attempt or a first-generation, first-attempt
+legacy queue notice. Ambiguous retries stay pending. It never resends input.
+Check the destination, attempt, result reference and turn in the preview.
+Repeat the command with `--apply <digest>` to check the evidence again and
+record the receipt. For an ask this also records consumption.
+
+If delivery cannot be confirmed and an authorized operator has reviewed a
+retired ask under a paused goal, use
+`review-result close-paused --config <operator-client.json> --request <id> --review <reference>`.
+Check the result, destination and goal revision before repeating with
+`--apply <digest>`. This records a negative disposition and keeps the pause,
+retention controls and original attempt intact. Stopped goals, dependencies
+and open questions still block closure. A writer that lacks the
+`close-paused-unverified` capability cannot perform the operation.
+Use a private review identifier without message text or credentials.
+
 ## Inspect scratch before disposal
 
 Run `cleanup inspect --id <ticket>` on the allocating machine. It reads the

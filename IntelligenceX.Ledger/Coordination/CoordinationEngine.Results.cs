@@ -20,9 +20,21 @@ public sealed partial class CoordinationEngine {
         state.ResultOutbox.GetValueOrDefault(work.Request.Id) is { State: Unverified, ConsumedAtUtc: null } &&
         state.Retirements.GetValueOrDefault(work.Request.Id)?.CompletedAtUtc is not null;
 
+    internal CoordinationResultOutbox ClosePausedUnverified(string id, PausedDisposition command, CoordinationPrincipal caller) {
+        Require(caller.Role == "operator", "disposition-role-denied");
+        Require(command.Review is not null && state.Work.TryGetValue(id, out var work) &&
+            work.Request.GoalId == command.GoalId && state.Goals.TryGetValue(command.GoalId, out var goal) &&
+            goal.Paused && !goal.Stopped && goal.Revision == command.GoalRevision, "disposition-protected");
+        return RecordUnverified(id, command.Review, caller, pausedReview: true);
+    }
+
     /// <summary>Retain an explicit negative disposition without manufacturing delivery, acceptance or consumption.
     /// The original attempt stays fenced. Only ordinary retention may move the record to the archive.</summary>
-    internal CoordinationResultOutbox CloseUnverified(string id, UnverifiedDisposition command, CoordinationPrincipal caller) {
+    internal CoordinationResultOutbox CloseUnverified(string id, UnverifiedDisposition command, CoordinationPrincipal caller) =>
+        RecordUnverified(id, command, caller, pausedReview: false);
+
+    private CoordinationResultOutbox RecordUnverified(string id, UnverifiedDisposition command, CoordinationPrincipal caller,
+        bool pausedReview) {
         Require(caller.Role == "operator", "disposition-role-denied");
         var result = Result(id, command.Generation);
         var work = state.Work[id];
@@ -33,7 +45,7 @@ public sealed partial class CoordinationEngine {
             Require(result.HeldOn == command.ReviewRef, "disposition-conflict");
             return result;
         }
-        Require(RetentionAllowed(work) && state.Retirements.GetValueOrDefault(id)?.CompletedAtUtc is not null &&
+        Require((pausedReview || RetentionAllowed(work)) && state.Retirements.GetValueOrDefault(id)?.CompletedAtUtc is not null &&
             !state.Work.Values.Any(other => other.Request.Dependencies.Contains(id) ||
                 other.Request.Checkpoint.PredecessorRequest == id || other.Request.ReturnTo?.ParentRequestId == id) &&
             !state.Questions.Values.Any(q => q.RequestId == id && q.State == "asked" && q.Kind == "question"),

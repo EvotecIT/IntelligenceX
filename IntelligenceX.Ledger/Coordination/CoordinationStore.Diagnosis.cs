@@ -36,7 +36,7 @@ public sealed partial class CoordinationStore {
         return new(ComponentBuild.Read(ComponentBuild.Describe(), now), 1, catalog.Revision, catalog.Coverage ?? ["catalog-unavailable"],
             page.Take(limit).Select(w => Classify(state, w, now)).ToArray(), page.Length > limit ? page[limit - 1].Order : null) {
                 WriterId = WriterId, WriterEpoch = WriterEpoch, ProjectionVersion = Storage.LedgerStore.ProjectionVersion,
-                Capabilities = ["inbox-pickups", "recover-ask", "provider-blocks", "close-unverified", "actions-history"]
+                Capabilities = ["inbox-pickups", "recover-ask", "provider-blocks", "close-unverified", "close-paused-unverified", "actions-history"]
             };
     }
 

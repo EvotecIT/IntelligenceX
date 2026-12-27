@@ -80,6 +80,9 @@ internal static partial class CoordinationEndpoints {
         app.MapPost(Prefix + "/requests/{id}/result/close-unverified", async (string id, UnverifiedDisposition command,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
                 engine.CloseUnverified(id, command, Caller(http)), DateTimeOffset.UtcNow, ct)));
+        app.MapPost(Prefix + "/requests/{id}/result/close-paused-unverified", async (string id, PausedDisposition command,
+            HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
+                engine.ClosePausedUnverified(id, command, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/{id}/result/consume", async (string id, CoordinationConsumption command,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
                 engine.ConsumeResult(id, command.Generation, command.ResultRef, command.Candidate, Caller(http)), DateTimeOffset.UtcNow, ct)));
