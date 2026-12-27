@@ -87,7 +87,7 @@ public sealed partial class CoordinationEngine {
         Require(!state.Work.ContainsKey(id), "import-conflict");
         Require(entry.Questions is not null && entry.Questions.All(question => question is not null &&
             (question.Pickup is not { } pickup || question.RequestId == id && question.Number > 0 &&
-                question.Kind == "question" && entry.Work.Request.ReturnTo is { Provider: "codex" } recipient &&
+                question.Kind is "question" or "notice" && entry.Work.Request.ReturnTo is { Provider: "codex" } recipient &&
                 recipient.MachineId == caller.MachineId && CoordinationValidation.Id(question.Delivery?.AttemptId) &&
                 pickup.ObservedAtUtc is not null && (pickup.State == "queued" && pickup.TurnId is null ||
                     pickup.State == "turn-observed" && CoordinationValidation.Id(pickup.TurnId)))),

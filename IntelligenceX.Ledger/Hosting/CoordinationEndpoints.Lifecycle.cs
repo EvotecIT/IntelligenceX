@@ -21,7 +21,8 @@ internal static partial class CoordinationEndpoints {
                 state.Work[r.RequestId].Order));
         var questions = state.Questions.Values.Where(q => q.Delivery is { Stage: "sending" or "uncertain" } receipt &&
                 receipt.AttemptId.StartsWith("hook-", StringComparison.Ordinal) && receipt.Host == caller.Id &&
-                state.Work.TryGetValue(q.RequestId, out var work) && work.Generation == q.Generation && ToSession(work.Request.ReturnTo))
+                state.Work.TryGetValue(q.RequestId, out var work) && (work.Generation == q.Generation ||
+                    q.Kind == "notice" && q.Generation < work.Generation) && ToSession(work.Request.ReturnTo))
             .Select(q => new InboxPickup(q.RequestId, q.Generation, q.Number, q.Delivery!.AttemptId,
                 Offset(q.Delivery.AttemptId), q.Order));
         var page = results.Concat(questions).Where(p => before is null || p.Order < before)

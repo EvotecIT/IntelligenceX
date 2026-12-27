@@ -58,7 +58,8 @@ public sealed partial class CoordinationEngine {
     }
 
     private static bool OwnsCodexQuestion(CoordinationQuestion question, CoordinationWork work, CoordinationPrincipal caller) =>
-        caller.Role == "host" && question.Kind is "question" or "notice" && question.Generation == work.Generation &&
+        caller.Role == "host" && (question.Kind == "question" && question.Generation == work.Generation ||
+            question.Kind == "notice" && question.Generation <= work.Generation) &&
         work.Request.ReturnTo is { Provider: "codex" } target && target.MachineId == caller.MachineId &&
         question.Delivery?.Host == caller.Id;
 

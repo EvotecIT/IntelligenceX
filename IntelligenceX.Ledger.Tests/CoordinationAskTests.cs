@@ -400,6 +400,21 @@ public sealed partial class CoordinationAskTests {
     }
 
     [Fact]
+    public void ConfirmNoticeFromBeforeAdmissionWithoutReopeningOldQuestions() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var work = engine.Ask(Ask(), Sessions);
+        var notice = new CoordinationQuestion("ask-1", work.Generation - 1, 1, "notice", "queued", Now,
+            Delivery: new("attempt", "submitted", PcHost.Id, "codex-queued-in-app", Now), Order: 2);
+        state.Questions["ask-1#1"] = notice;
+        state.Questions["ask-1#2"] = notice with { Number = 2, Kind = "question", AnsweredAtUtc = Now };
+        Assert.Equal(notice, Assert.Single(engine.CodexQuestionsAwaitingPickup(PcHost, 0).Items).Question);
+        var confirmed = engine.RecordQuestionPickup("ask-1", 1, new("attempt", "matched"), PcHost);
+        Assert.Equal("codex-turn-matched", confirmed.Delivery!.EvidenceRef);
+        Assert.Empty(engine.CodexQuestionsAwaitingPickup(PcHost, 0).Items);
+    }
+
+    [Fact]
     public void QueuedQuestionPickupUsesTheSameAttemptAndLeavesTheAnswerIndependent() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);
