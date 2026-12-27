@@ -13,6 +13,8 @@ public sealed record LedgerSettings {
     public WriterFence? WriterFence { get; init; }
     /// <summary>Whether the service reads pull requests from GitHub. Turn it off for an isolated instance.</summary>
     public bool GitHub { get; init; } = true;
+    /// <summary>Exact repositories whose workflow and step history can be shared with every Ledger reader.</summary>
+    public string[] ActionsHistoryRepositories { get; init; } = [];
     public required string ReadToken { get; init; }
     public required string WriteToken { get; init; }
     public string? OwnerToken { get; init; }
@@ -58,6 +60,9 @@ public sealed record LedgerSettings {
         if (tokens.Any(t => t.Length < 32 || t.Any(char.IsWhiteSpace)) || tokens.Distinct().Count() != tokens.Length)
             throw new InvalidDataException("Ledger credentials must be distinct.");
         settings.WorkCatalog?.Validate();
+        if (settings.ActionsHistoryRepositories is null || settings.ActionsHistoryRepositories.Any(name =>
+            name is null || CoordinationProjects.GitHubProject(name) != name))
+            throw new InvalidDataException("Actions history requires exact owner/name repositories.");
         settings.PullRequestMerges?.Validate();
         settings.ProblemReports?.Validate();
         _ = ProjectContextService.NormalizeRepositoryProjects(settings.CoordinationRepositoryProjects);

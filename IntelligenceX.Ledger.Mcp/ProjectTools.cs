@@ -12,6 +12,11 @@ public sealed class ProjectTools(LedgerReadClient client, LocalRoute? localRoute
     public Task<FleetDashboard> Dashboard(string project, CancellationToken token = default) =>
         client.DashboardAsync(project, token);
 
+    [McpServerTool(Name = "ledger_doctor", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description("Inspect provider blockers, cleanup counts, component builds, project freshness and retained request dispositions. Use request for one exact ID or after with diagnosis.nextOrder. No delivery or cleanup changes.")]
+    public Task<FleetDashboard> Doctor(string project, string? request = null, long after = 0, CancellationToken token = default) =>
+        client.DoctorAsync(project, request, after, token);
+
     [McpServerTool(Name = "brief", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Compact work, capacity and shared updates for a project. Pass the previous revision as since for changed sections only. Optional task selects one update key. Inspect coverage, expiry and evidence before acting.")]
     public async Task<object> Brief(string project, string? since = null, string? task = null, CancellationToken token = default) {

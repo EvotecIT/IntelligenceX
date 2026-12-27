@@ -189,7 +189,9 @@ public sealed partial class CoordinationAskTests {
         Assert.Null(CodexRunner.WakePickupTurn(turns, AgentService.ResultText(pending, artifact, "older"), Now));
         var turn = CodexRunner.WakePickupTurn(turns, input, Now);
         Assert.Equal("turn-1", turn);
-        var restarted = new CoordinationEngine(state, Now.AddMinutes(2));
+        var reopened = Reload(state);
+        var restarted = new CoordinationEngine(reopened, Now.AddMinutes(2));
+        Assert.Throws<CoordinationConflictException>(() => restarted.BeginResultDelivery("ask-1", work.Generation, "replacement", PcHost));
         var observed = new CoordinationDeliveryReceipt(pending.AttemptId!, "submitted", "codex-turn-" + turn);
         var confirmed = restarted.RecordResultDelivery("ask-1", work.Generation, observed, PcHost);
         Assert.NotNull(confirmed.ConsumedAtUtc);
@@ -617,18 +619,110 @@ public sealed partial class CoordinationAskTests {
     }
 
     /// <summary>Runs an ask to a delivered result and a retired helper, as the two hosts do.</summary>
-    internal static void Complete(CoordinationEngine engine, CoordinationState state, string id) {
-        var work = engine.Ask(Ask(id), Sessions);
+    internal static void Complete(CoordinationEngine engine, CoordinationState state, string id, bool uncertain = false,
+        string session = "requester-thread") {
+        var work = engine.Ask(Ask(id) with { ReturnSessionId = session }, Sessions);
         var receipt = StartHelper(engine, work, "thread-" + id);
         engine.Receipt(id, "terminal", receipt with { ResultRef = "result-" + id, Succeeded = true, ExclusionVerified = true }, MacHost);
-        engine.ObserveWorker(new("codex-requester-thread", "pc", "codex", true, null, Now, "requester-thread", BootId: "boot"), PcHost);
+        engine.ObserveWorker(new("codex-" + session, "pc", "codex", true, null, Now, session, BootId: "boot"), PcHost);
         engine.BeginResultDelivery(id, work.Generation, "deliver-" + id, PcHost);
-        engine.RecordResultDelivery(id, work.Generation, new("deliver-" + id, "submitted", "codex-turn"), PcHost);
+        engine.RecordResultDelivery(id, work.Generation, new("deliver-" + id, uncertain ? "uncertain" : "submitted", uncertain ? "codex-queued-not-resumed" : "codex-turn"), PcHost);
         engine.RecordUsage(id, new("worker", "codex", "gpt-6", 10, 0, 1, 11, "mac", Now), MacHost);
         var binding = state.Bindings[id];
         foreach (var stage in new[] { "processes-released", "descendants-resolved", "archived", "source-preserved", "workspace-released", "verified" })
             engine.Retire(new(binding, stage, stage + "-" + id, Dirty: stage is not ("source-preserved" or "workspace-released" or "verified"),
                 Unpublished: stage is not ("source-preserved" or "workspace-released" or "verified")), MacHost);
+    }
+
+    private static CoordinationState Reload(CoordinationState state) =>
+        JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.SerializeToUtf8Bytes(state, JsonSerializerOptions.Web),
+            JsonSerializerOptions.Web)!;
+
+    [Fact]
+    public void ANewDependencyCannotPinAnOperatorClosedAskInTheLiveQueue() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        const string id = "unverified";
+        Complete(engine, state, id, uncertain: true);
+        var work = state.Work[id];
+        var goal = engine.SetGoal(new("build-goal", Sessions.Id, 0, false, false, "scope", ["pass"]), Sessions, 0);
+        var build = new CoordinationRequest("dependent", goal.Id, "build", "macos-shell", null, null,
+            new(BuildSlots: 1), work.Request.Checkpoint, [id], 1, goal.AuthorizationRef);
+        engine.CloseUnverified(id, new(work.Generation, "result-" + id, "deliver-" + id, "review-42"),
+            new("reviewer", "operator", "unused", ["sample"]));
+        Assert.Equal("dependency-not-accepted", Assert.Throws<CoordinationConflictException>(() =>
+            engine.Submit(build, Sessions)).Message);
+        Assert.False(state.Work.ContainsKey(build.Id));
+        var later = new CoordinationEngine(state, Now.AddDays(state.Policy.RetainFinishedDays + 1));
+        later.Schedule();
+        Assert.Equal(id, Assert.Single(later.Archived).RequestId);
+        var reopened = new CoordinationEngine(state, Now) { ArchivedDependencies = new Dictionary<string, CoordinationWork> {
+            [id] = later.Archived[0].Work
+        } };
+        Assert.Equal("dependency-not-accepted", Assert.Throws<CoordinationConflictException>(() =>
+            reopened.Submit(build, Sessions)).Message);
+    }
+
+    [Fact]
+    public void OnlyReviewedRetiredAttemptsCanAgeOutWithoutAcknowledgement() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        const string id = "unverified";
+        var thread = Guid.NewGuid();
+        Complete(engine, state, id, uncertain: true, session: thread.ToString("D"));
+        Assert.True(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+        var op = new CoordinationPrincipal("reviewer", "operator", "unused", ["sample"]);
+        var review = new UnverifiedDisposition(state.Work[id].Generation, "result-" + id, "deliver-" + id, "review-42");
+        Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review, Sessions));
+        Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review with { AttemptId = "changed" }, op));
+        var retirement = state.Retirements[id];
+        state.Retirements[id] = retirement with { CompletedAtUtc = null };
+        Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review, op));
+        state.Retirements[id] = retirement;
+        var original = state.Goals["ask-" + id];
+        var held = engine.SetGoal(original with { Paused = true }, op, original.Revision);
+        Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review, op));
+        engine.SetGoal(held with { Paused = false }, op, held.Revision);
+        Assert.False(engine.DeliveryAllowed(state.Work[id]));
+        Assert.Single(engine.Summary(null).Items);
+        engine.CloseUnverified(id, review, op);
+        state = Reload(state);
+        engine = new CoordinationEngine(state, Now.AddMinutes(2));
+        Assert.Null(engine.CloseUnverified(id, review, op).ConsumedAtUtc);
+        Assert.Empty(engine.Summary(null).Items);
+        Assert.Single(engine.Summary(null).Counts);
+        Assert.False(CoordinationEngine.CodexArchiveGuardFor(state, PcHost, thread).Pending);
+        var closed = state.ResultOutbox[id];
+        var recipient = closed.ReturnTo;
+        state.Workers[recipient.WorkerId] = state.Workers[recipient.WorkerId] with { Candidate = recipient.Candidate };
+        var worker = Sessions with { WorkerId = recipient.WorkerId, MachineId = recipient.MachineId };
+        Assert.Equal("result-already-closed", Assert.Throws<CoordinationConflictException>(() =>
+            engine.ConsumeResult(id, review.Generation, closed.ResultRef, closed.Candidate, worker)).Message);
+        Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review with { ReviewRef = "other" }, op));
+        Assert.Throws<CoordinationConflictException>(() => engine.RecordResultDelivery(id, review.Generation,
+            new(review.AttemptId, "not-submitted", "late"), PcHost));
+        Assert.Throws<CoordinationConflictException>(() => engine.BeginResultDelivery(id, review.Generation, "replacement", PcHost));
+        Assert.Empty(engine.Archived);
+        var goal = state.Goals["ask-" + id];
+        var stopped = engine.SetGoal(goal with { Stopped = true }, op, goal.Revision);
+        var cutoff = Now.AddDays(state.Policy.RetainFinishedDays + 1);
+        var heldEngine = new CoordinationEngine(state, cutoff);
+        heldEngine.Schedule();
+        Assert.Empty(heldEngine.Archived);
+        engine.SetGoal(stopped with { Stopped = false }, op, stopped.Revision);
+        var legacy = Reload(state);
+        legacy.ResultOutbox[id] = closed with { ConsumedAtUtc = Now };
+        legacy.Work[id].Stages!["accepted"] = Now;
+        var conflict = new CoordinationEngine(legacy, cutoff);
+        conflict.Schedule();
+        Assert.Empty(conflict.Archived);
+        Assert.Equal("disposition-conflict", CoordinationStore.Classify(legacy, legacy.Work[id], cutoff).Delivery);
+        var later = new CoordinationEngine(state, cutoff);
+        later.Schedule();
+        var archived = Assert.Single(later.Archived);
+        Assert.Null(archived.Result!.ConsumedAtUtc);
+        Assert.Equal("closed-unverified", archived.Result.State);
+        Assert.DoesNotContain("accepted", archived.Work.Stages!.Keys);
     }
 
     [Fact]

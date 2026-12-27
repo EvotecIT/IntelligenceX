@@ -7,6 +7,22 @@ using Xunit;
 namespace IntelligenceX.Ledger.Tests;
 
 public sealed class ProjectUpdateTests {
+    [Theory]
+    [InlineData("codex-queued-not-resumed", "verify-original-turn-before-consumption")]
+    [InlineData("claude-sendmessage-uncertain", "reconcile-original-attempt-without-resend")]
+    public void DiagnosisProtectsUnconfirmedHistory(string evidence, string action) {
+        var request = CoordinationLifecycleTests.Help("request");
+        var state = new CoordinationState { Policy = new(1, []) };
+        var now = DateTimeOffset.UtcNow;
+        var work = new CoordinationWork(request, "client", 1, "succeeded", now.AddDays(-7));
+        state.ResultOutbox[request.Id] = new(request.Id, 0, "ref", request.Checkpoint,
+            new("worker", "machine", "codex", "private-session", request.Checkpoint), "uncertain", EvidenceRef: evidence);
+        var diagnosis = CoordinationStore.Classify(state, work, now);
+        Assert.Equal(action, diagnosis.NextAction);
+        Assert.Null(state.ResultOutbox[request.Id].ConsumedAtUtc);
+        Assert.DoesNotContain("private-session", JsonSerializer.Serialize(diagnosis));
+    }
+
     [Fact]
     public async Task DashboardCountsOnlyMeasuredCompletionsAndNormalizesCacheReadConventions() {
         var root = LedgerTestPaths.NewDirectory("metrics");
@@ -30,6 +46,10 @@ public sealed class ProjectUpdateTests {
                 return true;
             }, now);
             var view = await store.DashboardAsync(reader, "sample", now, _ => "healthy", default);
+            var diagnostic = (await store.DashboardAsync(reader, "sample", now, _ => "healthy", default, true)).Diagnosis!;
+            Assert.Equal(["one", "two", "missing"], diagnostic.Requests.Select(r => r.Id));
+            Assert.NotNull(diagnostic.Writer);
+            Assert.Empty((await store.DashboardAsync(reader, "sample", now, _ => "healthy", default, true, "other")).Diagnosis!.Requests);
             Assert.Equal((3, 2), (view.Completed, view.MeasuredCompletions));
             Assert.Equal(105M, view.TokensPerCompletion);
             Assert.Equal(50M, view.UncachedInput);
@@ -49,7 +69,9 @@ public sealed class ProjectUpdateTests {
             var machines = Enumerable.Range(1, count).Select(i =>
                 new MachineCapacity($"builder-{i}", 1, 1, 4, 1024, ["build"])).ToArray();
             using var store = new CoordinationStore(Path.Combine(root, "store.db"), new(1, machines),
-                [new("host", "host", "", ["other"], "builder-1")]);
+                [new("host", "host", "", ["other"], "builder-1")]) {
+                ExpectedReporters = new Dictionary<string, string[]> { ["builder-1"] = ["first", "second", "unknown"] }
+            };
             await store.InitializeAsync();
             var host = new CoordinationPrincipal("host", "host", "", [], "builder-1");
             var user = new CoordinationPrincipal("user", "client", "", ["sample"]);
@@ -58,7 +80,13 @@ public sealed class ProjectUpdateTests {
                 return true;
             }, now);
             store.RecordPulse("builder-1", now.AddSeconds(-15), "old");
-            store.RecordPulse("builder-1", now, "current");
+            var source = new string('a', 40);
+            store.RecordPulse("builder-1", now, "current", $"1.0+{source}/10.0.1/linux-arm64");
+            store.RecordReporter("builder-1", "first", now, $"1.1+{source}/10.0/linux-arm64");
+            store.RecordReporter("builder-1", "second", now, $"1.0+{source}/10.0/linux-arm64");
+            store.RecordReporter("builder-1", "first", now.AddSeconds(-1), null);
+            store.RecordReporter("builder-2", "unknown", now, $"1.2+{source}/10.0/linux-arm64");
+            Assert.Null(ComponentBuild.Read("invalid/extra/components/here", now));
             var limited = await store.DashboardAsync(user, "sample", now, _ => throw new InvalidOperationException(), default);
             Assert.Empty(limited.Machines);
             var allowed = await store.DashboardAsync(user with { Projects = ["other"] }, "other", now, _ => "healthy", default);
@@ -68,6 +96,11 @@ public sealed class ProjectUpdateTests {
             var active = Assert.Single(view.Machines, m => m.Agent == "healthy");
             Assert.Equal((3, 15, "current"), (active.HeartbeatAgeSeconds, active.PeakGapSeconds, active.Version));
             Assert.Equal("codex", Assert.Single(active.Providers!));
+            Assert.Equal(source, active.AgentBuild?.Commit);
+            Assert.Null(active.ReporterBuild);
+            Assert.Equal("1.1", active.ReporterBuilds["first"]?.Product);
+            Assert.Equal("1.0", active.ReporterBuilds["second"]?.Product);
+            Assert.Null(active.ReporterBuilds["unknown"]);
             Assert.All(view.Machines.Where(m => m != active), m => Assert.Null(m.HeartbeatAgeSeconds));
         } finally { Directory.Delete(root, true); }
     }
@@ -275,6 +308,8 @@ public sealed class ProjectUpdateTests {
             var miss = JsonSerializer.SerializeToElement(await tools.Question("org/widget", update.Question!, new string('d', 40), token: token));
             Assert.Equal("unanswered", miss.GetProperty("state").GetString());
             var dashboard = await tools.Dashboard("org/widget", token);
+            Assert.NotNull((await tools.Doctor("org/widget", token: token)).Diagnosis);
+            await Assert.ThrowsAnyAsync<HttpRequestException>(() => bob.DoctorAsync("private", token: token));
             Assert.Equal((1L, 1L), (dashboard.AnswerHits, dashboard.AnswerMisses));
             Assert.Null(dashboard.TokensPerCompletion);
             Assert.Equal("not-reported", Assert.Single(dashboard.Machines).Agent);

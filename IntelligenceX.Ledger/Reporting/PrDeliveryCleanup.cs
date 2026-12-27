@@ -90,21 +90,24 @@ internal sealed partial class PrDeliveryHost {
         return state with { State = "complete" };
     }
 
-    internal static bool HasOwnershipCoverage(RepositoryActivity activity, string owner, DateTimeOffset now) {
-        if (activity.Checkouts is null || activity.CheckoutsOmitted > 0 ||
-            activity.ExpectedCheckoutMachines is not { Length: > 0 } expected ||
-            activity.CheckoutScans is not { Length: > 0 } scans ||
-            scans.Any(scan => scan.Truncated || scan.ObservedAtUtc < now.AddMinutes(-20)) ||
-            activity.Coverage.Any(gap => gap.Split(':', 2)[0] is "repository-metadata-missing" or
-                "repository-metadata-unobserved" or "reporter-not-enrolled" or "reporter-silent"))
-            return false;
-        return !expected.Append(owner).Except(scans.Select(scan => scan.Machine), StringComparer.Ordinal).Any();
+    internal static bool HasOwnershipCoverage(RepositoryActivity activity, string owner, DateTimeOffset now) =>
+        OwnershipHold(activity, owner, now) is null;
+
+    internal static string? OwnershipHold(RepositoryActivity activity, string owner, DateTimeOffset now) {
+        if (activity.ExpectedCheckoutMachines is not { Length: > 0 } expected ||
+            activity.CheckoutScans is not { Length: > 0 } scans) return "checkout-scans-missing";
+        if (activity.Checkouts is null || activity.CheckoutsOmitted > 0) return "checkout-inventory-incomplete";
+        if (scans.Any(scan => scan.Truncated)) return "checkout-scan-truncated";
+        if (scans.Any(scan => scan.ObservedAtUtc < now.AddMinutes(-20))) return "checkout-scan-stale";
+        if (expected.Append(owner).Except(scans.Select(scan => scan.Machine), StringComparer.Ordinal).Any())
+            return "checkout-machine-unobserved";
+        return activity.Coverage.Select(gap => gap.Split(':', 2)[0]).FirstOrDefault(reason => reason is
+            "repository-metadata-missing" or "repository-metadata-unobserved" or "reporter-not-enrolled" or "reporter-silent");
     }
 
     private async Task<string?> BranchHoldAsync() {
         var activity = await ledger.RepoActivityAsync(plan.Repo, details: true);
-        if (!HasOwnershipCoverage(activity, settings.MachineId, DateTimeOffset.UtcNow))
-            return "ownership-incomplete";
+        if (OwnershipHold(activity, settings.MachineId, DateTimeOffset.UtcNow) is { } hold) return hold;
         if (activity.Checkouts!.Any(row => row.Checkout.State != "observed" ||
                 row.Checkout.Branch == plan.Branch && (row.Machine != settings.MachineId ||
                     row.Checkout.Commit != plan.Head || row.Checkout.ChangedFiles > 0 || row.Checkout.UntrackedFiles > 0)) ||

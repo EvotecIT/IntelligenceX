@@ -81,6 +81,7 @@ public static class LocalReporter {
     public static async Task<int> RunAsync(string file, bool hook, string? suppliedPayload = null) {
         var settings = JsonSerializer.Deserialize<ReporterSettings>(File.ReadAllText(file), LedgerJson.Options)!;
         using var client = CreateClient(settings);
+        client.DefaultRequestHeaders.Add(ComponentBuild.Header, ComponentBuild.Describe());
         using var spool = new ReporterSpool(settings.SpoolDirectory, settings.MaximumSpoolBytes, ownsDelivery: !hook);
         var epoch = Guid.NewGuid();
         string sourceVersion;

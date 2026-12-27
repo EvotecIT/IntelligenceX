@@ -119,7 +119,13 @@ public sealed class LedgerReadConcurrencyTests : IDisposable {
             Assert.Equal(opened, meanwhile.AsOfUtc);
             Assert.Contains("work-view-cache:previous-view-while-refreshing", meanwhile.Coverage);
         } finally { runtime.WorkGate.Release(); }
-        Assert.Equal(later, (await runtime.WorkAsync(context, later, default)).AsOfUtc);
+        // Under load the initiating read can use the same fallback. Assert publication after the refresh releases its gate.
+        var started = await runtime.WorkAsync(context, later, default).WaitAsync(Bound);
+        if (started.AsOfUtc == opened) Assert.Contains("work-view-cache:previous-view-while-refreshing", started.Coverage);
+        else Assert.Equal(later, started.AsOfUtc);
+        Assert.True(await runtime.WorkGate.WaitAsync(Bound), "The background refresh did not finish.");
+        runtime.WorkGate.Release();
+        Assert.Equal(later, (await runtime.WorkAsync(context, later.AddSeconds(1), default).WaitAsync(Bound)).AsOfUtc);
     }
 
     // Protects the session-start hook, which allows four seconds: a lone reader must not wait for a whole slow refresh

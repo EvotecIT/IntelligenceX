@@ -78,7 +78,8 @@ internal static partial class CoordinationEndpoints {
         MapPrWatches(app, store, merges, readiness);
         MapThreadMessages(app, store);
         MapDiscussions(app, store, sessionReads);
-        app.MapGet(Prefix + "/updates/dashboard", async (string project, HttpContext http, CancellationToken ct) => {
+        app.MapGet(Prefix + "/updates/dashboard", async (string project, HttpContext http, CancellationToken ct,
+            bool? diagnose, string? request, long? after) => {
             var now = DateTimeOffset.UtcNow;
             var heartbeats = sessionReads is null ? null : await sessionReads.HeartbeatsAsync(ct);
             string Reporter(string id) {
@@ -87,7 +88,7 @@ internal static partial class CoordinationEndpoints {
                 return expected.All(r => heartbeats.TryGetValue(r, out var at) && now - at <= settings.Rules.ReporterTimeout)
                     ? "healthy" : expected.Any(heartbeats.ContainsKey) ? "reporter-silent" : "not-enrolled";
             }
-            return Results.Ok(await store.DashboardAsync(Caller(http), project, now, Reporter, ct));
+            return Results.Ok(await store.DashboardAsync(Caller(http), project, now, Reporter, ct, diagnose == true, request, after ?? 0));
         });
         app.MapPost(Prefix + "/updates/watch", async (ProjectWatch watch, HttpContext http, CancellationToken ct) =>
             Results.Ok(await store.WatchProjectAsync(Caller(http), watch, DateTimeOffset.UtcNow, ct)));
@@ -182,7 +183,8 @@ internal static partial class CoordinationEndpoints {
                         .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
                 };
             }, DateTimeOffset.UtcNow, ct);
-            store.RecordPulse(host!.MachineId, DateTimeOffset.UtcNow, http.Request.Headers["X-Ledger-Version"].FirstOrDefault());
+            store.RecordPulse(host!.MachineId, DateTimeOffset.UtcNow, http.Request.Headers["X-Ledger-Version"].FirstOrDefault(),
+                http.Request.Headers[ComponentBuild.Header].FirstOrDefault());
             return Results.Ok(acknowledgement);
         });
         // The policy narrowed to the calling host's own machine, for the local store it runs while the Ledger can't be reached.

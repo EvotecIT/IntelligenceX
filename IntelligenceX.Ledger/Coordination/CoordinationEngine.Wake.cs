@@ -315,7 +315,8 @@ public sealed partial class CoordinationEngine {
             state.Questions.Values.Any(question => question.Kind == "notice" && question.Pickup?.TurnId is null &&
                 state.Work.TryGetValue(question.RequestId, out var work) && ReturnTo(work.Request.ReturnTo) &&
                 (question.Delivery?.Stage != "submitted" || work.Request.ReturnTo?.Provider == "codex" && AwaitingCodexQuestionPickup(question))) ||
-            state.ResultOutbox.Values.Any(result => result.ConsumedAtUtc is null && ReturnTo(result.ReturnTo)) ||
+            state.ResultOutbox.Values.Any(result => result.ConsumedAtUtc is null && result.State != Unverified &&
+                ReturnTo(result.ReturnTo)) ||
             state.Bindings.Values.Any(binding => Target(binding.MachineId, binding.Provider, binding.SessionId) &&
                 state.Work.TryGetValue(binding.RequestId, out var work) && Occupied.Contains(work.State)) ||
             state.Work.Values.Any(work => Occupied.Contains(work.State) && work.Assignee is { } workerId &&

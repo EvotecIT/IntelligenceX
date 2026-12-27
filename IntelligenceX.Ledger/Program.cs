@@ -26,6 +26,14 @@ public static class Program {
             Console.WriteLine(JsonSerializer.Serialize(new { projects = directory.Projects.Length, unavailable }, LedgerJson.Options));
             return unavailable.Length == 0 && directory.Projects.Length > 0 ? 0 : 1;
         }
+        if (args is ["doctor", "--config", var config, "--project", var scope, .. var filter] &&
+            (filter.Length == 0 || filter is ["--request", _] || filter is ["--after", _] && long.TryParse(filter[1], out _))) {
+            using var diagnostics = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(config));
+            var view = await diagnostics.DoctorAsync(scope, filter is ["--request", var id] ? id : null,
+                filter is ["--after", var order] ? long.Parse(order, System.Globalization.CultureInfo.InvariantCulture) : 0);
+            Console.WriteLine(JsonSerializer.Serialize(view, LedgerJson.Options));
+            return 0;
+        }
         if (args is ["fleet-dashboard", "--config", var clientFile, "--project", var project])
             return await Agents.FleetProfile.ShowDashboardAsync(clientFile, project);
         if (args is ["fleet-profile", "--config", var agentFile])
@@ -91,6 +99,7 @@ public static class Program {
         if (LeaseApprovalCommand.Matches(args)) return await LeaseApprovalCommand.RunAsync(args);
         if (args.Length != 3 || args[1] != "--config" || args[0] is not ("serve" or "report" or "hook")) {
             Console.Error.WriteLine("Usage: IntelligenceX.Ledger serve|report|hook --config <local-json-file>\n" +
+                "       IntelligenceX.Ledger doctor --config <coordination-client> --project <project> [--request <id> | --after <order>]\n" +
                 "       IntelligenceX.Ledger " + PrSubmitCommand.Usage + "\n" +
                 "       IntelligenceX.Ledger agent|agent-check|inbox --config <agent-json-file>\n" +
                 "       IntelligenceX.Ledger auth-check --config <reporter-json-file>\n" +
@@ -109,7 +118,8 @@ public static class Program {
         ReportPriority(priority);
         var settings = LedgerSettings.Load(args[2]);
         Directory.CreateDirectory(settings.DataDirectory);
-        using var fenceLease = settings.WriterFence?.Acquire(out _);
+        long writerEpoch = 0;
+        using var fenceLease = settings.WriterFence?.Acquire(out writerEpoch);
         using var writerLease = LedgerBackup.AcquireServiceLease(settings.DataDirectory);
         var startup = new StartupProgress(settings.DataDirectory);
         startup.Report(new("opening-coordination"));
@@ -117,7 +127,9 @@ public static class Program {
         var contextService = new ProjectContextService(settings.ProjectCatalogPath, null, settings.CoordinationRepositoryProjects);
         using var coordinationStore = coordination is null ? null : new CoordinationStore(
             Path.Combine(settings.DataDirectory, "coordination.sqlite"), coordination.InitialPolicy, coordination.Principals) {
-                ProjectContext = contextService, DiscussionExchangeLimit = coordination.DiscussionExchangeLimit
+                ProjectContext = contextService, DiscussionExchangeLimit = coordination.DiscussionExchangeLimit,
+                ExpectedReporters = settings.ExpectedReporters,
+                WriterId = settings.WriterFence?.Id, WriterEpoch = writerEpoch > 0 ? writerEpoch : null
             };
         if (coordinationStore is not null) await coordinationStore.InitializeAsync();
         // Session, machine, budget and repository reads need only the committed policy, not the command writer.
@@ -158,7 +170,9 @@ public static class Program {
         builder.Services.AddHostedService(_ => new GitHubUsageRecorder(githubUsage, store));
         var catalog = settings.WorkCatalog is null ? null : new Catalog.WorkCatalogService(settings.WorkCatalog, store, settings, usage: githubUsage);
         if (catalog is not null) builder.Services.AddHostedService(_ => catalog);
-        var readiness = new PullRequestReadinessService(store, githubUsage, settings.GitHub);
+        var readiness = new PullRequestReadinessService(store, githubUsage, settings.GitHub) {
+            ActionsHistoryRepositories = settings.ActionsHistoryRepositories
+        };
         var merges = new PrWatchMergeExecutor(settings.PullRequestMerges, Path.Combine(settings.DataDirectory, "coordination-results"));
         var runtime = new LedgerRuntime(store, settings, coordinationStore);
         if (coordinationStore is not null) builder.Services.AddHostedService(_ => new WakeWatcher(coordinationStore, readiness, merges, runtime));
@@ -205,6 +219,11 @@ public static class Program {
             await store.RecordCodexQueuesAsync(report, now, ct);
             return Results.NoContent();
         });
+        app.MapGet(prefix + "/actions-runs", async (string repo, int? page, string? branch, string? headSha,
+            string? status, string? trigger, long? workflowId, CancellationToken ct) =>
+            Results.Ok(await readiness.ReadActionsHistoryAsync(repo, page ?? 1, ct, branch, headSha, status, trigger, workflowId: workflowId)));
+        app.MapGet(prefix + "/actions-run-jobs", async (string repo, long runId, int? attempt, int? page, CancellationToken ct) =>
+            Results.Ok(await readiness.ReadActionsHistoryAsync(repo, page ?? 1, ct, run: runId, attempt: attempt)));
         app.MapGet(prefix + "/actions-job", async (string repo, long jobId, CancellationToken ct) =>
             Results.Ok(await readiness.ReadActionsJobAsync(repo, jobId, ct)));
         app.MapGet(prefix + "/pr-feedback", async (string repo, int pr, string? since, string? revision, int? offset, CancellationToken ct) =>

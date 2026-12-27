@@ -820,10 +820,20 @@ public sealed class ArchiveCleanupTests : IDisposable {
 
     [Fact]
     public void ScratchInventoryMarksUnverifiedContentIncomplete() {
-        var store = new ScratchCleanupStore(ScratchSettings());
-        var ticket = store.Allocate();
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var ticket = store.Allocate(owner, Guid.NewGuid());
         Directory.CreateDirectory(Path.Combine(ticket.Path, ".git"));
-        var result = store.Inventory(DateTimeOffset.UtcNow.AddDays(10), default);
+        var result = store.Inventory(DateTimeOffset.UtcNow, default);
+        settings.Scratch.Latest = result;
+        var item = Assert.Single(store.Page(owner, null, default).Items);
+        Assert.Null(item.Reason);
+        Assert.Equal("git-checkout-present", item.MeasurementIssue);
+        Assert.Contains("Keep the checkout", item.Next);
+        Assert.Empty(store.Page(new("codex", Guid.NewGuid()), null, default).Items);
+        Assert.Equal("allocated", store.Apply(ticket.Id, "status", owner).State);
+        result = store.Inventory(DateTimeOffset.UtcNow.AddDays(10), default);
         Assert.Equal(1, result.Summary!.Incomplete);
         Assert.Equal(0, result.Summary.Review);
         Assert.Null(Assert.Single(result.Items).Bytes);

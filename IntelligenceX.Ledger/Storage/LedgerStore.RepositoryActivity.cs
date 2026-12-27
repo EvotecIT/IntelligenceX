@@ -107,13 +107,15 @@ public sealed partial class LedgerStore {
               AND (activity IS NULL OR activity<@workingCutoff)
             """, row => row.GetString(0), args, cancellationToken: token);
         coverage.AddRange(freshness.Order(StringComparer.Ordinal));
-        var missing = await db.ExecuteScalarAsync("""
-            SELECT EXISTS(SELECT 1 FROM session_status s JOIN items i ON i.id=s.item
+        var missing = await db.QueryAsListAsync("""
+            SELECT DISTINCT s.machine FROM session_status s JOIN items i ON i.id=s.item
               LEFT JOIN repository_sessions r ON r.item=s.item WHERE r.item IS NULL
               AND ((s.open=1 AND s.archived=0)
-                OR julianday(json_extract(i.json,'$.session.lastActivityAtUtc'))>=julianday(@cutoff)))
-            """, args, token);
-        if (Convert.ToInt32(missing) != 0) coverage.Add("repository-metadata-missing");
+                OR julianday(json_extract(i.json,'$.session.lastActivityAtUtc'))>=julianday(@cutoff))
+            ORDER BY 1 LIMIT 32
+            """, row => row.IsDBNull(0) ? "" : row.GetString(0), args, cancellationToken: token);
+        if (missing.Count > 0) coverage.Add("repository-metadata-missing");
+        coverage.AddRange(missing.Where(machine => machine.Length > 0).Select(machine => "repository-metadata-missing:" + machine));
         var worktrees = RepositoryOverlapEvaluator.GroupWorktrees(sessions);
         if (worktrees.Any(worktree => worktree.Files is null)) coverage.Add("changed-files-unknown");
         if (worktrees.Any(worktree => worktree.GitState != "observed")) coverage.Add("git-unavailable-or-partial");

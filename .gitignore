@@ -384,6 +384,7 @@ build/*
 !Build/project.build.json
 !Build/Build-Workspace.ps1
 !Build/Publish-LedgerAgent.ps1
+!Build/Test-LedgerUpgrade.py
 !Build/Chat/
 !Build/Chat/**
 !Build/Internal/

@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 namespace IntelligenceX.Telemetry.GitHub;
 
 internal sealed record GitHubActionsJob(long RunId, string Name, string Status, string? RunnerName,
-    string[] Labels, DateTimeOffset ObservedAtUtc);
+    string[] Labels, DateTimeOffset ObservedAtUtc, GitHubJobTiming Timing);
 
 internal sealed record GitHubRunnerInventory(string State, DateTimeOffset ObservedAtUtc,
     int? OnlineBusy = null, int? OnlineIdle = null, int? Offline = null, int? Unknown = null);
@@ -33,7 +33,7 @@ public sealed partial class GitHubDashboardService {
         if (job.GetProperty("id").GetInt64() != jobId) throw new InvalidOperationException("GitHub returned a different job.");
         var labels = ActionsLabels(job.GetProperty("labels"));
         return new(job.GetProperty("run_id").GetInt64(), ReadString(job, "name"), ReadString(job, "status"),
-            NormalizeOptional(ReadString(job, "runner_name")), labels, DateTimeOffset.UtcNow);
+            NormalizeOptional(ReadString(job, "runner_name")), labels, DateTimeOffset.UtcNow, JobTiming(job));
     }
 
     /// <summary>Counts label matches in one inventory. Runner groups and workflow eligibility are outside this read.</summary>

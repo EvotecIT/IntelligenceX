@@ -20,6 +20,9 @@ Use these as the main entrypoints:
     - `-PublishNuget` forwards to `powerforge release --publish-nuget`, which pushes staged `.nupkg` files to the configured NuGet feed
     - `-Publish` enables both
   - `Frontend host` is no longer silently rerouted through a fallback path; use the advanced helpers directly until the unified config models that release flow
+- `Test-LedgerUpgrade.py`
+  - run `python Build/Test-LedgerUpgrade.py <previous-dll> <candidate-dll> <new-scratch-child>` with both builds and their runtime files available
+  - exercises loopback-only service restarts with five simulated hosts and a retained request. Use a previous build with provider blocker support. The candidate must support ask recovery and the doctor command. Dispose of the isolated state with the scratch directory.
 - `Publish-LedgerAgent.ps1`
   - one platform kit for the Ledger reporter and service with the agent service, its MCP server and the native inbox hook
   - setup steps: `InternalDocs/ledger-agent-setup.md`
