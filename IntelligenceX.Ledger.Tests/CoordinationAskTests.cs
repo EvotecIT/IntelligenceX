@@ -669,6 +669,7 @@ public sealed partial class CoordinationAskTests {
         var engine = new CoordinationEngine(state, Now);
         const string id = "paused-review";
         Complete(engine, state, id, uncertain: true);
+        state.ResultOutbox[id] = state.ResultOutbox[id] with { EvidenceRef = "direct-send-uncertain" };
         var op = new CoordinationPrincipal("reviewer", "operator", "unused", ["sample"]);
         var original = state.Goals["ask-" + id];
         var held = engine.SetGoal(original with { Paused = true }, op, original.Revision);
@@ -687,6 +688,32 @@ public sealed partial class CoordinationAskTests {
         var stopped = engine.SetGoal(held with { Stopped = true }, op, held.Revision);
         Assert.Throws<CoordinationConflictException>(() =>
             engine.ClosePausedUnverified(id, command with { GoalRevision = stopped.Revision }, op));
+    }
+
+    [Theory]
+    [InlineData("codex-queued-not-resumed")]
+    [InlineData("codex-queued-resumed")]
+    [InlineData("codex-steer-turn")]
+    [InlineData("claude-hook-prompt")]
+    [InlineData("delivery-interrupted")]
+    [InlineData("codex-delivery-unresolved")]
+    public void PausedReviewPreservesOutstandingNativePickup(string evidence) {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        const string id = "native-pending";
+        Complete(engine, state, id, uncertain: true);
+        var result = state.ResultOutbox[id] = state.ResultOutbox[id] with { EvidenceRef = evidence };
+        var op = new CoordinationPrincipal("reviewer", "operator", "unused", ["sample"]);
+        var original = state.Goals["ask-" + id];
+        var held = engine.SetGoal(original with { Paused = true }, op, original.Revision);
+        var command = new PausedDisposition(held.Id, held.Revision,
+            new(result.Generation, result.ResultRef, result.AttemptId!, "review-42"));
+        Assert.Throws<CoordinationConflictException>(() => engine.ClosePausedUnverified(id, command, op));
+        Assert.Equal(result, state.ResultOutbox[id]);
+        var recorded = engine.RecordResultDelivery(id, result.Generation,
+            new(result.AttemptId!, "submitted", "native-turn-seen"), PcHost);
+        Assert.NotNull(recorded.ConsumedAtUtc);
+        Assert.Equal(held, state.Goals[held.Id]);
     }
 
     [Theory]

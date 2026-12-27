@@ -285,8 +285,10 @@ retired ask under a paused goal, use
 `review-result close-paused --config <operator-client.json> --request <id> --review <reference>`.
 Check the result, destination and goal revision before repeating with
 `--apply <digest>`. This records a negative disposition and keeps the pause,
-retention controls and original attempt intact. Stopped goals, dependencies
-and open questions still block closure. A writer that lacks the
+retention controls and original attempt intact. Use it for old direct sends.
+Native queue, steer and hook handoffs or interrupted sends stay open for late
+pickup. Stopped goals, dependencies and open questions still block closure.
+A writer that lacks the
 `close-paused-unverified` capability cannot perform the operation.
 Use a private review identifier without message text or credentials.
 

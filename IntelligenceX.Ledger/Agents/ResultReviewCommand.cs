@@ -1,5 +1,6 @@
 using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
+using IntelligenceX.Ledger.Coordination;
 
 namespace IntelligenceX.Ledger.Agents;
 
@@ -84,7 +85,7 @@ internal static class ResultReviewCommand {
         if (view.Result is not { State: "uncertain", ConsumedAtUtc: null, AttemptId: { } attempt } result ||
             view.Retirement?.CompletedAtUtc == null || string.IsNullOrWhiteSpace(review)) return Held();
         var goal = await client.GoalAsync(view.Work.Request.GoalId, token);
-        if (!goal.Paused || goal.Stopped) return Held();
+        if (!goal.Paused || goal.Stopped || CoordinationEngine.PendingNativePickup(result)) return Held();
         var command = new PausedDisposition(goal.Id, goal.Revision, new(result.Generation, result.ResultRef, attempt, review));
         if (!Approve(new { action = "close-paused", id, result.ReturnTo.SessionId, command,
             warning = "The writer rechecks dependencies and open questions on apply and may refuse closure." }, digest)) return 0;

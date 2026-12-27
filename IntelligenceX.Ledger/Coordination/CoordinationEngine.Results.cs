@@ -20,6 +20,17 @@ public sealed partial class CoordinationEngine {
         state.ResultOutbox.GetValueOrDefault(work.Request.Id) is { State: Unverified, ConsumedAtUtc: null } &&
         state.Retirements.GetValueOrDefault(work.Request.Id)?.CompletedAtUtc is not null;
 
+    private static bool NativeHandoff(string? evidence) => evidence == "claude-hook-prompt" ||
+        evidence?.StartsWith("codex-queued-", StringComparison.Ordinal) == true ||
+        evidence?.StartsWith("codex-steer-", StringComparison.Ordinal) == true;
+
+    // A paused operator review must leave outstanding queue and hook receipts reconcilable.
+    // An interrupted send can have reached the same native transport without recording its receipt.
+    internal static bool PendingNativePickup(CoordinationResultOutbox result) =>
+        NativeHandoff(result.EvidenceRef) || result.EvidenceRef is null or "delivery-interrupted" or "codex-delivery-unresolved" ||
+        result.AttemptId?.StartsWith("hook-", StringComparison.Ordinal) == true ||
+        result.AttemptId?.StartsWith("pickup-", StringComparison.Ordinal) == true;
+
     internal CoordinationResultOutbox ClosePausedUnverified(string id, PausedDisposition command, CoordinationPrincipal caller) {
         Require(caller.Role == "operator", "disposition-role-denied");
         Require(command.Review is not null && state.Work.TryGetValue(id, out var work) &&
@@ -45,7 +56,8 @@ public sealed partial class CoordinationEngine {
             Require(result.HeldOn == command.ReviewRef, "disposition-conflict");
             return result;
         }
-        Require((pausedReview || RetentionAllowed(work)) && state.Retirements.GetValueOrDefault(id)?.CompletedAtUtc is not null &&
+        Require((pausedReview ? !PendingNativePickup(result) : RetentionAllowed(work)) &&
+            state.Retirements.GetValueOrDefault(id)?.CompletedAtUtc is not null &&
             !state.Work.Values.Any(other => other.Request.Dependencies.Contains(id) ||
                 other.Request.Checkpoint.PredecessorRequest == id || other.Request.ReturnTo?.ParentRequestId == id) &&
             !state.Questions.Values.Any(q => q.RequestId == id && q.State == "asked" && q.Kind == "question"),
@@ -116,9 +128,7 @@ public sealed partial class CoordinationEngine {
             result.AttemptId == receipt.AttemptId && result.EvidenceRef == receipt.EvidenceRef) return result;
         // Old hosts can replay acknowledgements after a writer upgrade. Only native pickup
         // settles a queued, steered or attached result. Keep its original attempt for recovery.
-        if (receipt.Stage == "submitted" && (receipt.EvidenceRef == "claude-hook-prompt" ||
-            receipt.EvidenceRef.StartsWith("codex-queued-", StringComparison.Ordinal) ||
-            receipt.EvidenceRef.StartsWith("codex-steer-", StringComparison.Ordinal)))
+        if (receipt.Stage == "submitted" && NativeHandoff(receipt.EvidenceRef))
             receipt = receipt with { Stage = "uncertain" };
         if (result.EvidenceRef == receipt.EvidenceRef &&
             (receipt.Stage == "held" && result.State == "held" ||
@@ -144,9 +154,7 @@ public sealed partial class CoordinationEngine {
         Note(id, "result-" + receipt.Stage, caller.Id, generation, receipt.EvidenceRef);
         // A result queued into the asker's own Codex thread waits there for its next turn; a notice about it would only be
         // queued behind it, so none is sent.
-        if (result.State == "uncertain" && receipt.EvidenceRef != "claude-hook-prompt" &&
-            receipt.EvidenceRef?.StartsWith("codex-steer-", StringComparison.Ordinal) != true &&
-            receipt.EvidenceRef?.StartsWith("codex-queued-", StringComparison.Ordinal) != true)
+        if (result.State == "uncertain" && !NativeHandoff(receipt.EvidenceRef))
             NoticeUncertainResult(id);
         if (result.ConsumedAtUtc is not null) Schedule();
         return result;
