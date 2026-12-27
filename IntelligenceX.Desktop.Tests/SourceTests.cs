@@ -36,7 +36,9 @@ public class SourceTests {
         var work = new LedgerWorkView(Now, 1, [new("desk", "healthy", Now, null, []), new("builder", "reporter-silent", Now.AddDays(-2), null, [])], [],
             [Row("working", "active", id), Row("stuck", "wait-review", Guid.NewGuid()), Row("stuck", "unknown", Guid.NewGuid()), Row("idle", "idle", Guid.NewGuid()) with { Open = true }, Row("idle", "idle", Guid.NewGuid()) with { Open = true }], [], false) { OpenCount = 10 };
         var card = new OwnerCard("topic:one", "1", "Keep the export?", "contoso/reports", "question", "waiting", "It has two users.", "https://example.com/1", Now, null, null, 0, 0) { Answers = ["Yes"] };
-        var dashboard = new OwnerDashboard(Now, Now, [], true, [card], [], [], new() { ["waitingOnOwner"] = 57 });
+        var dashboard = new OwnerDashboard(Now, Now, [], true,
+            [card, card with { Id = "topic:two", Merged = true }, card with { Id = "topic:three", Receipt = "answered" },
+                card with { Id = "topic:four", Receipt = "snoozed" }], [], [], new() { ["waitingOnOwner"] = 57 });
         var budget = new BudgetStatus([], 0) { Accounts = [new("codex", "test", Now) { Machine = "builder", UsedPercent = 51, WindowMinutes = 10080 },
             new("claude", "test", Now) { Machine = "desk", UsedPercent = 20, ShortUsedPercent = 80, ShortResetsAtUtc = Now.AddHours(1) },
             new("copilot", "test", Now) { Machine = "desk", UsedPercent = 90, ResetsAtUtc = Now.AddMinutes(-5), ShortUsedPercent = 50, ShortResetsAtUtc = Now.AddHours(1) }] };

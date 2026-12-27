@@ -5,18 +5,40 @@ namespace IntelligenceX.Desktop.Sources;
 
 /// <summary>What a Ledger adds: the other machines, decisions waiting on the person, and account usage. Read only.</summary>
 internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine) : PolledSource(TimeSpan.FromSeconds(60)) {
+    private LedgerWorkView? _work;
+    private OwnerDashboard? _dashboard;
+    private BudgetStatus? _budget;
+
     protected override async Task<DeskPart> ReadAsync(CancellationToken token) {
         var work = client.WorkAsync(token, verdict: null, limit: 200, includeOpen: true);
         var dashboard = client.OwnerDashboardAsync(token: token);
         var budget = client.BudgetStatusAsync(token);
-        await Task.WhenAll(work, dashboard, budget).ConfigureAwait(false);
-        return Project(await work, await dashboard, await budget, thisMachine);
+        try { await Task.WhenAll(work, dashboard, budget).ConfigureAwait(false); }
+        catch (Exception) when (!token.IsCancellationRequested) {
+            if (!work.IsCompletedSuccessfully && !dashboard.IsCompletedSuccessfully && !budget.IsCompletedSuccessfully) throw;
+        }
+        token.ThrowIfCancellationRequested();
+        var missing = new List<string>();
+        if (work.IsCompletedSuccessfully) _work = await work;
+        else missing.Add("work and machines");
+        if (dashboard.IsCompletedSuccessfully) _dashboard = await dashboard;
+        else missing.Add("decisions");
+        if (budget.IsCompletedSuccessfully) _budget = await budget;
+        else missing.Add("limits");
+        var now = DateTimeOffset.UtcNow;
+        var part = Project(_work ?? new(now, 0, [], [], [], [], false),
+            _dashboard ?? new(now, null, [], false, [], [], [], []), _budget ?? new([], 0), thisMachine);
+        return part with {
+            Problem = missing.Count == 0 ? null : "Ledger couldn't refresh " + string.Join(", ", missing) + ". Previous values may be shown.",
+            Limits = budget.IsCompletedSuccessfully ? part.Limits : part.Limits.Select(Readings.Missing).ToArray()
+        };
     }
 
     internal static DeskPart Project(LedgerWorkView work, OwnerDashboard dashboard, BudgetStatus budget, string? thisMachine) {
         var sessions = work.Items.Where(row => row.Item.Kind == "session" && row.Item.Session?.Archived != true).ToArray();
         var signIns = work.Items.Where(row => row.Item is { Kind: "sign-in", Verdict: "needs-you" }).Select(row => row.Item).ToArray();
         // The dashboard sends a short list and the full count beside it.
+        var decisions = dashboard.Attention.Where(c => c.WaitingOnOwner).ToArray();
         var waiting = dashboard.Metrics.GetValueOrDefault("waitingOnOwner");
         return new() {
             Work = sessions.Select(row => new WorkItem(SessionKey(row.Item), Providers.Name(row.Item.Provider), row.Item.Verdict == "working") {
@@ -24,8 +46,8 @@ internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine)
             }).ToArray(),
             // The open sessions come beside the current work, and only they are part of the count.
             IdleNotListed = Math.Max(0, (work.OpenCount ?? 0) - sessions.Count(row => row.Open)),
-            Needs = [.. signIns.Select(SignIn), .. sessions.Select(Session).OfType<NeedItem>(), .. dashboard.Attention.Select(Card)],
-            NeedsNotListed = Math.Max(0, waiting - dashboard.Attention.Length),
+            Needs = [.. signIns.Select(SignIn), .. sessions.Select(Session).OfType<NeedItem>(), .. decisions.Select(Card)],
+            NeedsNotListed = Math.Max(0, waiting - decisions.Length),
             Limits = budget.Accounts.Select(account => Limit(account, thisMachine, work.AsOfUtc)).ToArray(),
             Machines = work.Machines.Select(machine => new MachineItem(machine.Id,
                 machine.State != "healthy" ? MachineHealth.Warn : signIns.Any(item => item.MachineId == machine.Id) ? MachineHealth.Bad : MachineHealth.Good) {

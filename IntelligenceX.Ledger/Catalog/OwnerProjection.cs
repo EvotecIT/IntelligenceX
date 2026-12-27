@@ -37,8 +37,10 @@ internal static class OwnerProjection {
             .Concat((discussions ?? []).Select(WithReceipt)).ToArray();
         var urls = explicitTopics.Where(c => Match(c.Repo) && !OwnerTopics.Terminal(c) && c.Url != null && OwnerTopics.Attention(c))
             .Select(c => c.Url).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var active = explicitTopics.Where(c => Match(c.Repo) && c.Status == "active" && c.Url != null)
+            .Select(c => c.Url).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var board = catalog.Tasks.Where(t => Match(t.Repo) && t.Verdict != V.Archived).Select(Board)
-            .Where(c => !urls.Contains(c.Url))
+            .Where(c => !urls.Contains(c.Url) && (c.Status != V.DoneClosable || !active.Contains(c.Url) || c.Id == id))
             .Select(WithReceipt);
         var all = explicitTopics.Where(c => Match(c.Repo)).Concat(board).Select(c => OwnerTopics.Current(c, now))
             .OrderByDescending(c => c.UpdatedAtUtc).ThenBy(c => c.Id, StringComparer.Ordinal).ToArray();
@@ -61,7 +63,7 @@ internal static class OwnerProjection {
         var metrics = new Dictionary<string, int> {
             ["staleGoals"] = roadmap.Count(StaleGoal),
             ["milestonesMissingEvidence"] = roadmap.Count(MissingEvidence),
-            ["waitingOnOwner"] = attention.Count(c => !c.Merged && c.Receipt is null or "displayed"),
+            ["waitingOnOwner"] = attention.Count(c => c.WaitingOnOwner),
             ["waitingAfterMerge"] = attention.Count(c => c.Merged),
             ["activeTopics"] = all.Count(c => c.Status == "active"),
             ["needsReplacement"] = all.Count(c => c.Status == V.NeedsReplacement),

@@ -135,7 +135,7 @@ internal static class LeaseEndpoints {
             await store.IngestAsync([value], now, ct, journal: false);
             return Results.Ok(new { ok = true });
         });
-        app.MapPost(api + "/reporters/health", async (ReporterHealth value, CancellationToken ct) => {
+        app.MapPost(api + "/reporters/health", async (ReporterHealth value, HttpContext http, CancellationToken ct) => {
             var now = DateTimeOffset.UtcNow;
             if (value is null || !settings.ExpectedReporters.TryGetValue(value.MachineId ?? "", out var reporters) ||
                 !reporters.Contains(value.ReporterId) || !LedgerStore.LeaseKey(value.SourceVersion) ||
@@ -148,6 +148,8 @@ internal static class LeaseEndpoints {
                 return Results.BadRequest(new { error = "invalid-health" });
             if (!ValidProbe(value.Probe, now)) value = value with { Probe = new("unavailable", "invalid-source-data") { ObservedAtUtc = now } };
             await store.UpdateReporterHealthAsync(value, ct);
+            if (ComponentBuild.Read(http.Request.Headers[ComponentBuild.Header].FirstOrDefault(), now) is { } build)
+                coordination?.RecordReporter(value.MachineId!, build);
             var policy = await store.ReadPolicyAsync(ct);
             return Results.Ok(new ReporterHealthReceipt(true, policy.Revision, policy.Session));
         });

@@ -4,6 +4,31 @@ using static IntelligenceX.Ledger.Coordination.CoordinationValidation;
 namespace IntelligenceX.Ledger.Coordination;
 
 public sealed partial class CoordinationEngine {
+    internal const string Unverified = "closed-unverified";
+
+    /// <summary>Retain an explicit negative disposition without manufacturing delivery, acceptance or consumption.
+    /// The original attempt stays fenced. Only ordinary retention may move the record to the archive.</summary>
+    internal CoordinationResultOutbox CloseUnverified(string id, UnverifiedDisposition command, CoordinationPrincipal caller) {
+        Require(caller.Role == "operator", "disposition-role-denied");
+        var result = Result(id, command.Generation);
+        var work = state.Work[id];
+        Require(IsAsk(work) && Terminal.Contains(work.State) && result.State is "uncertain" or Unverified && result.ConsumedAtUtc is null &&
+            result.ResultRef == command.ResultRef && Id(command.AttemptId) && result.AttemptId == command.AttemptId &&
+            Id(command.ReviewRef) && work.Stages?.ContainsKey("accepted") != true, "disposition-conflict");
+        if (result.State == Unverified) {
+            Require(result.HeldOn == command.ReviewRef, "disposition-conflict");
+            return result;
+        }
+        Require(DeliveryAllowed(work) && state.Retirements.GetValueOrDefault(id)?.CompletedAtUtc is not null &&
+            !state.Work.Values.Any(other => other.Request.Dependencies.Contains(id) ||
+                other.Request.Checkpoint.PredecessorRequest == id || other.Request.ReturnTo?.ParentRequestId == id) &&
+            !state.Questions.Values.Any(q => q.RequestId == id && q.State == "asked" && q.Kind == "question"),
+            "disposition-protected");
+        state.ResultOutbox[id] = result = result with { State = Unverified, HeldOn = command.ReviewRef };
+        Put(work, Unverified, caller.Id, command.ReviewRef);
+        return result;
+    }
+
     private CoordinationResultOutbox Result(string id, long generation) {
         Require(state.ResultOutbox.TryGetValue(id, out var result) && result.Generation == generation &&
             state.Work.TryGetValue(id, out var work) && work.Generation == generation &&

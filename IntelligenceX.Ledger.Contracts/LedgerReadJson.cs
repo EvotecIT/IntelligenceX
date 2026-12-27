@@ -99,6 +99,7 @@ namespace IntelligenceX.Ledger.Contracts;
 [JsonSerializable(typeof(CoordinationResultOutbox[]))]
 [JsonSerializable(typeof(CoordinationDeliveryIntent))]
 [JsonSerializable(typeof(CoordinationDeliveryCommand))]
+[JsonSerializable(typeof(UnverifiedDisposition))]
 [JsonSerializable(typeof(CoordinationConsumption))]
 [JsonSerializable(typeof(CoordinationRetirement))]
 [JsonSerializable(typeof(CoordinationRetirement[]))]

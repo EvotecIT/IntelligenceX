@@ -17,6 +17,17 @@ public sealed class OwnerLifecycleTests : IDisposable {
     private static readonly WorkReconcileView Empty = new(Now, Now, [], [], [], false);
 
     [Fact]
+    public void ActiveTopicSupersedesClosableDuplicateWithoutHidingDecisions() {
+        const string url = "https://github.com/org/project/issues/7";
+        var task = new TaskVerdictRow { Id = "board:1", Title = "Review", Repo = "org/project", Source = "board",
+            Verdict = TaskVerdicts.DoneClosable, Reason = "done", UpdatedAtUtc = Now, Url = url };
+        var active = new OwnerCard("topic:feature", "1", "Feature", "org/project", "task", "active", "testing", url, Now, null, null, 0, 0);
+        OwnerDashboard Build(TaskVerdictRow row) => OwnerProjection.Build(Empty with { Tasks = [row] }, [active], Now, null, []);
+        Assert.Equal(0, Build(task).Metrics["pendingVerification"]);
+        Assert.True(Assert.Single(Build(task with { Verdict = TaskVerdicts.WaitingOnYou }).Attention).WaitingOnOwner);
+    }
+
+    [Fact]
     public void CoverageGapsAreBoundedWithinTheDashboardEnvelope() {
         var catalog = Empty with { Coverage = Enumerable.Repeat(new string('界', 160), 3000).ToArray() };
         var view = OwnerProjection.Build(catalog, [], Now, null, []);

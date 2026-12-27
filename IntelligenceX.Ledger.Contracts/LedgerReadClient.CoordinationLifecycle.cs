@@ -3,6 +3,10 @@ using System.Text.Json.Serialization.Metadata;
 namespace IntelligenceX.Ledger.Contracts;
 
 public sealed partial class LedgerReadClient {
+    /// <summary>Operator review of a single retired ask. This never acknowledges its result.</summary>
+    public Task<CoordinationResultOutbox> CloseUnverifiedAsync(string id, UnverifiedDisposition command, CancellationToken token = default) =>
+        ResultCommandAsync(id, "close-unverified", command, LedgerReadJson.Default.UnverifiedDisposition, token);
+
     public Task<CoordinationWork> RerouteAsync(string id, ProviderReroute command, CancellationToken token = default) =>
         PostAsync("requests/" + Uri.EscapeDataString(id) + "/reroute", command,
             LedgerReadJson.Default.ProviderReroute, LedgerReadJson.Default.CoordinationWork, token);
@@ -95,3 +99,6 @@ public sealed partial class LedgerReadClient {
         JsonTypeInfo<T> type, CancellationToken token) => PostAsync("requests/" + Uri.EscapeDataString(id) + "/result/" + action,
             command, type, LedgerReadJson.Default.CoordinationResultOutbox, token);
 }
+
+/// <summary>Operator's exact historical review, conditional on the original delivery attempt.</summary>
+public sealed record UnverifiedDisposition(long Generation, string ResultRef, string AttemptId, string ReviewRef);

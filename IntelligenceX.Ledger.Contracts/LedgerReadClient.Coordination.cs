@@ -113,7 +113,10 @@ public sealed partial class LedgerReadClient {
         using var content = new ByteArrayContent(bytes);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var message = new HttpRequestMessage(HttpMethod.Post, "api/coordination/v1/" + route) { Content = content };
-        if (buildId.HasValue) message.Headers.Add("X-Ledger-Version", buildId.Value.ToString("N"));
+        if (buildId.HasValue) {
+            message.Headers.Add("X-Ledger-Version", buildId.Value.ToString("N"));
+            message.Headers.Add(ComponentBuild.Header, ComponentBuild.Describe());
+        }
         using var response = await SendAsync(_commands, message, deadline.Token).ConfigureAwait(false);
         if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
             await ThrowCommandRejectionAsync(response, deadline.Token).ConfigureAwait(false);

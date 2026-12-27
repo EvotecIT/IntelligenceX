@@ -5,14 +5,15 @@ namespace IntelligenceX.Ledger.Coordination;
 
 public sealed partial class CoordinationStore {
     private readonly DateTimeOffset _monitoringSince = DateTimeOffset.UtcNow;
-    private readonly ConcurrentDictionary<string, (DateTimeOffset Last, int? Gap, string? Version)> _pulses = new();
+    private readonly ConcurrentDictionary<string, (DateTimeOffset Last, int? Gap, string? Version, ComponentBuild? Build)> _pulses = new();
     private readonly ConcurrentDictionary<(string, string), (long Hits, long Misses, long Conflicts)> _lookups = new();
 
-    internal void RecordPulse(string machine, DateTimeOffset at, string? version) {
+    internal void RecordPulse(string machine, DateTimeOffset at, string? version, string? build = null) {
         if (version is not { Length: > 0 and <= 80 } || !version.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '+' or '-'))
             version = null;
-        _pulses.AddOrUpdate(machine, (at, null, version), (_, last) => at <= last.Last ? last :
-            (at, Math.Max(last.Gap ?? 0, Seconds(at - last.Last)), version));
+        var observed = ComponentBuild.Read(build, at);
+        _pulses.AddOrUpdate(machine, (at, null, version, observed), (_, last) => at <= last.Last ? last :
+            (at, Math.Max(last.Gap ?? 0, Seconds(at - last.Last)), version, observed));
     }
 
     private void RecordLookup(string project, string caller, int matches) {
@@ -29,11 +30,12 @@ public sealed partial class CoordinationStore {
 
     private static int Seconds(TimeSpan value) => (int)Math.Clamp(Math.Ceiling(value.TotalSeconds), 0, int.MaxValue);
 
-    internal Task<FleetDashboard> DashboardAsync(CoordinationPrincipal caller, string project, DateTimeOffset now,
-        Func<string, string> reporter, CancellationToken token) {
+    internal async Task<FleetDashboard> DashboardAsync(CoordinationPrincipal caller, string project, DateTimeOffset now,
+        Func<string, string> reporter, CancellationToken token, bool diagnose = false, string? request = null, long after = 0) {
         var scope = FeedProject(caller, project);
         var key = caller.ProjectKey(project);
-        return ReadAsync(state => {
+        var catalog = diagnose ? await CatalogEvidenceAsync(scope, token) : default;
+        return await ReadAsync(state => {
             var engine = new CoordinationEngine(state, now, configuredPrincipals) {
                 RepositoryAliases = caller.RepositoryAliases, ExplicitRepositoryProjects = caller.ExplicitRepositoryProjects,
                 RepositoryCatalogAvailable = caller.RepositoryCatalogAvailable
@@ -47,7 +49,10 @@ public sealed partial class CoordinationStore {
                 return new FleetNode(m.Id, status.State, reporter(m.Id), status.CreatableProviders,
                     m.Fresh ? host?.LoadHold : null, m.Used.AgentSlots, m.Capacity.AgentSlots, m.Used.BuildSlots,
                     m.Capacity.BuildSlots, host is null ? null : Seconds(now - host.ObservedAtUtc), pulse.Gap,
-                    status.Scratch?.Pending, pulse.Version, m.Capacity.Enabled);
+                    status.Scratch?.Pending, pulse.Version, m.Capacity.Enabled) {
+                        AgentBuild = pulse.Build, ReporterBuild = _reporters.GetValueOrDefault(m.Id),
+                        ProviderBlocks = m.Fresh ? host?.ProviderBlocks : null, Cleanup = status.Scratch
+                    };
             }).OrderBy(m => m.Id, StringComparer.Ordinal).ToArray();
             var work = state.Work.Values.Where(w => (caller.Role == "operator" || w.Requester == caller.Id) &&
                 caller.ProjectKey(w.Request.Checkpoint.Project) == key).ToArray();
@@ -66,8 +71,10 @@ public sealed partial class CoordinationStore {
                 usage.Sum(u => (decimal)u.OutputTokens),
                 usage.Where(u => u.Kind == "wake").Sum(u => (decimal)u.TotalTokens), work.Count(w => w.Reroute is not null),
                 waits.Length == 0 ? null : waits[(int)Math.Ceiling(waits.Length * 0.95) - 1], oldest,
-                work.Count(w => state.ResultOutbox.GetValueOrDefault(w.Request.Id) is { ConsumedAtUtc: null }),
-                questions.Hits, questions.Misses, questions.Conflicts, _monitoringSince);
+                work.Count(w => state.ResultOutbox.GetValueOrDefault(w.Request.Id) is { ConsumedAtUtc: null, State: not CoordinationEngine.Unverified }),
+                questions.Hits, questions.Misses, questions.Conflicts, _monitoringSince) {
+                    Diagnosis = diagnose ? Diagnose(state, work, now, request, after, catalog) : null
+                };
         }, token);
     }
 }

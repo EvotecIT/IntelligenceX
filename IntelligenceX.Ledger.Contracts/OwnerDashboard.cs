@@ -28,6 +28,10 @@ public sealed record OwnerCard(string Id, string Revision, string Title, string 
     /// The card stays listed after open requests and is not counted as waiting. Worked out for each read, never stored.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Merged { get; init; }
+    /// <summary>Whether this attention row contributes to the owner's waiting count.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool WaitingOnOwner => Status == "waiting" && Kind is "decision" or "question" or "acceptance" &&
+        !Merged && Receipt is null or "displayed";
     public string[] Steps { get; init; } = [];
     public string[] Evidence { get; init; } = [];
 }

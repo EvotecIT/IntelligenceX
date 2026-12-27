@@ -61,7 +61,7 @@ internal static partial class CoordinationEndpoints {
                     CoordinationValidation.Id(sessionId), "invalid-delivery-recipient");
                 var page = state.ResultOutbox.Values.Where(result =>
                     state.Work.TryGetValue(result.RequestId, out var work) && ResultVisible(result, work, caller) &&
-                    (caller.Role != "host" || engine.DeliveryAllowed(work)) && work.Order > Math.Max(0, afterOrder ?? 0) && result.ConsumedAtUtc is null &&
+                    (caller.Role != "host" || engine.DeliveryAllowed(work)) && work.Order > Math.Max(0, afterOrder ?? 0) && result.ConsumedAtUtc is null && result.State != CoordinationEngine.Unverified &&
                     (!filtered || result.ReturnTo.MachineId == caller.MachineId && result.ReturnTo.Provider == provider &&
                         CoordinationSessions.Same(provider!, result.ReturnTo.SessionId, sessionId) && result.State is "intent" or "held"))
                     .OrderBy(result => state.Work[result.RequestId].Order).Take(17).ToArray();
@@ -77,6 +77,9 @@ internal static partial class CoordinationEndpoints {
         app.MapPost(Prefix + "/requests/{id}/result/receipts", async (string id, CoordinationDeliveryCommand command,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
                 engine.RecordResultDelivery(id, command.Generation, command.Receipt, Caller(http)), DateTimeOffset.UtcNow, ct)));
+        app.MapPost(Prefix + "/requests/{id}/result/close-unverified", async (string id, UnverifiedDisposition command,
+            HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
+                engine.CloseUnverified(id, command, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/{id}/result/consume", async (string id, CoordinationConsumption command,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
                 engine.ConsumeResult(id, command.Generation, command.ResultRef, command.Candidate, Caller(http)), DateTimeOffset.UtcNow, ct)));

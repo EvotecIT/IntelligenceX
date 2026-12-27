@@ -617,18 +617,47 @@ public sealed partial class CoordinationAskTests {
     }
 
     /// <summary>Runs an ask to a delivered result and a retired helper, as the two hosts do.</summary>
-    internal static void Complete(CoordinationEngine engine, CoordinationState state, string id) {
+    internal static void Complete(CoordinationEngine engine, CoordinationState state, string id, bool uncertain = false) {
         var work = engine.Ask(Ask(id), Sessions);
         var receipt = StartHelper(engine, work, "thread-" + id);
         engine.Receipt(id, "terminal", receipt with { ResultRef = "result-" + id, Succeeded = true, ExclusionVerified = true }, MacHost);
         engine.ObserveWorker(new("codex-requester-thread", "pc", "codex", true, null, Now, "requester-thread", BootId: "boot"), PcHost);
         engine.BeginResultDelivery(id, work.Generation, "deliver-" + id, PcHost);
-        engine.RecordResultDelivery(id, work.Generation, new("deliver-" + id, "submitted", "codex-turn"), PcHost);
+        engine.RecordResultDelivery(id, work.Generation, new("deliver-" + id, uncertain ? "uncertain" : "submitted", uncertain ? "codex-queued-not-resumed" : "codex-turn"), PcHost);
         engine.RecordUsage(id, new("worker", "codex", "gpt-6", 10, 0, 1, 11, "mac", Now), MacHost);
         var binding = state.Bindings[id];
         foreach (var stage in new[] { "processes-released", "descendants-resolved", "archived", "source-preserved", "workspace-released", "verified" })
             engine.Retire(new(binding, stage, stage + "-" + id, Dirty: stage is not ("source-preserved" or "workspace-released" or "verified"),
                 Unpublished: stage is not ("source-preserved" or "workspace-released" or "verified")), MacHost);
+    }
+
+    [Fact]
+    public void OnlyReviewedRetiredAttemptsCanAgeOutWithoutAcknowledgement() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        const string id = "unverified";
+        Complete(engine, state, id, uncertain: true);
+        var op = new CoordinationPrincipal("reviewer", "operator", "unused", ["sample"]);
+        var review = new UnverifiedDisposition(state.Work[id].Generation, "result-" + id, "deliver-" + id, "review-42");
+        Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review, Sessions));
+        Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review with { AttemptId = "changed" }, op));
+        var retirement = state.Retirements[id];
+        state.Retirements[id] = retirement with { CompletedAtUtc = null };
+        Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review, op));
+        state.Retirements[id] = retirement;
+        engine.CloseUnverified(id, review, op);
+        Assert.Null(engine.CloseUnverified(id, review, op).ConsumedAtUtc);
+        Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review with { ReviewRef = "other" }, op));
+        Assert.Throws<CoordinationConflictException>(() => engine.RecordResultDelivery(id, review.Generation,
+            new(review.AttemptId, "not-submitted", "late"), PcHost));
+        Assert.Throws<CoordinationConflictException>(() => engine.BeginResultDelivery(id, review.Generation, "replacement", PcHost));
+        Assert.Empty(engine.Archived);
+        var later = new CoordinationEngine(state, Now.AddDays(state.Policy.RetainFinishedDays + 1));
+        later.Schedule();
+        var archived = Assert.Single(later.Archived);
+        Assert.Null(archived.Result!.ConsumedAtUtc);
+        Assert.Equal("closed-unverified", archived.Result.State);
+        Assert.DoesNotContain("accepted", archived.Work.Stages!.Keys);
     }
 
     [Fact]

@@ -26,6 +26,14 @@ public static class Program {
             Console.WriteLine(JsonSerializer.Serialize(new { projects = directory.Projects.Length, unavailable }, LedgerJson.Options));
             return unavailable.Length == 0 && directory.Projects.Length > 0 ? 0 : 1;
         }
+        if (args is ["doctor", "--config", var config, "--project", var scope, .. var filter] &&
+            (filter.Length == 0 || filter is ["--request", _] || filter is ["--after", _] && long.TryParse(filter[1], out _))) {
+            using var diagnostics = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(config));
+            var view = await diagnostics.DoctorAsync(scope, filter is ["--request", var id] ? id : null,
+                filter is ["--after", var order] ? long.Parse(order, System.Globalization.CultureInfo.InvariantCulture) : 0);
+            Console.WriteLine(JsonSerializer.Serialize(view, LedgerJson.Options));
+            return 0;
+        }
         if (args is ["fleet-dashboard", "--config", var clientFile, "--project", var project])
             return await Agents.FleetProfile.ShowDashboardAsync(clientFile, project);
         if (args is ["fleet-profile", "--config", var agentFile])
