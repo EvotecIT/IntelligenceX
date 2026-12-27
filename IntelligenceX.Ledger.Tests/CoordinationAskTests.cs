@@ -189,7 +189,9 @@ public sealed partial class CoordinationAskTests {
         Assert.Null(CodexRunner.WakePickupTurn(turns, AgentService.ResultText(pending, artifact, "older"), Now));
         var turn = CodexRunner.WakePickupTurn(turns, input, Now);
         Assert.Equal("turn-1", turn);
-        var restarted = new CoordinationEngine(state, Now.AddMinutes(2));
+        var reopened = Reload(state);
+        var restarted = new CoordinationEngine(reopened, Now.AddMinutes(2));
+        Assert.Throws<CoordinationConflictException>(() => restarted.BeginResultDelivery("ask-1", work.Generation, "replacement", PcHost));
         var observed = new CoordinationDeliveryReceipt(pending.AttemptId!, "submitted", "codex-turn-" + turn);
         var confirmed = restarted.RecordResultDelivery("ask-1", work.Generation, observed, PcHost);
         Assert.NotNull(confirmed.ConsumedAtUtc);
@@ -631,6 +633,10 @@ public sealed partial class CoordinationAskTests {
                 Unpublished: stage is not ("source-preserved" or "workspace-released" or "verified")), MacHost);
     }
 
+    private static CoordinationState Reload(CoordinationState state) =>
+        JsonSerializer.Deserialize<CoordinationState>(JsonSerializer.SerializeToUtf8Bytes(state, JsonSerializerOptions.Web),
+            JsonSerializerOptions.Web)!;
+
     [Fact]
     public void OnlyReviewedRetiredAttemptsCanAgeOutWithoutAcknowledgement() {
         var state = CreateState();
@@ -646,6 +652,7 @@ public sealed partial class CoordinationAskTests {
         Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review, op));
         state.Retirements[id] = retirement;
         engine.CloseUnverified(id, review, op);
+        state = Reload(state);
         engine = new CoordinationEngine(state, Now.AddMinutes(2));
         Assert.Null(engine.CloseUnverified(id, review, op).ConsumedAtUtc);
         Assert.Throws<CoordinationConflictException>(() => engine.CloseUnverified(id, review with { ReviewRef = "other" }, op));
