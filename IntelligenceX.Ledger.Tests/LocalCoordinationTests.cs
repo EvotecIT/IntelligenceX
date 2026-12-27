@@ -279,6 +279,14 @@ public sealed class LocalCoordinationTests {
     public void AnImportIsRecordedOnceAndNeverReplacesLedgerWork() {
         var host = new CoordinationPrincipal("synthetic-machine-host", "host", "unused", ["sample"], "synthetic-machine");
         var entry = Finished("ask-local-1", "synthetic-machine");
+        var request = entry.Work.Request;
+        var notice = new CoordinationQuestion(entry.RequestId, 0, 1, "notice", "queued", entry.FinishedAtUtc,
+            Delivery: new("attempt", "submitted", host.Id, "codex-turn-observed")) {
+            Pickup = new("turn-observed", entry.FinishedAtUtc, "observed")
+        };
+        entry = entry with { Work = entry.Work with { Request = request with {
+            ReturnTo = new("worker", "synthetic-machine", "codex", "thread", request.Checkpoint)
+        } }, Questions = [notice] };
         var state = new CoordinationState { Policy = Policy };
         var engine = new CoordinationEngine(state, CoordinationLifecycleTests.Now);
 

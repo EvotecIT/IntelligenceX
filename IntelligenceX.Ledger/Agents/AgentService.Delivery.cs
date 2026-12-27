@@ -18,14 +18,17 @@ internal sealed partial class AgentService {
         var id = result.RequestId;
         var artifact = await _ledger.DeliveryResultContentAsync(id, stop).ConfigureAwait(false);
         await EnsureRecipientAsync(result.ReturnTo, stop).ConfigureAwait(false);
-        var attempt = "result-" + LocalFiles.Hash(id, result.Generation, result.AttemptId)[..32];
+        var attempt = "pickup-" + Guid.NewGuid().ToString("N");
         var pending = Unsent(new("result", id, result.Generation, 0, attempt, "uncertain", "delivery-interrupted"));
         await BeginAsync(pending, () => _ledger.BeginResultAsync(id, new CoordinationDeliveryIntent(result.Generation, attempt), stop)).ConfigureAwait(false);
         SaveReceipt(pending);
-        var text = CoordinationResultNotice.Format(result, artifact);
+        var text = ResultText(result, artifact, attempt);
         var (stage, evidence) = await SendToSessionAsync(id, result.ReturnTo, text, stop).ConfigureAwait(false);
+        // Queue acceptance leaves pickup open, even when the daemon resumed the thread.
+        if (evidence.StartsWith("codex-queued-", StringComparison.Ordinal) ||
+            evidence.StartsWith("codex-steer-", StringComparison.Ordinal)) stage = "uncertain";
         await RecordReceiptAsync(pending with { Stage = stage, Evidence = evidence }, stop).ConfigureAwait(false);
-        Log("result-delivered", id + " " + stage);
+        Log("result-receipt", id + " " + stage);
     }
 
     /// <summary>Delivers one question or notice to the asking session on this machine, exactly once.</summary>
@@ -35,7 +38,7 @@ internal sealed partial class AgentService {
         var attempt = "question-" + LocalFiles.Hash(id, question.Number, question.Delivery?.AttemptId)[..32];
         var pending = Unsent(new("question", id, question.Generation, question.Number, attempt, "uncertain", "delivery-interrupted"));
         await BeginAsync(pending, () => _ledger.QuestionDeliveryAsync(id, question.Number, new("question", attempt, "sending"), stop)).ConfigureAwait(false);
-        if (question.Kind == "question" && item.ReturnTo.Provider == "codex")
+        if (item.ReturnTo.Provider == "codex")
             pending = pending with { QuestionSendStartedAtUtc = DateTimeOffset.UtcNow };
         SaveReceipt(pending);
         var (stage, evidence) = await SendToSessionAsync(id, item.ReturnTo, QuestionDeliveryText(item), stop).ConfigureAwait(false);

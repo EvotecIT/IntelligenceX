@@ -115,13 +115,20 @@ public sealed class CoordinationLongRunningGrantTests {
         Assert.Equal(before, state.Work["help"].RenewByUtc);
     }
 
-    [Fact]
-    public void AdmittedWorkThatNeverStartedReturnsToTheQueueInsteadOfFailing() {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AdmittedWorkThatNeverStartedReturnsToTheQueueInsteadOfFailing(bool peerFirst) {
         var state = CreateState();
         var e = new CoordinationEngine(state, Now);
         var admitted = e.Submit(Help(), Requester);
         Assert.Equal("admitted", admitted.State);
         var lapse = state.Policy.GrantSeconds + 1;
+        if (peerFirst) {
+            Heartbeat(At(state, lapse - 2), state, lapse - 2, []);
+            Heartbeat(At(state, lapse), state, lapse, [], "source-host");
+            Assert.Equal(admitted.GrantId, state.Work["help"].GrantId);
+        }
         // The host is alive but never took the work up.
         var later = At(state, lapse);
         Heartbeat(later, state, lapse, []);

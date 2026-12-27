@@ -54,7 +54,7 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
                 if (started) {
                     if (LocalFiles.ReadShared(Path.Combine(folder, ClaudeAppJobs.AnswerFile)) is { } answer) {
                         if (Ended(folder, answer, schema)) {
-                            if (!IsStopped(answer)) return Outcome("completed", answer);
+                            if (!ClaudeAppJobs.IsStopped(answer)) return Outcome("completed", answer);
                             return invalid is null ? Outcome("timed-out", null, "It was stopped in the Claude chat, or that chat was closed.")
                                 : Outcome("failed", invalid, "Its answer wasn't in the requested format.");
                         }
@@ -142,7 +142,7 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
 
     /// <summary>Whether this is a job's final answer or its confirmed stop. Anything else, such as half a file, proves nothing.</summary>
     private static bool Ended(string folder, string answer, JsonObject schema) {
-        if (!IsStopped(answer) && !Matches(answer, schema)) return false;
+        if (!ClaudeAppJobs.IsStopped(answer) && !ClaudeAppJobs.Matches(answer, schema)) return false;
         File.Delete(Path.Combine(folder, ClaudeAppJobs.StopFile));
         return true;
     }
@@ -167,34 +167,6 @@ internal sealed class ClaudeAppRunner(string stateDirectory, TimeSpan? poll = nu
         if (host is null || LedgerInbox.WakeSignalPath(stateDirectory, host) is not { } path || !File.Exists(path)) return;
         try { LocalFiles.WriteAtomic(path, Guid.NewGuid().ToString("N")); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AgentService.Log("claude-signal-failed", host + " " + error.GetType().Name); }
-    }
-
-    private static bool IsStopped(string answer) {
-        try { using var json = JsonDocument.Parse(answer); return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("stopped", out var stopped) && stopped.ValueKind == JsonValueKind.True; }
-        catch (JsonException) { return false; }
-    }
-
-    private static bool Matches(string answer, JsonObject schema) {
-        try { using var json = JsonDocument.Parse(answer); return Matches(json.RootElement, schema); }
-        catch (JsonException) { return false; }
-    }
-
-    /// <summary>The CLI enforces the answer's schema; a chat only promises it. Covers what our schemas use.</summary>
-    private static bool Matches(JsonElement value, JsonObject schema) {
-        var kind = value.ValueKind;
-        if (schema["type"] is JsonValue type && type.GetValue<string>() switch {
-            "object" => kind != JsonValueKind.Object, "array" => kind != JsonValueKind.Array, "string" => kind != JsonValueKind.String,
-            "integer" => kind != JsonValueKind.Number || !value.TryGetInt64(out _), "number" => kind != JsonValueKind.Number,
-            "boolean" => kind is not (JsonValueKind.True or JsonValueKind.False), _ => false
-        }) return false;
-        if (schema["enum"] is JsonArray allowed && !allowed.Any(item => item is JsonValue text && kind == JsonValueKind.String &&
-            text.TryGetValue<string>(out var option) && option == value.GetString())) return false;
-        if (kind == JsonValueKind.Object) {
-            if (schema["required"] is JsonArray required && required.Any(name => !value.TryGetProperty(name!.GetValue<string>(), out _))) return false;
-            if (schema["properties"] is JsonObject properties && value.EnumerateObject().Any(property =>
-                properties[property.Name] is JsonObject inner && !Matches(property.Value, inner))) return false;
-        }
-        return kind != JsonValueKind.Array || schema["items"] is not JsonObject items || value.EnumerateArray().All(item => Matches(item, items));
     }
 
     private string[] Earlier(string session) {

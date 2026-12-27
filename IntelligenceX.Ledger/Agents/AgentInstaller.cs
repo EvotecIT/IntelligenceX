@@ -98,6 +98,14 @@ internal static class AgentInstaller {
                 LocalFiles.WriteAtomic(options.ReporterConfig, reporter.ToJsonString(Indented));
                 return Task.CompletedTask;
             }));
+        // The MCP server needs the same state directory as the hook, including custom agent installs.
+        var pointer = Path.Combine(Path.GetDirectoryName(sessionsClient)!, "inbox-agent-path");
+        if ((options.AgentConfig != Path.Combine(root, "agent.json") || File.Exists(pointer)) &&
+            LocalFiles.ReadShared(pointer) != options.AgentConfig)
+            steps.Add(new("write-inbox-agent-path", pointer, () => {
+                LocalFiles.WriteAtomic(pointer, options.AgentConfig);
+                return Task.CompletedTask;
+            }));
         var mcp = McpCommand(options.Version, sessionsClient);
         // MCP registration uses the CLI the agent runs: the desktop app's when it is installed, otherwise the configured one.
         var codex = agent["codexExecutable"]?.GetValue<string>() is { } configured ? CodexCli.Resolve(configured) : null;

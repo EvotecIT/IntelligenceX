@@ -11,6 +11,8 @@ public static partial class LedgerInbox {
     private const int MaximumSharedTranscriptBytes = 2 * TranscriptCheckpointBytes;
     private const int MaximumReceiptPages = 8;
 
+    private sealed record Attachment(long? Offset, string Tag, Func<string, CancellationToken, Task> Confirm);
+    private static string InboxTag(string attempt) => "[Ledger inbox receipt " + attempt + "]";
     private static string WakeReceiptTag(string attempt) => "[Ledger wake receipt " + attempt + "]";
     private static string MessageReceiptTag(string attempt) => "[Ledger message receipt " + attempt + "]";
 
@@ -20,7 +22,8 @@ public static partial class LedgerInbox {
         Task Observe(Func<CoordinationClientSettings?> load, string store) {
             var prefix = Path.Combine(state, "claude-receipts", id.ToString("D") + "-" + store);
             return Task.WhenAll(ObserveStoreAsync(load, session, id, path, false, prefix + "-wakes.cursor", token),
-                ObserveStoreAsync(load, session, id, path, true, prefix + "-messages.cursor", token));
+                ObserveStoreAsync(load, session, id, path, true, prefix + "-messages.cursor", token),
+                ObserveStoreAsync(load, session, id, path, null, prefix + "-inbox.cursor", token));
         }
         await Task.WhenAll(Observe(() => CoordinationClientSettings.Load(coordination), "shared"),
             Observe(() => LocalHostSettings(coordination, state, machine), "local")).ConfigureAwait(false);
@@ -61,26 +64,42 @@ public static partial class LedgerInbox {
     }
 
     private static async Task ObserveStoreAsync(Func<CoordinationClientSettings?> load, string session, Guid id, string path,
-        bool messages, string cursorPath, CancellationToken token) {
+        bool? messages, string cursorPath, CancellationToken token) {
         try {
             if (load() is not { } config) return;
             using var ledger = LedgerReadClient.ForCoordination(config);
             long? before = null;
             var resume = ReadReceiptCursor(cursorPath);
             var transcriptLength = TranscriptLength(path);
-            var pendingWakes = new List<CoordinationWake>();
+            var attachments = new List<Attachment>();
             for (var page = 0; page < MaximumReceiptPages; page++) {
-                var pending = messages ? await ledger.PendingClaudeMessagesAsync(id, before, token).ConfigureAwait(false)
-                    : await ledger.QueuedClaudeWakesAsync(id, before, token).ConfigureAwait(false);
-                pendingWakes.AddRange(pending.Items.Where(wake => wake.Delivery is not null && wake.MatchesSession(session) &&
-                    wake.Provider == "claude" && (wake.Message != null) == messages));
-                before = pending.NextOrder;
+                if (messages is null) {
+                    var pickups = await ledger.InboxPickupsAsync(id, before, token).ConfigureAwait(false);
+                    foreach (var item in pickups.Items) {
+                        attachments.Add(new(item.Offset, InboxTag(item.AttemptId), (turn, ct) => item.Question == 0
+                            ? ledger.ResultReceiptAsync(item.RequestId, new(item.Generation, new(item.AttemptId, "submitted", turn)), ct)
+                            : ledger.QuestionDeliveryAsync(item.RequestId, item.Question, new("question", item.AttemptId, "submitted", turn), ct)));
+                    }
+                    before = pickups.Before;
+                } else {
+                    var pending = messages.Value ? await ledger.PendingClaudeMessagesAsync(id, before, token).ConfigureAwait(false)
+                        : await ledger.QueuedClaudeWakesAsync(id, before, token).ConfigureAwait(false);
+                    foreach (var wake in pending.Items.Where(wake => wake.Delivery is not null && wake.MatchesSession(session) &&
+                        wake.Provider == "claude" && (wake.Message != null) == messages)) {
+                        var delivery = wake.Delivery!;
+                        var tag = messages.Value ? MessageReceiptTag(delivery.AttemptId) : WakeReceiptTag(delivery.AttemptId);
+                        attachments.Add(new(delivery.QueueTranscriptStartByte, tag, (turn, ct) => wake.Message is null
+                            ? ledger.WakeDeliveryAsync(wake.Id, new(delivery.AttemptId, "observed", turn), ct)
+                            : ledger.ThreadMessageDeliveryAsync(wake.Id, new(delivery.AttemptId, "observed", turn), ct)));
+                    }
+                    before = pending.NextOrder;
+                }
                 if (before == null) break;
                 // Always inspect the newest page. The remaining pages advance through older
                 // unmatched attempts even when newer receipts keep arriving between Stops.
                 if (page == 0 && resume is { } saved) before = Math.Min(before.Value, saved);
             }
-            var retry = await ObserveBatchesAsync(ledger, session, path, pendingWakes, token).ConfigureAwait(false);
+            var retry = await ObserveBatchesAsync(session, path, attachments, token).ConfigureAwait(false);
             if (before != resume) SaveReceiptCursor(cursorPath, before);
             // Stop can precede the assistant write. Share this wait across all checkpoints so an
             // interrupted turn never delays the first inspection of another wake.
@@ -89,10 +108,10 @@ public static partial class LedgerInbox {
                 var latestLength = TranscriptLength(path);
                 if (latestLength is not null && latestLength == transcriptLength) continue;
                 transcriptLength = latestLength;
-                retry = await ObserveBatchesAsync(ledger, session, path, retry, token).ConfigureAwait(false);
+                retry = await ObserveBatchesAsync(session, path, retry, token).ConfigureAwait(false);
             }
         } catch (OperationCanceledException) { }
-        catch (HttpRequestException error) when (messages && error.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+        catch (HttpRequestException error) when (messages != false && error.StatusCode == System.Net.HttpStatusCode.NotFound) { }
         catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidDataException or
             UnauthorizedAccessException or InvalidOperationException or ArgumentException) {
             var reason = error is HttpRequestException http ? " (" + http.StatusCode + ")" : "";
@@ -100,25 +119,25 @@ public static partial class LedgerInbox {
         }
     }
 
-    private sealed record TranscriptWindow(long Offset, long End, CoordinationWake[] Wakes) {
+    private sealed record TranscriptWindow(long Offset, long End, Attachment[] Attachments) {
         // The byte before the checkpoint tells us whether it starts in a partially written record.
         public long ReadStart => Math.Max(0, Offset - 1);
 
-        public static TranscriptWindow ForCheckpoint(long? checkpoint, long size, CoordinationWake[] wakes) {
+        public static TranscriptWindow ForCheckpoint(long? checkpoint, long size, Attachment[] attachments) {
             var anchored = checkpoint is >= 0 && checkpoint <= size;
             var offset = anchored ? checkpoint.GetValueOrDefault() : Math.Max(0, size - TranscriptTailBytes);
-            return new(offset, offset + Math.Min(size - offset, anchored ? TranscriptCheckpointBytes : TranscriptTailBytes), wakes);
+            return new(offset, offset + Math.Min(size - offset, anchored ? TranscriptCheckpointBytes : TranscriptTailBytes), attachments);
         }
     }
 
-    private static async Task<List<CoordinationWake>> ObserveBatchesAsync(LedgerReadClient ledger, string session, string path,
-        List<CoordinationWake> pending, CancellationToken token) {
+    private static async Task<List<Attachment>> ObserveBatchesAsync(string session, string path,
+        List<Attachment> pending, CancellationToken token) {
         if (pending.Count == 0) return pending;
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var size = file.Length;
-        var windows = pending.GroupBy(wake => wake.Delivery!.QueueTranscriptStartByte)
+        var windows = pending.GroupBy(item => item.Offset)
             .Select(batch => TranscriptWindow.ForCheckpoint(batch.Key, size, batch.ToArray())).ToArray();
-        var remaining = new List<CoordinationWake>();
+        var remaining = new List<Attachment>();
         for (var index = 0; index < windows.Length;) {
             var start = windows[index].ReadStart;
             var end = windows[index].End;
@@ -138,18 +157,15 @@ public static partial class LedgerInbox {
             for (; index < limit; index++) {
                 var window = windows[index];
                 var first = (int)(window.Offset - start);
-                if (first >= length) { remaining.AddRange(window.Wakes); continue; }
+                if (first >= length) { remaining.AddRange(window.Attachments); continue; }
                 var count = Math.Min(length - first, (int)(window.End - window.Offset));
                 var skipPartialStart = window.Offset > 0 && bytes[first - 1] != '\n';
-                var tags = window.Wakes.Select(wake => wake.Message is null ? WakeReceiptTag(wake.Delivery!.AttemptId) :
-                    MessageReceiptTag(wake.Delivery!.AttemptId)).ToArray();
+                var tags = window.Attachments.Select(item => item.Tag).ToArray();
                 var observed = ReadWakeTurns(bytes.AsMemory(first, count), session, tags, skipPartialStart, token);
-                for (var i = 0; i < window.Wakes.Length; i++) {
-                    var wake = window.Wakes[i];
-                    if (!observed.TryGetValue(tags[i], out var native)) { remaining.Add(wake); continue; }
-                    var receipt = new CoordinationWakeDeliveryCommand(wake.Delivery!.AttemptId, "observed", "claude-turn-" + native.ToString("D"));
-                    if (wake.Message is null) await ledger.WakeDeliveryAsync(wake.Id, receipt, token).ConfigureAwait(false);
-                    else await ledger.ThreadMessageDeliveryAsync(wake.Id, receipt, token).ConfigureAwait(false);
+                foreach (var item in window.Attachments) {
+                    if (!observed.TryGetValue(item.Tag, out var native)) { remaining.Add(item); continue; }
+                    try { await item.Confirm("claude-turn-" + native.ToString("D"), token).ConfigureAwait(false); }
+                    catch (CoordinationCommandRejectedException) { /* Another Stop or recovery already settled this attempt. */ }
                 }
             }
         }

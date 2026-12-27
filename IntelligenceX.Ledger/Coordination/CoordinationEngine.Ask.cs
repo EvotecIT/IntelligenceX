@@ -286,7 +286,7 @@ public sealed partial class CoordinationEngine {
                 current.Host == caller.Id, "delivery-attempt-conflict");
             next = command.Stage == "not-submitted" ? null :
                 new(command.AttemptId, command.Stage, caller.Id, command.EvidenceRef,
-                    !answerSide && question.Kind == "question" && work.Request.ReturnTo?.Provider == "codex"
+                    !answerSide && work.Request.ReturnTo?.Provider == "codex"
                         ? command.SendStartedAtUtc : null);
         }
         question = answerSide ? question with { AnswerDelivery = next } : question with { Delivery = next };

@@ -37,7 +37,9 @@ public sealed class DiscussionTools(LedgerReadClient client, DiscussionSigner si
         DiscussionCommand signed;
         try {
             var (provider, id) = signer.Identity();
-            signed = signer.Sign(create(provider, id));
+            var command = create(provider, id);
+            if (command.Action is not ("read" or "inbox")) local.RequireDistinctInbox((provider, id));
+            signed = signer.Sign(command);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or CryptographicException) {
             throw new McpException("discussion-session-unavailable: use an enrolled client with one current native session identity. Reconnect MCP after a Claude session change.");
         }

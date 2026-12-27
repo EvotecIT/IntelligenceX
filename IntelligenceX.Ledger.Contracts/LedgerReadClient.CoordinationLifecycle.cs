@@ -44,6 +44,11 @@ public sealed partial class LedgerReadClient {
         GetAsync("api/coordination/v1/results" + DeliveryQuery(afterOrder, provider, sessionId),
             LedgerReadJson.Default.CoordinationResultPage, token);
 
+    internal Task<InboxPickupPage> InboxPickupsAsync(Guid session, long? before, CancellationToken token) =>
+        GetAsync("api/coordination/v1/inbox-pickups/" + session.ToString("D") +
+            (before is null ? "" : "?before=" + before.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            LedgerReadJson.Default.InboxPickupPage, token);
+
     /// <summary>Reads outstanding cleanup obligations independently of active worker capacity.</summary>
     public Task<CoordinationRetirementPage> RetirementsAsync(CancellationToken token = default, long afterOrder = 0) =>
         GetAsync("api/coordination/v1/retirements?afterOrder=" + afterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture),

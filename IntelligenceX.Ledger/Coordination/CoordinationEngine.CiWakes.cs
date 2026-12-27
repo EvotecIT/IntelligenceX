@@ -40,7 +40,10 @@ public sealed partial class CoordinationEngine {
             }
             if (wake.State == "due") {
                 if (head is null || !heads.TryGetValue(wake.Order, out var previous) || previous == RearmedNotice) continue;
-                if (string.Equals(previous, head, StringComparison.OrdinalIgnoreCase)) {
+                // A confirmed rerun can invalidate a result even when the commit did not change.
+                // An unavailable or inconclusive check read leaves the existing result alone.
+                if (string.Equals(previous, head, StringComparison.OrdinalIgnoreCase) &&
+                    !(read.Checks == "pending" && read.PendingCheckCount > 0)) {
                     // A retry can pass without a push. Refresh the reason, never the pickup window.
                     if (outcome is not null && outcome != wake.Outcome)
                         MakeDue(wake, outcome, head);

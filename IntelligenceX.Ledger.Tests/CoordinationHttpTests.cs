@@ -64,7 +64,11 @@ public sealed class CoordinationHttpTests {
             var preview = await sender.PreviewAskAsync(ask, token);
             Assert.Equal("provider-signed-out", preview.Blocker?.Code);
             Assert.Null(Assert.Single((await reader.AuthStateAsync(token: token)).Machines).Blocked);
+            await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() => sender.RecoverAskAsync(ask, token));
             var queued = await sender.AskAsync(ask, token);
+            Assert.Equal(queued.Order, (await sender.RecoverAskAsync(ask, token)).Order);
+            await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() =>
+                sender.RecoverAskAsync(ask with { Task = "Different work" }, token));
             Assert.Equal("worker-unavailable", queued.Reason);
             Assert.Contains("claude auth login", queued.Blocker!.Recovery);
             Assert.Equal("codex", Assert.Single(queued.Blocker.AvailableProviders));

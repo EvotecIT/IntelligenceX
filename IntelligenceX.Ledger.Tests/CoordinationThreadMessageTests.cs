@@ -13,6 +13,30 @@ public sealed class CoordinationThreadMessageTests {
         new("message-42", "sample", "mac", "codex", Recipient, "Reply with the fixture result.", "now", "codex", Sender);
 
     [Fact]
+    public void SharedClaudeInboxHoldsFollowUpsUntilAllClaimedJobsReturn() {
+        var root = LedgerTestPaths.NewDirectory("shared-inbox");
+        var session = Guid.NewGuid().ToString("D");
+        var route = LocalRoute.Load(Path.Combine(root, "coordination", "sessions-client.json"));
+        try {
+            var jobs = Enumerable.Range(1, 2).Select(i => Directory.CreateDirectory(
+                Path.Combine(ClaudeAppJobs.Root(Path.Combine(root, "agent")), "worker-" + i, "turn")).FullName).ToArray();
+            foreach (var job in jobs) {
+                File.WriteAllText(Path.Combine(job, ClaudeAppJobs.JobFile), "{}");
+                Assert.True(ClaudeAppJobs.TryClaim(job, session));
+            }
+            route.RequireDistinctInbox(("claude", Guid.NewGuid().ToString("D")));
+            foreach (var job in jobs) {
+                Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", session)));
+                File.WriteAllText(Path.Combine(job, ClaudeAppJobs.SchemaFile), """{"required":["answer"]}""");
+                File.WriteAllText(Path.Combine(job, ClaudeAppJobs.AnswerFile), "{}");
+                Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", session)));
+                File.WriteAllText(Path.Combine(job, ClaudeAppJobs.AnswerFile), ClaudeAppJobs.Stopped);
+            }
+            route.RequireDistinctInbox(("claude", session));
+        } finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task AddressedMessagesRetainTheRequestedModeAndReplyToTheOriginalSenderAcrossMachines() {
         var pcToken = new string('p', 32);
         var pcHostToken = new string('h', 32);

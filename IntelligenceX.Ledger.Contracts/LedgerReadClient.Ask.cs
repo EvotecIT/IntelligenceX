@@ -3,6 +3,10 @@ namespace IntelligenceX.Ledger.Contracts;
 public sealed partial class LedgerReadClient {
     private static string Number(int value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    internal Task<CoordinationWork> RecoverAskAsync(CoordinationAsk ask, CancellationToken token) =>
+        PostAsync("ask/recover", ask, LedgerReadJson.Default.CoordinationAsk, LedgerReadJson.Default.CoordinationWork, token,
+            LedgerJson.MaximumBatchBytes);
+
     /// <summary>Creates the goal and help request for one ask in a single call.</summary>
     public Task<CoordinationWork> AskAsync(CoordinationAsk ask, CancellationToken token = default) =>
         PostAsync("ask", ask, LedgerReadJson.Default.CoordinationAsk, LedgerReadJson.Default.CoordinationWork, token,

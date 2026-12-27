@@ -312,8 +312,9 @@ public sealed partial class CoordinationEngine {
                 entry.Request.NotifyOwnerOnBaseChange && entry.Pending?.Any(notice => notice.Events.Contains("base-changed") &&
                     notice.BaseOwner is { SessionId: not null } owner && Target(owner.Machine, owner.Provider, owner.SessionId)) == true) ||
             state.Work.Values.Any(work => !Terminal.Contains(work.State) && ReturnTo(work.Request.ReturnTo)) ||
-            state.Questions.Values.Any(question => question.Kind != "question" && question.Delivery?.Stage != "submitted" &&
-                state.Work.TryGetValue(question.RequestId, out var work) && ReturnTo(work.Request.ReturnTo)) ||
+            state.Questions.Values.Any(question => question.Kind == "notice" && question.Pickup?.TurnId is null &&
+                state.Work.TryGetValue(question.RequestId, out var work) && ReturnTo(work.Request.ReturnTo) &&
+                (question.Delivery?.Stage != "submitted" || work.Request.ReturnTo?.Provider == "codex" && AwaitingCodexQuestionPickup(question))) ||
             state.ResultOutbox.Values.Any(result => result.ConsumedAtUtc is null && ReturnTo(result.ReturnTo)) ||
             state.Bindings.Values.Any(binding => Target(binding.MachineId, binding.Provider, binding.SessionId) &&
                 state.Work.TryGetValue(binding.RequestId, out var work) && Occupied.Contains(work.State)) ||

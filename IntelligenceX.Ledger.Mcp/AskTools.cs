@@ -63,16 +63,20 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
             throw new McpException(JsonSerializer.Serialize(new { outcome = "rejected", error = "ask-task-too-large",
                 actualBytes, maxBytes = CoordinationAsk.MaximumTaskBytes, hint = TaskLengthHint }));
         var (returnProvider, session) = CurrentSession(sessionId, sessionProvider);
+        if (id is null) _local.RequireDistinctInbox((returnProvider, session));
         var checkout = GitSource();
         // An uncertain outcome names the id, so a retry with it returns the ask the service may already have taken.
         var askId = id ?? "ask-" + Guid.NewGuid().ToString("N");
         async Task<CoordinationWork> On(LedgerReadClient ledger, string? routedMachine) {
             var target = await SourceAsync(ledger, project, branch, commit, output, checkout, token).ConfigureAwait(false);
             var uploaded = images is { Length: > 0 } ? await UploadAsync(ledger, images, token).ConfigureAwait(false) : null;
-            return await ledger.AskAsync(new CoordinationAsk(askId, task, target.Project, target.Branch, target.Commit,
+            var command = new CoordinationAsk(askId, task, target.Project, target.Branch, target.Commit,
                 returnProvider, session, routedMachine, provider, kind, capability, sessionAddress, continues, model, effort, output) {
                 Fallback = fallback, DisplayTitle = displayTitle, Images = uploaded, PullRequest = pullRequest
-            }, token).ConfigureAwait(false);
+            };
+            return _local.SharedInbox((returnProvider, session))
+                ? await ledger.RecoverAskAsync(command, token).ConfigureAwait(false)
+                : await ledger.AskAsync(command, token).ConfigureAwait(false);
         }
         async Task<CoordinationWork> Checked() {
             try { return await RouteAsync(On, work => work with { Route = "local" }, id is null, machine, askId, token, continues).ConfigureAwait(false); }
@@ -281,6 +285,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     public Task<CoordinationWake> Wake(string prompt, string? ci = null, double? afterMinutes = null, string? id = null,
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {
         var (provider, session) = CurrentSession(sessionId, sessionProvider);
+        _local.RequireDistinctInbox((provider, session));
         string? repo = null;
         int? pr = null;
         if (ci is not null) {
@@ -300,7 +305,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     public async Task<object> WakeStatus(string id, CancellationToken token = default) {
         var wake = await Command(ReadLookup.FindAsync(client.WakeStatusAsync(id, token), "wake-not-found")).ConfigureAwait(false);
         if (wake is null) return ReadLookup.Missing(nameof(id), id);
-        return new { wake.Id, wake.MachineId, wake.Provider, wake.SessionId, wake.State, wake.DueAtUtc, wake.ClosedAtUtc, wake.Delivery };
+        return new { wake.Id, wake.MachineId, wake.Provider, wake.SessionId, wake.State, wake.Repo, wake.Pr, wake.Outcome, wake.DueAtUtc, wake.ExpiresAtUtc, wake.ClosedAtUtc, wake.Delivery };
     }
 
     [McpServerTool(Name = "wake_cancel", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -314,6 +319,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {
         if (action is not ("notify" or "review" or "attention" or "observe")) throw new ArgumentException("Use notify, observe, attention or review.");
         var (provider, session) = CurrentSession(sessionId, sessionProvider);
+        if (action != "observe") _local.RequireDistinctInbox((provider, session));
         return Command(client.WatchPullRequestAsync(new(id, project, repo, number, provider, session, sessionAddress, events, action,
                 NotifyOwnerOnBaseChange: notifyOwnerOnBaseChange), token),
             id, "pr_watch", retried: true);
@@ -328,6 +334,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
     public Task<CoordinationPrWatch> WatchPullRequestMerge(string id, string project, string repo, int number, string expectedHead,
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {
         var (provider, session) = CurrentSession(sessionId, sessionProvider);
+        _local.RequireDistinctInbox((provider, session));
         return Command(client.WatchPullRequestAsync(new(id, project, repo, number, provider, session, sessionAddress,
             Action: "merge", ExpectedHead: expectedHead), token), id, "pr_watch_merge", retried: true);
     }

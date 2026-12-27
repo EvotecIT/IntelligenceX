@@ -81,7 +81,7 @@ public static partial class LedgerInbox {
             var messageSignal = prompt.Contains(MessageTrigger, StringComparison.Ordinal);
             var wakeEvidence = messageSignal ? CoordinationWakeDeliveryCommand.ClaudeMessageQueued :
                 prompt.Contains(WakeTrigger, StringComparison.Ordinal) ? "claude-hook-rewake" : "claude-hook-prompt";
-            var transcriptStart = (messageSignal || wakeEvidence == "claude-hook-rewake") && TranscriptPath(hook.RootElement, session) is { } path
+            var transcriptStart = TranscriptPath(hook.RootElement, session) is { } path
                 ? TranscriptLength(path) : null;
             if (messageSignal && (transcriptStart is null || !File.Exists(WakeSignalPath(stateDirectory, session)))) return 0;
             using var collect = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
@@ -228,7 +228,7 @@ public static partial class LedgerInbox {
             var results = await ledger.ResultsAsync(after, "claude", session, token).ConfigureAwait(false);
             foreach (var result in results.Items.Where(r => r.ReturnTo.MachineId == machineId && r.ReturnTo.Provider == "claude" &&
                 CoordinationSessions.Same("claude", r.ReturnTo.SessionId, session) && r.ConsumedAtUtc is null && r.State is "intent" or "held")) {
-                var attempt = "hook-" + Hash(result.RequestId, result.Generation, result.AttemptId)[..32];
+                var attempt = "hook-" + Hash(result.RequestId, result.Generation, result.AttemptId, run)[..32] + transcriptStart?.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
                 if (!attested) {
                     // The running session is the recipient; attest it as the agent service does before a send.
                     var existing = (await ledger.WorkerStatusAsync("claude", session, token).ConfigureAwait(false)).Worker;
@@ -238,7 +238,7 @@ public static partial class LedgerInbox {
                 }
                 // Content first: a failed read leaves the result untouched.
                 var content = await ledger.DeliveryResultContentAsync(result.RequestId, token).ConfigureAwait(false);
-                var part = CoordinationResultNotice.Format(result, content);
+                var part = CoordinationResultNotice.Format(result, content) + "\n\n" + InboxTag(attempt);
                 if (!budget.TryReserve(part)) continue;
                 // Registered first: if the begin commits but its reply is lost, the undo still releases it.
                 Func<CancellationToken, Task> undo = t => ledger.ResultReceiptAsync(result.RequestId, new(result.Generation, new(attempt, "not-submitted", evidence)), t);
@@ -247,7 +247,7 @@ public static partial class LedgerInbox {
                 catch (CoordinationCommandRejectedException) { collected.Undo.Remove(undo); budget.Release(part); continue; }
                 catch { budget.Release(part); throw; }
                 collected.Parts.Add(part);
-                collected.Receipts.Add(t => ledger.ResultReceiptAsync(result.RequestId, new(result.Generation, new(attempt, "submitted", evidence)), t));
+                collected.Receipts.Add(t => ledger.ResultReceiptAsync(result.RequestId, new(result.Generation, new(attempt, "uncertain", evidence)), t));
             }
             if (results.NextOrder is not { } next) break;
             after = next;
@@ -261,21 +261,22 @@ public static partial class LedgerInbox {
                 var part = q.Kind == "notice" ? "Notice about your ask " + q.RequestId + ": " + q.Text
                     : "Question " + q.Number + " from the helper working on your ask " + q.RequestId + " (" + item.HelperProvider + " on " +
                       item.HelperMachine + "):\n\n" + q.Text + "\n\nAnswer with the ask_answer tool (requestId " + q.RequestId + ", number " + q.Number + ").";
-                if (!budget.TryReserve(part)) continue;
                 // Unique to this run: a second hook running at the same moment gets a different attempt and is refused.
-                var attempt = "hook-" + Hash(q.RequestId, q.Number, q.Delivery?.AttemptId, run)[..32];
+                var attempt = "hook-" + Hash(q.RequestId, q.Number, q.Delivery?.AttemptId, run)[..32] + transcriptStart?.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
+                part += "\n\n" + InboxTag(attempt);
+                if (!budget.TryReserve(part)) continue;
                 Func<CancellationToken, Task> undo = t => ledger.QuestionDeliveryAsync(q.RequestId, q.Number, new("question", attempt, "not-submitted", evidence), t);
                 collected.Undo.Add(undo);
                 try { await ledger.QuestionDeliveryAsync(q.RequestId, q.Number, new("question", attempt, "sending"), token).ConfigureAwait(false); }
                 catch (CoordinationCommandRejectedException) { collected.Undo.Remove(undo); budget.Release(part); continue; }
                 catch { budget.Release(part); throw; }
                 collected.Parts.Add(part);
-                collected.Receipts.Add(t => ledger.QuestionDeliveryAsync(q.RequestId, q.Number, new("question", attempt, "submitted", evidence), t));
+                collected.Receipts.Add(t => ledger.QuestionDeliveryAsync(q.RequestId, q.Number, new("question", attempt, "uncertain", evidence), t));
             }
             if (questions.NextOrder is not { } next) break;
             after = next;
         }
-        await CollectWakesAsync(ledger, machineId, session, run, wakeEvidence, transcriptStart, collected,
+        await CollectWakesAsync(ledger, machineId, session, run, "claude-hook-rewake", transcriptStart, collected,
             budget, token, wakeToken).ConfigureAwait(false);
     }
 
@@ -296,10 +297,9 @@ public static partial class LedgerInbox {
                         ? ledger.ThreadMessageDeliveryAsync(wake.Id, command, ct)
                         : ledger.WakeDeliveryAsync(wake.Id, command, command.Stage == "sending" && wake.Pr is not null ? wake.Order : null, ct);
                     var attempt = (messages ? "message-" : "hook-") + Hash(wake.Id, wake.Delivery?.AttemptId, run)[..32];
-                    var nativeWake = evidence == "claude-hook-rewake";
                     static string? Reason(CoordinationWake item) => item.Outcome is { Length: > 512 } detail ? detail[..512] + "…" : item.Outcome;
                     string Notice(string? reason) => "Wake " + wake.Id + ": " + reason + "\n\n" + wake.Prompt +
-                        (nativeWake ? "\n\n" + WakeReceiptTag(attempt) : "");
+                        "\n\n" + WakeReceiptTag(attempt);
                     // Reserve the largest possible CI reason. Even a rolled-back writer that ignores
                     // the order may return a longer result than the inbox page showed.
                     var part = wake.Message is { } origin
@@ -312,7 +312,7 @@ public static partial class LedgerInbox {
                     inFlightPart = part;
                     try {
                         var claimed = await Record(new(attempt, "sending", messages ? CoordinationWakeDeliveryCommand.ClaudeMessageClaim :
-                            nativeWake ? CoordinationWakeDeliveryCommand.ClaudeNativeClaim : null) {
+                            CoordinationWakeDeliveryCommand.ClaudeNativeClaim) {
                             QueueTranscriptStartByte = transcriptStart
                         }, token).ConfigureAwait(false);
                         if (wake.Pr is not null) {
@@ -325,7 +325,7 @@ public static partial class LedgerInbox {
                     inFlight = null;
                     inFlightPart = null;
                     collected.Parts.Add(part);
-                    collected.Receipts.Add(t => Record(new(attempt, nativeWake || messages ? "queued" : "submitted", evidence) {
+                    collected.Receipts.Add(t => Record(new(attempt, "queued", evidence) {
                         QueueTranscriptStartByte = transcriptStart
                     }, t));
                 }

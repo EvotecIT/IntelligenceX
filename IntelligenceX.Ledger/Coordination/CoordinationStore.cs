@@ -138,9 +138,13 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     }
 
     internal Task<CoordinationWork> AskAsync(CoordinationAsk ask, CoordinationPrincipal caller, DateTimeOffset now, CancellationToken token,
-        string? previousResult = null) {
+        string? previousResult = null, bool recoverOnly = false) {
         var title = AskTitle(ask);
-        return ExecuteAsync(ask?.Id, (engine, _, archived) => engine.Ask(ask!, caller, archived, previousResult), now, token, title,
+        return ExecuteAsync(ask?.Id, (engine, state, archived) => {
+            CoordinationValidation.Require(!recoverOnly || state.Work.ContainsKey(ask!.Id) || archived?.RequestId == ask!.Id,
+                "shared-claude-job-inbox");
+            return engine.Ask(ask!, caller, archived, previousResult);
+        }, now, token, title,
             checkLegacyImport: ask?.MachineId is null);
     }
 

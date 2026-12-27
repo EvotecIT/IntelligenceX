@@ -194,6 +194,52 @@ public static class ClaudeAppJobs {
         return true;
     }
 
+    /// <summary>A background job shares its hosting chat's MCP identity until it returns an answer.</summary>
+    public static bool SharesInbox(string stateDirectory, string session) {
+        foreach (var job in Jobs(stateDirectory)) {
+            if (!File.Exists(Path.Combine(job, JobFile))) continue;
+            string owner;
+            try { owner = File.ReadAllText(Path.Combine(job, ClaimFile)).Trim(); }
+            catch (FileNotFoundException) { continue; }
+            if (!string.Equals(owner, session, StringComparison.OrdinalIgnoreCase)) continue;
+            var answerFile = Path.Combine(job, AnswerFile);
+            if (!File.Exists(answerFile)) return true;
+            var answer = File.ReadAllText(answerFile);
+            if (IsStopped(answer)) continue;
+            var schema = JsonNode.Parse(File.ReadAllText(Path.Combine(job, SchemaFile)))?.AsObject();
+            if (schema is null || !Matches(answer, schema)) return true;
+        }
+        return false;
+    }
+
+    public static bool IsStopped(string answer) {
+        try { using var json = JsonDocument.Parse(answer); return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("stopped", out var stopped) && stopped.ValueKind == JsonValueKind.True; }
+        catch (JsonException) { return false; }
+    }
+
+    public static bool Matches(string answer, JsonObject schema) {
+        try { using var json = JsonDocument.Parse(answer); return Matches(json.RootElement, schema); }
+        catch (JsonException) { return false; }
+    }
+
+    /// <summary>The CLI enforces the answer's schema; a chat only promises it. Covers what our schemas use.</summary>
+    private static bool Matches(JsonElement value, JsonObject schema) {
+        var kind = value.ValueKind;
+        if (schema["type"] is JsonValue type && type.GetValue<string>() switch {
+            "object" => kind != JsonValueKind.Object, "array" => kind != JsonValueKind.Array, "string" => kind != JsonValueKind.String,
+            "integer" => kind != JsonValueKind.Number || !value.TryGetInt64(out _), "number" => kind != JsonValueKind.Number,
+            "boolean" => kind is not (JsonValueKind.True or JsonValueKind.False), _ => false
+        }) return false;
+        if (schema["enum"] is JsonArray allowed && !allowed.Any(item => item is JsonValue text && kind == JsonValueKind.String &&
+            text.TryGetValue<string>(out var option) && option == value.GetString())) return false;
+        if (kind == JsonValueKind.Object) {
+            if (schema["required"] is JsonArray required && required.Any(name => !value.TryGetProperty(name!.GetValue<string>(), out _))) return false;
+            if (schema["properties"] is JsonObject properties && value.EnumerateObject().Any(property =>
+                properties[property.Name] is JsonObject inner && !Matches(property.Value, inner))) return false;
+        }
+        return kind != JsonValueKind.Array || schema["items"] is not JsonObject items || value.EnumerateArray().All(item => Matches(item, items));
+    }
+
     private static IEnumerable<string> Jobs(string stateDirectory) => !Directory.Exists(Root(stateDirectory)) ? [] :
         Directory.EnumerateDirectories(Root(stateDirectory)).SelectMany(job => Directory.EnumerateDirectories(job));
 
@@ -257,7 +303,7 @@ public static class ClaudeAppJobs {
             "(general-purpose" + (Value("model") is { } model ? ", model " + model : "") + (Value("effort") is { } effort ? ", effort " + effort : "") +
             ") and don't do the work in this chat. Give the subagent exactly this prompt:\n\n" +
             "Read " + Path.Combine(job, PromptFile) + " and do that task. Work in " + Value("workspace") + " and leave other folders alone unless the task " +
-            "names them. Nobody can answer you while you work; if you need a decision, the answer format has a way to ask. As your last step, write " +
+            "names them. This job shares the host inbox. Return follow-ups in your answer instead of registering wakes or messages. Nobody can answer you while you work; if you need a decision, the answer format has a way to ask. As your last step, write " +
             "your final answer to " + Path.Combine(job, AnswerFile) + " as one JSON object that matches " + Path.Combine(job, SchemaFile) +
             ", then reply with just: done.\n\n" +
             "Say in one short line that it started, then answer anything else in this message and carry on with the user's own work. When the subagent finishes without writing that file, write it yourself from what it reported.";
