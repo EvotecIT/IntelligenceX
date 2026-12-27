@@ -228,7 +228,7 @@ public static partial class LedgerInbox {
             var results = await ledger.ResultsAsync(after, "claude", session, token).ConfigureAwait(false);
             foreach (var result in results.Items.Where(r => r.ReturnTo.MachineId == machineId && r.ReturnTo.Provider == "claude" &&
                 CoordinationSessions.Same("claude", r.ReturnTo.SessionId, session) && r.ConsumedAtUtc is null && r.State is "intent" or "held")) {
-                var attempt = "hook-" + Hash(result.RequestId, result.Generation, result.AttemptId, run)[..32];
+                var attempt = "hook-" + Hash(result.RequestId, result.Generation, result.AttemptId, run)[..32] + transcriptStart?.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
                 if (!attested) {
                     // The running session is the recipient; attest it as the agent service does before a send.
                     var existing = (await ledger.WorkerStatusAsync("claude", session, token).ConfigureAwait(false)).Worker;
@@ -243,7 +243,7 @@ public static partial class LedgerInbox {
                 // Registered first: if the begin commits but its reply is lost, the undo still releases it.
                 Func<CancellationToken, Task> undo = t => ledger.ResultReceiptAsync(result.RequestId, new(result.Generation, new(attempt, "not-submitted", evidence)), t);
                 collected.Undo.Add(undo);
-                try { await ledger.BeginResultAsync(result.RequestId, new(result.Generation, attempt) { QueueTranscriptStartByte = transcriptStart }, token).ConfigureAwait(false); }
+                try { await ledger.BeginResultAsync(result.RequestId, new(result.Generation, attempt), token).ConfigureAwait(false); }
                 catch (CoordinationCommandRejectedException) { collected.Undo.Remove(undo); budget.Release(part); continue; }
                 catch { budget.Release(part); throw; }
                 collected.Parts.Add(part);
@@ -262,12 +262,12 @@ public static partial class LedgerInbox {
                     : "Question " + q.Number + " from the helper working on your ask " + q.RequestId + " (" + item.HelperProvider + " on " +
                       item.HelperMachine + "):\n\n" + q.Text + "\n\nAnswer with the ask_answer tool (requestId " + q.RequestId + ", number " + q.Number + ").";
                 // Unique to this run: a second hook running at the same moment gets a different attempt and is refused.
-                var attempt = "hook-" + Hash(q.RequestId, q.Number, q.Delivery?.AttemptId, run)[..32];
+                var attempt = "hook-" + Hash(q.RequestId, q.Number, q.Delivery?.AttemptId, run)[..32] + transcriptStart?.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
                 part += "\n\n" + InboxTag(attempt);
                 if (!budget.TryReserve(part)) continue;
                 Func<CancellationToken, Task> undo = t => ledger.QuestionDeliveryAsync(q.RequestId, q.Number, new("question", attempt, "not-submitted", evidence), t);
                 collected.Undo.Add(undo);
-                try { await ledger.QuestionDeliveryAsync(q.RequestId, q.Number, new("question", attempt, "sending") { QueueTranscriptStartByte = transcriptStart }, token).ConfigureAwait(false); }
+                try { await ledger.QuestionDeliveryAsync(q.RequestId, q.Number, new("question", attempt, "sending"), token).ConfigureAwait(false); }
                 catch (CoordinationCommandRejectedException) { collected.Undo.Remove(undo); budget.Release(part); continue; }
                 catch { budget.Release(part); throw; }
                 collected.Parts.Add(part);

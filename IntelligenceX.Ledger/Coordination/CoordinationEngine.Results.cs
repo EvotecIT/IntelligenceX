@@ -25,9 +25,8 @@ public sealed partial class CoordinationEngine {
     /// A persisted sending/uncertain attempt cannot be retried, including after restart. A new attempt id is
     /// permitted only after explicit not-submitted reconciliation, or release of a pre-submission hold.</summary>
     public CoordinationResultOutbox BeginResultDelivery(string id, long generation, string attemptId,
-        CoordinationPrincipal caller, long? transcriptStart = null) {
+        CoordinationPrincipal caller) {
         var result = Result(id, generation);
-        Require(transcriptStart is null || transcriptStart >= 0 && result.ReturnTo.Provider == "claude", "invalid-delivery-checkpoint");
         DeliveryHost(result, caller);
         Require(Id(attemptId) && result.ConsumedAtUtc is null && result.State is "intent" or "held" && result.AttemptId != attemptId,
             "delivery-needs-reconciliation");
@@ -48,7 +47,7 @@ public sealed partial class CoordinationEngine {
             state.ResultDeliveryAttempts[id] = attempts = new(generation, []);
         attempts.AttemptIds.Add(attemptId);
         result = result with { State = "sending", AttemptId = attemptId, DeliveryHost = caller.Id, EvidenceRef = null, HeldOn = null,
-            SendingAtUtc = now, QueueTranscriptStartByte = transcriptStart };
+            SendingAtUtc = now };
         state.ResultOutbox[id] = result;
         Note(id, "result-sending", caller.Id, generation, attemptId);
         return result;

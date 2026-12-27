@@ -9,17 +9,21 @@ internal static partial class CoordinationEndpoints {
 
     private static InboxPickupPage InboxPickups(CoordinationState state, CoordinationPrincipal caller, Guid session, long? before) {
         CoordinationValidation.Require(caller.Role == "host", "inbox-pickup-role-denied");
+        // Preserve the strict persisted outbox schema across writer rollback. Legacy attempts have no offset.
+        static long? Offset(string attempt) => attempt.Length == 53 && long.TryParse(attempt.AsSpan(37),
+            System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var start) &&
+            start >= 0 ? start : null;
         bool ToSession(CoordinationReturnBinding? to) => to is { Provider: "claude" } && to.MachineId == caller.MachineId &&
             CoordinationSessions.Same("claude", to.SessionId, session.ToString("D"));
         var results = state.ResultOutbox.Values.Where(r => r is { State: "sending" or "uncertain", ConsumedAtUtc: null,
-                AttemptId: not null } && (r.QueueTranscriptStartByte >= 0 || r.AttemptId.StartsWith("hook-", StringComparison.Ordinal)) && r.DeliveryHost == caller.Id && ToSession(r.ReturnTo))
-            .Select(r => new InboxPickup(r.RequestId, r.Generation, 0, r.AttemptId!, r.QueueTranscriptStartByte,
+                AttemptId: not null } && r.AttemptId.StartsWith("hook-", StringComparison.Ordinal) && r.DeliveryHost == caller.Id && ToSession(r.ReturnTo))
+            .Select(r => new InboxPickup(r.RequestId, r.Generation, 0, r.AttemptId!, Offset(r.AttemptId!),
                 state.Work[r.RequestId].Order));
         var questions = state.Questions.Values.Where(q => q.Delivery is { Stage: "sending" or "uncertain" } receipt &&
-                (receipt.QueueTranscriptStartByte >= 0 || receipt.AttemptId.StartsWith("hook-", StringComparison.Ordinal)) && receipt.Host == caller.Id &&
+                receipt.AttemptId.StartsWith("hook-", StringComparison.Ordinal) && receipt.Host == caller.Id &&
                 state.Work.TryGetValue(q.RequestId, out var work) && work.Generation == q.Generation && ToSession(work.Request.ReturnTo))
             .Select(q => new InboxPickup(q.RequestId, q.Generation, q.Number, q.Delivery!.AttemptId,
-                q.Delivery.QueueTranscriptStartByte, q.Order));
+                Offset(q.Delivery.AttemptId), q.Order));
         var page = results.Concat(questions).Where(p => before is null || p.Order < before)
             .OrderByDescending(p => p.Order).Take(33).ToArray();
         return new(page.Take(32).ToArray(), page.Length > 32 ? page[31].Order : null);
@@ -68,7 +72,7 @@ internal static partial class CoordinationEndpoints {
                 ? Results.Ok(result) : Results.NotFound(), DateTimeOffset.UtcNow, ct));
         app.MapPost(Prefix + "/requests/{id}/result/begin", async (string id, CoordinationDeliveryIntent command,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
-                engine.BeginResultDelivery(id, command.Generation, command.AttemptId, Caller(http), command.QueueTranscriptStartByte), DateTimeOffset.UtcNow, ct)));
+                engine.BeginResultDelivery(id, command.Generation, command.AttemptId, Caller(http)), DateTimeOffset.UtcNow, ct)));
         app.MapPost(Prefix + "/requests/{id}/result/receipts", async (string id, CoordinationDeliveryCommand command,
             HttpContext http, CancellationToken ct) => Results.Ok(await store.ExecuteAsync((engine, _) =>
                 engine.RecordResultDelivery(id, command.Generation, command.Receipt, Caller(http)), DateTimeOffset.UtcNow, ct)));

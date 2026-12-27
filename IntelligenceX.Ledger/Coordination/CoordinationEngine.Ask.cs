@@ -271,9 +271,7 @@ public sealed partial class CoordinationEngine {
             Require(CurrentQueueNotice(work, question), "queue-notice-obsolete");
             Require(current is null || current.Stage == "held", "delivery-needs-reconciliation");
             Require(current?.AttemptId != command.AttemptId, "delivery-needs-reconciliation");
-            Require(command.QueueTranscriptStartByte is null || !answerSide && command.QueueTranscriptStartByte >= 0 &&
-                work.Request.ReturnTo?.Provider == "claude", "invalid-delivery-checkpoint");
-            next = new(command.AttemptId, "sending", caller.Id, AtUtc: now) { QueueTranscriptStartByte = command.QueueTranscriptStartByte };
+            next = new(command.AttemptId, "sending", caller.Id, AtUtc: now);
         } else if (command.Stage == "held") {
             if (current is { Stage: "held" } && current.EvidenceRef == command.EvidenceRef) return question;
             Require(current is null || current.Stage == "held", "delivery-needs-reconciliation");
@@ -289,7 +287,7 @@ public sealed partial class CoordinationEngine {
             next = command.Stage == "not-submitted" ? null :
                 new(command.AttemptId, command.Stage, caller.Id, command.EvidenceRef,
                     !answerSide && work.Request.ReturnTo?.Provider == "codex"
-                        ? command.SendStartedAtUtc : null) { QueueTranscriptStartByte = current.QueueTranscriptStartByte };
+                        ? command.SendStartedAtUtc : null);
         }
         question = answerSide ? question with { AnswerDelivery = next } : question with { Delivery = next };
         var observedTurn = !answerSide && question.Kind == "question" && work.Request.ReturnTo?.Provider == "codex" &&

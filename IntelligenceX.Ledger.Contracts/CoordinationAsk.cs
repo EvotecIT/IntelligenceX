@@ -189,9 +189,6 @@ public sealed record CoordinationQuestionDeliveryCommand(string Target, string A
     /// <summary>For a Codex question receipt, the attempt start on the same host clock as native turn history.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? SendStartedAtUtc { get; init; }
-    /// <summary>Native transcript checkpoint for a Claude inbox question.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public long? QueueTranscriptStartByte { get; init; }
 }
 
 /// <summary>One question, notice or answer that the calling host has to deliver. Target "question" goes to the requester
