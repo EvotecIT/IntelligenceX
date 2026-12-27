@@ -273,9 +273,10 @@ Use `pickup-local` instead for a request owned by the machine's loopback
 writer. It uses the local host identity and never falls back to central service.
 The command reads the stored artifact and the destination thread's native user
 inputs. It requires a unique exact notice in a completed turn at or after the
-send time. It accepts a tagged attempt or a first-generation, first-attempt
-legacy queue notice. Legacy turns must start in a later second than the send.
-Ambiguous retries stay pending. It never resends input.
+send time. Only a notice tagged with the current attempt can produce a receipt.
+For a first-generation, first-attempt legacy notice in a later second, the
+command shows a possible turn for the original requester to check. It issues
+no digest and refuses to apply an untagged match. It never resends input.
 Check the destination, attempt, result reference and turn in the preview.
 Repeat the command with `--apply <digest>` to check the evidence again and
 record the receipt. For an ask this also records consumption.

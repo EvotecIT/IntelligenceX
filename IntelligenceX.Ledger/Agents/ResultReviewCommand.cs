@@ -42,7 +42,14 @@ internal static class ResultReviewCommand {
         var artifact = await client.DeliveryResultContentAsync(id, token);
         var runner = new CodexRunner(settings.CodexExecutable, settings.CodexControlSocket);
         var turns = await runner.ReadTurnsAsync(result.ReturnTo.SessionId, sent, token);
-        if (Match(result, artifact, turns) is not { } turn) return Held();
+        if (Match(result, artifact, turns) is not { } match) return Held();
+        var turn = match.Turn;
+        if (!match.AttemptVerified) {
+            if (digest != null) return Held();
+            Console.WriteLine(JsonSerializer.Serialize(new { action, id, attempt, turn, state = "pending",
+                warning = "Untagged text cannot prove pickup. The original requester must check the answer." }));
+            return 0;
+        }
         if (!Approve(new { action, id, result.Generation, result.ResultRef, attempt, result.DeliveryHost,
             result.ReturnTo.SessionId, sent, turn }, digest)) return 0;
         var recorded = await client.ResultReceiptAsync(id, new(result.Generation, new(attempt, "submitted", "codex-turn-" + turn)), token);
@@ -50,7 +57,9 @@ internal static class ResultReviewCommand {
         return recorded.State == "submitted" ? 0 : 1;
     }
 
-    internal static string? Match(CoordinationResultOutbox result, CoordinationArtifact artifact, JsonElement turns) {
+    internal sealed record PickupMatch(string Turn, bool AttemptVerified);
+
+    internal static PickupMatch? Match(CoordinationResultOutbox result, CoordinationArtifact artifact, JsonElement turns) {
         if (result.State != "uncertain" || result.ConsumedAtUtc != null || result.SendingAtUtc is not { } sent ||
             result.ResultRef != artifact.ResultRef || result.AttemptId is not { } attempt ||
             result.EvidenceRef?.StartsWith("codex-queued-", StringComparison.Ordinal) != true ||
@@ -76,7 +85,7 @@ internal static class ResultReviewCommand {
                 match = key.GetString();
             }
         }
-        return match;
+        return match == null ? null : new(match, tagged);
     }
 
     private static async Task<int> CloseAsync(string config, string id, string review, string? digest, CancellationToken token) {

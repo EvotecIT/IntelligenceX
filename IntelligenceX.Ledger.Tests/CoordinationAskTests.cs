@@ -696,13 +696,16 @@ public sealed partial class CoordinationAskTests {
     [InlineData("codex-steer-turn")]
     [InlineData("claude-hook-prompt")]
     [InlineData("delivery-interrupted")]
+    [InlineData("delivery-unconfirmed")]
     [InlineData("codex-delivery-unresolved")]
     public void PausedReviewPreservesOutstandingNativePickup(string evidence) {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);
         const string id = "native-pending";
         Complete(engine, state, id, uncertain: true);
-        var result = state.ResultOutbox[id] = state.ResultOutbox[id] with { EvidenceRef = evidence };
+        var result = state.ResultOutbox[id] = state.ResultOutbox[id] with {
+            EvidenceRef = evidence, AttemptId = "result-" + LocalFiles.Hash(id, 1, null)[..32]
+        };
         var op = new CoordinationPrincipal("reviewer", "operator", "unused", ["sample"]);
         var original = state.Goals["ask-" + id];
         var held = engine.SetGoal(original with { Paused = true }, op, original.Revision);
@@ -732,9 +735,10 @@ public sealed partial class CoordinationAskTests {
         JsonElement Turns(string text, int count = 1, object? status = null, int seconds = 1) =>
             JsonSerializer.SerializeToElement(Enumerable.Repeat(new { id = key, startedAt = Now.AddSeconds(seconds).ToUnixTimeSeconds(),
                 status = status ?? "completed", items = new[] { new { type = "userMessage", content = new[] { new { type = "text", text } } } } }, count));
-        Assert.Equal(key, ResultReviewCommand.Match(result, artifact, Turns(notice)));
-        Assert.Equal(key, ResultReviewCommand.Match(result, artifact, Turns(notice, status: new { type = "completed" })));
-        Assert.Equal(tagged ? key : null, ResultReviewCommand.Match(result, artifact, Turns(notice, seconds: 0)));
+        var expected = new ResultReviewCommand.PickupMatch(key, tagged);
+        Assert.Equal(expected, ResultReviewCommand.Match(result, artifact, Turns(notice)));
+        Assert.Equal(expected, ResultReviewCommand.Match(result, artifact, Turns(notice, status: new { type = "completed" })));
+        Assert.Equal(tagged ? expected : null, ResultReviewCommand.Match(result, artifact, Turns(notice, seconds: 0)));
         Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice + " ")));
         Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice, 2)));
         Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice, status: "interrupted")));

@@ -27,7 +27,7 @@ public sealed partial class CoordinationEngine {
     // A paused operator review must leave outstanding queue and hook receipts reconcilable.
     // An interrupted send can have reached the same native transport without recording its receipt.
     internal static bool PendingNativePickup(CoordinationResultOutbox result) =>
-        NativeHandoff(result.EvidenceRef) || result.EvidenceRef is null or "delivery-interrupted" or "codex-delivery-unresolved" ||
+        NativeHandoff(result.EvidenceRef) || result.EvidenceRef is null || UnconfirmedCodexEvidence(result.EvidenceRef) ||
         result.AttemptId?.StartsWith("hook-", StringComparison.Ordinal) == true ||
         result.AttemptId?.StartsWith("pickup-", StringComparison.Ordinal) == true;
 
