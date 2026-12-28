@@ -161,7 +161,7 @@ public abstract partial class ActiveDirectoryToolBase : ToolBase {
             cancellationToken.ThrowIfCancellationRequested();
             try {
                 collect(target);
-            } catch (Exception ex) {
+            } catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested) {
                 errors.Add(errorFactory(target, ex));
             }
         }
@@ -193,7 +193,7 @@ public abstract partial class ActiveDirectoryToolBase : ToolBase {
             cancellationToken.ThrowIfCancellationRequested();
             try {
                 await collectAsync(target).ConfigureAwait(false);
-            } catch (Exception ex) {
+            } catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested) {
                 errors.Add(errorFactory(target, ex));
             }
         }
