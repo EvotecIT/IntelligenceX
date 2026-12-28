@@ -66,6 +66,8 @@ public sealed class DiscussionTransportTests {
             ArgumentList = { Path.Combine(AppContext.BaseDirectory, "IntelligenceX.Ledger.Mcp.dll"), "--coordination-config", config },
             UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
+        // Runs StartupHook below in the server before it starts.
+        start.Environment["DOTNET_STARTUP_HOOKS"] = typeof(StartupHook).Assembly.Location;
         start.Environment.Remove("CODEX_THREAD_ID");
         start.Environment.Remove("CLAUDE_CODE_SESSION_ID");
         if (codex != null) start.Environment["CODEX_THREAD_ID"] = codex;

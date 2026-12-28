@@ -41,11 +41,11 @@ public sealed class LocalCoordinationTests {
                 };
                 Directory.CreateDirectory(Path.GetDirectoryName(settings.CoordinationConfig)!);
                 LocalCoordination.Cache(settings, Policy, ["sample"]);
-                var route = LocalRoute.Load(settings.CoordinationConfig);
+                var route = LocalRoute.Load(settings.CoordinationConfig, null, limits: LedgerTestLimits.Unhurried);
                 Assert.Null(route.Current());
                 await using var local = await LocalCoordination.StartAsync(settings, token);
                 Assert.NotNull(local);
-                using var down = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{FreePort()}/", new string('t', 32)));
+                using var down = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)), LedgerTestLimits.Unhurried);
                 var asks = new AskTools(down, route);
                 var requests = new CoordinationTools(down, route);
 
@@ -116,7 +116,7 @@ public sealed class LocalCoordinationTests {
                 // the Ledger never sees it.
                 await local.DisposeAsync();
                 Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(settings.CoordinationConfig)!, LocalCoordination.ClientFileName)));
-                var stopped = new AskTools(sessions, LocalRoute.Load(settings.CoordinationConfig));
+                var stopped = new AskTools(sessions, LocalRoute.Load(settings.CoordinationConfig, null, limits: LedgerTestLimits.Unhurried));
                 Assert.Equal("unreachable", Outcome(await Assert.ThrowsAsync<McpException>(() => AskAsync(stopped, pending.Request.Id, null))));
                 Assert.Equal(HttpStatusCode.NotFound, (await Assert.ThrowsAsync<HttpRequestException>(() =>
                     sessions.RequestAsync(pending.Request.Id, token))).StatusCode);
@@ -148,8 +148,8 @@ public sealed class LocalCoordinationTests {
 
             await using var local = await LocalCoordination.StartAsync(settings, token);
             Assert.NotNull(local);
-            using var down = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{FreePort()}/", new string('t', 32)));
-            var asks = new AskTools(down, LocalRoute.Load(settings.CoordinationConfig));
+            using var down = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)), LedgerTestLimits.Unhurried);
+            var asks = new AskTools(down, LocalRoute.Load(settings.CoordinationConfig, null, limits: LedgerTestLimits.Unhurried));
             var work = await Ask(asks, "ExampleOrg/Widget", "codex");
             Assert.Equal("local", work.Route);
             Assert.Equal("LegacyWidget", work.Request.Checkpoint.Project);
@@ -206,8 +206,8 @@ public sealed class LocalCoordinationTests {
             LocalCoordination.CloseBootstrap(refused);
             Assert.Null(await LocalCoordination.StartAsync(refused, CancellationToken.None));
 
-            var route = LocalRoute.Load(settings.CoordinationConfig);
-            using var down = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{FreePort()}/", new string('t', 32)));
+            var route = LocalRoute.Load(settings.CoordinationConfig, null, limits: LedgerTestLimits.Unhurried);
+            using var down = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)), LedgerTestLimits.Unhurried);
             var asks = new AskTools(down, route);
             var local = await LocalCoordination.StartAsync(settings, CancellationToken.None);
             try {
@@ -382,7 +382,7 @@ public sealed class LocalCoordinationTests {
             LocalCoordination.Cache(settings, Policy, ["sample"]);
             await using var local = await LocalCoordination.StartAsync(settings, CancellationToken.None);
             Assert.NotNull(local);
-            using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(Path.Combine(root, LocalCoordination.ClientFileName)));
+            using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(Path.Combine(root, LocalCoordination.ClientFileName)), LedgerTestLimits.Unhurried);
             using var hostRole = LedgerReadClient.ForCoordination(new(local.Endpoint, local.HostToken), LedgerTestLimits.Unhurried);
             var directory = DiscussionKeyStore.DirectoryFor(settings.CoordinationConfig);
             var id = Guid.NewGuid();

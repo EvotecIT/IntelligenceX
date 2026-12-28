@@ -21,7 +21,7 @@ public sealed class CoordinationThreadMessageTests {
             var agent = Path.Combine(root, "agent-custom.json");
             File.WriteAllText(Path.Combine(cfg, "inbox-agent-path"), agent);
             var route = LocalRoute.Load(Path.Combine(cfg, "sessions-client.json"), Sender);
-            using var client = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)));
+            using var client = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)), LedgerTestLimits.Unhurried);
             var tools = new AskTools(client, route);
             var messages = new ThreadMessageTools(client, route);
             Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", Sender)));

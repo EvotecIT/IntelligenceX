@@ -17,6 +17,8 @@ public sealed class ArchiveCleanupTests : IDisposable {
     private static readonly DateTimeOffset ReadyAt = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private readonly SessionArchiveCache _archives = new();
 
+    static ArchiveCleanupTests() => ArchiveCheckout.GitTimeout = LedgerTestLimits.Hang;
+
     [Fact]
     public void ReporterWaitsForMatchingArchiveThenObservesNativeRemovalWithoutTouchingTargets() {
         var local = NewChat();

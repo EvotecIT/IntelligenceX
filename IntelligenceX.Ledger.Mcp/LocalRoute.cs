@@ -21,6 +21,9 @@ public sealed class LocalRoute {
 
     private readonly bool _unidentifiedClaude;
 
+    /// <summary>How long requests to the local store may take.</summary>
+    internal LedgerTransportLimits Limits { private get; init; } = LedgerTransportLimits.Default;
+
     private LocalRoute(string? file, string? nativeClaudeSession = null, bool claudeCode = false) {
         _file = file;
         _nativeClaudeSession = nativeClaudeSession?.Trim();
@@ -41,8 +44,11 @@ public sealed class LocalRoute {
         Load(coordinationConfig, Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID"),
             Environment.GetEnvironmentVariable("CLAUDECODE") is { Length: > 0 });
 
-    internal static LocalRoute Load(string coordinationConfig, string? nativeClaudeSession, bool claudeCode = false) =>
-        new(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(coordinationConfig))!, FileName), nativeClaudeSession, claudeCode);
+    internal static LocalRoute Load(string coordinationConfig, string? nativeClaudeSession, bool claudeCode = false,
+        LedgerTransportLimits? limits = null) =>
+        new(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(coordinationConfig))!, FileName), nativeClaudeSession, claudeCode) {
+            Limits = limits ?? LedgerTransportLimits.Default
+        };
 
     internal static LocalRoute For(LedgerReadClient client, string machineId) => new(null) { _store = new(client, machineId) };
 
@@ -114,7 +120,7 @@ public sealed class LocalRoute {
             // A damaged local file leaves the tools on the Ledger alone; a rewrite of it is read again.
             try {
                 var settings = CoordinationClientSettings.Load(_file);
-                if (settings.MachineId is { Length: > 0 } machine) _store = new(LedgerReadClient.ForCoordination(settings), machine);
+                if (settings.MachineId is { Length: > 0 } machine) _store = new(LedgerReadClient.ForCoordination(settings, Limits), machine);
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) {
             }
             return _store;
