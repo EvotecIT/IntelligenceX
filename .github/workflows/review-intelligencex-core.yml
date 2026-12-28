@@ -841,6 +841,8 @@ jobs:
         id: reviewer_run_release_unix
         continue-on-error: true
         env:
+          # Lets a published reviewer built for an older .NET run on the installed one.
+          DOTNET_ROLL_FORWARD: Major
           INTELLIGENCEX_GITHUB_TOKEN: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
           INTELLIGENCEX_AUTH_B64: ${{ secrets.INTELLIGENCEX_AUTH_B64 }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -870,6 +872,8 @@ jobs:
         id: reviewer_run_release_windows
         continue-on-error: true
         env:
+          # Lets a published reviewer built for an older .NET run on the installed one.
+          DOTNET_ROLL_FORWARD: Major
           INTELLIGENCEX_GITHUB_TOKEN: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
           INTELLIGENCEX_AUTH_B64: ${{ secrets.INTELLIGENCEX_AUTH_B64 }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
