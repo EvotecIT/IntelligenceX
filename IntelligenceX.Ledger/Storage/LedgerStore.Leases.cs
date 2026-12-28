@@ -201,7 +201,7 @@ public sealed partial class LedgerStore {
         MachineStatusAsync(machine, reporterState, now, null, token);
 
     internal async Task<MachineStatus> MachineStatusAsync(string machine, string reporterState, DateTimeOffset now,
-        MachineAgentStatus? agent, CancellationToken token) {
+        MachineAgentStatus? agent, CancellationToken token, bool forAdmission = false) {
         if (!Label(machine, 64) && !DeclarationValidation.Identifier(machine)) throw new ArgumentException("Invalid machine ID.");
         var policy = await ReadPolicyAsync(token);
         await using var db = await _database.OpenSessionAsync(path, token);
@@ -234,7 +234,8 @@ public sealed partial class LedgerStore {
         var activity = Activity(observations, now);
         var status = Compact(new MachineStatus(machine, reporterState, counts.Single().Item1, counts.Single().Item2, leases.ToArray(), total) {
                 DriveNotResponding = agent?.DriveNotResponding == true || activity.Drive,
-                Agent = agent, Probe = probe, Sessions = compact, Resources = await MachineResourcesAsync(db, machine, probe, policy, now, token, activity.Benchmark)
+                Agent = agent, Probe = probe, Sessions = compact, Resources = await MachineResourcesAsync(db, machine, probe, policy, now, token,
+                    forAdmission ? null : activity.Benchmark)
             }, TrimMachineStatus, result => result.Leases.Length + result.Sessions.Length + (result.Probe.Volumes?.Length ?? 0) +
                 Math.Max(0, (result.Agent?.CreatableProviders?.Length ?? 0) - 2));
         if (Encoding.UTF8.GetByteCount(Json(status)) <= CompactResponseBytes) return status;

@@ -15,6 +15,8 @@ internal static class MacVolumeScan {
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     internal static bool NotResponding => !Gates.IsEmpty && Gates.Values.Any(gate => gate.NotResponding);
 
+    internal static bool Unresponsive(string path) => Gate(path)?.NotResponding == true;
+
     internal static bool Allowed(string path) => Gate(path)?.Available() ?? true;
 
     // Stat failures are not equivalent to a missing checkout. Directory.Exists hides ETIMEDOUT.
@@ -151,7 +153,9 @@ internal sealed class VolumeScanGate(Func<Task<bool>> check, TimeProvider time, 
         try {
             return await operation.WaitAsync(timeout, token).ConfigureAwait(false);
         } catch (TimeoutException) {
-            Failed();
+            lock (_sync) {
+                if (ReferenceEquals(_pending, operation)) Failed();
+            }
             throw;
         }
     }

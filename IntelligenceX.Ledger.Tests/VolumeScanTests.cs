@@ -95,6 +95,18 @@ public sealed class VolumeScanTests {
     }
 
     [Fact]
+    public async Task BusyScanSkipsMeasurementsWithoutReportingDriveFailure() {
+        var gate = new VolumeScanGate(() => Task.FromResult(true), new Clock());
+        var exit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = gate.ScanAsync(() => exit.Task, TimeSpan.FromSeconds(30), default);
+        Assert.False(gate.Read(() => true, false));
+        Assert.False(gate.NotResponding);
+        exit.SetResult(true);
+        Assert.True(await operation);
+        Assert.True(gate.Read(() => true, false));
+    }
+
+    [Fact]
     public async Task TimedOutGitProcessHoldsItsSlotUntilExit() {
         var clock = new Clock();
         var gate = new VolumeScanGate(() => Task.FromResult(true), clock);

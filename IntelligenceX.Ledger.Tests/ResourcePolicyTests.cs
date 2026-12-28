@@ -217,12 +217,13 @@ public sealed class ResourcePolicyTests : IDisposable {
                 Probe = new("unavailable", reason)
             });
             Assert.Null(await Hosting.LeaseEndpoints.HelperLoadHoldAsync(store, settings, "synthetic", default));
-            await store.UpdateReporterHealthAsync(new("synthetic", "reporter", "v1", now.AddSeconds(-1), []) {
+            await store.UpdateReporterHealthAsync(new("synthetic", "reporter", "v1", now.AddSeconds(-1), ["benchmark-running"]) {
                 Probe = new("available") { SampledAtUtc = now.AddSeconds(-1), CpuUse = memoryOnly ? null : .2,
                     MemoryPressure = memoryOnly ? "critical" : null }
             });
-            if (memoryOnly)
-                Assert.Equal("memory-pressure", await Hosting.LeaseEndpoints.HelperLoadHoldAsync(store, settings, "synthetic", default));
+            Assert.Equal("benchmark-active", (await store.MachineStatusAsync("synthetic", "healthy", now)).Resources!.Reason);
+            Assert.Equal(memoryOnly ? "memory-pressure" : null,
+                await Hosting.LeaseEndpoints.HelperLoadHoldAsync(store, settings, "synthetic", default));
         }
         using var restarted = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy));
         await restarted.InitializeAsync();

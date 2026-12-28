@@ -50,11 +50,11 @@ internal sealed partial class ScratchCleanupStore {
         return path.StartsWith(root + Path.DirectorySeparatorChar, ArchiveCleanupStore.PathComparison);
     }
 
-    private static bool InternalLink(FileSystemInfo entry, string root) {
+    private static bool InternalLink(FileSystemInfo entry, string root, bool background = false) {
         if (entry.LinkTarget is not { } target ||
             target.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains("..")) return false;
         var path = Path.GetFullPath(target, Path.GetDirectoryName(entry.FullName)!);
-        if (!Inside(path, root) || ArchiveCleanupStore.PathState(Path.GetDirectoryName(path)!) != "directory-present")
+        if (!Inside(path, root) || ArchiveCleanupStore.PathState(Path.GetDirectoryName(path)!, background) != "directory-present")
             return false;
         try { return !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint); }
         catch (FileNotFoundException) { return false; }

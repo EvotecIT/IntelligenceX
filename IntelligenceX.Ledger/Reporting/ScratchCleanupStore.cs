@@ -1,7 +1,6 @@
 using System.Text.Json;
 using IntelligenceX.Ledger.Agents;
 using IntelligenceX.Ledger.Contracts;
-using IntelligenceX.Telemetry.Agents;
 
 namespace IntelligenceX.Ledger.Reporting;
 
@@ -150,7 +149,6 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
     }
 
     private void Delete(ScratchCleanupReceipt job, CancellationToken token) {
-        if (!MacVolumeScan.Allowed(_data)) return;
         var id = job.Id;
         var target = Target(id);
         var retiring = Retiring(id);

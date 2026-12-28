@@ -13,6 +13,23 @@ public sealed class CoordinationStoreTests : IDisposable {
         new(BuildSlots: 1, CpuUnits: 2), new("sample", "feature/" + id, new string('a', 40), null, "checkpoint", "build"), [], 1, "authorization");
 
     [Fact]
+    public async Task DriveWarningsFollowCommittedHostTimeEvenWhenRequestsFinishOutOfOrder() {
+        using var store = new CoordinationStore(Path.Combine(_directory, "coordination.sqlite"), Policy);
+        await store.InitializeAsync();
+        async Task Publish(DateTimeOffset time, bool warning) {
+            var host = new CoordinationHost("machine", "boot", time, ["build"]) { DriveNotResponding = warning };
+            await store.ExecuteAsync((e, _) => { e.ObserveHost(host, new("host", "host", "unused", [], "machine")); return true; }, time);
+            store.RecordPulse("machine", time, null, driveWarning: warning ? time : null);
+        }
+        await Publish(Now, true);
+        store.RecordPulse("machine", Now.AddSeconds(1), null, driveWarning: Now.AddSeconds(-1));
+        Assert.True((await store.ReadAgentStatusAsync("machine", Now.AddSeconds(1), default)).DriveNotResponding);
+        await Publish(Now.AddSeconds(2), false);
+        store.RecordPulse("machine", Now.AddSeconds(3), null, driveWarning: Now);
+        Assert.False((await store.ReadAgentStatusAsync("machine", Now.AddSeconds(3), default)).DriveNotResponding);
+    }
+
+    [Fact]
     public async Task RestartPreservesRequestIdentityJournalAndUncertainOccupancy() {
         var path = Path.Combine(_directory, "coordination.sqlite");
         string grant;

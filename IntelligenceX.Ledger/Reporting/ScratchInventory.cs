@@ -105,11 +105,6 @@ internal sealed partial class ScratchCleanupStore {
                     var ticket = TicketView(Read(id));
                     if (ticket.State == "deleted") continue;
                     if (ticket.State is "allocated" or "cancelled") {
-                        if (!MacVolumeScan.Allowed(ticket.Path)) {
-                            incomplete++;
-                            items.Add(ticket with { MeasurementIssue = "drive-not-responding" });
-                            continue;
-                        }
                         try {
                             var budget = remaining;
                             using var scan = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -123,7 +118,8 @@ internal sealed partial class ScratchCleanupStore {
                                 scan.Cancel();
                                 remaining = Volatile.Read(ref budget);
                             }
-                            if (measured is null) throw new IOException("drive-not-responding");
+                            if (measured is null) throw new IOException(MacVolumeScan.Unresponsive(current.Path)
+                                ? "drive-not-responding" : "measurement-unavailable");
                             var (bytes, last) = measured.Value;
                             ticket = ticket with { Bytes = bytes, LastWriteUtc = last, Review = ticket.State == "allocated" && now - last >= ReviewAge };
                         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or OverflowException) {
@@ -168,7 +164,7 @@ internal sealed partial class ScratchCleanupStore {
                 if (--remaining < 0) throw new InvalidDataException("measurement-limit");
                 if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("git-checkout-present");
                 if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) {
-                    if (!InternalLink(entry, ticket.Path)) throw new InvalidDataException("linked-content");
+                    if (!InternalLink(entry, ticket.Path, background: true)) throw new InvalidDataException("linked-content");
                     if (entry.LastWriteTimeUtc > last) last = entry.LastWriteTimeUtc;
                     continue;
                 }

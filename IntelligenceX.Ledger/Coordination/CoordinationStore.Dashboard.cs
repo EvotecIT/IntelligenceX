@@ -12,8 +12,12 @@ public sealed partial class CoordinationStore {
         if (version is not { Length: > 0 and <= 80 } || !version.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '+' or '-'))
             version = null;
         var observed = ComponentBuild.Read(build, at);
-        _pulses.AddOrUpdate(machine, (at, null, version, observed, driveWarning), (_, last) => at <= last.Last ? last :
-            (at, Math.Max(last.Gap ?? 0, Seconds(at - last.Last)), version, observed, driveWarning));
+        _pulses.AddOrUpdate(machine, (at, null, version, observed, driveWarning), (_, last) => {
+            // HTTP handlers may finish out of order. Only a warning matching the committed host time is displayed.
+            var latest = driveWarning is null || last.DriveWarning > driveWarning ? last.DriveWarning : driveWarning;
+            return at <= last.Last ? last with { DriveWarning = latest } :
+                (at, Math.Max(last.Gap ?? 0, Seconds(at - last.Last)), version, observed, latest);
+        });
     }
 
     private void RecordLookup(string project, string caller, int matches) {
