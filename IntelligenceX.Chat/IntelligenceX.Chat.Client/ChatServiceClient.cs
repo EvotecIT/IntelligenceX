@@ -185,9 +185,13 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
 
     /// <summary>A failing handler must not end the read loop: every pending response would be lost with it.</summary>
     private void NotifyMessageReceived(ChatServiceMessage message) {
-        foreach (var handler in Delegate.EnumerateInvocationList(MessageReceived)) {
+        if (MessageReceived is not { } handlers) {
+            return;
+        }
+
+        foreach (var handler in handlers.GetInvocationList()) {
             try {
-                handler(message);
+                ((Action<ChatServiceMessage>)handler)(message);
             } catch (Exception ex) {
                 Trace.TraceError("A chat service message handler failed: " + ex);
             }
