@@ -189,6 +189,6 @@ internal sealed partial class ChatServiceSession {
         ToolCall failedCall,
         string helperToolName,
         out ToolCall helperCall) {
-        return TryBuildRecoveryHelperInvocation(failedCall, helperToolName, out _, out helperCall);
+        return TryBuildRecoveryHelperInvocation(failedCall, helperToolName, exposure: null, out _, out helperCall);
     }
 }

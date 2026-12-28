@@ -191,13 +191,13 @@ internal sealed partial class ChatServiceSession {
     /// to say which one an action would use.
     /// </summary>
     private string[] ToolsHeldForApproval(ChatRequestOptions? options) {
-        if (options?.DisabledTools is not { Length: > 0 } disabled) {
+        if (options is null || NormalizeToolNameSet(options.DisabledTools) is not { Count: > 0 } disabled) {
             return [];
         }
 
         var rest = ApplyToolExposureOverrides(_registry.GetDefinitions(), options.EnabledTools, null, options.EnabledPackIds, options.DisabledPackIds, _toolOrchestrationCatalog);
         return rest
-            .Where(definition => disabled.Contains(definition.Name, StringComparer.OrdinalIgnoreCase) && ToolIsWriteCapable(definition, _toolOrchestrationCatalog))
+            .Where(definition => disabled.Contains(definition.Name) && ToolIsWriteCapable(definition, _toolOrchestrationCatalog))
             .Select(static definition => definition.Name)
             .ToArray();
     }

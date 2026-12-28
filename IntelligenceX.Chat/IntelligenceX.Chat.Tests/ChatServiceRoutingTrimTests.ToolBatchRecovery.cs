@@ -414,8 +414,10 @@ public sealed partial class ChatServiceRoutingTrimTests {
         Assert.Contains("tool_canceled", statusOutput, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public async Task ExecuteToolAsync_UsesDeclaredRecoveryHelperBeforeRetry() {
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData(" system_context ", 0)]
+    public async Task ExecuteToolAsync_UsesDeclaredRecoveryHelperBeforeRetry(string? disabled, int helperRuns) {
         var session = ChatServiceTestSessionFactory.CreateIsolatedSession();
         var mainAttempts = 0;
         var helperAttempts = 0;
@@ -465,11 +467,35 @@ public sealed partial class ChatServiceRoutingTrimTests {
             arguments,
             new JsonObject());
 
-        var output = await session.ExecuteToolAsyncForTesting("thread-001", "Check srv-01 health.", call, 5, CancellationToken.None);
+        var output = await session.ExecuteToolAsyncForTesting("thread-001", "Check srv-01 health.", call, 5, CancellationToken.None,
+            disabled is null ? null : new ChatRequestOptions { DisabledTools = [disabled] });
 
         Assert.True(output.Ok is true);
         Assert.Equal(2, mainAttempts);
-        Assert.Equal(1, helperAttempts);
+        Assert.Equal(helperRuns, helperAttempts);
+    }
+
+    /// <summary>An alias is another way to call the same tool, also when the request writes its name with spaces around it.</summary>
+    [Fact]
+    public async Task ExecuteToolAsync_RefusesAnAliasOfADisabledTool() {
+        var session = ChatServiceTestSessionFactory.CreateIsolatedSession();
+        var runs = 0;
+        var registry = new ToolRegistry();
+        registry.Register(new StubTool(
+            new ToolDefinition(
+                "system_context",
+                description: "helper",
+                aliases: [new ToolAliasDefinition("system_context_alias")],
+                routing: BuildReadOnlyHelperDefinition("system_context", new JsonObject().Add("type", "object")).Routing),
+            (_, _) => { runs++; return Task.FromResult("""{"ok":true}"""); }));
+        SetSessionRegistry(session, registry);
+        Task<ToolOutputDto> Call(string disabled) => session.ExecuteToolAsyncForTesting("thread-001", "Check.",
+            new ToolCall("call_alias", "system_context_alias", "{}", new JsonObject(), new JsonObject()), 5, CancellationToken.None, new ChatRequestOptions { DisabledTools = [disabled] });
+
+        Assert.Equal("tool_not_allowed", (await Call(" system_context ")).ErrorCode);
+        Assert.Equal(0, runs);
+        Assert.True((await Call("another_tool")).Ok is true);
+        Assert.Equal(1, runs);
     }
 
     [Fact]

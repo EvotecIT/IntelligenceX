@@ -32,7 +32,7 @@
               <Border Classes="card" Padding="4,4,12,12" CornerRadius="16" Margin="80,0,0,0" IsVisible="{Binding IsEditing}">
                 <StackPanel>
                   <TextBox Classes="question" Text="{Binding Rewrite}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="240" Loaded="OnEditLoaded" AutomationProperties.Name="Edited question" />
-                  <TextBlock Classes="caption" Text="The answers from here on are replaced." TextWrapping="Wrap" Margin="16,4,0,8" />
+                  <TextBlock Classes="caption" Text="{Binding #Page.((chat:ChatDesk)DataContext).AskAgainNote}" TextWrapping="Wrap" Margin="16,4,0,8" />
                   <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
                     <Button Content="Cancel" Click="OnEditCancel" />
                     <Button Classes="primary" Content="{Binding #Page.((chat:ChatDesk)DataContext).AskAgain}" Click="OnEditSend" IsEnabled="{Binding #Page.((chat:ChatDesk)DataContext).CanResend}" />

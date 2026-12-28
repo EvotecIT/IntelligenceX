@@ -278,6 +278,8 @@ internal sealed partial class ChatDesk : Bindable {
         Notify();
     }
 
+    public void AccountsRead() => Notify(nameof(AskAgainNote));
+
     public void OpenLink(string url) => _openLink(url);
 
     public void Open(Conversation? chat) {
@@ -312,6 +314,7 @@ internal sealed partial class ChatDesk : Bindable {
                     _check = false;
                 }
                 Link(ChatLink.Ready);
+                _ = Setup.ReadAccountsAsync();
                 _ = SendNextAsync();
             } catch (ChatServiceRequestException error) when (error.Code == "not_authenticated") { Link(ChatLink.SignIn); }
             catch (Exception error) when (error is not OutOfMemoryException) { await FailAsync(error); }

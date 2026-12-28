@@ -55,7 +55,7 @@ internal static class ChatExport {
     /// <summary>Moves the answer's headings under the question's. Lines inside a code block stay as they are.</summary>
     private static string Lower(string markdown) {
         var lines = new List<string>();
-        var fence = "";
+        var (fence, fenceIndent) = ("", "");
         // Where the paragraph begins that a line of "=" or "-" would turn into a heading, or -1.
         var start = -1;
         var inBlock = false;
@@ -67,7 +67,7 @@ internal static class ChatExport {
             if (indent.Length > 3) continue;
             var marks = line.Length > 0 && line[0] is '`' or '~' ? line[..(line.Length - line.TrimStart(line[0]).Length)] : "";
             if (fence.Length > 0) { if (marks.StartsWith(fence, StringComparison.Ordinal) && line.Trim().Length == marks.Length) fence = ""; continue; }
-            if (marks.Length >= 3) { (fence, start, inBlock) = (marks, -1, false); continue; }
+            if (marks.Length >= 3) { (fence, fenceIndent, start, inBlock) = (marks, indent, -1, false); continue; }
             if (start >= 0 && line.TrimEnd() is var under && (under.Trim('=').Length == 0 || under.Trim('-').Length == 0)) {
                 var heading = lines[start][..(lines[start].Length - lines[start].TrimStart(' ').Length)] + (under[0] == '=' ? "### " : "#### ") + string.Join(' ', lines.Skip(start).Take(lines.Count - 1 - start).Select(part => part.Trim()));
                 lines.RemoveRange(start, lines.Count - start);
@@ -78,10 +78,16 @@ internal static class ChatExport {
             var level = line.Length - line.TrimStart('#').Length;
             if (level is > 0 and <= 6 && (line.Length == level || line[level] is ' ' or '\t')) { lines[^1] = indent + new string('#', Math.Min(6, level + 2)) + line[level..]; (start, inBlock) = (-1, false); }
             // A line right under a list item, a quote or a table row still belongs to that.
+            else if (start >= 0 && Interrupts(line)) (start, inBlock) = (-1, true);
             else if (start < 0 && !inBlock) { if (StartsBlock(line)) inBlock = true; else start = lines.Count - 1; }
         }
+        // A stopped answer can end inside a code block, and what follows it isn't code.
+        if (fence.Length > 0) lines.Add(fenceIndent + fence);
         return string.Join('\n', lines);
     }
+
+    /// <summary>Whether this line ends the paragraph above it. A number does so only when it is 1.</summary>
+    private static bool Interrupts(string line) => line[0] != '|' && StartsBlock(line) && (!char.IsAsciiDigit(line[0]) || line[0] == '1' && line[1] is '.' or ')');
 
     private static bool StartsBlock(string line) {
         var digits = line.Length - line.TrimStart("0123456789".ToCharArray()).Length;

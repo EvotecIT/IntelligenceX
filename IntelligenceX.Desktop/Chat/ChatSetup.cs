@@ -90,6 +90,18 @@ internal sealed class ChatSetup : Bindable {
         Fill();
     }
 
+    /// <summary>The ChatGPT account in use, as a person knows it. Empty for other providers.</summary>
+    public string AccountInUse => _chat.Choice is { Provider: ChatProvider.ChatGpt, Account: { } id }
+        ? _signedIn.GetValueOrDefault(ChatProvider.ChatGpt)?.FirstOrDefault(account => account.Id == id) is { Email.Length: > 0 } known ? known.Email : "account " + id : "";
+
+    /// <summary>Reads only the ChatGPT accounts, so chat can name the one in use without looking for servers.</summary>
+    public async Task ReadAccountsAsync() {
+        if (_looking || _chat.Choice?.Provider is not ChatProvider.ChatGpt) return;
+        _signedIn[ChatProvider.ChatGpt] = await _around.SignIns(ChatProvider.ChatGpt);
+        Fill();
+        _chat.AccountsRead();
+    }
+
     /// <summary>Brings the rows in line with the choice that is in use.</summary>
     public void Fill() {
         Accounts = [

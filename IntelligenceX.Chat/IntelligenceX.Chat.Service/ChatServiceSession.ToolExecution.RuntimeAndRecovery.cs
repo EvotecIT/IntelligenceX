@@ -442,7 +442,7 @@ internal sealed partial class ChatServiceSession {
 
             if (ShouldAttemptRecoveryHelperTools(output, profile, recoveryHelperAttempted)) {
                 recoveryHelperAttempted = true;
-                await ExecuteRecoveryHelperToolsAsync(threadId, userRequest, currentCall, profile, toolTimeoutSeconds, cancellationToken).ConfigureAwait(false);
+                await ExecuteRecoveryHelperToolsAsync(threadId, userRequest, currentCall, profile, toolTimeoutSeconds, exposure, cancellationToken).ConfigureAwait(false);
             }
 
             if (profile.DelayBaseMs > 0) {
@@ -610,7 +610,7 @@ internal sealed partial class ChatServiceSession {
     /// </summary>
     private bool IsToolExposed(ToolDefinition definition, ChatRequestOptions? exposure) =>
         exposure is null
-        || exposure.DisabledTools?.Contains(definition.CanonicalName, StringComparer.OrdinalIgnoreCase) != true
+        || NormalizeToolNameSet(exposure.DisabledTools)?.Contains(definition.CanonicalName) != true
         && ApplyToolExposureOverrides([definition], exposure.EnabledTools, exposure.DisabledTools, exposure.EnabledPackIds, exposure.DisabledPackIds, _toolOrchestrationCatalog).Count > 0;
 
     private ToolOutputDto BuildToolNotRegisteredOutput(string callId, string? toolName, bool activationAttempted) {
@@ -714,6 +714,7 @@ internal sealed partial class ChatServiceSession {
         ToolCall failedCall,
         ToolRetryProfile profile,
         int toolTimeoutSeconds,
+        ChatRequestOptions? exposure,
         CancellationToken cancellationToken) {
         if (profile.RecoveryToolNames is not { Count: > 0 }) {
             return;
@@ -724,7 +725,7 @@ internal sealed partial class ChatServiceSession {
         for (var i = 0; i < orderedHelperToolNames.Length; i++) {
             var helperToolName = orderedHelperToolNames[i];
 
-            if (!TryBuildRecoveryHelperInvocation(failedCall, helperToolName, out var helperTool, out var helperCall)) {
+            if (!TryBuildRecoveryHelperInvocation(failedCall, helperToolName, exposure, out var helperTool, out var helperCall)) {
                 Trace.TraceInformation($"Recovery helper skipped: helper='{helperToolName}' failed_tool='{failedCall.Name}'.");
                 continue;
             }
@@ -748,7 +749,7 @@ internal sealed partial class ChatServiceSession {
         }
     }
 
-    private bool TryBuildRecoveryHelperInvocation(ToolCall failedCall, string? helperToolName, out ITool helperTool, out ToolCall helperCall) {
+    private bool TryBuildRecoveryHelperInvocation(ToolCall failedCall, string? helperToolName, ChatRequestOptions? exposure, out ITool helperTool, out ToolCall helperCall) {
         helperTool = default!;
         helperCall = default!;
 
@@ -758,6 +759,7 @@ internal sealed partial class ChatServiceSession {
             || !TryResolveRegisteredOrDeferredActivatedTool(normalizedHelperToolName, out helperTool, out var helperDefinition)
             || helperDefinition is null
             || helperDefinition.WriteGovernance?.IsWriteCapable == true
+            || !IsToolExposed(helperDefinition, exposure)
             || !TryBuildRecoveryHelperArguments(failedCall, helperDefinition, out var helperArguments)) {
             return false;
         }

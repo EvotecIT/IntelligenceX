@@ -763,6 +763,7 @@ public sealed class ChatDeskTests : IDisposable {
         Assert.True(_desk.HasUnseen);
         // Asking it again would tell this account something new, so the button says who gets it.
         Assert.Equal((false, "Ask ChatGPT"), (_desk.Knows(_desk.Current!.Turns[0]), _desk.AskAgain));
+        Assert.EndsWith("goes to ada@example.com.", _desk.AskAgainNote);
         await _desk.AskAsync("Now");
         Assert.Null(_service.Asked[^1].EarlierTurns);
         Assert.True(_desk.Knows(_desk.Current.Turns[1]));

@@ -58,6 +58,10 @@ public sealed class ChatExportTests : IDisposable {
     [InlineData("1. Item\n\n   ### Nested\n\n   More\n   ===", "1. Item\n\n   ##### Nested\n\n   ### More")]
     // A line across the page, and one after a list, isn't a heading.
     [InlineData("Text\n\n---\n\n- Item\n---", "Text\n\n---\n\n- Item\n---")]
+    [InlineData("Intro\n- One\n---", "Intro\n- One\n---")]
+    [InlineData("In\n2019. A year\n===", "### In 2019. A year")]
+    // A stopped answer can end inside a code block.
+    [InlineData("- Run:\n\n  ```powershell\n  Get-Date", "- Run:\n\n  ```powershell\n  Get-Date\n  ```")]
     [InlineData("```\nStatus\n======\n```\n\n    Code\n    ====", "```\nStatus\n======\n```\n\n    Code\n    ====")]
     public void Every_kind_of_heading_goes_under_the_question(string answer, string expected) =>
         Assert.EndsWith("*Tools: Event log query*\n\n" + expected + "\n", ChatExport.Markdown(Chat(Turn("Q", answer))));
