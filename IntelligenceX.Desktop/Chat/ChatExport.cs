@@ -88,21 +88,21 @@ internal static class ChatExport {
     }
 
     /// <summary>Whether this line ends the paragraph above it. A number does so only when it is 1.</summary>
-    private static bool Interrupts(string line) => line[0] != '|' && StartsBlock(line) && (!char.IsAsciiDigit(line[0]) || line[0] == '1' && line[1] is '.' or ')');
+    private static bool Interrupts(string line) => line[0] != '|' && StartsBlock(line, interrupts: true) && (!char.IsAsciiDigit(line[0]) || line[0] == '1' && line[1] is '.' or ')');
 
-    /// <summary>Whether the line begins an HTML block. A link in angle brackets and a tag that is used inside a sentence don't.</summary>
-    private static bool StartsHtml(string line) {
+    /// <summary>Whether the line begins an HTML block. A link in angle brackets doesn't, and a tag that is used inside a sentence does so only alone on the first line.</summary>
+    private static bool StartsHtml(string line, bool interrupts) {
         if (line.Length > 1 && line[1] is '!' or '?') return true;
         var tag = line.TrimStart('<').TrimStart('/');
         var end = tag.IndexOfAny([' ', '\t', '>', '/']);
         var name = (end < 0 ? tag : tag[..end]).ToLowerInvariant();
-        return name.Length > 0 && name.All(char.IsAsciiLetterOrDigit)
-            && name is not ("a" or "b" or "i" or "u" or "s" or "em" or "strong" or "code" or "kbd" or "br" or "span" or "sub" or "sup" or "del" or "ins" or "mark" or "small" or "img");
+        if (name.Length == 0 || !name.All(char.IsAsciiLetterOrDigit)) return false;
+        return !interrupts && line.TrimEnd() is var alone && alone.IndexOf('>') == alone.Length - 1 || name is not ("a" or "b" or "i" or "u" or "s" or "em" or "strong" or "code" or "kbd" or "br" or "span" or "sub" or "sup" or "del" or "ins" or "mark" or "small" or "img");
     }
 
-    private static bool StartsBlock(string line) {
+    private static bool StartsBlock(string line, bool interrupts = false) {
         var digits = line.Length - line.TrimStart("0123456789".ToCharArray()).Length;
         var mark = digits is > 0 and < 10 && digits < line.Length && line[digits] is '.' or ')' ? digits + 1 : line[0] is '-' or '*' or '+' ? 1 : 0;
-        return line[0] is '>' or '|' || line[0] == '<' && StartsHtml(line) || mark > 0 && (line.Length == mark || line[mark] is ' ' or '\t');
+        return line[0] is '>' or '|' || line[0] == '<' && StartsHtml(line, interrupts) || mark > 0 && (line.Length == mark || line[mark] is ' ' or '\t');
     }
 }

@@ -62,6 +62,9 @@ public sealed class ChatExportTests : IDisposable {
     [InlineData("In\n2019. A year\n===", "### In 2019. A year")]
     [InlineData("See\n<https://example.com/>\n===", "### See <https://example.com/>")]
     [InlineData("See\n<div>\nText\n===", "See\n<div>\nText\n===")]
+    [InlineData("<span>\nStatus\n===\n</span>", "<span>\nStatus\n===\n</span>")]
+    [InlineData("<b>All</b> fine\n===", "### <b>All</b> fine")]
+    [InlineData("See\n<b>\n===", "### See <b>")]
     [InlineData("```a`b```", "```a`b```")]
     // A stopped answer can end inside a code block.
     [InlineData("- Run:\n\n  ```powershell\n  Get-Date", "- Run:\n\n  ```powershell\n  Get-Date\n  ```")]

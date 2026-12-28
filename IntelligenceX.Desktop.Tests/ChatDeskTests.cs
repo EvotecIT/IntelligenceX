@@ -90,6 +90,18 @@ public sealed class ChatDeskTests : IDisposable {
         List<string> Held(int turn) => [.. _service.Asked[turn].Options!.DisabledTools ?? []];
     }
 
+    /// <summary>The service doesn't run another name for a tool while the tool itself is off.</summary>
+    [Fact]
+    public async Task Agreeing_to_another_name_for_a_tool_turns_on_that_tool() {
+        _service.ToolDefinitions = [.. _service.ToolDefinitions!,
+            new() { Name = "ad_renew", AliasOf = "ad_reset", Description = "", IsWriteCapable = true }, new() { Name = "ad_unlock", Description = "", IsWriteCapable = true }];
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, Approval.Replace("MUTATING", "mutating: true\ntools: ad_renew\n")));
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("Fix it");
+        await _desk.RunAsync(Assert.Single(_desk.Current!.Turns[0].Actions));
+        Assert.Equal(["ad_unlock"], _service.Asked[^1].Options!.DisabledTools!);
+    }
+
     [Fact]
     public async Task A_saved_action_keeps_its_tools_and_one_from_an_older_version_cannot_run() {
         _service.Turn = (request, _, _) => Task.FromResult(Answer(request, Approval.Replace("MUTATING", "mutating: true\ntools: ad_reset\n")));
@@ -528,9 +540,27 @@ public sealed class ChatDeskTests : IDisposable {
         Assert.Equal((false, true), (action.CanRun, action.HasEffect));
         await _desk.RunAsync(action);
         Assert.Equal(asked, _service.Asked.Count);
+        // A question that couldn't be sent takes the action along to its own turn, where it is still the other account's.
+        var tools = _service.ToolDefinitions;
+        _service.ToolDefinitions = null;
+        await _desk.AskAsync("Anything else?");
+        _service.ToolDefinitions = tools;
+        var next = Desk();
+        await next.LoadAsync();
+        foreach (var desk in new[] { _desk, next }) {
+            await desk.UseAsync(new(ChatProvider.ChatGpt, Account: "b"));
+            action = Assert.Single(desk.Chats[0].Turns[^1].Actions);
+            Assert.Equal((2, false), (desk.Chats[0].Turns.Count, action.CanRun));
+        }
+        // A server on this PC may see the whole chat, but nobody agreed to anything it said.
+        _service.Models = [Model("m")];
+        await _desk.UseAsync(new(ChatProvider.Local, "http://127.0.0.1:1234/v1"));
+        Assert.True(_desk.Knows(_desk.Chats[0].Turns[0]));
+        Assert.False(_desk.Chats[0].Turns[^1].Actions[0].CanRun);
+        _service.Models = [];
         _service.Account = "a";
         await _desk.UseAsync(new(ChatProvider.ChatGpt, Account: "a"));
-        Assert.True(_desk.Chats[0].Turns[0].Actions[0].CanRun);
+        Assert.True(_desk.Chats[0].Turns[^1].Actions[0].CanRun);
     }
 
     [Fact]

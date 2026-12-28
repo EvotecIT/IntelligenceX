@@ -30,12 +30,14 @@ internal sealed record ChatAction(string Title, string Request, string Reply, bo
     [JsonIgnore] public ChangeTool[]? Usable { get => field ?? Tools; private init; }
     /// <summary>A change that doesn't say which tool makes it, or whose tools are gone, can't be agreed to.</summary>
     [JsonIgnore] public bool CanRun => !IsForeign && (!Changes || Usable is { Length: > 0 });
-    /// <summary>It comes from an answer that the provider and account in use never saw, so agreeing would tell them something new.</summary>
+    /// <summary>Who suggested it, as in <see cref="ChatChoice.Source"/>. It stays with the action when that moves to another turn.</summary>
+    public string? Source { get; init; }
+    /// <summary>Another provider or account suggested it, and agreeing is an answer to that one only.</summary>
     [JsonIgnore] public bool IsForeign { get; private init; }
 
-    /// <summary>The same action for the tools there are now, where null means they aren't known. <paramref name="known"/> says whether the provider in use saw the answer it comes from.</summary>
-    public ChatAction With(string[]? tools, bool known) {
-        if (known == IsForeign) return (this with { IsForeign = !known }).With(tools, known);
+    /// <summary>The same action for the tools there are now, where null means they aren't known. It can't run when <paramref name="from"/>, who suggested it, isn't <paramref name="now"/>.</summary>
+    public ChatAction With(string[]? tools, string? from, string now) {
+        if (from == now == IsForeign) return (this with { IsForeign = from != now }).With(tools, from, now);
         if (tools is null || Tools is not { Length: > 0 }) return this;
         var usable = Tools.Where(tool => tools.Contains(tool.Name, StringComparer.OrdinalIgnoreCase)).ToArray();
         return usable.SequenceEqual(Usable!) ? this : this with { Usable = usable };
@@ -151,7 +153,7 @@ internal sealed class ChatTurn(string question, string? source = null, bool appr
         // Some models leave the final message empty after they have already written the answer.
         if (text.Length > 0 || actions.Count > 0) Answer = text;
         foreach (var action in actions) Actions.Add(new(action.Title.Length > 0 ? action.Title : action.Request, action.Request, action.Reply, action.Mutating == true,
-            changeTools.Where(tool => action.Tools.Contains(tool, StringComparer.OrdinalIgnoreCase)).Select(tool => new ChangeTool(tool, nameOf(tool))).ToArray()));
+            changeTools.Where(tool => action.Tools.Contains(tool, StringComparer.OrdinalIgnoreCase)).Select(tool => new ChangeTool(tool, nameOf(tool))).ToArray()) { Source = Source });
         foreach (var call in result.Tools?.Calls ?? []) {
             var output = result.Tools!.Outputs.FirstOrDefault(item => item.CallId == call.CallId);
             var index = IndexOf(call.CallId);
@@ -173,8 +175,8 @@ internal sealed class ChatTurn(string question, string? source = null, bool appr
     /// <summary>The service lost its side of the conversation, so the same question is asked once more.</summary>
     public void Restart() { _text.Reset(); Answer = ""; Steps.Clear(); Notify(); }
 
-    public void CheckActions(string[] tools, bool known) {
-        for (var index = 0; index < Actions.Count; index++) if (Actions[index].With(tools, known) is var now && !ReferenceEquals(now, Actions[index])) Actions[index] = now;
+    public void CheckActions(string[] tools, string choice) {
+        for (var index = 0; index < Actions.Count; index++) if (Actions[index].With(tools, Actions[index].Source ?? Source, choice) is var now && !ReferenceEquals(now, Actions[index])) Actions[index] = now;
     }
 
     public void ClearActions() { Actions.Clear(); Notify(); }
@@ -194,7 +196,7 @@ internal sealed class ChatTurn(string question, string? source = null, bool appr
             State = saved.State == AnswerState.Working ? AnswerState.Stopped : saved.State
         };
         foreach (var step in saved.Steps ?? []) turn.Steps.Add(step);
-        foreach (var action in saved.Actions ?? []) turn.Actions.Add(action);
+        foreach (var action in saved.Actions ?? []) turn.Actions.Add(action.Source is null ? action with { Source = saved.Source } : action);
         return turn;
     }
 }

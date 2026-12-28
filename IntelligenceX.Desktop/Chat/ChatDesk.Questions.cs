@@ -21,7 +21,7 @@ internal sealed partial class ChatDesk {
     /// <summary>Sends what the person agreed to. Only the tools the action names are on, and only for this one answer.</summary>
     public Task RunAsync(ChatAction action) {
         if (IsRunning || !IsReady) return Task.CompletedTask;
-        action = action.With(ChangeTools(), Current?.Turns.LastOrDefault() is not { } turn || Knows(turn));
+        action = action.With(ChangeTools(), action.Source ?? Current?.Turns.LastOrDefault()?.Source, Choice!.Source);
         if (!action.CanRun) { Refresh(); return Task.CompletedTask; }
         return SendAsync(Current ?? new(), action.Title, action.Reply, action.Changes ? action.Usable : null, approval: true);
     }
@@ -36,7 +36,7 @@ internal sealed partial class ChatDesk {
     /// <summary>A stored action can name a tool that has gone since, so its button follows the tools there are now.</summary>
     private void CheckActions() {
         if (!IsReady || ChangeTools() is not { } tools) return;
-        foreach (var chat in Chats) if (chat.Waits) chat.Turns[^1].CheckActions(tools, Knows(chat.Turns[^1]));
+        foreach (var chat in Chats) if (chat.Waits) chat.Turns[^1].CheckActions(tools, Choice!.Source);
     }
 
     public void Dismiss(ChatTurn turn) {
@@ -137,7 +137,9 @@ internal sealed partial class ChatDesk {
             // A model without tools gets no packs at all, so the service doesn't tell it about tools it could ask for either.
             var hidden = TakesTools(Selected()) ? Hidden() : [.. Hidden().Union(Packs.Select(pack => pack.Id), StringComparer.OrdinalIgnoreCase)];
             var changing = tools.Where(tool => tool.IsWriteCapable).Select(tool => tool.Name).ToArray();
-            var held = !TakesTools(Selected()) ? ToolNames() : changing.Where(tool => agreed?.Any(one => string.Equals(one.Name, tool, StringComparison.OrdinalIgnoreCase)) != true).ToArray();
+            // Agreeing to a tool by another name for it is agreeing to that tool, and the service doesn't run the one while the other is off.
+            var allowed = (agreed ?? []).SelectMany(one => tools.Where(tool => string.Equals(tool.Name, one.Name, StringComparison.OrdinalIgnoreCase)).Select(tool => tool.AliasOf).Append(one.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var held = !TakesTools(Selected()) ? ToolNames() : changing.Where(tool => !allowed.Contains(tool)).ToArray();
             var names = tools.GroupBy(tool => tool.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.First().DisplayName ?? group.Key, StringComparer.OrdinalIgnoreCase);
             string Name(string tool) => names.GetValueOrDefault(tool, tool);
             var request = new ChatRequest {
