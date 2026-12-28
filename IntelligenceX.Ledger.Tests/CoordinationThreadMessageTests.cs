@@ -27,7 +27,8 @@ public sealed class CoordinationThreadMessageTests {
             Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", Sender)));
             File.WriteAllText(agent, "{}");
             Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", Sender)));
-            File.WriteAllText(agent, JsonSerializer.Serialize(new { StateDirectory = state }));
+            // The superseded relative directory has no live marker. Only the effective location matters.
+            File.WriteAllText(agent, $$"""{"stateDirectory":"old","StateDirectory":{{JsonSerializer.Serialize(state)}}}""");
             route.RequireDistinctInbox(("claude", Sender));
             var job = Directory.CreateDirectory(Path.Combine(ClaudeAppJobs.Root(state), "job", "turn")).FullName;
             File.WriteAllText(Path.Combine(job, ClaudeAppJobs.JobFile), "{}");

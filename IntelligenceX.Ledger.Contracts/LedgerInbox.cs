@@ -13,6 +13,15 @@ public static partial class LedgerInbox {
     private const string InboxSeparator = "\n\n---\n\n";
     private const int MaximumAdditionalContext = 10_000;
 
+    /// <summary>Select the last matching state directory, like the agent's case-insensitive settings reader.</summary>
+    public static string? StateDirectory(JsonElement settings) {
+        JsonElement state = default;
+        foreach (var property in settings.EnumerateObject()) {
+            if (property.Name.Equals("stateDirectory", StringComparison.OrdinalIgnoreCase)) state = property.Value;
+        }
+        return state.ValueKind == JsonValueKind.String ? state.GetString() : null;
+    }
+
     /// <summary>Reads the agent service's configuration (machine id, coordination client, state folder), then runs the hook.</summary>
     public static async Task<int> RunAsync(string agentConfig, TextReader input, TextWriter output) {
         string machineId, coordinationConfig, stateDirectory;
@@ -20,8 +29,8 @@ public static partial class LedgerInbox {
             using var settings = JsonDocument.Parse(File.ReadAllText(agentConfig));
             var root = settings.RootElement;
             if (!root.TryGetProperty("machineId", out var machine) || !root.TryGetProperty("coordinationConfig", out var config) ||
-                !root.TryGetProperty("stateDirectory", out var state)) return 0;
-            (machineId, coordinationConfig, stateDirectory) = (machine.GetString()!, config.GetString()!, state.GetString()!);
+                StateDirectory(root) is not { Length: > 0 } state) return 0;
+            (machineId, coordinationConfig, stateDirectory) = (machine.GetString()!, config.GetString()!, state);
         } catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException) {
             return 0;
         }

@@ -67,15 +67,13 @@ public sealed class LocalRoute {
                 config = customConfig;
             }
             var json = customConfig is null ? OptionalFile(config) : File.ReadAllText(config);
-            string? state = json is null ? Path.Combine(root, "agent") : null;
+            var state = Path.Combine(root, "agent");
             if (json is not null) {
                 using var settings = System.Text.Json.JsonDocument.Parse(json);
-                foreach (var property in settings.RootElement.EnumerateObject()) {
-                    if (!property.Name.Equals("stateDirectory", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (property.Value.GetString() is not { Length: > 0 } custom)
-                        throw new InvalidDataException("Invalid agent state directory.");
-                    state = Path.GetFullPath(custom);
-                    if (Path.IsPathFullyQualified(custom)) continue;
+                if (LedgerInbox.StateDirectory(settings.RootElement) is not { Length: > 0 } custom)
+                    throw new InvalidDataException("Invalid agent state directory.");
+                state = Path.GetFullPath(custom);
+                if (!Path.IsPathFullyQualified(custom)) {
                     // Legacy relative paths depend on the launching directory. Verify the agent's own
                     // config marker before relying on an empty job list from that location.
                     using var marker = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(state, "agent-process.json")));
@@ -83,7 +81,6 @@ public sealed class LocalRoute {
                         throw new InvalidDataException("Cannot locate the configured agent state directory.");
                 }
             }
-            if (state is null) throw new InvalidDataException("Missing agent state directory.");
             return ClaudeAppJobs.SharesInbox(state, claimed, _nativeClaudeSession, _unidentifiedClaude);
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
             or InvalidOperationException or InvalidDataException or ArgumentException) {
