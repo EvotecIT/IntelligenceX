@@ -51,10 +51,31 @@ public sealed class CoordinationThreadMessageTests {
     }
 
     [Fact]
+    public void RelativeInboxStateRequiresTheAgentMarkerForTheSameConfiguration() {
+        var root = LedgerTestPaths.NewDirectory("claude-relative");
+        try {
+            var config = Path.Combine(root, "agent.json");
+            var state = Directory.CreateDirectory(Path.Combine(root, "custom")).FullName;
+            var relative = Path.GetRelativePath(Environment.CurrentDirectory, state);
+            if (Path.IsPathFullyQualified(relative)) return; // Windows test temp on another drive.
+            File.WriteAllText(config, JsonSerializer.Serialize(new { stateDirectory = relative }));
+            var route = LocalRoute.Load(Path.Combine(root, "coordination", "sessions-client.json"), Sender);
+            var marker = Path.Combine(state, "agent-process.json");
+            File.WriteAllText(marker, JsonSerializer.Serialize(new { config = "different.json" }));
+            Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", Sender)));
+            File.WriteAllText(marker, JsonSerializer.Serialize(new { config }));
+            route.RequireDistinctInbox(("claude", Sender));
+            var job = Directory.CreateDirectory(Path.Combine(ClaudeAppJobs.Root(state), "job", "turn")).FullName;
+            Assert.True(ClaudeAppJobs.TryClaim(job, Sender));
+            Assert.True(route.SharedInbox(("codex", Recipient)));
+        } finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void SharedClaudeInboxHoldsFollowUpsUntilAllClaimedJobsReturn() {
         var root = LedgerTestPaths.NewDirectory("shared-inbox");
         var session = Guid.NewGuid().ToString("D");
-        var route = LocalRoute.Load(Path.Combine(root, "coordination", "sessions-client.json"));
+        var route = LocalRoute.Load(Path.Combine(root, "coordination", "sessions-client.json"), nativeClaudeSession: null);
         try {
             var jobs = Enumerable.Range(1, 2).Select(i => Directory.CreateDirectory(
                 Path.Combine(ClaudeAppJobs.Root(Path.Combine(root, "agent")), "worker-" + i, "turn")).FullName).ToArray();

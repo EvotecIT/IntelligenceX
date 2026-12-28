@@ -323,6 +323,8 @@ with the job result or wait. Ledger refuses new wakes, messages, replies and PR 
 `shared-claude-job-inbox` even if the caller supplies another sender or return address. The
 inbox becomes available again when all its jobs have answered or confirmed they stopped.
 A Claude launcher that supplies no session ID must wait for all active jobs on the machine.
+Use an absolute `stateDirectory` in `agent.json`. With a legacy relative path the MCP server
+must find the matching `agent-process.json` in that directory to verify ownership.
 
 The service no longer opens a sign-in window for Claude. The command line's sign-in state is still shown.
 

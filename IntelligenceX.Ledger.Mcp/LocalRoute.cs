@@ -72,9 +72,16 @@ public sealed class LocalRoute {
                 using var settings = System.Text.Json.JsonDocument.Parse(json);
                 foreach (var property in settings.RootElement.EnumerateObject()) {
                     if (!property.Name.Equals("stateDirectory", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (property.Value.GetString() is not { Length: > 0 } custom || !Path.IsPathFullyQualified(custom))
+                    if (property.Value.GetString() is not { Length: > 0 } custom)
                         throw new InvalidDataException("Invalid agent state directory.");
-                    state = custom;
+                    state = Path.GetFullPath(custom);
+                    if (Path.IsPathFullyQualified(custom)) continue;
+                    // Legacy relative paths depend on the launching directory. Verify the agent's own
+                    // config marker before relying on an empty job list from that location.
+                    using var marker = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(state, "agent-process.json")));
+                    if (!marker.RootElement.TryGetProperty("config", out var source) || !string.Equals(source.GetString(),
+                        Path.GetFullPath(config), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                        throw new InvalidDataException("Cannot locate the configured agent state directory.");
                 }
             }
             if (state is null) throw new InvalidDataException("Missing agent state directory.");

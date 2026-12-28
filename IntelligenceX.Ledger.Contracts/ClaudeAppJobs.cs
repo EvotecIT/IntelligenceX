@@ -199,7 +199,7 @@ public static class ClaudeAppJobs {
 
     /// <summary>Check both the supplied address and the native host in one pass over current claims.</summary>
     public static bool SharesInbox(string stateDirectory, string? session, string? nativeSession, bool unidentifiedClaude = false) {
-        foreach (var job in Jobs(stateDirectory)) {
+        foreach (var job in Jobs(stateDirectory, verifyOwner: true)) {
             string owner;
             try { owner = File.ReadAllText(Path.Combine(job, ClaimFile)).Trim(); }
             catch (FileNotFoundException) { continue; }
@@ -244,12 +244,14 @@ public static class ClaudeAppJobs {
         return kind != JsonValueKind.Array || schema["items"] is not JsonObject items || value.EnumerateArray().All(item => Matches(item, items));
     }
 
-    private static IEnumerable<string> Jobs(string stateDirectory) {
-        // Only a missing directory means there are no jobs. Directory.Exists also hides access failures.
-        string[] jobs;
-        try { jobs = Directory.GetDirectories(Root(stateDirectory)); }
-        catch (DirectoryNotFoundException) { return []; }
-        return jobs.SelectMany(job => Directory.EnumerateDirectories(job));
+    private static IEnumerable<string> Jobs(string stateDirectory, bool verifyOwner = false) {
+        // An unreadable job folder must block new follow-ups, but the hook can still deliver other inbox items.
+        string[] Folders(string directory) {
+            try { return Directory.GetDirectories(directory); }
+            catch (DirectoryNotFoundException) { return []; }
+            catch (UnauthorizedAccessException) when (!verifyOwner) { return []; }
+        }
+        return Folders(Root(stateDirectory)).SelectMany(Folders);
     }
 
     /// <summary>The jobs this chat runs that the agent wants stopped. Asked again when the chat didn't confirm it.</summary>

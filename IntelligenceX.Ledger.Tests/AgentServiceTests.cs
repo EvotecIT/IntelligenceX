@@ -343,6 +343,17 @@ public sealed class AgentServiceTests {
         Assert.Contains("--remote", CodexRunner.QueueArguments("id", "message", resume, "/sample.sock"));
     }
 
+    [Theory]
+    [InlineData("Error: failed to connect to remote app server: No such file or directory")]
+    [InlineData("Error: the remote app server does not support thread/queue/add; update or restart the remote app server")]
+    public void OnlyProvenRemoteQueueRejectionsAreRetryable(string error) {
+        Assert.Throws<IOException>(() => CodexRunner.ClassifyQueue(1, error, true, remote: true));
+        Assert.Equal(CodexRunner.QueueOutcome.Failed, CodexRunner.ClassifyQueue(1, error, true));
+        Assert.Equal(CodexRunner.QueueOutcome.Failed, CodexRunner.ClassifyQueue(1, "lost acknowledgement: " + error, true, remote: true));
+        Assert.Equal(CodexRunner.QueueOutcome.Parked, CodexRunner.ClassifyQueue(0,
+            "Warning: message was queued, but could not resume thread: " + error, true, remote: true));
+    }
+
     [Fact]
     public void AQueuedMessageCountsAsDeliveredOnlyWhenTheDaemonResumedTheThread() {
         // Codex 0.169 (app) and 0.162 (npm) diagnostics with synthetic thread IDs.

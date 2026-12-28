@@ -345,20 +345,22 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     /// <summary>Reads the thread's latest turns, back to the one running at <paramref name="since"/>, without resuming or
     /// taking ownership of the thread.</summary>
-    internal async Task<JsonElement> ReadTurnsAsync(string threadId, DateTimeOffset since, CancellationToken token) {
-        await using var server = await OpenAsync(token).ConfigureAwait(false);
+    internal async Task<JsonElement> ReadTurnsAsync(string threadId, DateTimeOffset since, CancellationToken token, bool addressed = false) {
+        // Addressed messages are delivered through an isolated client, independently of helper availability.
+        await using var server = addressed ? await CodexAppServer.OpenPrivateAsync(Executable, token).ConfigureAwait(false)
+            : await OpenAsync(token).ConfigureAwait(false);
         // The pickup match allows this much clock skew for receipts without the sender's own time.
         var from = since.AddSeconds(-LegacyClockSkewSeconds);
-        var read = _turnReads.GetValueOrDefault(threadId);
+        var read = _turnReads.GetValueOrDefault((threadId, addressed));
         // A finished turn takes no more input, so a later check of the same chat only reads what is new. A turn still
         // running in the app reads as interrupted from here, so interrupted ones are read again.
         var turns = await RecentTurnsAsync(server.CallAsync, threadId, from, token,
             read.Since <= from.ToUnixTimeSeconds() ? read.Turns : null).ConfigureAwait(false);
-        _turnReads[threadId] = (from.ToUnixTimeSeconds(), turns);
+        _turnReads[(threadId, addressed)] = (from.ToUnixTimeSeconds(), turns);
         return turns;
     }
 
-    private readonly ConcurrentDictionary<string, (long Since, JsonElement? Turns)> _turnReads = new();
+    private readonly ConcurrentDictionary<(string Thread, bool Addressed), (long Since, JsonElement? Turns)> _turnReads = new();
 
     private const long LegacyClockSkewSeconds = 5 * 60;
 
@@ -865,6 +867,12 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         // after a CLI upgrade, including for results and questions which have no refused receipt.
         if (remote && exitCode == 2 && stderr.Contains("unexpected argument '--remote'", StringComparison.Ordinal))
             throw new IOException("The Codex CLI does not support a remote queue.");
+        // Only the CLI's top-level connection and method rejections prove that queue/add did not run.
+        // Never retry on a nested transport error, a lost acknowledgement or a post-queue resume warning.
+        if (remote && exitCode == 1 &&
+            (stderr.StartsWith("Error: failed to connect to remote app server:", StringComparison.Ordinal) ||
+             stderr.StartsWith("Error: the remote app server does not support thread/queue/add;", StringComparison.Ordinal)))
+            throw new IOException("The shared Codex queue is unavailable.");
         if (exitCode == 2 && askedToResume && stderr.Contains("unexpected argument '--resume'", StringComparison.Ordinal)) return QueueOutcome.ResumeUnsupported;
         if (exitCode != 0) return QueueOutcome.Failed;
         if (!askedToResume) return QueueOutcome.Parked;
