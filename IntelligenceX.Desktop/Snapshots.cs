@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using DesktopForgeX;
 using DesktopForgeX.Shell;
 using IntelligenceX.Chat.Client;
@@ -52,7 +54,7 @@ internal static class Snapshots {
             await chat.ConnectAsync();
             if (then is not null) await then(chat);
             var window = new MainWindow(Desk("typical", new(), chat), UseCase.All) { RequestedThemeVariant = theme };
-            show?.Invoke(window);
+            if (show is not null) window.Opened += (_, _) => show(window);
             await Draw(window, Path.Combine(folder, "chat-" + name + "-" + theme + ".png"));
         }
         await Task.WhenAll(
@@ -62,12 +64,19 @@ internal static class Snapshots {
             Page("code", ChatProvider.Copilot, new(false, "WDJB-MJHT"), chat => { chat.SignIn.Execute(null); return Task.CompletedTask; }),
             Page("expired", ChatProvider.ChatGpt, new(expires: true), async chat => { await chat.AskAsync("Is replication healthy on contoso.com?"); await chat.AskAsync("And in the branch office?"); }),
             Page("settings", ChatProvider.ChatGpt, new(), null, window => window.OpenSettings()),
+            Page("settings-more", ChatProvider.ChatGpt, new(), null, window => { window.OpenSettings(); DispatcherTimer.RunOnce(() => window.GetVisualDescendants().OfType<SettingsPage>().First().ScrollToEnd(), TimeSpan.FromMilliseconds(250)); }),
+            Page("narrow", ChatProvider.ChatGpt, new(), chat => chat.AskAsync("Is replication healthy on contoso.com?"), window => (window.Width, window.Height) = (window.MinWidth, window.MinHeight)),
+            Page("commands", ChatProvider.ChatGpt, new(), chat => chat.AskAsync("Is replication healthy on contoso.com?"), window => window.Shell.Palette!.Open()),
+            Page("notices", ChatProvider.ChatGpt, new(), chat => chat.AskAsync("Is replication healthy on contoso.com?"), window => window.Notices.Show(new Notice("Your settings could not be saved") { Text = "The disk is full.", Tone = Tone.Danger })),
             Page("answer", ChatProvider.ChatGpt, new(), chat => chat.AskAsync("Is replication healthy on contoso.com?")));
     }
 
+    // Nothing here is saved: the pictures only open pages.
+    private static readonly Preferences Samples = new(new DeskPaths(Path.Combine(Path.GetTempPath(), "ix-pictures")));
+
     private static DeskViewModel Desk(string day, DeskSettings settings, ChatDesk? chat = null) {
         var now = DateTimeOffset.UtcNow;
-        var desk = new DeskViewModel(settings, (_, _) => Task.FromResult(true), _ => { }) { Chat = chat };
+        var desk = new DeskViewModel(settings, (_, _) => Task.FromResult(true), _ => { }) { Chat = chat, Preferences = Samples };
         desk.Apply(DeskMerge.Merge([SampleSource.Build(day, now)], now, TimeSpan.FromDays(settings.FreshDays)));
         return desk;
     }
@@ -87,6 +96,8 @@ internal static class Snapshots {
         const double scale = 1.5;
         // A picture shows where the gauges end up, not the way there.
         Motion.SetIsCalm(window, true);
+        // Drawn to a bitmap at 1.5 times, a shadowed border scales its content a second time.
+        window.Resources["Dfx.ShadowOverlay"] = default(BoxShadows);
         window.ShowInTaskbar = window.ShowActivated = false;
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Opened += (_, _) => window.Position = new(-20_000, -20_000);

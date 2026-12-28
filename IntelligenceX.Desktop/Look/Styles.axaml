@@ -1,16 +1,8 @@
 <!--
-  What only IX draws: its page icons, the question box, the request cards, the sign-in code and its glyphs.
+  What only IX draws: the question box, the request cards, the sign-in code and its glyphs.
   Everything else (tokens, type, buttons, rows, fields, cards, badges, navigation) comes from DesktopForgeX.
 -->
 <Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <Styles.Resources>
-    <StreamGeometry x:Key="IconAgents">M4,13 H8 L10.5,6 L14.5,18 L16.7,13 H20</StreamGeometry>
-    <StreamGeometry x:Key="IconChat">M4,6.5 A2.5,2.5 0 0 1 6.5,4 H17.5 A2.5,2.5 0 0 1 20,6.5 V13.5 A2.5,2.5 0 0 1 17.5,16 H10 L5,20 V15.7 A2.5,2.5 0 0 1 4,13.5 Z</StreamGeometry>
-    <StreamGeometry x:Key="IconUsage">M5,19 V13 M12,19 V5 M19,19 V10</StreamGeometry>
-    <StreamGeometry x:Key="IconGitHub">M8.2,6 A2.2,2.2 0 1 1 3.8,6 A2.2,2.2 0 1 1 8.2,6 M8.2,18 A2.2,2.2 0 1 1 3.8,18 A2.2,2.2 0 1 1 8.2,18 M20.2,18 A2.2,2.2 0 1 1 15.8,18 A2.2,2.2 0 1 1 20.2,18 M6,8.2 V15.8 M18,15.8 V10 A4,4 0 0 0 14,6 H11</StreamGeometry>
-    <StreamGeometry x:Key="IconSettings">M4,7 H12.8 M17.2,7 H20 M4,17 H6.8 M11.2,17 H20 M17.2,7 A2.2,2.2 0 1 1 12.8,7 A2.2,2.2 0 1 1 17.2,7 M11.2,17 A2.2,2.2 0 1 1 6.8,17 A2.2,2.2 0 1 1 11.2,17</StreamGeometry>
-  </Styles.Resources>
-
   <!-- A limit's short note under its ring in the glance panel, where the columns are narrow. -->
   <Style Selector=":is(TextBlock).tiny"><Setter Property="FontSize" Value="11" /></Style>
   <!-- The code someone types on GitHub's page: large and spaced, so it reads at a glance. -->
@@ -23,7 +15,7 @@
   <!-- A first question or a model in a list: a row with room around its words. -->
   <Style Selector="Button.starter">
     <Setter Property="Padding" Value="12,7" />
-    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontSize" Value="{DynamicResource Dfx.FontSize.Body}" />
     <Setter Property="CornerRadius" Value="{DynamicResource Dfx.RadiusControl}" />
   </Style>
 
@@ -42,7 +34,7 @@
 
   <!-- The question box draws its own frame, so the field inside it has none. -->
   <Style Selector="TextBox.question">
-    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontSize" Value="{DynamicResource Dfx.FontSize.Body}" />
     <Setter Property="Padding" Value="16,14,16,6" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Background" Value="Transparent" />
@@ -54,14 +46,14 @@
   </Style>
 
   <!-- The chats in the sidebar sit a little closer than the pages above them. -->
-  <Style Selector="ListBox.nav.small ListBoxItem"><Setter Property="Height" Value="32" /></Style>
-  <Style Selector="Path.icon">
-    <Setter Property="Width" Value="24" />
-    <Setter Property="Height" Value="24" />
-    <Setter Property="StrokeThickness" Value="1.7" />
-    <Setter Property="StrokeLineCap" Value="Round" />
-    <Setter Property="StrokeJoin" Value="Round" />
-    <Setter Property="Stroke" Value="{Binding $parent[ListBoxItem].Foreground}" />
-    <Setter Property="RenderTransform" Value="scale(0.8)" />
+  <Style Selector="ListBox.nav.small ListBoxItem"><Setter Property="Height" Value="{DynamicResource Dfx.ControlHeight}" /></Style>
+  <!-- Looks like the field it opens: the command palette. -->
+  <Style Selector="Button.find">
+    <Setter Property="Height" Value="{DynamicResource Dfx.ControlHeight}" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Foreground" Value="{DynamicResource Dfx.TextMuted}" />
+    <Setter Property="FontWeight" Value="Normal" />
   </Style>
 </Styles>

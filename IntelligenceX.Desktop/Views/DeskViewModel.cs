@@ -63,6 +63,9 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
     /// <summary>The chat page and the list of chats.</summary>
     public ChatDesk? Chat { get; init; }
 
+    /// <summary>What the settings page changes.</summary>
+    public Preferences? Preferences { get; init; }
+
     public string Headline => Wording.Headline(_desk);
     public string Subline => Wording.Subline(_desk, _settings.BadPercent);
     public string WorkingText => _desk.Working.Count + " working";

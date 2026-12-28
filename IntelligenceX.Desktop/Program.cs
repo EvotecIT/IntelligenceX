@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Styling;
+using DesktopForgeX;
 using IntelligenceX.Desktop.Sources;
 
 namespace IntelligenceX.Desktop;
@@ -24,6 +24,7 @@ internal static partial class Program {
         App.Options = options;
         if (options.RenderTo is not null) return Start();
         DeskLog.FilePath = options.Paths.Log;
+        DeskLog.WatchForErrors();
         Directory.CreateDirectory(options.Paths.Directory);
         FileStream only;
         try { only = new FileStream(options.Paths.Lock, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
@@ -46,7 +47,7 @@ internal static partial class Program {
                 case ("--data", { } folder): options = options with { Paths = new(Path.GetFullPath(folder)) }; break;
                 case ("--render", { } folder): options = options with { RenderTo = Path.GetFullPath(folder) }; break;
                 case ("--sample", { } day) when SampleSource.Days.Contains(day): options = options with { Sample = day }; break;
-                case ("--theme", "light" or "dark"): options = options with { Theme = value == "dark" ? ThemeVariant.Dark : ThemeVariant.Light }; break;
+                case ("--theme", "light" or "dark"): options = options with { Theme = value == "dark" ? ThemeMode.Dark : ThemeMode.Light }; break;
                 default: return null;
             }
             index++;

@@ -1,5 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using DesktopForgeX;
+using DesktopForgeX.Shell;
+using DesktopForgeX.Theming;
 using IntelligenceX.Desktop.Chat;
 
 namespace IntelligenceX.Desktop;
@@ -37,22 +41,23 @@ internal sealed record DeskSettings {
     /// <summary>Address of a model server that speaks the OpenAI protocol, for <see cref="Chat.ChatProvider.Local"/>.</summary>
     public string? ChatServer { get; init; }
 
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+    public ThemeMode Theme { get; init; }
+    public Density Size { get; init; }
+    /// <summary>Where the window was closed; empty before that.</summary>
+    public WindowPlacement? Window { get; init; }
+    /// <summary>The commands the palette was used for last.</summary>
+    public string[] Recent { get; init; } = [];
 
-    public static DeskSettings Load(string path) {
-        try { return File.Exists(path) ? (JsonSerializer.Deserialize<DeskSettings>(File.ReadAllText(path), Json) ?? new()).Bounded() : new(); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) {
-            DeskLog.Write("Settings not read, using defaults: " + error.Message);
-            return new();
-        }
-    }
+    /// <summary>Reads through reflection: code generated for init-only properties would replace a default whenever the file doesn't name it.</summary>
+    public static JsonTypeInfo<DeskSettings> TypeInfo { get; } = (JsonTypeInfo<DeskSettings>)new JsonSerializerOptions {
+        WriteIndented = true, Converters = { new JsonStringEnumConverter() }, TypeInfoResolver = new DefaultJsonTypeInfoResolver()
+    }.GetTypeInfo(typeof(DeskSettings));
 
-    public void Save(string path) {
-        try {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(this, Json));
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { DeskLog.Write("Settings not saved: " + error.Message); }
-    }
+    /// <summary>Whether a use is on.</summary>
+    public bool Uses(UseCase use) => !Off.Contains(use.Id, StringComparer.OrdinalIgnoreCase);
+
+    public DeskSettings With(UseCase use, bool on) => on == Uses(use) ? this
+        : this with { Off = on ? [.. Off.Where(id => !string.Equals(id, use.Id, StringComparison.OrdinalIgnoreCase))] : [.. Off, use.Id] };
 
     /// <summary>What was picked for chat, or null when nothing usable was.</summary>
     public ChatChoice? Choice() => (ChatProvider, ChatServer) switch {
@@ -64,9 +69,9 @@ internal sealed record DeskSettings {
     public DeskSettings With(ChatChoice choice) => this with { ChatProvider = choice.Provider, ChatServer = choice.Server, ChatModel = choice.Model };
 
     /// <summary>Keeps a hand-edited file from producing a layout that can't be drawn.</summary>
-    private DeskSettings Bounded() => this with {
+    public DeskSettings Bounded() => this with {
         MaxRings = Math.Clamp(MaxRings, 1, 8), GlanceNeeds = Math.Clamp(GlanceNeeds, 1, 6), GlanceLimits = Math.Clamp(GlanceLimits, 1, 6),
-        FreshDays = Math.Clamp(FreshDays, 1, 90), LimitProviders = LimitProviders ?? [], Off = Off ?? []
+        FreshDays = Math.Clamp(FreshDays, 1, 90), LimitProviders = LimitProviders ?? [], Off = Off ?? [], Recent = Recent ?? []
     };
 }
 
@@ -101,5 +106,11 @@ internal static class DeskLog {
                 File.AppendAllText(path, DateTimeOffset.UtcNow.ToString("O") + " " + message + Environment.NewLine);
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>Writes down errors nothing else dealt with. One on a thread still ends the app, as it would without this.</summary>
+    public static void WatchForErrors() {
+        AppDomain.CurrentDomain.UnhandledException += (_, error) => Write("Unhandled error: " + error.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, error) => { Write("Error in the background: " + error.Exception); error.SetObserved(); };
     }
 }
