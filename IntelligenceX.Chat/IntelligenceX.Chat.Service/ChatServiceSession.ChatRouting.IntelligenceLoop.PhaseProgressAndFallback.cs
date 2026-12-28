@@ -476,7 +476,7 @@ internal sealed partial class ChatServiceSession {
             ? $"- If allow_new_visuals is true, include at most {visualPolicy.MaxNewVisuals} new visual block(s) and only when it materially compresses complex evidence."
             : $"- If allow_new_visuals is false, do not introduce new {supportedVisualBlocks} blocks in this proactive rewrite.";
         var preferredVisualRequirementLine = visualPolicy.AllowNewVisuals && hasSpecificPreferredVisualType
-            ? "- If preferred_visual is set, prefer that visual format for any newly introduced visual block unless another supported format is clearly better."
+            ? "- If preferred_visual is set, prefer that visual format for any newly introduced visual block unless another supported format is clearly better." + DescribeVisualFormat(visualPolicy.PreferredVisualType)
             : string.Empty;
         var requestedArtifactRequirementLine = requestedArtifactIntent.RequiresArtifact
             ? BuildRequestedArtifactRequirementLine(requestedArtifactIntent)
@@ -622,7 +622,7 @@ internal sealed partial class ChatServiceSession {
             ? string.Empty
             : requestedArtifactIntent.PreferredVisualType.Trim();
         var preferredVisualClause = preferredVisualType.Length > 0
-            ? $" Prefer `{preferredVisualType}` when it fits the evidence."
+            ? $" Prefer `{preferredVisualType}` when it fits the evidence." + DescribeVisualFormat(preferredVisualType)
             : string.Empty;
 
         if (requestedArtifactIntent.WantsTable && requestedArtifactIntent.WantsVisual) {

@@ -221,6 +221,18 @@ public sealed class MainWindowTests : IDisposable {
     });
 
     [Fact]
+    public Task What_the_chat_is_told_to_write_is_drawn() => On(async (window, chat, _) => {
+        var prompt = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "HostSystemPrompt.md")).ReplaceLineEndings("\n");
+        var examples = System.Text.RegularExpressions.Regex.Matches(prompt, "^```(?:chartforgex|mermaid).*?^```$", System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.Equal(2, examples.Count);
+        Asked(chat, "How are the domain controllers?");
+        chat.Current!.Turns[0].Apply(ChatTurnUpdate.FromMessage(new ChatDeltaMessage { Kind = ChatServiceMessageKind.Event, RequestId = "1", ThreadId = "1", Text = string.Join("\n\n", examples) + "\n" })!, name => name);
+        DiagramView[] Diagrams() => window.GetVisualDescendants().OfType<DiagramView>().ToArray();
+        await Until(() => Diagrams().Length == 2 && Diagrams().All(view => !view.IsDrawing));
+        Assert.All(Diagrams(), view => { Assert.Null(view.Problem); Assert.NotNull(view.ToSvg()); });
+    });
+
+    [Fact]
     public Task A_table_in_an_answer_can_be_saved() => On(async (window, chat, _) => {
         Asked(chat, "Which servers?");
         Dispatcher.UIThread.RunJobs();

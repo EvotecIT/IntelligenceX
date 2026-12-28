@@ -65,4 +65,22 @@ public sealed class TranscriptMarkdownContractTests {
         Assert.DoesNotContain("```ix-network", normalized, StringComparison.Ordinal);
         Assert.DoesNotContain("```ix-dataview", normalized, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Ensures a chart keeps the rest of its opening line, which says what it is.
+    /// </summary>
+    [Fact]
+    public void PrepareTranscriptMarkdown_KeepsDrawnVisualsAsTheyAre() {
+        const string chart = "```chartforgex chart v1\ntitle \"Failed logons\"\nlabels \"Mon\" \"Tue\"\nseries \"DC01\" type bar values 12 30\n```";
+        const string network = "```mermaid\nflowchart LR\n  dc1[\"DC01\"] -->|replicates to| dc2[\"DC02\"]\n```";
+
+        foreach (var prepared in new[] {
+                     TranscriptMarkdownContract.PrepareMessageBody(chart + "\n\n" + network),
+                     TranscriptMarkdownContract.PrepareTranscriptMarkdownForExport(chart + "\n\n" + network)
+                 }) {
+            var normalized = prepared.Replace("\r\n", "\n", StringComparison.Ordinal);
+            Assert.Contains(chart, normalized, StringComparison.Ordinal);
+            Assert.Contains(network, normalized, StringComparison.Ordinal);
+        }
+    }
 }
