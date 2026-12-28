@@ -443,12 +443,25 @@ internal sealed partial class AgentService {
                 await Step("resume", "archive-confirmed-" + key, waitingOn: wait).ConfigureAwait(false);
             await Step("archived", (claude ? "claude-session-kept-" : "codex-archived-") + key).ConfigureAwait(false);
         }
-        if (IntelligenceX.Telemetry.Agents.MacVolumeScan.IsDirectory(workspace) is not { } exists) return;
+        const string unavailable = "workspace-observation-unavailable";
+        async Task DeferWorkspaceAsync() {
+            if (job.WaitingOn is null)
+                await Step("waiting", "workspace-unavailable-" + key, waitingOn: unavailable).ConfigureAwait(false);
+        }
+        if (IntelligenceX.Telemetry.Agents.MacVolumeScan.IsDirectory(workspace) is not { } exists) {
+            await DeferWorkspaceAsync().ConfigureAwait(false);
+            return;
+        }
         const string review = "workspace-content-review";
         var marker = Path.Combine(workspace, WorkspaceMarker);
         var observed = IntelligenceX.Telemetry.Agents.MacVolumeScan.Read<bool?>(workspace, () => exists &&
             Directory.EnumerateFileSystemEntries(workspace).Any(entry => !string.Equals(entry, marker, StringComparison.OrdinalIgnoreCase)), null);
-        if (observed is not { } content) return;
+        if (observed is not { } content) {
+            await DeferWorkspaceAsync().ConfigureAwait(false);
+            return;
+        }
+        if (job.WaitingOn == unavailable)
+            await Step("resume", "workspace-observed-" + key, waitingOn: unavailable).ConfigureAwait(false);
         // A program still has files open (Windows refuses to delete those), or another volume is mounted inside.
         const string blocked = "workspace-removal-blocked";
         const string changed = "archive-checkpoint-changed";

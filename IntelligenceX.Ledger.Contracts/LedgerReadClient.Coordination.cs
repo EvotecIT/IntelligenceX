@@ -113,6 +113,7 @@ public sealed partial class LedgerReadClient {
         using var content = new ByteArrayContent(bytes);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var message = new HttpRequestMessage(HttpMethod.Post, "api/coordination/v1/" + route) { Content = content };
+        if (value is CoordinationHost { DriveNotResponding: true }) message.Headers.Add(CoordinationHost.DriveWarningHeader, "1");
         if (buildId.HasValue) {
             message.Headers.Add("X-Ledger-Version", buildId.Value.ToString("N"));
             message.Headers.Add(ComponentBuild.Header, ComponentBuild.Describe());
@@ -161,7 +162,6 @@ public sealed record CoordinationAcknowledgement(bool Acknowledged, int? GrantSe
     /// <summary>Send scratch totals only after the writer advertises support for the heartbeat field.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AcceptsScratch { get; init; }
-    public bool AcceptsDriveStatus { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AcceptsObservations { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

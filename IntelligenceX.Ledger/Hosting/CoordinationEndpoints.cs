@@ -173,7 +173,7 @@ internal static partial class CoordinationEndpoints {
                 var caller = Caller(http);
                 e.ObserveHost(host! with { LoadHold = hold }, caller);
                 return new CoordinationAcknowledgement(true, state.Policy.GrantSeconds) {
-                    Ask = state.Policy.Ask, RenewsActiveGrants = true, AcceptsScratch = true, AcceptsObservations = true, AcceptsDriveStatus = true,
+                    Ask = state.Policy.Ask, RenewsActiveGrants = true, AcceptsScratch = true, AcceptsObservations = true,
                     AcceptsProviderBlocks = true, PolicyRevision = state.Policy.Revision, Projects = caller.Projects,
                     RepositoryAliases = caller.RepositoryCatalogAvailable
                         ? caller.RepositoryAliases?.Where(pair => caller.AllowsProject(pair.Key))
@@ -184,7 +184,8 @@ internal static partial class CoordinationEndpoints {
                 };
             }, DateTimeOffset.UtcNow, ct);
             store.RecordPulse(host!.MachineId, DateTimeOffset.UtcNow, http.Request.Headers["X-Ledger-Version"].FirstOrDefault(),
-                http.Request.Headers[ComponentBuild.Header].FirstOrDefault(), host.DriveNotResponding ? host.ObservedAtUtc : null);
+                http.Request.Headers[ComponentBuild.Header].FirstOrDefault(),
+                http.Request.Headers[CoordinationHost.DriveWarningHeader] == "1" ? host.ObservedAtUtc : null);
             return Results.Ok(acknowledgement);
         });
         // The policy narrowed to the calling host's own machine, for the local store it runs while the Ledger can't be reached.

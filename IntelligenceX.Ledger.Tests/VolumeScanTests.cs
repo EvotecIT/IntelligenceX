@@ -95,6 +95,23 @@ public sealed class VolumeScanTests {
     }
 
     [Fact]
+    public async Task ConcurrentReadSkipsBusyMountInsteadOfWaitingBehindInventory() {
+        var gate = new VolumeScanGate(() => Task.FromResult(true), new Clock());
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inventory = Task.Run(() => gate.Read(() => {
+            started.SetResult();
+            return release.Wait(TimeSpan.FromSeconds(20));
+        }, false, TimeSpan.FromSeconds(30)));
+        try {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.False(gate.Read(() => true, false));
+            Assert.False(gate.NotResponding);
+        } finally { release.Set(); }
+        Assert.True(await inventory);
+    }
+
+    [Fact]
     public async Task BusyScanSkipsMeasurementsWithoutReportingDriveFailure() {
         var gate = new VolumeScanGate(() => Task.FromResult(true), new Clock());
         var exit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

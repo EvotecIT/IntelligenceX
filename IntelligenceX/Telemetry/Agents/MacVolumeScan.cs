@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -118,15 +119,18 @@ internal sealed class VolumeScanGate(Func<Task<bool>> check, TimeProvider time, 
         }
     }
 
-    internal bool Available() {
-        lock (_sync) {
+    internal bool Available() => Available(deadline ?? TimeSpan.FromSeconds(2));
+
+    private bool Available(TimeSpan budget) {
+        if (!Monitor.TryEnter(_sync)) return false;
+        try {
             if (_pending is { IsCompleted: false }) return false;
             if (_pending != null) _ = _pending.Exception;
             if (time.GetUtcNow() < _next) return _available;
             try {
                 var probe = check();
                 _pending = probe;
-                if (probe.WaitAsync(deadline ?? TimeSpan.FromSeconds(2)).GetAwaiter().GetResult()) {
+                if (probe.WaitAsync(budget).GetAwaiter().GetResult()) {
                     // A responsive mount point does not prove that a child path or a Git read recovered.
                     if (time.GetUtcNow() >= _resetAfter) _failures = 0;
                     Volatile.Write(ref _warningUntil, 0);
@@ -138,39 +142,55 @@ internal sealed class VolumeScanGate(Func<Task<bool>> check, TimeProvider time, 
                 Failed(e is TimeoutException || e is IOException io && MacVolumeScan.IsTimeout(io));
             }
             return false;
-        }
+        } finally { Monitor.Exit(_sync); }
     }
 
     // Retain the operation until process exit, even if the caller has stopped waiting for it.
     internal async Task<T> ScanAsync<T>(Func<Task<T>> scan, TimeSpan timeout, CancellationToken token) {
-        Task<T> operation;
-        lock (_sync) {
-            token.ThrowIfCancellationRequested();
-            if (!Available()) throw new TimeoutException();
-            operation = Task.Run(scan, token);
-            _pending = operation;
-        }
+        token.ThrowIfCancellationRequested();
+        var remaining = timeout;
+        var operation = Start(() => Task.Run(scan, token), ref remaining);
+        if (operation is null) throw new TimeoutException();
         try {
-            return await operation.WaitAsync(timeout, token).ConfigureAwait(false);
+            return await operation.WaitAsync(remaining, token).ConfigureAwait(false);
         } catch (TimeoutException) {
-            lock (_sync) {
-                if (ReferenceEquals(_pending, operation)) Failed();
-            }
+            TimedOut(operation);
             throw;
         }
     }
 
     internal T Read<T>(Func<T> read, T fallback, TimeSpan? timeout = null) {
-        lock (_sync) {
-            if (!Available()) return fallback;
-            var operation = Task.Run(read);
-            _pending = operation;
-            try {
-                return operation.WaitAsync(timeout ?? deadline ?? TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
-            } catch (Exception e) when (e is TimeoutException || e is IOException io && MacVolumeScan.IsTimeout(io)) {
-                Failed();
-                return fallback;
+        var remaining = timeout ?? deadline ?? TimeSpan.FromSeconds(2);
+        var operation = Start(() => Task.Run(read), ref remaining);
+        if (operation is null) return fallback;
+        try {
+            return operation.WaitAsync(remaining).GetAwaiter().GetResult();
+        } catch (Exception e) when (e is TimeoutException || e is IOException io && MacVolumeScan.IsTimeout(io)) {
+            TimedOut(operation);
+            return fallback;
+        }
+    }
+
+    // A longer inventory read must never consume another caller's deadline. Skip busy mounts immediately.
+    private Task<T>? Start<T>(Func<Task<T>> start, ref TimeSpan remaining) {
+        var started = Stopwatch.GetTimestamp();
+        if (!Monitor.TryEnter(_sync)) return null;
+        try {
+            var probeBudget = deadline ?? TimeSpan.FromSeconds(2);
+            if (!Available(remaining < probeBudget ? remaining : probeBudget)) return null;
+            if (remaining > TimeSpan.Zero) {
+                remaining -= Stopwatch.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero) return null;
             }
+            var operation = start();
+            _pending = operation;
+            return operation;
+        } finally { Monitor.Exit(_sync); }
+    }
+
+    private void TimedOut(Task operation) {
+        lock (_sync) {
+            if (ReferenceEquals(_pending, operation)) Failed();
         }
     }
 }

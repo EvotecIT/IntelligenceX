@@ -84,13 +84,20 @@ internal static class AgentRepositoryIdentity {
         return session;
     }
 
-    private static string? ReadSmallFile(string path) =>
+    private static string? ReadSmallFile(string path) {
 #if NET8_0_OR_GREATER
-        MacVolumeScan.Read(path, () => ReadFile(path), null);
+        var result = MacVolumeScan.Read(path, () => (true, ReadFile(path)), (false, (string?)null));
+        if (!result.Item1) throw new IOException("Repository metadata unavailable.");
+        return result.Item2;
 #else
-        ReadFile(path);
+        return ReadFile(path);
 #endif
+    }
 
-    private static string? ReadFile(string path) => File.Exists(path) && new FileInfo(path).Length <= 1024 * 1024
-        ? File.ReadAllText(path) : null;
+    private static string? ReadFile(string path) {
+        try {
+            return new FileInfo(path).Length <= 1024 * 1024 ? File.ReadAllText(path) : null;
+        } catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
 }

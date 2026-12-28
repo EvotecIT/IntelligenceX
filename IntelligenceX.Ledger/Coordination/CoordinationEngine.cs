@@ -174,8 +174,7 @@ public sealed partial class CoordinationEngine(CoordinationState state, DateTime
             }
         }
         // The latest list is kept: it is the host's evidence of which grants it has taken up.
-        // Drive health is a transient pulse. Older writers strictly validate the shared projection.
-        state.Hosts[host.MachineId] = host with { DriveNotResponding = false };
+        state.Hosts[host.MachineId] = host;
         RenewActiveGrants(host);
         Schedule();
     }

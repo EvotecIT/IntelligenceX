@@ -134,7 +134,9 @@ public sealed record ExecutionReceipt(string GrantId, long Generation, string Bo
 /// CreatableProviders lists only currently observed eligible creation routes; unknown/unavailable routes are omitted.</summary>
 public sealed record CoordinationHost(string MachineId, string BootId, DateTimeOffset ObservedAtUtc,
     string[] Capabilities, int[]? Processors = null, string[]? CreatableProviders = null) {
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool DriveNotResponding { get; init; }
+    // Keep host JSON compatible with older writers even during an active warning and a writer-only rollback.
+    public const string DriveWarningHeader = "X-Ledger-Drive-Not-Responding";
+    [JsonIgnore] public bool DriveNotResponding { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ScratchSummary? Scratch { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
