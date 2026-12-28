@@ -111,14 +111,27 @@ internal sealed partial class ScratchCleanupStore {
                             continue;
                         }
                         try {
-                            var (bytes, last) = Measure(ticket, ref remaining, token);
+                            var budget = remaining;
+                            using var scan = CancellationTokenSource.CreateLinkedTokenSource(token);
+                            var readToken = scan.Token;
+                            var current = ticket;
+                            (long, DateTimeOffset)? measured;
+                            try {
+                                measured = MacVolumeScan.Read<(long, DateTimeOffset)?>(ticket.Path,
+                                    () => Measure(current, ref budget, readToken), null, TimeSpan.FromSeconds(15));
+                            } finally {
+                                scan.Cancel();
+                                remaining = Volatile.Read(ref budget);
+                            }
+                            if (measured is null) throw new IOException("drive-not-responding");
+                            var (bytes, last) = measured.Value;
                             ticket = ticket with { Bytes = bytes, LastWriteUtc = last, Review = ticket.State == "allocated" && now - last >= ReviewAge };
                         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or OverflowException) {
-                            if (e is IOException io) MacVolumeScan.Record(ticket.Path, io);
                             incomplete++;
                             var reason = e switch {
                                 InvalidDataException { Message: "git-checkout-present" or "linked-content" or
                                     "path-identity-unconfirmed" or "scratch-identity-changed" or "measurement-limit" } => e.Message,
+                                IOException { Message: "drive-not-responding" } => e.Message,
                                 UnauthorizedAccessException => "measurement-denied",
                                 _ => "measurement-unavailable"
                             };
@@ -147,7 +160,6 @@ internal sealed partial class ScratchCleanupStore {
         pending.Push((ticket.Path, 0));
         while (pending.TryPop(out var dir)) {
             token.ThrowIfCancellationRequested();
-            if (!MacVolumeScan.Allowed(dir.Path)) throw new IOException("drive-not-responding");
             CheckDirectory(dir.Path);
             var folder = new DirectoryInfo(dir.Path);
             if (folder.LastWriteTimeUtc > last) last = folder.LastWriteTimeUtc;

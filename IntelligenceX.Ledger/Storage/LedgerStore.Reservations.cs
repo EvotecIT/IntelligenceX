@@ -119,7 +119,7 @@ public sealed partial class LedgerStore {
             row => Read<ReporterHealth>(row.GetString(0)), new Dictionary<string, object?> { ["machine"] = lease.Machine }, cancellationToken: token);
         var observation = health.FirstOrDefault(value => value.Probe is not null);
         var probe = observation?.Probe ?? new ProbeAvailability("unavailable");
-        var status = await MachineResourcesAsync(db, lease.Machine, probe, policy, now, token, observation);
+        var status = await MachineResourcesAsync(db, lease.Machine, probe, policy, now, token, Activity(health, now).Benchmark);
         if (status.BenchmarkRunning == true && KeyClass(lease.Key) == "bench") return "heavy-work-active";
         return status.Reason is "benchmark-active" or "sustained-cpu" or "memory-pressure" or "machine-disabled" ? status.Reason : null;
     }

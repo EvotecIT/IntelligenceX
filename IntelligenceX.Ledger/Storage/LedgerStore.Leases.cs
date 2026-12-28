@@ -231,11 +231,10 @@ public sealed partial class LedgerStore {
             """, row => Read<LedgerItem>(row.GetString(0)), args, cancellationToken: token);
         var compact = sessions.Select(item => new MachineSession(item.Session!.SourceSessionId?.ToString() ?? item.Id,
             item.Provider, item.Session.Title ?? item.Session.Repository?.Title, item.Session.Origin, FreshAdvice(item.Session, policy, now))).ToArray();
+        var activity = Activity(observations, now);
         var status = Compact(new MachineStatus(machine, reporterState, counts.Single().Item1, counts.Single().Item2, leases.ToArray(), total) {
-                DriveNotResponding = agent?.DriveNotResponding == true || reporterState == "healthy" &&
-                    RecentActivity(observation, now) && observation!.Coverage.Contains("drive-not-responding"),
-                Agent = agent, Probe = probe, Sessions = compact, Resources = await MachineResourcesAsync(db, machine, probe, policy, now, token,
-                    reporterState == "healthy" ? observation : null)
+                DriveNotResponding = agent?.DriveNotResponding == true || activity.Drive,
+                Agent = agent, Probe = probe, Sessions = compact, Resources = await MachineResourcesAsync(db, machine, probe, policy, now, token, activity.Benchmark)
             }, TrimMachineStatus, result => result.Leases.Length + result.Sessions.Length + (result.Probe.Volumes?.Length ?? 0) +
                 Math.Max(0, (result.Agent?.CreatableProviders?.Length ?? 0) - 2));
         if (Encoding.UTF8.GetByteCount(Json(status)) <= CompactResponseBytes) return status;

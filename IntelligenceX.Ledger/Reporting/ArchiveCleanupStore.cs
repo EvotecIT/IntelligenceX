@@ -133,7 +133,7 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
             !MatchesWorkspace(session.WorkingDirectory) || !MatchesWorkspace(archive.WorkingDirectory)) return Hold("chat-binding-unconfirmed", archivedAt);
 
         string[] targets = registration.Worktree is { } worktree ? [worktree, .. registration.Scratch] : registration.Scratch;
-        var paths = targets.Select(path => new ArchiveCleanupPath(path, MacVolumeScan.Allowed(path) ? PathState(path) : "unavailable")).ToArray();
+        var paths = targets.Select(path => new ArchiveCleanupPath(path, MacVolumeScan.Read(path, () => PathState(path, true), "unavailable"))).ToArray();
         return new(paths.All(path => path.State == "absent") ? "verified-absent" : "retained",
             now, archivedAt, paths);
     }
@@ -188,7 +188,9 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
         return fullPath;
     }
 
-    internal static string PathState(string path) {
+    internal static string PathState(string path) => PathState(path, false);
+
+    private static string PathState(string path, bool background) {
         if (!TryNormalize(path, out var fullPath) || !Directory.Exists(Path.GetPathRoot(fullPath))) return "unavailable";
         try {
             var ancestry = new Stack<string>();
@@ -203,7 +205,7 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
         } catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) {
             return "absent";
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            if (e is IOException io) MacVolumeScan.Record(fullPath, io);
+            if (background && e is IOException io && MacVolumeScan.IsTimeout(io) && MacVolumeScan.External(fullPath)) throw;
             return "unavailable";
         }
     }

@@ -32,6 +32,27 @@ public sealed class ResourcePolicyTests : IDisposable {
         Assert.Equal(expected, BenchmarkActivity.IsBenchmark(command));
 
     [Fact]
+    public async Task IndependentReporterAndUnconfiguredCapacityStillProtectAnObservedRun() {
+        using var store = new LedgerStore(Database, new(new()));
+        await store.InitializeAsync();
+        await store.UpdateReporterHealthAsync(new("synthetic", "worker", "v1", Now, ["benchmark-running", "drive-not-responding"]));
+        Assert.True((await store.MachineStatusAsync("synthetic", "healthy", Now)).Resources!.BenchmarkRunning);
+        var later = Now.AddSeconds(10);
+        await store.UpdateReporterHealthAsync(new("synthetic", "second", "v1", later, []) {
+            Probe = new("available") { CpuUse = .1, SampledAtUtc = later }
+        });
+        var status = await store.MachineStatusAsync("synthetic", "healthy", later);
+        Assert.True(status.DriveNotResponding);
+        Assert.Equal("benchmark-active", status.Resources!.Reason);
+        var lease = new LeaseAcquire("build:synthetic", "builder", "synthetic", "compile", 600);
+        Assert.Equal("queued", (await store.AcquireLeaseAsync(lease, later)).State);
+        await store.MaintainLeasesAsync(later.AddSeconds(10));
+        Assert.Empty((await store.WhoAsync(lease.Key, false, later.AddSeconds(10))).Leases);
+        await store.MaintainLeasesAsync(Now.AddMinutes(3));
+        Assert.Single((await store.WhoAsync(lease.Key, false, Now.AddMinutes(3))).Leases);
+    }
+
+    [Fact]
     public async Task UnbookedBenchmarkBlocksHeavyWorkWithoutCreatingLeasesAndExpires() {
         using var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy));
         await store.InitializeAsync();

@@ -49,7 +49,7 @@ internal static class AgentRepositoryIdentity {
 #else
                 var gitDirectory = Directory.Exists(marker) ? marker : null;
 #endif
-                if (gitDirectory is null && File.Exists(marker)) {
+                if (gitDirectory is null) {
                     var value = ReadSmallFile(marker)?.Trim();
                     if (value?.StartsWith("gitdir: ", StringComparison.Ordinal) == true) {
                         gitDirectory = Path.GetFullPath(Path.Combine(directory.FullName, value.Substring(8).Trim()));
@@ -84,6 +84,13 @@ internal static class AgentRepositoryIdentity {
         return session;
     }
 
-    private static string? ReadSmallFile(string path) => File.Exists(path) && new FileInfo(path).Length <= 1024 * 1024
+    private static string? ReadSmallFile(string path) =>
+#if NET8_0_OR_GREATER
+        MacVolumeScan.Read(path, () => ReadFile(path), null);
+#else
+        ReadFile(path);
+#endif
+
+    private static string? ReadFile(string path) => File.Exists(path) && new FileInfo(path).Length <= 1024 * 1024
         ? File.ReadAllText(path) : null;
 }

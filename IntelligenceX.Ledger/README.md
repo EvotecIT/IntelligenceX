@@ -102,8 +102,8 @@ Use a benchmark lease for reliable exclusion, especially for custom launchers.
 On macOS, a failed external volume check pauses background scans of that volume.
 The first retries wait at least 5 and 15 seconds. Subsequent waits start at one
 minute and double up to 15 minutes. A check still waiting on the OS keeps its
-slot. `machine_status` reports `driveNotResponding=true` during the hold. A successful
-check reopens scanning. An incomplete scan preserves prior checkout evidence.
+slot. On timeout, `machine_status` reports `driveNotResponding=true`. A missing mount
+alone does not trigger the warning. A successful check reopens scanning. An incomplete scan preserves prior checkout evidence.
 
 The corresponding HTTP routes are `GET /leases?key=...&prefix=false`, `POST /leases/acquire`, `POST /leases/renew`, `POST /leases/release`, `GET /machine-status/{id}` and `GET /budget-status` under `/api/ledger/v1`. Mutation payloads use the same field names as the CLI arguments, with `ttlSeconds` for TTL. Read calls require the read token and mutations require the write token. Responses are compact JSON with total counts when rows are omitted to stay within 1 KB.
 

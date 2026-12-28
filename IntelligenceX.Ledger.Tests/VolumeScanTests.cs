@@ -18,7 +18,7 @@ public sealed class VolumeScanTests {
         var ready = false;
         var gate = new VolumeScanGate(() => {
             attempts++;
-            return ready ? Task.FromResult(true) : Task.FromException<bool>(new IOException("Device timed out"));
+            return ready ? Task.FromResult(true) : Task.FromException<bool>(new TimeoutException());
         }, clock);
         var healthy = new VolumeScanGate(() => Task.FromResult(true), clock);
         for (var second = 0; second < 720; second++) {
@@ -51,6 +51,47 @@ public sealed class VolumeScanTests {
         Assert.True(gate.Available());
         Assert.Equal(2, attempts);
         Assert.False(gate.NotResponding);
+    }
+
+    [Fact]
+    public void HealthyMountCannotResetBackoffForChildTimeouts() {
+        var clock = new Clock();
+        var gate = new VolumeScanGate(() => Task.FromResult(true), clock);
+        var calls = 0;
+        bool Read() => gate.Read<bool>(() => { calls++; throw new TimeoutException(); }, false);
+        Assert.False(Read());
+        clock.Now = clock.Now.AddSeconds(5);
+        Assert.False(Read());
+        clock.Now = clock.Now.AddSeconds(14);
+        Assert.False(Read());
+        Assert.True(gate.NotResponding);
+        Assert.Equal(2, calls);
+        clock.Now = clock.Now.AddSeconds(1);
+        Assert.True(gate.Read(() => true, false));
+        Assert.False(gate.NotResponding);
+    }
+
+    [Fact]
+    public void AbsentVolumeSkipsWorkWithoutIndefiniteDriveAlert() {
+        var clock = new Clock();
+        var gate = new VolumeScanGate(() => Task.FromException<bool>(new DirectoryNotFoundException()), clock);
+        Assert.False(gate.Available());
+        Assert.False(gate.NotResponding);
+        gate.Failed();
+        Assert.True(gate.NotResponding);
+        clock.Now = clock.Now.AddHours(1);
+        Assert.False(gate.NotResponding);
+    }
+
+    [Fact]
+    public async Task ScanDeadlinesAreDistinctFromGitFailuresAndCallerCancellation() {
+        var directory = Path.GetTempPath();
+        Assert.Null(await Reporting.ReporterWorkspaceCache.ScanGitAsync(directory, ["invalid-subcommand"], default));
+        await Assert.ThrowsAsync<Reporting.ReporterWorkspaceCache.ScanTimeoutException>(() =>
+            Reporting.ReporterWorkspaceCache.RunBoundedAsync("git", directory, ["--version"], default,
+                TimeSpan.FromMilliseconds(20), false, (_, ct) => Task.Delay(Timeout.Infinite, ct), backgroundScan: true));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Reporting.ReporterWorkspaceCache.ScanGitAsync(directory, ["--version"], new CancellationToken(true)));
     }
 
     [Fact]
