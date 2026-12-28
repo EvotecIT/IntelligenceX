@@ -13,15 +13,22 @@ public sealed class ChatDeskTests : IDisposable {
     private readonly ChatDesk _desk;
 
     public ChatDeskTests() => _desk = Desk();
-    public void Dispose() { if (Directory.Exists(_folder)) Directory.Delete(_folder, true); }
+    public void Dispose() {
+        // Some saves run on after the call that asked for them.
+        foreach (var store in _stores) store.SettleAsync().Wait(TimeSpan.FromSeconds(10));
+        if (Directory.Exists(_folder)) Directory.Delete(_folder, true);
+    }
 
+    private readonly List<ChatStore> _stores = [];
     private readonly List<ChatChoice> _kept = [];
-    private readonly HashSet<string> _running = [];
+    private readonly HashSet<string> _running = [], _keyed = [];
+    private readonly List<ChatAccount> _accounts = [new("a", "ada@example.com", "plus")];
 
     private ChatDesk Desk() => Desk(new(ChatProvider.ChatGpt));
 
     private ChatDesk Desk(ChatChoice? choice) {
-        var desk = new ChatDesk(_service, new ChatStore(_folder), run => run(), _ => { }, choice, _kept.Add, new(server => Task.FromResult(_running.Contains(server)), provider => Task.FromResult(provider is ChatProvider.ChatGpt)));
+        _stores.Add(new(_folder));
+        var desk = new ChatDesk(_service, _stores[^1], run => run(), _ => { }, choice, _kept.Add, new(server => Task.FromResult(_running.Contains(server)), provider => Task.FromResult<IReadOnlyList<ChatAccount>>(provider is ChatProvider.ChatGpt ? _accounts : []), _keyed.Contains));
         desk.Apply(UseCase.All);
         return desk;
     }
@@ -260,7 +267,7 @@ public sealed class ChatDeskTests : IDisposable {
         _desk.Open(null);
         await _desk.AskAsync("Drop this");
         var dropped = _desk.Current!.Id;
-        _desk.Delete.Execute(null);
+        await _desk.DeleteAsync(_desk.Current);
         Assert.True(SpinWait.SpinUntil(() => !File.Exists(Path.Combine(_folder, dropped + ".json")), 5000));
         var next = Desk();
         await next.LoadAsync();
@@ -398,6 +405,256 @@ public sealed class ChatDeskTests : IDisposable {
         Assert.Equal(_service.Asked[0].RequestId, _service.Canceled);
     }
 
+    [Fact]
+    public async Task Questions_written_during_an_answer_go_out_in_order_and_leave_the_open_chat_alone() {
+        var first = Pending();
+        await _desk.ConnectAsync();
+        var asking = _desk.AskAsync("One");
+        await _desk.AskAsync("Two");
+        var busy = _desk.Current!;
+        _desk.Open(null);
+        await _desk.AskAsync("Elsewhere");
+        var other = _desk.Current!;
+        await _desk.AskAsync("Elsewhere again");
+        Assert.Single(_service.Asked);
+        Assert.Equal(("Elsewhere", 2), (other.Title, other.Waiting.Count));
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, "Next"));
+        first.SetResult();
+        await asking;
+        Assert.Equal(["One", "Two", "Elsewhere", "Elsewhere again"], _service.Asked.Select(request => request.Text));
+        Assert.Equal(["One", "Two"], busy.Turns.Select(turn => turn.Question));
+        Assert.Same(other, _desk.Current);
+        Assert.False(busy.HasWaiting || other.HasWaiting);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_stopped_or_failed_answer_holds_the_rest_back_until_the_person_sends_it(bool stopped) {
+        var first = Pending();
+        await _desk.ConnectAsync();
+        var asking = _desk.AskAsync("One");
+        await _desk.AskAsync("Two");
+        if (stopped) _desk.Stop.Execute(null); else first.SetException(new IOException("Lost"));
+        await asking;
+        Assert.Single(_service.Asked);
+        Assert.True(_desk.Current!.CanSendWaiting);
+        // A restart doesn't send it either.
+        var next = Desk();
+        await next.LoadAsync();
+        await next.ConnectAsync();
+        Assert.Equal("Two", Assert.Single(next.Chats[0].Waiting).Text);
+        Assert.Single(_service.Asked);
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, "Done"));
+        _desk.SendWaiting.Execute(null);
+        Assert.Equal(["One", "Two"], _service.Asked.Select(request => request.Text));
+    }
+
+    [Fact]
+    public async Task A_decision_comes_before_the_questions_that_wait() {
+        var first = Pending(Approval.Replace("MUTATING", "mutating: true\n"));
+        await _desk.ConnectAsync();
+        var asking = _desk.AskAsync("Fix it");
+        await _desk.AskAsync("And then?");
+        first.SetResult();
+        await asking;
+        Assert.Single(_service.Asked);
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, "Fine"));
+        _desk.Dismiss(_desk.Current!.Turns[0]);
+        Assert.Equal("And then?", _service.Asked[1].Text);
+        // What waited was never agreed to, so nothing that changes things is on for it.
+        Assert.Equal(["ad_reset"], _service.Asked[1].Options!.DisabledTools!);
+    }
+
+    [Fact]
+    public async Task Another_provider_does_not_get_waiting_questions_by_itself() {
+        var first = Pending();
+        await _desk.ConnectAsync();
+        var asking = _desk.AskAsync("One");
+        await _desk.AskAsync("Two");
+        _desk.Stop.Execute(null);
+        await asking;
+        _desk.Current!.IsHeld = false;
+        var asked = _service.Asked.Count;
+        _service.Models = [Model("m")];
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, "ready"));
+        await _desk.UseAsync(new(ChatProvider.Copilot));
+        Assert.True(_desk.IsReady);
+        Assert.DoesNotContain("Two", _service.Asked.Skip(asked).Select(request => request.Text));
+    }
+
+    [Fact]
+    public async Task Stopping_waits_until_the_service_has_ended_the_answer() {
+        Pending();
+        _service.Cancel = new();
+        await _desk.ConnectAsync();
+        var asking = _desk.AskAsync("One");
+        _desk.Stop.Execute(null);
+        Assert.Equal((true, "Stopping"), (_desk.IsRunning, _desk.Current!.Turns[0].StepLine));
+        _service.Cancel.SetResult();
+        await asking;
+        Assert.False(_desk.IsRunning);
+    }
+
+    [Fact]
+    public async Task An_edited_question_replaces_what_followed_in_a_thread_of_its_own() {
+        await _desk.ConnectAsync();
+        foreach (var question in new[] { "One", "Two", "Three" }) await _desk.AskAsync(question);
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, "New", "t2"));
+        await _desk.ResendAsync(_desk.Current!.Turns[1], "Two, but better");
+        Assert.Equal(["One", "Two, but better"], _desk.Current.Turns.Select(turn => turn.Question));
+        Assert.Null(_service.Asked[^1].ThreadId);
+        Assert.Equal([new ChatEarlierTurn("One", "Answer")], _service.Asked[^1].EarlierTurns!);
+        Assert.Equal("t2", _desk.Current.ThreadId);
+    }
+
+    [Fact]
+    public async Task The_old_answer_comes_back_when_there_is_no_new_one() {
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("One");
+        await _desk.AskAsync("Two");
+        _service.Turn = (_, _, _) => throw new IOException("Lost");
+        await _desk.ResendAsync(_desk.Current!.Turns[0], "Changed");
+        Assert.Equal(["One", "Two"], _desk.Current.Turns.Select(turn => turn.Question));
+        Assert.Equal("t", _desk.Current.ThreadId);
+        Assert.Contains("Lost", _desk.Notice);
+        Assert.True(_desk.Current.Turns[1].CanRetry);
+        Assert.Equal(["One", "Two"], Assert.Single(await new ChatStore(_folder).LoadAsync()).Turns.Select(turn => turn.Question));
+    }
+
+    [Fact]
+    public async Task An_approved_change_is_never_sent_twice() {
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, request.Text == "/act sync" ? "Done" : Approval.Replace("MUTATING", "mutating: true\n")));
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("Fix it");
+        await _desk.RunAsync(_desk.Current!.Turns[0].Actions[0]);
+        foreach (var chat in new[] { _desk.Current, Conversation.From(_desk.Current.Save()) }) Assert.False(chat.Turns[1].CanRetry || chat.Turns[1].CanEdit);
+        await _desk.ResendAsync(_desk.Current.Turns[1], "Again");
+        Assert.Equal(2, _service.Asked.Count);
+    }
+
+    [Fact]
+    public async Task Search_pins_and_names_shape_the_list_and_survive_a_restart() {
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, request.Text == "Old" ? "The certificate on DC04 has expired" : "Fine"));
+        await _desk.ConnectAsync();
+        foreach (var question in new[] { "Old", "Middle", "New" }) { _desk.Open(null); await _desk.AskAsync(question); }
+        var old = _desk.Chats[2];
+        _desk.Pin(old, true);
+        Assert.Equal(["Old", "New", "Middle"], _desk.Found.Select(chat => chat.Title));
+        _desk.Search = "dc04 CERTIFICATE";
+        Assert.Equal("…on DC04 has expired", Assert.Single(_desk.Found).Hit);
+        _desk.Search = "nowhere";
+        Assert.True(_desk.FindsNothing);
+        _desk.Search = "";
+        _desk.Rename(old, "Branch office");
+        _desk.Open(old);
+        await _desk.AskAsync("More");
+        Assert.Equal("Branch office", old.Title);
+        var next = Desk();
+        await next.LoadAsync();
+        Assert.Equal(("Branch office", true), (next.Found[0].Title, next.Found[0].IsPinned));
+        await next.DeleteAsync(next.Found[0]);
+        Assert.Equal(2, next.Found.Count);
+    }
+
+    [Fact]
+    public void A_long_chat_shows_its_end_and_brings_in_the_rest_on_request() {
+        SavedTurn Turn(int number) => new("Question " + number, "Answer", AnswerState.Done, null, [], [], 1);
+        var chat = Conversation.From(new("a", "Long", null, DateTimeOffset.UtcNow, Enumerable.Range(0, 100).Select(Turn).ToArray()));
+        Assert.Equal((Conversation.Step, "Question 99"), (chat.Shown.Count, chat.Shown[^1].Question));
+        chat.ShowEarlier();
+        Assert.Equal(chat.Turns.Skip(100 - 2 * Conversation.Step), chat.Shown);
+        chat.Ask("Next");
+        Assert.Same(chat.Turns[^1], chat.Shown[^1]);
+        chat.ShowLatest();
+        Assert.Equal(Conversation.Step, chat.Shown.Count);
+        chat.CutFrom(chat.Shown[0]);
+        Assert.Equal(chat.Turns.TakeLast(Conversation.Step), chat.Shown);
+    }
+
+    [Fact]
+    public async Task Thinking_time_is_offered_and_sent_only_when_the_model_takes_it() {
+        _service.Models = [Model("deep") with { SupportedReasoningEfforts = [new() { ReasoningEffort = "low" }, new() { ReasoningEffort = "xhigh" }] }, Model("plain")];
+        var desk = Desk(new(ChatProvider.Copilot, null, "deep"));
+        await desk.ConnectAsync();
+        Assert.Equal(["Automatic", "Low", "Extra high"], desk.Efforts.Select(row => row.Name));
+        await desk.AskAsync("One");
+        desk.Efforts[2].Pick.Execute(null);
+        Assert.Equal("xhigh", _kept[^1].Effort);
+        await desk.AskAsync("Two");
+        desk.Models[1].Pick.Execute(null);
+        Assert.False(desk.HasEfforts);
+        await desk.AskAsync("Three");
+        Assert.Equal([null, "xhigh", null], _service.Asked.Select(request => request.Options!.ReasoningEffort));
+    }
+
+    [Fact]
+    public async Task A_key_goes_to_the_service_and_not_into_the_settings() {
+        _service.Models = [Model("one")];
+        var desk = Desk(null);
+        desk.Setup.Address = "https://models.example.com/v1";
+        desk.Setup.Key = " made-up-key ";
+        desk.Setup.UseAddress.Execute(null);
+        Assert.True(desk.IsReady);
+        Assert.Equal(["made-up-key"], _service.Keys);
+        Assert.Equal("", desk.Setup.Key);
+        Assert.True(desk.Setup.HasKey);
+        var settings = new DeskSettings().With(_kept[^1]);
+        Assert.True(settings.Choice()!.HasKey);
+        Assert.DoesNotContain("made-up-key", System.Text.Json.JsonSerializer.Serialize(settings));
+        await desk.ForgetKeyAsync();
+        Assert.Null(_service.Keys[^1]);
+        Assert.False(settings.With(_kept[^1]).Choice()!.HasKey);
+    }
+
+    [Fact]
+    public async Task A_key_that_cannot_be_saved_is_not_used() {
+        _service.KeyError = new IOException("raw");
+        var desk = Desk(null);
+        await desk.UseAsync(new(ChatProvider.Local, "https://models.example.com/v1"), "made-up-key");
+        Assert.True(desk.HasFailed);
+        Assert.False(desk.Choice!.HasKey);
+        Assert.Empty(_service.Asked);
+    }
+
+    [Fact]
+    public async Task Chat_stays_with_its_account_and_another_one_does_not_see_earlier_messages() {
+        _service.Account = "a";
+        _accounts.Add(new("b", "bob@example.com"));
+        await _desk.ConnectAsync();
+        Assert.Equal("a", _desk.Choice!.Account);
+        await _desk.AskAsync("For Ada");
+        await _desk.Setup.LookAsync();
+        Assert.Equal(["ada@example.com", "bob@example.com"], _desk.Setup.Accounts.Take(2).Select(row => row.Text));
+        Assert.Equal([true, false], _desk.Setup.Accounts.Take(2).Select(row => row.IsCurrent));
+        _service.Account = "b";
+        _desk.Setup.Accounts[1].Use.Execute(null);
+        Assert.Equal("b", _desk.Choice.Account);
+        _desk.Open(_desk.Chats[0]);
+        Assert.True(_desk.HasUnseen);
+        await _desk.AskAsync("For Bob");
+        Assert.Null(_service.Asked[^1].EarlierTurns);
+        // The service's thread holds what the first account said.
+        Assert.Null(_service.Asked[^1].ThreadId);
+    }
+
+    [Fact]
+    public async Task Canceling_another_sign_in_goes_back_to_the_account_that_was_in_use() {
+        _service.Account = "a";
+        await _desk.ConnectAsync();
+        _service.Login = (_, _) => Task.FromResult(new ChatLoginResult(false, null, IsCanceled: true));
+        await _desk.AddAccountAsync();
+        Assert.Equal(("a", true), (_desk.Choice!.Account, _desk.IsReady));
+        Assert.Equal(2, _service.Restarts);
+    }
+
+    /// <summary>An answer that comes when the test says so.</summary>
+    private TaskCompletionSource Pending(string text = "Answer") {
+        var ready = new TaskCompletionSource();
+        _service.Turn = async (request, _, stop) => { await ready.Task.WaitAsync(stop); return Answer(request, text); };
+        return ready;
+    }
+
     private static ModelInfoDto Model(string name, string? type = null, string? state = null, bool isDefault = false, string[]? can = null) =>
         new() { Id = name, Model = name, ModelType = type, RuntimeState = state, IsDefault = isDefault, Capabilities = can ?? [] };
 
@@ -410,8 +667,9 @@ public sealed class ChatDeskTests : IDisposable {
     private sealed class FakeService : IChatServiceRuntime {
         public bool SignedIn = true;
         public Exception? Broken;
-        public string? Canceled, Code;
+        public string? Canceled, Code, Account;
         public int Logins, Restarts;
+        public TaskCompletionSource? Cancel;
         public Exception? ModelsError;
         public Func<ChatLoginCallbacks, CancellationToken, Task<ChatLoginResult>>? Login;
         public IReadOnlyList<ModelInfoDto> Models = [];
@@ -428,16 +686,19 @@ public sealed class ChatDeskTests : IDisposable {
         public Task EnsureRequestMetadataAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<ChatLoginResult> EnsureLoginAsync(Func<string, Task> status, CancellationToken cancellationToken) {
             Logins++;
-            return Broken is { } error ? Task.FromException<ChatLoginResult>(error) : Task.FromResult(new ChatLoginResult(SignedIn, null));
+            return Broken is { } error ? Task.FromException<ChatLoginResult>(error) : Task.FromResult(new ChatLoginResult(SignedIn, SignedIn ? Account : null));
         }
         public Task<IReadOnlyList<ModelInfoDto>> ListModelsAsync(CancellationToken cancellationToken) => ModelsError is { } error ? Task.FromException<IReadOnlyList<ModelInfoDto>>(error) : Task.FromResult(Models);
+        public List<string?> Keys { get; } = [];
+        public Exception? KeyError;
+        public Task SaveKeyAsync(string? key, CancellationToken cancellationToken) { if (KeyError is { } error) return Task.FromException(error); Keys.Add(key); return Task.CompletedTask; }
         public Task RestartAsync(CancellationToken cancellationToken) { Restarts++; return Task.CompletedTask; }
         public async Task<ChatLoginResult> StartLoginAsync(ChatLoginCallbacks callbacks, CancellationToken cancellationToken) {
             if (Login is { } login) return await login(callbacks, cancellationToken);
             if (Code is not null) await callbacks.ShowCode!(Code, new("https://github.com/login/device"));
             return new(SignedIn = true, null);
         }
-        public Task CancelTurnAsync(string requestId, CancellationToken cancellationToken) { Canceled = requestId; return Task.CompletedTask; }
+        public Task CancelTurnAsync(string requestId, CancellationToken cancellationToken) { Canceled = requestId; return Cancel?.Task ?? Task.CompletedTask; }
         public Task<ChatTurnRunResult> RunTurnAsync(ChatRequest request, Func<ChatTurnUpdate, CancellationToken, ValueTask>? onUpdate, CancellationToken cancellationToken) {
             Asked.Add(request);
             return Turn(request, update => onUpdate!(update, cancellationToken), cancellationToken);

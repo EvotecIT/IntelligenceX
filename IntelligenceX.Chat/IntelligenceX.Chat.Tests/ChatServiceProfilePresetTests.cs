@@ -162,6 +162,46 @@ public sealed class ChatServiceProfilePresetTests {
     }
 
     [Fact]
+    public async Task HandleApplyRuntimeSettingsAsync_KeepsAServerKeyEncrypted_UntilItIsRemoved() {
+        if (!OperatingSystem.IsWindows()) return;
+        const string key = "made-up-key-for-this-test";
+        var dbPath = CreateTempProfileDbPath();
+        // What a desktop shell starts the service with: the profile is new the first time.
+        string[] args = ["--state-db", dbPath, "--profile", "server-one", "--save-profile", "server-one", "--openai-transport", "compatible-http",
+            "--openai-base-url", "https://models.example.com/v1", "--openai-auth-mode", "bearer"];
+        ServiceOptions Start() {
+            var options = ServiceOptions.Parse(args, out var error);
+            Assert.True(string.IsNullOrWhiteSpace(error), error);
+            return options;
+        }
+        async Task ApplyAsync(ServiceOptions options, string? value) {
+            using var buffer = new MemoryStream();
+            using var writer = new StreamWriter(buffer, new UTF8Encoding(false), 1024, leaveOpen: true);
+            await InvokeHandleApplyRuntimeSettingsAsync(new ChatServiceSession(options, Stream.Null), writer, new ApplyRuntimeSettingsRequest {
+                RequestId = "req_key", OpenAIApiKey = value, ClearOpenAIApiKey = value is null, OpenAIAuthMode = "bearer", ProfileName = "server-one"
+            });
+            writer.Flush();
+            var response = Encoding.UTF8.GetString(buffer.ToArray());
+            Assert.True(Assert.IsType<AckMessage>(JsonSerializer.Deserialize(response, ChatServiceJsonContext.Default.ChatServiceMessage)).Ok, response);
+            Assert.DoesNotContain(key, response);
+        }
+        try {
+            Assert.Null(Start().OpenAIApiKey);
+            await ApplyAsync(Start(), key);
+            Assert.Equal(key, Start().OpenAIApiKey);
+            foreach (var file in Directory.GetFiles(Path.GetDirectoryName(dbPath)!, Path.GetFileName(dbPath) + "*")) {
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream, Encoding.Latin1);
+                Assert.DoesNotContain(key, await reader.ReadToEndAsync());
+            }
+            await ApplyAsync(Start(), null);
+            Assert.Null(Start().OpenAIApiKey);
+        } finally {
+            TempPathTestHelper.TryDeleteFile(dbPath);
+        }
+    }
+
+    [Fact]
     public async Task HandleSetProfileAsync_LoadsSavedProfileNamedPluginOnly_BeforeBuiltInPreset() {
         var dbPath = CreateTempProfileDbPath();
         try {

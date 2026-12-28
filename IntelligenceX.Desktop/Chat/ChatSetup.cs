@@ -12,10 +12,16 @@ internal sealed record ProviderRow(string Name, string Text, string State, bool 
     public bool CanGet => Get is not null;
 }
 
+/// <summary>An account that signed in on this PC before.</summary>
+internal sealed record ChatAccount(string? Id, string Email = "", string Plan = "");
+
 /// <summary>What the provider list needs to know about this PC.</summary>
-internal sealed record ChatSurroundings(Func<string, Task<bool>> Answers, Func<ChatProvider, Task<bool>> HasSignIn) {
+internal sealed record ChatSurroundings(Func<string, Task<bool>> Answers, Func<ChatProvider, Task<IReadOnlyList<ChatAccount>>> SignIns, Func<string, bool>? HasKey = null) {
     /// <summary>Knows nothing, for tests and pictures.</summary>
-    public static readonly ChatSurroundings None = new(_ => Task.FromResult(false), _ => Task.FromResult(false));
+    public static readonly ChatSurroundings None = new(_ => Task.FromResult(false), _ => Task.FromResult<IReadOnlyList<ChatAccount>>([]));
+
+    /// <summary>Keys are kept with Windows data protection, so elsewhere there is no place for one.</summary>
+    public static bool TakesKeys => OperatingSystem.IsWindows();
 }
 
 /// <summary>The list of providers, shown at the first start and in Settings.</summary>
@@ -24,8 +30,8 @@ internal sealed class ChatSetup : Bindable {
     private readonly ChatSurroundings _around;
     private readonly Action<string> _openLink;
     private readonly HashSet<string> _running = [];
-    private readonly HashSet<ChatProvider> _signedIn = [];
-    private string _address = "", _problem = "";
+    private readonly Dictionary<ChatProvider, IReadOnlyList<ChatAccount>> _signedIn = [];
+    private string _address = "", _key = "", _problem = "";
     private bool _looking;
 
     public ChatSetup(ChatDesk chat, ChatSurroundings around, Action<string> openLink) {
@@ -34,8 +40,13 @@ internal sealed class ChatSetup : Bindable {
         UseAddress = new Command(() => {
             var (address, problem) = ChatChoice.ReadAddress(Address);
             _problem = problem;
-            if (address is not null) Pick(new(ChatProvider.Local, address)); else Notify();
+            if (address is null) { Notify(); return; }
+            var key = Key.Trim();
+            Key = "";
+            Pick(Server(address), key.Length > 0 ? key : null);
         });
+        Add = new Command(() => { Picked?.Invoke(); _ = _chat.AddAccountAsync(); });
+        ForgetKey = new Command(() => _ = _chat.ForgetKeyAsync());
         Fill();
     }
 
@@ -46,7 +57,17 @@ internal sealed class ChatSetup : Bindable {
     public IReadOnlyList<ProviderRow> Servers { get; private set; } = [];
     public ICommand Look { get; }
     public ICommand UseAddress { get; }
-    public string Address { get => _address; set { _address = value ?? ""; Notify(nameof(Address)); } }
+    public ICommand ForgetKey { get; }
+    /// <summary>Signs in with one more ChatGPT account.</summary>
+    public ICommand Add { get; }
+    public bool CanAdd => _chat.Choice?.Provider is ChatProvider.ChatGpt && _signedIn.GetValueOrDefault(ChatProvider.ChatGpt) is { Count: > 0 };
+    /// <summary>What was typed as a key. It is cleared as soon as it is used, and never written down here.</summary>
+    public string Key { get => _key; set { _key = value ?? ""; Notify(nameof(Key)); } }
+    public bool TakesKeys => ChatSurroundings.TakesKeys;
+    public string KeyHint => HasKey ? "A key is saved. Type another one to replace it" : "Key, if the server asks for one";
+    /// <summary>The address in the box is the server in use, and a key is saved for it.</summary>
+    public bool HasKey => _chat.Choice is { IsLocal: true, HasKey: true } choice && ChatChoice.ReadAddress(Address).Address is { } address && choice.SameServer(address);
+    public string Address { get => _address; set { _address = value ?? ""; Notify(nameof(Address)); Notify(nameof(HasKey)); Notify(nameof(KeyHint)); } }
     public string Problem => _problem;
     public bool HasProblem => _problem.Length > 0;
     public bool IsLooking => _looking;
@@ -59,12 +80,12 @@ internal sealed class ChatSetup : Bindable {
         _looking = true;
         Fill();
         var servers = LocalModelServers.All.Select(async server => (server.BaseUrl, Answers: await _around.Answers(server.BaseUrl))).ToArray();
-        var accounts = new[] { ChatProvider.ChatGpt, ChatProvider.Copilot }.Select(async provider => (Provider: provider, Saved: await _around.HasSignIn(provider))).ToArray();
+        var accounts = new[] { ChatProvider.ChatGpt, ChatProvider.Copilot }.Select(async provider => (Provider: provider, Saved: await _around.SignIns(provider))).ToArray();
         var (found, signedIn) = (await Task.WhenAll(servers), await Task.WhenAll(accounts));
         _running.Clear();
         _signedIn.Clear();
         foreach (var (address, answers) in found) if (answers) _running.Add(address);
-        foreach (var (provider, saved) in signedIn) if (saved) _signedIn.Add(provider);
+        foreach (var (provider, saved) in signedIn) _signedIn[provider] = saved;
         _looking = false;
         Fill();
     }
@@ -72,28 +93,44 @@ internal sealed class ChatSetup : Bindable {
     /// <summary>Brings the rows in line with the choice that is in use.</summary>
     public void Fill() {
         Accounts = [
-            Account(ChatProvider.ChatGpt, "Uses your ChatGPT account and its limits. You sign in with your browser."),
+            .. ChatGpt("Uses your ChatGPT account and its limits. You sign in with your browser."),
             Account(ChatProvider.Copilot, "Uses your GitHub account and its Copilot plan. You type a short code on GitHub's page.")
         ];
         Servers = LocalModelServers.All.Select(server => {
             var (running, current) = (_running.Contains(server.BaseUrl), _chat.Choice is { IsLocal: true } choice && choice.SameServer(server.BaseUrl));
-            return new ProviderRow(server.Name, running ? "Its server answers, so you can use it now." : _looking ? "Checking whether its server runs." : "Start its server, then choose Look again.", running ? "Running" : _looking ? "Looking" : "Not running", running, current, "Use " + server.Name, new Command(() => Pick(new(ChatProvider.Local, server.BaseUrl)))) {
+            return new ProviderRow(server.Name, running ? "Its server answers, so you can use it now." : _looking ? "Checking whether its server runs." : "Start its server, then choose Look again.", running ? "Running" : _looking ? "Looking" : "Not running", running, current, "Use " + server.Name, new Command(() => Pick(Server(server.BaseUrl)))) {
                 CanUse = running && !current, Get = running || current || _looking ? null : new Command(() => _openLink(server.Site))
             };
         }).ToArray();
-        if (_address.Length == 0 && _chat.Choice is { IsLocal: true, Server: { } own } && LocalModelServers.All.All(server => !_chat.Choice.SameServer(server.BaseUrl))) _address = own;
+        if (_address.Length == 0 && _chat.Choice is { IsLocal: true, Server: { } own } && (_chat.Choice.HasKey || LocalModelServers.All.All(server => !_chat.Choice.SameServer(server.BaseUrl)))) _address = own;
         Notify();
     }
 
     private ProviderRow Account(ChatProvider provider, string text) {
         var choice = new ChatChoice(provider);
-        var saved = _signedIn.Contains(provider);
+        var saved = _signedIn.GetValueOrDefault(provider) is { Count: > 0 };
         return new(choice.Name, text, saved ? "Sign-in saved on this PC" : _looking ? "Looking" : "Not signed in", saved, _chat.Choice?.Provider == provider, "Use " + choice.Name, new Command(() => Pick(choice))) { CanUse = _chat.Choice?.Provider != provider };
     }
 
-    private void Pick(ChatChoice choice) {
+    /// <summary>One row, or one for each account once there are several.</summary>
+    private IEnumerable<ProviderRow> ChatGpt(string text) {
+        var known = _signedIn.GetValueOrDefault(ChatProvider.ChatGpt) ?? [];
+        if (known.Count < 2) return [Account(ChatProvider.ChatGpt, text)];
+        var used = _chat.Choice is { Provider: ChatProvider.ChatGpt } choice ? choice.Account : null;
+        return known.Select(account => {
+            var current = used is not null && account.Id == used;
+            var plan = account.Plan.Length > 0 ? ChatWords.Effort(account.Plan) + " plan" : "Sign-in saved on this PC";
+            return new ProviderRow("ChatGPT", account.Email.Length > 0 ? account.Email : "Account " + account.Id, plan, true, current, "Use this account", new Command(() => Pick(new(ChatProvider.ChatGpt, Account: account.Id)))) { CanUse = !current };
+        });
+    }
+
+    private ChatChoice Server(string address) => new(ChatProvider.Local, address, HasKey: _around.HasKey?.Invoke(new ChatChoice(ChatProvider.Local, address).Source) == true);
+
+    public void Say(string problem) { _problem = problem; Notify(); }
+
+    private void Pick(ChatChoice choice, string? key = null) {
         _problem = "";
-        _ = _chat.UseAsync(choice);
+        _ = _chat.UseAsync(choice, key);
         Fill();
         Picked?.Invoke();
     }

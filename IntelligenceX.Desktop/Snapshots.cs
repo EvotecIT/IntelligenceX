@@ -45,9 +45,9 @@ internal static class Snapshots {
 
     private static async Task Chat(string folder, ThemeVariant theme) {
         // LM Studio runs and Ollama doesn't; ChatGPT was used before.
-        var around = new ChatSurroundings(server => Task.FromResult(server == LocalModelServers.LmStudioBaseUrl), provider => Task.FromResult(provider is ChatProvider.ChatGpt));
-        async Task Page(string name, ChatProvider? provider, SampleChat service, Func<ChatDesk, Task>? then = null, Action<MainWindow>? show = null) {
-            var chat = new ChatDesk(service, new ChatStore(null), run => Dispatcher.UIThread.Post(run), _ => { }, provider is { } known ? new(known) : null, null, around);
+        ChatSurroundings Around(ChatAccount[]? accounts = null) => new ChatSurroundings(server => Task.FromResult(server == LocalModelServers.LmStudioBaseUrl), provider => Task.FromResult<IReadOnlyList<ChatAccount>>(provider is ChatProvider.ChatGpt ? accounts ?? [new("one", "ada@example.com", "plus")] : []));
+        async Task Page(string name, ChatProvider? provider, SampleChat service, Func<ChatDesk, Task>? then = null, Action<MainWindow>? show = null, ChatAccount[]? accounts = null) {
+            var chat = new ChatDesk(service, new ChatStore(null), run => Dispatcher.UIThread.Post(run), _ => { }, provider is { } known ? new(known) : null, null, Around(accounts));
             chat.Apply(UseCase.All);
             await chat.ConnectAsync();
             if (then is not null) await then(chat);
@@ -62,8 +62,29 @@ internal static class Snapshots {
             Page("code", ChatProvider.Copilot, new(false, "WDJB-MJHT"), chat => { chat.SignIn.Execute(null); return Task.CompletedTask; }),
             Page("expired", ChatProvider.ChatGpt, new(expires: true), async chat => { await chat.AskAsync("Is replication healthy on contoso.com?"); await chat.AskAsync("And in the branch office?"); }),
             Page("settings", ChatProvider.ChatGpt, new(), null, window => window.OpenSettings()),
-            Page("answer", ChatProvider.ChatGpt, new(), chat => chat.AskAsync("Is replication healthy on contoso.com?")));
+            Page("answer", ChatProvider.ChatGpt, new(), chat => chat.AskAsync("Is replication healthy on contoso.com?")),
+            Page("accounts", ChatProvider.ChatGpt, new(), async chat => { chat.Change.Execute(null); await chat.Setup.LookAsync(); }, null, [new("one", "ada@example.com", "plus"), new("two", "ada@contoso.com", "business")]),
+            Page("waiting", ChatProvider.ChatGpt, new(), async chat => {
+                _ = chat.AskAsync("Is replication healthy on contoso.com?");
+                await chat.AskAsync("Which firewall rules does the branch office have?");
+                await chat.AskAsync("Write a short summary for the change request.");
+                chat.Draft = "And who changed them last?";
+            }),
+            Page("editing", ChatProvider.ChatGpt, new(), chat => { Open(chat, Long("Which servers need a restart?", 2)); chat.Current!.Turns[1].Edit(true); return Task.CompletedTask; }),
+            Page("search", ChatProvider.ChatGpt, new(), async chat => {
+                await chat.AskAsync("Is replication healthy on contoso.com?");
+                chat.Rename(chat.Current!, "Branch office replication");
+                chat.Pin(chat.Current!, true);
+                foreach (var question in new[] { "Who was locked out today?", "Which certificates expire this month?", "Check DNS for contoso.com" }) chat.Chats.Add(Conversation.From(Long(question, 1)));
+                chat.Search = "contoso";
+            }),
+            Page("long", ChatProvider.ChatGpt, new(), chat => { Open(chat, Long("Which servers need a restart?", 40)); return Task.CompletedTask; }));
+
+        static void Open(ChatDesk chat, SavedChat saved) { chat.Chats.Add(Conversation.From(saved)); chat.Apply(UseCase.All); chat.Open(chat.Chats[^1]); }
     }
+
+    private static SavedChat Long(string title, int turns) => new(Guid.NewGuid().ToString("N"), title, null, DateTimeOffset.UtcNow, Enumerable.Range(1, turns).Select(number =>
+        new SavedTurn(number == 1 ? title : "What about server " + number + "?", "`SRV" + number.ToString("00") + "` is up to date and doesn't need a restart.", AnswerState.Done, null, [], [], 3, nameof(ChatProvider.ChatGpt))).ToArray());
 
     private static DeskViewModel Desk(string day, DeskSettings settings, ChatDesk? chat = null) {
         var now = DateTimeOffset.UtcNow;

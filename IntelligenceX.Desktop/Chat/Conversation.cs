@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using IntelligenceX.Chat.Abstractions.Protocol;
 using IntelligenceX.Chat.Client;
@@ -20,9 +21,15 @@ internal sealed record ChatStep(string Id, string Name, StepState State, double 
 internal sealed record ChatAction(string Title, string Request, string Reply, bool Changes);
 
 /// <summary>A question and everything that came back. This is also how it is stored.</summary>
-internal sealed record SavedTurn(string Question, string Answer, AnswerState State, string? Error, ChatStep[] Steps, ChatAction[] Actions, double Seconds, string? Source = null);
+internal sealed record SavedTurn(string Question, string Answer, AnswerState State, string? Error, ChatStep[] Steps, ChatAction[] Actions, double Seconds, string? Source = null, bool Approval = false);
 
-internal sealed record SavedChat(string Id, string Title, string? ThreadId, DateTimeOffset AtUtc, SavedTurn[] Turns);
+internal sealed record SavedChat(string Id, string Title, string? ThreadId, DateTimeOffset AtUtc, SavedTurn[] Turns, bool Pinned = false, bool Named = false, string[]? Waiting = null);
+
+/// <summary>A question written while an answer was coming in. <paramref name="Order"/> is its place among all chats.</summary>
+internal sealed class WaitingQuestion(string text, long order) {
+    public string Text => text;
+    public long Order => order;
+}
 
 internal abstract class Bindable : INotifyPropertyChanged {
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -31,17 +38,29 @@ internal abstract class Bindable : INotifyPropertyChanged {
 }
 
 /// <summary>A question and its answer as it comes in.</summary>
-internal sealed class ChatTurn(string question, string? source = null) : Bindable {
+internal sealed class ChatTurn(string question, string? source = null, bool approval = false) : Bindable {
     // Far more than a model writes at once. A stopped answer is kept from here, so its beginning has to stay.
     private const int LongestAnswer = 1024 * 1024;
     private readonly ChatTurnTextAccumulator _text = new(LongestAnswer);
     private readonly DateTimeOffset _started = DateTimeOffset.UtcNow;
     private double _seconds;
-    private bool _startsOver;
+    private bool _startsOver, _isLast, _isStopping;
 
     public string Question => question;
     /// <summary>Who was asked. Null in chats stored before this was kept.</summary>
     public string? Source => source;
+    /// <summary>The person agreed to an action here. It ran once, so it is never sent again on its own.</summary>
+    public bool IsApproval => approval;
+    public bool CanEdit => !approval;
+    /// <summary>The newest question of its chat.</summary>
+    public bool IsLast { get => _isLast; set { if (_isLast == value) return; _isLast = value; Notify(nameof(IsLast)); Notify(nameof(CanRetry)); } }
+    public bool CanRetry => _isLast && !IsWorking && !approval;
+    /// <summary>Stop was pressed and the service hasn't confirmed it yet.</summary>
+    public bool IsStopping { get => _isStopping; set { _isStopping = value; Notify(); } }
+    /// <summary>The question is open for changes, and <see cref="Rewrite"/> is what it says so far.</summary>
+    public bool IsEditing { get; private set; }
+    public string Rewrite { get; set; } = "";
+    public void Edit(bool on) { if (IsEditing == on) return; (IsEditing, Rewrite) = (on, question); Notify(); }
     public string Answer { get; private set; } = "";
     public AnswerState State { get; private set; } = AnswerState.Working;
     public string? Error { get; private set; }
@@ -54,7 +73,7 @@ internal sealed class ChatTurn(string question, string? source = null) : Bindabl
     public bool HasActions => Actions.Count > 0;
     public bool IsWorking => State == AnswerState.Working;
     public bool IsStopped => State == AnswerState.Stopped;
-    public string StepLine => ChatWords.StepLine(Steps, IsWorking, HasAnswer, _seconds);
+    public string StepLine => IsStopping && IsWorking ? "Stopping" : ChatWords.StepLine(Steps, IsWorking, HasAnswer, _seconds);
     public bool HasStepLine => StepLine.Length > 0;
 
     /// <summary>Takes one update from the service. One that arrives after the answer is complete changes nothing.</summary>
@@ -130,10 +149,10 @@ internal sealed class ChatTurn(string question, string? source = null) : Bindabl
     // Machine-readable action blocks are cut off as they stream in; they become cards when the answer is complete.
     private static string Visible(string text) => ActionModelProtocol.BeforeActions(text);
 
-    public SavedTurn Save() => new(Question, Answer, State, Error, [.. Steps], [.. Actions], _seconds, Source);
+    public SavedTurn Save() => new(Question, Answer, State, Error, [.. Steps], [.. Actions], _seconds, Source, approval);
 
     public static ChatTurn From(SavedTurn saved) {
-        var turn = new ChatTurn(saved.Question, saved.Source) {
+        var turn = new ChatTurn(saved.Question, saved.Source, saved.Approval) {
             Answer = saved.Answer ?? "", Error = saved.Error, _seconds = saved.Seconds,
             // The app closed while this one was being answered.
             State = saved.State == AnswerState.Working ? AnswerState.Stopped : saved.State
@@ -146,36 +165,121 @@ internal sealed class ChatTurn(string question, string? source = null) : Bindabl
 
 /// <summary>One chat: its questions and answers, and the service's id for it.</summary>
 internal sealed class Conversation : Bindable {
+    /// <summary>Turns that are on screen when a chat opens, and how many more come in when someone scrolls up.</summary>
+    public const int Step = 12;
+    private bool _named;
+    private string _hit = "";
+
+    public Conversation() {
+        Turns.CollectionChanged += (_, change) => {
+            if (change.Action == NotifyCollectionChangedAction.Add && change.NewStartingIndex == Turns.Count - 1) Shown.Add(Turns[^1]);
+            else if (change.Action == NotifyCollectionChangedAction.Remove && Shown.Count > 0 && ReferenceEquals(change.OldItems![0], Shown[^1])) Shown.RemoveAt(Shown.Count - 1);
+            for (var index = Math.Max(0, Turns.Count - 2); index < Turns.Count; index++) Turns[index].IsLast = index == Turns.Count - 1;
+        };
+    }
+
     public string Id { get; private init; } = Guid.NewGuid().ToString("N");
     public string Title { get; private set; } = "New chat";
     public string? ThreadId { get; set; }
     public DateTimeOffset AtUtc { get; private set; } = DateTimeOffset.UtcNow;
+    public bool IsPinned { get; private set; }
     /// <summary>The latest messages are only on screen: they could not be written down.</summary>
     public bool IsUnsaved { get; private set; }
 
     public void Saved(bool done) { if (IsUnsaved == !done) return; IsUnsaved = !done; Notify(); }
 
     public ObservableCollection<ChatTurn> Turns { get; } = [];
+    /// <summary>The newest part of <see cref="Turns"/>. Only these have controls, so a long chat opens as fast as a short one.</summary>
+    public ObservableCollection<ChatTurn> Shown { get; } = [];
+    public int EarlierCount => Turns.Count - Shown.Count;
+    public bool HasEarlier => EarlierCount > 0;
+
+    /// <summary>Goes back to the newest turns.</summary>
+    public void ShowLatest() {
+        while (Shown.Count > Step) Shown.RemoveAt(0);
+        ShowEarlier(Step - Shown.Count);
+    }
+
+    /// <summary>Brings in the turns before the first one on screen.</summary>
+    public void ShowEarlier(int count = Step) {
+        for (; count > 0 && HasEarlier; count--) Shown.Insert(0, Turns[EarlierCount - 1]);
+        Notify(nameof(EarlierCount));
+        Notify(nameof(HasEarlier));
+    }
+
+    /// <summary>Questions that go out one after another once the current answer is complete.</summary>
+    public ObservableCollection<WaitingQuestion> Waiting { get; } = [];
+    public bool HasWaiting => Waiting.Count > 0;
+    /// <summary>An answer was stopped or failed, or the app was closed, so the person decides whether the rest still goes out.</summary>
+    public bool IsHeld { get; set; }
+    public bool CanSendWaiting => IsHeld && !IsWorking;
+    public string WaitingLine => Waits ? "Goes out after you decide" : IsHeld ? "Not sent yet" : "Next";
+
     public bool IsWorking => Turns.LastOrDefault()?.IsWorking == true;
     /// <summary>The last answer ends with something for the person to decide.</summary>
     public bool Waits => Turns.LastOrDefault() is { IsWorking: false, HasActions: true };
 
-    public ChatTurn Ask(string question, string? source = null) {
-        if (Turns.Count == 0) Title = ChatWords.Title(question);
-        else foreach (var earlier in Turns) if (earlier.HasActions) earlier.ClearActions();
-        var turn = new ChatTurn(question, source);
+    /// <summary>The words around what was searched for, when it isn't in the title.</summary>
+    public string Hit => _hit;
+    public bool HasHit => _hit.Length > 0;
+
+    /// <summary>Whether every word is somewhere in this chat.</summary>
+    public bool Matches(string[] words) {
+        var hit = "";
+        var found = words.All(word => {
+            if (Title.Contains(word, StringComparison.OrdinalIgnoreCase)) return true;
+            foreach (var turn in Turns) foreach (var text in new[] { turn.Question, turn.Answer }) {
+                if (text.IndexOf(word, StringComparison.OrdinalIgnoreCase) is not (>= 0 and var at)) continue;
+                if (hit.Length == 0) hit = ChatWords.Around(text, at, word.Length);
+                return true;
+            }
+            return false;
+        });
+        if (!found) hit = "";
+        if (_hit != hit) { _hit = hit; Notify(nameof(Hit)); Notify(nameof(HasHit)); }
+        return found;
+    }
+
+    public void Rename(string title) { (Title, _named) = (ChatWords.Title(title), true); Notify(); }
+    public void Pin(bool pinned) { IsPinned = pinned; Notify(); }
+
+    public ChatTurn Ask(string question, string? source = null, bool approval = false) {
+        if (Turns.Count == 0 && !_named) Title = ChatWords.Title(question);
+        foreach (var earlier in Turns) if (earlier.HasActions) earlier.ClearActions();
+        var turn = new ChatTurn(question, source, approval);
         Turns.Add(turn);
         Changed();
         return turn;
     }
 
+    /// <summary>A chat that starts while another one is being answered has a name before it has a turn.</summary>
+    public void Wait(WaitingQuestion question) {
+        if (Turns.Count == 0 && Waiting.Count == 0 && !_named) Title = ChatWords.Title(question.Text);
+        Waiting.Add(question);
+        Changed();
+    }
+
+    /// <summary>Takes a question and everything after it out of the chat.</summary>
+    public ChatTurn[] CutFrom(ChatTurn turn) {
+        var cut = Turns.Skip(Turns.IndexOf(turn)).ToArray();
+        for (var count = cut.Length; count > 0; count--) Turns.RemoveAt(Turns.Count - 1);
+        ShowEarlier(Step - Shown.Count);
+        return cut;
+    }
+
     public void Changed() { AtUtc = DateTimeOffset.UtcNow; Notify(); }
 
-    public SavedChat Save() => new(Id, Title, ThreadId, AtUtc, Turns.Select(turn => turn.Save()).ToArray());
+    /// <summary>Something about the open answer changed that the list shows too.</summary>
+    public void Refresh() => Notify();
+
+    public SavedChat Save() => new(Id, Title, ThreadId, AtUtc, Turns.Select(turn => turn.Save()).ToArray(), IsPinned, _named, HasWaiting ? Waiting.Select(item => item.Text).ToArray() : null);
 
     public static Conversation From(SavedChat saved) {
-        var chat = new Conversation { Id = saved.Id, Title = saved.Title, ThreadId = saved.ThreadId, AtUtc = saved.AtUtc };
+        var chat = new Conversation { Id = saved.Id, Title = saved.Title, ThreadId = saved.ThreadId, AtUtc = saved.AtUtc, IsPinned = saved.Pinned, _named = saved.Named };
         foreach (var turn in saved.Turns ?? []) chat.Turns.Add(ChatTurn.From(turn));
+        foreach (var text in saved.Waiting ?? []) chat.Waiting.Add(new(text, 0));
+        chat.IsHeld = chat.HasWaiting;
+        chat.ShowLatest();
         return chat;
     }
 }
@@ -185,6 +289,21 @@ internal static class ChatWords {
         var line = string.Join(' ', question.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return line.Length > 60 ? line[..59].TrimEnd() + "…" : line;
     }
+
+    /// <summary>One line with a little text on both sides of a match.</summary>
+    public static string Around(string text, int at, int length) {
+        var to = Math.Min(text.Length, at + length + 60);
+        // The row is narrow, so only the word before the match fits in front of it.
+        var from = at < 2 ? 0 : text.LastIndexOfAny([' ', '\n'], at - 2) + 1;
+        if (at - from > 12) from = at;
+        // Half of a surrogate pair draws as a box.
+        if (from > 0 && char.IsLowSurrogate(text[from])) from++;
+        if (to < text.Length && char.IsLowSurrogate(text[to])) to--;
+        return (from > 0 ? "…" : "") + string.Join(' ', text[from..to].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) + (to < text.Length ? "…" : "");
+    }
+
+    /// <summary>The service's word for how long a model thinks, as a person would write it.</summary>
+    public static string Effort(string value) => value switch { "xhigh" => "Extra high", { Length: > 0 } => char.ToUpperInvariant(value[0]) + value[1..], _ => "" };
 
     public static string Seconds(double seconds) => seconds < 60 ? seconds.ToString(seconds < 10 ? "0.0" : "0") + " s" : (int)(seconds / 60) + " min " + (int)(seconds % 60) + " s";
 

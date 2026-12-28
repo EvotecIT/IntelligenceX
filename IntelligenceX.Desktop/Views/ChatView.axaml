@@ -5,28 +5,39 @@
 
     <!-- A chat: its name on top, the conversation in the middle. -->
     <DockPanel IsVisible="{Binding IsOpen}" MaxWidth="840" Margin="40,0,40,8" MinHeight="32">
-      <Button Name="Remove" DockPanel.Dock="Right" Classes="small" Content="Delete chat" IsVisible="{Binding !RunsHere}">
-        <Button.Flyout>
-          <Flyout Placement="BottomEdgeAlignedRight">
-            <StackPanel Spacing="12" Margin="4" MaxWidth="260">
-              <TextBlock Text="Delete this chat? You can't undo this." TextWrapping="Wrap" />
-              <Button Classes="primary" Content="Delete" Click="OnDelete" />
-            </StackPanel>
-          </Flyout>
-        </Button.Flyout>
+      <Button DockPanel.Dock="Right" Classes="quiet round" Click="OnMore" AutomationProperties.Name="More for this chat" ToolTip.Tip="Rename, pin, save or delete" VerticalAlignment="Top">
+        <dfx:IconView Kind="dots" />
       </Button>
       <TextBlock DockPanel.Dock="Bottom" Classes="caption warn" Text="New messages in this chat aren't being saved. It is too long, or its folder can't be written." IsVisible="{Binding Current.IsUnsaved, FallbackValue=False}" TextWrapping="Wrap" Margin="0,2,0,0" />
       <TextBlock DockPanel.Dock="Bottom" Classes="caption" Text="{Binding Unseen}" IsVisible="{Binding HasUnseen}" TextWrapping="Wrap" Margin="0,2,0,0" />
       <TextBlock Classes="heading cut" Text="{Binding Current.Title, FallbackValue=''}" VerticalAlignment="Center" />
     </DockPanel>
     <ScrollViewer Grid.Row="1" Name="Scroll" IsVisible="{Binding IsOpen}" HorizontalScrollBarVisibility="Disabled">
-      <ItemsControl ItemsSource="{Binding Current.Turns, FallbackValue={x:Null}}" MaxWidth="840" Margin="40,8,40,24">
-        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="28" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      <StackPanel MaxWidth="840" Margin="40,8,40,24">
+      <Button Classes="small quiet" HorizontalAlignment="Center" Margin="0,0,0,16" Click="OnEarlier" IsVisible="{Binding Current.HasEarlier, FallbackValue=False}" Content="{Binding Current.EarlierCount, StringFormat='Show earlier questions ({0})', FallbackValue=''}" />
+      <ItemsControl Name="Turns" ItemsSource="{Binding Current.Shown, FallbackValue={x:Null}}">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="20" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="chat:ChatTurn">
-            <StackPanel Spacing="14">
-              <Border Background="{DynamicResource Dfx.AccentSubtle}" CornerRadius="16,16,4,16" Padding="16,10" HorizontalAlignment="Right" Margin="80,0,0,0">
-                <SelectableTextBlock Text="{Binding Question}" TextWrapping="Wrap" LineHeight="20" />
+            <StackPanel Classes="turn" Background="Transparent" Spacing="14">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding !IsEditing}">
+                <StackPanel Classes="tools" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" MinWidth="60">
+                  <Button Classes="quiet round tool copy" Click="OnCopyQuestion" AutomationProperties.Name="Copy question" ToolTip.Tip="Copy"><Panel><dfx:IconView Classes="before" Kind="copy" Size="15" /><dfx:IconView Classes="after" Kind="check" Size="15" /></Panel></Button>
+                  <Button Classes="quiet round tool" Click="OnEdit" IsVisible="{Binding CanEdit}" IsEnabled="{Binding #Page.((chat:ChatDesk)DataContext).CanResend}" AutomationProperties.Name="Edit question" ToolTip.Tip="Edit and ask again"><dfx:IconView Kind="edit" Size="15" /></Button>
+                </StackPanel>
+                <Border Grid.Column="1" Background="{DynamicResource Dfx.AccentSubtle}" CornerRadius="16,16,4,16" Padding="16,10" MaxWidth="680">
+                  <SelectableTextBlock Text="{Binding Question}" TextWrapping="Wrap" LineHeight="20" />
+                </Border>
+              </Grid>
+              <Border Classes="card" Padding="4,4,12,12" CornerRadius="16" Margin="80,0,0,0" IsVisible="{Binding IsEditing}">
+                <StackPanel>
+                  <TextBox Classes="question" Text="{Binding Rewrite}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="240" Loaded="OnEditLoaded" AutomationProperties.Name="Edited question" />
+                  <TextBlock Classes="caption" Text="The answers from here on are replaced." TextWrapping="Wrap" Margin="16,4,0,8" />
+                  <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <Button Content="Cancel" Click="OnEditCancel" />
+                    <Button Classes="primary" Content="Ask again" Click="OnEditSend" IsEnabled="{Binding #Page.((chat:ChatDesk)DataContext).CanResend}" />
+                  </StackPanel>
+                </StackPanel>
               </Border>
               <StackPanel IsVisible="{Binding HasStepLine}">
                 <ToggleButton Name="More" Classes="steps" IsEnabled="{Binding HasSteps}">
@@ -69,7 +80,7 @@
                         <TextBlock Classes="secondary" Text="{Binding Request}" TextWrapping="Wrap" LineHeight="20" Margin="0,4,0,0" />
                         <TextBlock Classes="caption warn" Text="This changes something. Tools that can make changes are on for this answer only." IsVisible="{Binding Changes}" TextWrapping="Wrap" Margin="0,8,0,0" />
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,14,0,0">
-                          <Button Classes="primary" Content="Run it" Click="OnRun" />
+                          <Button Classes="primary" Content="Run it" Click="OnRun" IsEnabled="{Binding #Page.((chat:ChatDesk)DataContext).CanResend}" />
                           <Button Content="Not now" Click="OnNotNow" />
                         </StackPanel>
                       </StackPanel>
@@ -77,17 +88,49 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+              <StackPanel Classes="tools" Classes.last="{Binding IsLast}" Orientation="Horizontal" Margin="-8,-6,0,0" IsVisible="{Binding !IsWorking}">
+                <Button Classes="quiet round tool copy" Click="OnCopyAnswer" IsVisible="{Binding HasAnswer}" AutomationProperties.Name="Copy answer" ToolTip.Tip="Copy answer"><Panel><dfx:IconView Classes="before" Kind="copy" Size="15" /><dfx:IconView Classes="after" Kind="check" Size="15" /></Panel></Button>
+                <Button Classes="quiet round tool" Click="OnRetry" IsVisible="{Binding CanRetry}" IsEnabled="{Binding #Page.((chat:ChatDesk)DataContext).CanResend}" AutomationProperties.Name="Ask again" ToolTip.Tip="Ask the same question again"><dfx:IconView Kind="refresh" Size="15" /></Button>
+              </StackPanel>
             </StackPanel>
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+      <StackPanel IsVisible="{Binding Current.HasWaiting, FallbackValue=False}" Spacing="8" Margin="80,20,0,0">
+        <ItemsControl ItemsSource="{Binding Current.Waiting, FallbackValue={x:Null}}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="chat:WaitingQuestion">
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="4">
+                <Button Classes="quiet round tool" Click="OnWaitingEdit" AutomationProperties.Name="Edit waiting question" ToolTip.Tip="Put back in the question box"><dfx:IconView Kind="edit" Size="15" /></Button>
+                <Button Classes="quiet round tool" Click="OnWaitingRemove" AutomationProperties.Name="Remove waiting question" ToolTip.Tip="Don't ask this"><dfx:IconView Kind="x" Size="15" /></Button>
+                <Border BorderBrush="{DynamicResource Dfx.BorderStrong}" BorderThickness="1" CornerRadius="16,16,4,16" Padding="16,9" MaxWidth="600">
+                  <TextBlock Classes="secondary" Text="{Binding Text}" TextWrapping="Wrap" LineHeight="20" MaxLines="4" TextTrimming="CharacterEllipsis" />
+                </Border>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+          <TextBlock Classes="caption" Text="{Binding Current.WaitingLine, FallbackValue=''}" VerticalAlignment="Center" />
+          <Button Classes="small" Content="Send now" Command="{Binding SendWaiting}" IsVisible="{Binding Current.CanSendWaiting, FallbackValue=False}" />
+        </StackPanel>
+      </StackPanel>
+      </StackPanel>
     </ScrollViewer>
+    <Button Name="Latest" Grid.Row="1" Classes="round" Click="OnLatest" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" AutomationProperties.Name="Jump to the latest answer" ToolTip.Tip="Jump to the latest answer">
+      <dfx:IconView Kind="arrow-down" />
+    </Button>
 
     <!-- The start page sits around the question box. -->
     <TextBlock IsVisible="{Binding ShowsStart}" Classes="headline" Text="What should we look at?" Margin="44,24,40,16" MaxWidth="840" />
     <Border Name="Box" Grid.Row="3" Classes="card" IsVisible="{Binding IsAsking}" CornerRadius="20" MaxWidth="840" Margin="40,0,40,24" Padding="4,4,12,12">
       <StackPanel>
-        <TextBox Name="Question" Classes="question" Text="{Binding Draft}" PlaceholderText="Ask a question or describe a problem" PlaceholderForeground="{DynamicResource Dfx.TextMuted}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" MaxHeight="200"
+        <DockPanel IsVisible="{Binding HasNotice}" Margin="16,8,4,0">
+          <Button DockPanel.Dock="Right" Classes="quiet round tool" Command="{Binding HideNotice}" AutomationProperties.Name="Hide this message" ToolTip.Tip="Hide"><dfx:IconView Kind="x" Size="14" /></Button>
+          <TextBlock Classes="caption" Text="{Binding Notice}" TextWrapping="Wrap" VerticalAlignment="Center" />
+        </DockPanel>
+        <TextBox Name="Question" Classes="question" Text="{Binding Draft}" PlaceholderText="{Binding Placeholder}" PlaceholderForeground="{DynamicResource Dfx.TextMuted}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" MaxHeight="200"
                  AutomationProperties.Name="Question" />
         <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10" Margin="16,4,0,0">
           <Ellipse Classes="dot" Classes.good="{Binding IsReady}" Classes.warn="{Binding NeedsSignIn}" Classes.bad="{Binding HasFailed}" VerticalAlignment="Center" />
@@ -96,6 +139,7 @@
             <StackPanel Orientation="Horizontal" Spacing="6">
               <TextBlock Classes="caption" Text="{Binding Provider}" VerticalAlignment="Center" />
               <TextBlock Classes="caption cut" Foreground="{DynamicResource Dfx.Text}" Text="{Binding Model}" MaxWidth="220" VerticalAlignment="Center" />
+              <TextBlock Classes="caption" Text="{Binding Effort}" IsVisible="{Binding HasEffort}" VerticalAlignment="Center" />
               <Path Classes="chevron" Data="M1,1 L5,5 L9,1" VerticalAlignment="Center" />
             </StackPanel>
             <Button.Flyout>
@@ -120,20 +164,37 @@
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
                   </ScrollViewer>
+                  <StackPanel IsVisible="{Binding HasEfforts}">
+                    <Rectangle Height="1" Fill="{DynamicResource Dfx.Border}" Margin="8,6" />
+                    <TextBlock Classes="caption" Text="How long it thinks" Margin="8,4,8,6" />
+                    <ItemsControl ItemsSource="{Binding Efforts}" IsEnabled="{Binding !IsRunning}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="chat:EffortRow">
+                          <Button Classes="row starter" Padding="8,7" Click="OnEffort">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                              <TextBlock FontSize="13" Text="{Binding Name}" />
+                              <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" IsVisible="{Binding HasNote}" VerticalAlignment="Center" />
+                              <Path Grid.Column="2" Classes="glyph check" Data="M1,5 L5,9 L12,1" IsVisible="{Binding IsCurrent}" VerticalAlignment="Center" />
+                            </Grid>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
                   <Rectangle Height="1" Fill="{DynamicResource Dfx.Border}" Margin="8,6" />
                   <Button Classes="row starter" Padding="8,7" Click="OnProvider" IsEnabled="{Binding !IsRunning}"><TextBlock FontSize="13" Text="Change provider" /></Button>
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
           </Button>
-          <Panel Grid.Column="3">
-            <Button Name="SendButton" Classes="primary round" Command="{Binding Send}" IsEnabled="{Binding CanSend}" IsVisible="{Binding !IsRunning}" AutomationProperties.Name="Send" ToolTip.Tip="Send (Enter)">
+          <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8">
+            <Button Name="SendButton" Classes="primary round" Command="{Binding Send}" IsEnabled="{Binding CanSend}" IsVisible="{Binding ShowsSend}" AutomationProperties.Name="Send" ToolTip.Tip="{Binding SendTip}">
               <Path Data="M6,14 V0 M0,6 L6,0 L12,6" Classes="glyph" Width="14" Height="16" Stretch="Uniform" />
             </Button>
             <Button Classes="primary round" Command="{Binding Stop}" IsVisible="{Binding IsRunning}" AutomationProperties.Name="Stop" ToolTip.Tip="Stop">
               <Rectangle Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="{DynamicResource Dfx.AccentContrast}" />
             </Button>
-          </Panel>
+          </StackPanel>
         </Grid>
       </StackPanel>
     </Border>

@@ -61,6 +61,12 @@ internal interface IChatServiceRuntime : IChatRuntime {
     /// <summary>Asks the provider which models there are.</summary>
     Task<IReadOnlyList<ModelInfoDto>> ListModelsAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Hands the service a key for the server it uses, or removes it when null. The service keeps it encrypted in the profile
+    /// that the launch options name, so the key is never on a command line or in a settings file.
+    /// </summary>
+    Task SaveKeyAsync(string? key, CancellationToken cancellationToken);
+
     /// <summary>Stops the service this shell started, so the next request starts it with the current options.</summary>
     Task RestartAsync(CancellationToken cancellationToken);
 }

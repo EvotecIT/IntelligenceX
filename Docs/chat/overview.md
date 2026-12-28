@@ -19,7 +19,9 @@ IX Chat is the chat in IX Desktop, an app that stays in the notification area. Y
 - **Your choice of provider** -- ChatGPT, GitHub Copilot, or a model on this PC through LM Studio, Ollama or another server that speaks the OpenAI protocol
 - **Changes need approval** -- Tools that can change something stay off until you approve, and then only for that answer
 - **Tool Calling** -- AI assistants can execute registered tool packs during conversations
-- **Persistent Conversations** -- Threads are saved locally and survive app restarts
+- **Persistent Conversations** -- Chats are saved locally. Search, rename, pin or delete them in the sidebar
+- **Keep asking** -- Questions you write during an answer go out one after another. Edit an earlier question or ask it again
+- **Take it with you** -- Copy an answer, or save a whole chat as a Word document or Markdown
 - **No IntelligenceX cloud** -- The app talks to the provider you picked, with your own sign-in
 
 ## How it works

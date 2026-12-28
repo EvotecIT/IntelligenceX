@@ -42,7 +42,7 @@ internal sealed class SampleChat(bool signedIn = true, string? code = null, bool
     private static ToolPackInfoDto Pack(string id, string name) => new() { Id = id, Name = name, Tier = CapabilityTier.ReadOnly, Enabled = true, IsDangerous = false };
 
     public Task EnsureRequestMetadataAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task<ChatLoginResult> EnsureLoginAsync(Func<string, Task> status, CancellationToken cancellationToken) => Task.FromResult(new ChatLoginResult(signedIn, null));
+    public Task<ChatLoginResult> EnsureLoginAsync(Func<string, Task> status, CancellationToken cancellationToken) => Task.FromResult(new ChatLoginResult(signedIn, signedIn ? "one" : null));
     public async Task<ChatLoginResult> StartLoginAsync(ChatLoginCallbacks callbacks, CancellationToken cancellationToken) {
         if (code is null) return new(true, null);
         await callbacks.ShowCode!(code, new("https://github.com/login/device"));
@@ -50,7 +50,8 @@ internal sealed class SampleChat(bool signedIn = true, string? code = null, bool
         return new(true, null);
     }
     public Task<IReadOnlyList<ModelInfoDto>> ListModelsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ModelInfoDto>>([
-        new() { Id = "sample", Model = "sample model", DisplayName = "Sample model", IsDefault = true }, new() { Id = "small", Model = "small sample", DisplayName = "Small sample", Capabilities = ["vision"] }]);
+        new() { Id = "sample", Model = "sample model", DisplayName = "Sample model", IsDefault = true, DefaultReasoningEffort = "medium", SupportedReasoningEfforts = [new() { ReasoningEffort = "low" }, new() { ReasoningEffort = "medium" }, new() { ReasoningEffort = "high" }] }, new() { Id = "small", Model = "small sample", DisplayName = "Small sample", Capabilities = ["vision"] }]);
+    public Task SaveKeyAsync(string? key, CancellationToken cancellationToken) => Task.CompletedTask;
     public Task RestartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task CancelTurnAsync(string requestId, CancellationToken cancellationToken) => Task.CompletedTask;
 

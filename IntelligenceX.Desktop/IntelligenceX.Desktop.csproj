@@ -33,6 +33,7 @@
     <ProjectReference Include="..\IntelligenceX.Storage.SQLite\IntelligenceX.Storage.SQLite.csproj" />
     <ProjectReference Include="..\IntelligenceX.Ledger.Contracts\IntelligenceX.Ledger.Contracts.csproj" />
     <ProjectReference Include="..\IntelligenceX.Chat\IntelligenceX.Chat.Client\IntelligenceX.Chat.Client.csproj" />
+    <ProjectReference Include="..\IntelligenceX.Chat\IntelligenceX.Chat.ExportArtifacts\IntelligenceX.Chat.ExportArtifacts.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="IntelligenceX.Desktop.Tests" />

@@ -37,6 +37,13 @@ internal sealed record DeskSettings {
     /// <summary>Address of a model server that speaks the OpenAI protocol, for <see cref="Chat.ChatProvider.Local"/>.</summary>
     public string? ChatServer { get; init; }
 
+    /// <summary>Which of several ChatGPT accounts to use.</summary>
+    public string? ChatAccount { get; init; }
+    /// <summary>How long the model thinks before it answers; empty leaves it to the model.</summary>
+    public string? ChatEffort { get; init; }
+    /// <summary>Servers the chat service keeps a key for. The keys themselves are never in this file.</summary>
+    public string[] ChatKeyServers { get; init; } = [];
+
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
     public static DeskSettings Load(string path) {
@@ -56,17 +63,20 @@ internal sealed record DeskSettings {
 
     /// <summary>What was picked for chat, or null when nothing usable was.</summary>
     public ChatChoice? Choice() => (ChatProvider, ChatServer) switch {
-        (Chat.ChatProvider.Local or null, { Length: > 0 } server) => ChatChoice.ReadAddress(server).Address is { } address ? new(Chat.ChatProvider.Local, address, ChatModel) : null,
+        (Chat.ChatProvider.Local or null, { Length: > 0 } server) => ChatChoice.ReadAddress(server).Address is { } address ? new ChatChoice(Chat.ChatProvider.Local, address, ChatModel, Effort: ChatEffort) is var choice ? choice with { HasKey = HasKey(choice.Source) } : null : null,
         (Chat.ChatProvider.Local or null, _) => null,
-        ({ } provider, _) => new(provider, null, ChatModel)
+        ({ } provider, _) => new(provider, null, ChatModel, provider is Chat.ChatProvider.ChatGpt ? ChatAccount : null, ChatEffort)
     };
 
-    public DeskSettings With(ChatChoice choice) => this with { ChatProvider = choice.Provider, ChatServer = choice.Server, ChatModel = choice.Model };
+    public bool HasKey(string server) => ChatKeyServers.Contains(server, StringComparer.Ordinal);
+
+    public DeskSettings With(ChatChoice choice) => this with { ChatProvider = choice.Provider, ChatServer = choice.Server, ChatModel = choice.Model, ChatAccount = choice.Account, ChatEffort = choice.Effort,
+        ChatKeyServers = !choice.IsLocal || choice.HasKey == HasKey(choice.Source) ? ChatKeyServers : choice.HasKey ? [.. ChatKeyServers, choice.Source] : ChatKeyServers.Where(server => server != choice.Source).ToArray() };
 
     /// <summary>Keeps a hand-edited file from producing a layout that can't be drawn.</summary>
     private DeskSettings Bounded() => this with {
         MaxRings = Math.Clamp(MaxRings, 1, 8), GlanceNeeds = Math.Clamp(GlanceNeeds, 1, 6), GlanceLimits = Math.Clamp(GlanceLimits, 1, 6),
-        FreshDays = Math.Clamp(FreshDays, 1, 90), LimitProviders = LimitProviders ?? [], Off = Off ?? []
+        FreshDays = Math.Clamp(FreshDays, 1, 90), LimitProviders = LimitProviders ?? [], Off = Off ?? [], ChatKeyServers = ChatKeyServers ?? []
     };
 }
 

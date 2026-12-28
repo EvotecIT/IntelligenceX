@@ -15,7 +15,7 @@ internal sealed class ChatStore(string? folder, long limit = 16 * 1024 * 1024) {
         var chats = new List<SavedChat>();
         foreach (var path in Directory.EnumerateFiles(folder, "*.json")) {
             try {
-                if (ChatJsonFileStore.Read(path, limit).Json is { } json && JsonSerializer.Deserialize<SavedChat>(json, Json) is { Id.Length: > 0, Turns.Length: > 0 } chat
+                if (ChatJsonFileStore.Read(path, limit).Json is { } json && JsonSerializer.Deserialize<SavedChat>(json, Json) is { Id.Length: > 0 } chat && (chat.Turns is { Length: > 0 } || chat.Waiting is { Length: > 0 })
                     && Path.GetFileNameWithoutExtension(path) == chat.Id) chats.Add(chat);
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { DeskLog.Write("Chat not read: " + error.Message); }
         }
@@ -30,6 +30,9 @@ internal sealed class ChatStore(string? folder, long limit = 16 * 1024 * 1024) {
     });
 
     public Task DeleteAsync(string id) => ChangeAsync(id, ChatJsonFileStore.Delete);
+
+    /// <summary>Ends when everything asked for so far is on disk.</summary>
+    public async Task SettleAsync() { await _one.WaitAsync().ConfigureAwait(false); _one.Release(); }
 
     private async Task<bool> ChangeAsync(string id, Action<string> change) {
         if (folder is null) return true;

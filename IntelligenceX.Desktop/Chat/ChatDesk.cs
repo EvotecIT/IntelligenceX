@@ -13,15 +13,16 @@ internal enum ChatLink { Off, Choose, Connecting, Checking, Ready, SignIn, Signi
 /// <summary>One model in the list next to the question box.</summary>
 internal sealed record ModelRow(string Name, string Note, bool IsCurrent, ICommand Pick) { public bool HasNote => Note.Length > 0; }
 
+/// <summary>How long the model thinks before it answers. <paramref name="Name"/> is what a person reads.</summary>
+internal sealed record EffortRow(string Name, string Note, bool IsCurrent, ICommand Pick) { public bool HasNote => Note.Length > 0; }
+
 internal sealed record StarterRow(string Text, ICommand Ask);
 
 /// <summary>One use on the start page: its name, its tool packs and questions to start with.</summary>
 internal sealed record StarterGroup(string Name, string Packs, bool Available, IReadOnlyList<StarterRow> Questions);
 
 /// <summary>Everything chat: the open conversation, the list of them, the connection to the chat service and signing in.</summary>
-internal sealed class ChatDesk : Bindable {
-    /// <summary>More than the service passes on, so it decides what fits the model.</summary>
-    private const int EarlierTurns = 50;
+internal sealed partial class ChatDesk : Bindable {
     private readonly IChatServiceRuntime _runtime;
     private readonly ChatStore _store;
     private readonly Action<Action> _ui;
@@ -53,7 +54,9 @@ internal sealed class ChatDesk : Bindable {
         Back = new Command(() => ShowProviders(false));
         OpenCodePage = new Command(() => { if (_codePage is { } page) _openLink(page.AbsoluteUri); });
         Answer = new Command(() => _prompt?.TrySetResult(Input));
-        Delete = new Command(() => _ = DeleteAsync());
+        SendWaiting = new Command(ReleaseWaiting);
+        HideNotice = new Command(() => Say(""));
+        ClearSearch = new Command(() => Search = "");
         Setup = new ChatSetup(this, _around, openLink);
     }
 
@@ -74,9 +77,12 @@ internal sealed class ChatDesk : Bindable {
     public ICommand Back { get; }
     public ICommand OpenCodePage { get; }
     public ICommand Answer { get; }
-    public ICommand Delete { get; }
+    /// <summary>Sends what was held back after an answer was stopped or failed.</summary>
+    public ICommand SendWaiting { get; }
+    public ICommand HideNotice { get; }
+    public ICommand ClearSearch { get; }
 
-    public string Draft { get => _draft; set { if (_draft == value) return; _draft = value ?? ""; Notify(nameof(Draft)); Notify(nameof(CanSend)); } }
+    public string Draft { get => _draft; set { if (_draft == value) return; _draft = value ?? ""; Notify(nameof(Draft)); Notify(nameof(CanSend)); Notify(nameof(ShowsSend)); } }
     /// <summary>What the person types when signing in needs more than the browser.</summary>
     public string Input { get => _input; set { _input = value ?? ""; Notify(nameof(Input)); } }
 
@@ -85,7 +91,12 @@ internal sealed class ChatDesk : Bindable {
     public bool HasChats => Chats.Count > 0;
     public bool IsRunning => _running is not null;
     public bool RunsHere => _running is not null && _running == Current;
-    public bool CanSend => !IsRunning && _link is ChatLink.Ready && Draft.Trim().Length > 0;
+    public bool CanSend => _link is ChatLink.Ready && Draft.Trim().Length > 0 && (!IsRunning || Current is not { Waiting.Count: >= MostWaiting });
+    /// <summary>While an answer comes in, the button is there only to add the next question.</summary>
+    public bool ShowsSend => !IsRunning || Draft.Trim().Length > 0;
+    public string SendTip => IsRunning ? "Ask this next (Enter)" : "Send (Enter)";
+    public string Placeholder => IsRunning ? "Write the next question. It goes out after this answer" : "Ask a question or describe a problem";
+    public bool CanResend => !IsRunning && _link is ChatLink.Ready;
     public bool NeedsSignIn => _link is ChatLink.SignIn;
     public bool IsSigningIn => _link is ChatLink.SigningIn;
     public bool HasFailed => _link is ChatLink.Failed;
@@ -99,9 +110,14 @@ internal sealed class ChatDesk : Bindable {
     public bool CanGoBack => _picking && Choice is not null;
     public bool IsChecking => _link is ChatLink.Checking;
     public bool HasModels => Models.Count > 0;
+    /// <summary>Empty when the model doesn't say that it can think for longer or shorter.</summary>
+    public IReadOnlyList<EffortRow> Efforts { get; private set; } = [];
+    public bool HasEfforts => Efforts.Count > 0;
+    public string Effort => EffortToSend() is { } effort ? ChatWords.Effort(effort) : "";
+    public bool HasEffort => Effort.Length > 0;
     public string Provider => Choice?.Name ?? "";
     /// <summary>Says when the provider doesn't get a part of the open chat, because another one was asked.</summary>
-    public string Unseen => Choice is { } choice && Current is { } chat && chat.Turns.Any(turn => !choice.MaySee(turn.Source)) ? choice.Name + " doesn't get the messages you sent to another provider." : "";
+    public string Unseen => Choice is { } choice && Current is { } chat && chat.Turns.Any(turn => !choice.MaySee(turn.Source)) ? choice.Name + " doesn't get the messages you sent to another provider or account." : "";
     public bool HasUnseen => Unseen.Length > 0;
     public string SignInText => Choice?.Provider is ChatProvider.Copilot
         ? "Chat uses your own GitHub account and its Copilot plan. You get a short code to type on GitHub's page."
@@ -130,6 +146,22 @@ internal sealed class ChatDesk : Bindable {
     private static bool CanChat(ModelInfoDto model) => model.ModelType is not { } type || !type.StartsWith("embedding", StringComparison.OrdinalIgnoreCase);
 
     private IReadOnlyList<ToolPackInfoDto> Packs => _runtime.SessionPolicy?.Packs ?? [];
+
+    /// <summary>What was picked, as long as this model takes it.</summary>
+    private string? EffortToSend() => Choice?.Effort is { } effort && Selected()?.SupportedReasoningEfforts.Any(known => known.ReasoningEffort == effort) == true ? effort : null;
+
+    private EffortRow[] ReadEfforts() {
+        if (Selected() is not { SupportedReasoningEfforts: { Length: > 0 } known } model) return [];
+        var picked = EffortToSend();
+        EffortRow Row(string name, string note, string? effort) => new(name, note, picked == effort, new Command(() => PickEffort(effort)));
+        return [Row("Automatic", string.IsNullOrWhiteSpace(model.DefaultReasoningEffort) ? "The model decides" : ChatWords.Effort(model.DefaultReasoningEffort), null), .. known.Select(effort => Row(ChatWords.Effort(effort.ReasoningEffort), "", effort.ReasoningEffort))];
+    }
+
+    private void PickEffort(string? effort) {
+        if (Choice is null || IsRunning) return;
+        Keep(Choice with { Effort = effort });
+        Refresh();
+    }
 
     /// <summary>The line in the question box: what chat can use, or why it can't start yet.</summary>
     public string Line => _link switch {
@@ -162,6 +194,8 @@ internal sealed class ChatDesk : Bindable {
                 use.Chat!.Starters.Select(text => new StarterRow(text, new Command(() => Draft = text))).ToArray());
         }).ToArray();
         Models = _models.Select(model => new ModelRow(NameOf(model), TakesTools(model) ? "" : "Can't use tools", model == Selected(), new Command(() => PickModel(model)))).ToArray();
+        Efforts = ReadEfforts();
+        Arrange();
         Setup.Fill();
         Notify();
     }
@@ -183,8 +217,11 @@ internal sealed class ChatDesk : Bindable {
     }
 
     /// <summary>Switches to another provider: the service starts again with it, and one short question shows that it works.</summary>
-    public async Task UseAsync(ChatChoice choice) {
+    /// <param name="key">A key for a server that needs one. It goes to the chat service, which keeps it encrypted, and nowhere else.</param>
+    public async Task UseAsync(ChatChoice choice, string? key = null) {
         if (IsRunning) return;
+        HoldWaiting();
+        if (key is not null) choice = choice with { HasKey = true };
         var mine = ++_switch;
         StopTurn();
         _connect?.Cancel();
@@ -193,28 +230,47 @@ internal sealed class ChatDesk : Bindable {
         Keep(choice);
         (_models, _check, _picking, Current) = ([], true, false, null);
         Link(ChatLink.Connecting);
-        try { await _runtime.RestartAsync(CancellationToken.None); }
-        catch (Exception error) when (error is not OutOfMemoryException) { await FailAsync(error); return; }
+        try {
+            await _runtime.RestartAsync(CancellationToken.None);
+            if (key is not null && mine == _switch) await SaveKeyAsync(choice, key);
+        } catch (Exception error) when (error is not OutOfMemoryException) { await FailAsync(error); return; }
         if (mine != _switch) return;
         _link = ChatLink.Off;
         await ConnectAsync();
     }
 
+    private async Task SaveKeyAsync(ChatChoice choice, string key) {
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        try { await _runtime.SaveKeyAsync(key, limit.Token); }
+        catch (Exception error) when (error is not OutOfMemoryException) {
+            DeskLog.Write("Key not saved: " + error.Message);
+            Keep(choice with { HasKey = false });
+            throw new InvalidOperationException("The key couldn't be saved, so it wasn't used. Type it again to try once more.");
+        }
+    }
+
+    /// <summary>Removes the key of the server that is in use, and goes on without one.</summary>
+    public async Task ForgetKeyAsync() {
+        if (IsRunning || Choice is not { HasKey: true } choice) return;
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        try { await _runtime.SaveKeyAsync(null, limit.Token); }
+        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Key not removed: " + error.Message); Setup.Say("The key couldn't be removed. Try again."); return; }
+        await UseAsync(choice with { HasKey = false });
+    }
+
     /// <summary>Reads the stored chats once, at start.</summary>
     public async Task LoadAsync() {
         foreach (var chat in await _store.LoadAsync()) if (Chats.All(known => known.Id != chat.Id)) Chats.Add(Conversation.From(chat));
+        Arrange();
         Notify();
     }
 
     public void OpenLink(string url) => _openLink(url);
 
-    public void Open(Conversation? chat) { Current = chat; _picking = false; Notify(); }
-
-    private async Task DeleteAsync() {
-        if (Current is not { } chat || chat == _running) return;
-        Chats.Remove(chat);
-        Open(null);
-        await _store.DeleteAsync(chat.Id);
+    public void Open(Conversation? chat) {
+        if (chat is not null && chat != Current) chat.ShowLatest();
+        (Current, _picking, _notice) = (chat, false, "");
+        Notify();
     }
 
     /// <summary>Starts the service, looks whether someone is signed in, and asks for packs and models. Safe to call again.</summary>
@@ -233,6 +289,8 @@ internal sealed class ChatDesk : Bindable {
                 var login = await _runtime.EnsureLoginAsync(_ => Task.CompletedTask, limit.Token);
                 await _runtime.EnsureRequestMetadataAsync(limit.Token);
                 if (!login.IsAuthenticated) { Link(ChatLink.SignIn); return; }
+                // From here on chat stays with this account, also when another one signs in on this PC.
+                if (Choice is { Provider: ChatProvider.ChatGpt, Account: null } && !string.IsNullOrWhiteSpace(login.AccountId)) Keep(Choice with { Account = login.AccountId });
                 await ReadModelsAsync(limit.Token);
                 if (_check) {
                     limit.CancelAfter(TimeSpan.FromMinutes(5));
@@ -241,6 +299,7 @@ internal sealed class ChatDesk : Bindable {
                     _check = false;
                 }
                 Link(ChatLink.Ready);
+                _ = SendNextAsync();
             } catch (ChatServiceRequestException error) when (error.Code == "not_authenticated") { Link(ChatLink.SignIn); }
             catch (Exception error) when (error is not OutOfMemoryException) { await FailAsync(error); }
             finally { _connect = null; }
@@ -288,7 +347,7 @@ internal sealed class ChatDesk : Bindable {
         if (error is ChatServiceRequestException { Code: "access_denied" })
             return Choice?.Provider switch {
                 ChatProvider.Copilot => "GitHub doesn't let this account use Copilot here. Check that it has a Copilot plan and that your organization allows it.",
-                ChatProvider.Local => Provider + " asks for a key, and chat can't send one yet. Turn that off in the server, or pick another provider.",
+                ChatProvider.Local => Choice.HasKey ? Provider + " turned the key down. Choose Change provider and type it again under Another server." : Provider + " asks for a key. Choose Change provider, then type its address and key under Another server.",
                 _ => "ChatGPT turned this account down."
             };
         return Choice is { IsLocal: true, Server: { } server } && !await _around.Answers(server) ? Provider + " isn't running. Start its server, then try again." : otherwise;
@@ -303,19 +362,39 @@ internal sealed class ChatDesk : Bindable {
         if (_link is ChatLink.SigningIn || IsRunning) return;
         Link(ChatLink.SigningIn);
         Code = "";
+        // Someone else may sign in now.
+        HoldWaiting();
+        var (before, mine) = (Choice, _switch);
         using var limit = _stop = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         try {
+            // The service stays with one account, so it has to let go of that one before another can sign in.
+            if (before?.Account is not null) { Keep(before with { Account = null }); await _runtime.RestartAsync(limit.Token); }
             var result = await _runtime.StartLoginAsync(new() {
                 OpenUrl = url => { _ui(() => _openLink(url.AbsoluteUri)); return Task.CompletedTask; },
                 ShowCode = (code, page) => { _ui(() => { Code = code; _codePage = page; Notify(); }); return Task.CompletedTask; },
                 PromptForInput = prompt => AskForInput(prompt, limit.Token)
             }, limit.Token);
-            if (result.IsAuthenticated) { Link(ChatLink.Off); await ConnectAsync(); }
-            else Link(ChatLink.SignIn, result.IsCanceled ? "" : result.Error ?? "Signing in didn't work.");
-        } catch (OperationCanceledException) { Link(ChatLink.SignIn); }
-        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Sign-in failed: " + error.Message); Link(ChatLink.SignIn, error.Message); }
+            if (result.IsAuthenticated) { Link(ChatLink.Off); await ConnectAsync(); _ = Setup.LookAsync(); }
+            else await Back(result.IsCanceled ? "" : result.Error ?? "Signing in didn't work.");
+        } catch (OperationCanceledException) { await Back(""); }
+        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Sign-in failed: " + error.Message); await Back(error.Message); }
         finally { _stop = null; _prompt = null; Code = ""; Notify(); }
+
+        async Task Back(string problem) {
+            if (before?.Account is null) { Link(ChatLink.SignIn, problem); return; }
+            // Another provider was picked meanwhile, and it takes over from here.
+            if (mine != _switch) return;
+            Keep(before);
+            try { await _runtime.RestartAsync(CancellationToken.None); }
+            catch (Exception error) when (error is not OutOfMemoryException) { await FailAsync(error); return; }
+            Link(ChatLink.Off);
+            await ConnectAsync();
+            if (problem.Length > 0) Say(problem);
+        }
     }
+
+    /// <summary>Signs in with one more ChatGPT account. Canceling goes back to the one that was in use.</summary>
+    public Task AddAccountAsync() { if (!IsRunning) Open(null); return _signingIn = SignInAsync(); }
 
     private Task<string?> AskForInput(ChatLoginPrompt prompt, CancellationToken stop) {
         var answer = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -326,84 +405,9 @@ internal sealed class ChatDesk : Bindable {
     }
 
     /// <summary>Stops the answer that is coming in, or signing in.</summary>
-    private void StopTurn() { _prompt?.TrySetResult(null); _stop?.Cancel(); }
-
-    /// <summary>Sends what the person agreed to. Tools that can change something are only on for this one answer.</summary>
-    public Task RunAsync(ChatAction action) => AskAsync(action.Title, action.Reply, action.Changes);
-
-    public void Dismiss(ChatTurn turn) {
-        turn.ClearActions();
-        if (Current is not { } chat) return;
-        chat.Changed();
-        _ = SaveAsync(chat);
-    }
-
-    private async Task SaveAsync(Conversation chat) { var saved = await _store.SaveAsync(chat.Save()); _ui(() => chat.Saved(saved)); }
-
-    public async Task AskAsync(string question, string? send = null, bool changes = false, bool fromDraft = false) {
-        question = question.Trim();
-        if (question.Length == 0 || IsRunning || _link is not ChatLink.Ready) return;
-        if (fromDraft) Draft = "";
-        var chat = Current ?? new Conversation();
-        // What another provider was told stays there.
-        var earlier = chat.Turns.Where(said => Choice!.MaySee(said.Source)).TakeLast(EarlierTurns).Select(turn => new ChatEarlierTurn(turn.Question, turn.Answer)).ToArray();
-        ChatAction[] offered = [.. chat.Turns.LastOrDefault()?.Actions ?? []];
-        var sent = false;
-        var turn = chat.Ask(question, Choice!.Source);
-        Chats.Remove(chat);
-        Chats.Insert(0, chat);
-        (_running, Current) = (chat, chat);
-        using var stop = _stop = new CancellationTokenSource();
-        Refresh();
-        var saving = SaveAsync(chat);
-        var id = "desktop-" + Guid.NewGuid().ToString("N");
-        try {
-            await _runtime.EnsureRequestMetadataAsync(stop.Token);
-            // Without the list there is no way to tell which tools can change something, so nothing is sent.
-            var tools = _runtime.ToolDefinitions ?? throw new InvalidOperationException("The chat service didn't say which tools it has.");
-            var hidden = Hidden();
-            var held = !TakesTools(Selected()) ? ToolNames() : changes ? [] : tools.Where(tool => tool.IsWriteCapable).Select(tool => tool.Name).ToArray();
-            var names = tools.GroupBy(tool => tool.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.First().DisplayName ?? group.Key, StringComparer.OrdinalIgnoreCase);
-            string Name(string tool) => names.GetValueOrDefault(tool, tool);
-            var request = new ChatRequest {
-                RequestId = id, ThreadId = chat.ThreadId, NewThread = true, Text = send ?? question,
-                // The service forgets a chat when it restarts. It passes these on only then.
-                EarlierTurns = earlier.Length > 0 ? earlier : null,
-                Options = new() { Model = Choice?.Model, DisabledPackIds = hidden.Length > 0 ? hidden : null, DisabledTools = held.Length > 0 ? held : null }
-            };
-            ValueTask Update(ChatTurnUpdate update, CancellationToken _) { _ui(() => turn.Apply(update, Name)); return ValueTask.CompletedTask; }
-            ChatTurnRunResult result;
-            sent = true;
-            try { result = await _runtime.RunTurnAsync(request, Update, stop.Token); }
-            catch (Exception error) when (!stop.IsCancellationRequested && chat.ThreadId is not null && ChatThreadRecoveryHeuristics.IsMissingTransportThreadError(error)) {
-                chat.ThreadId = null;
-                turn.Restart();
-                result = await _runtime.RunTurnAsync(request with { ThreadId = null }, Update, stop.Token);
-            }
-            if (!string.IsNullOrWhiteSpace(result.Response.ThreadId)) chat.ThreadId = result.Response.ThreadId;
-            turn.Finish(result.Response, Name);
-        } catch (OperationCanceledException) when (stop.IsCancellationRequested) {
-            turn.End(AnswerState.Stopped);
-            _ = CancelAsync(id);
-        } catch (ChatServiceRequestException error) when (error.Code == "not_authenticated") {
-            turn.End(AnswerState.Failed, "You need to sign in first.");
-            _link = ChatLink.SignIn;
-        } catch (Exception error) when (error is not OutOfMemoryException) {
-            DeskLog.Write("Answer failed: " + error);
-            turn.End(AnswerState.Failed, await ExplainAsync(error, error.Message));
-        }
-        if (!sent) turn.OfferAgain(offered);
-        chat.Changed();
-        // In the queue before the chat can be deleted, so a deleted chat is not written again.
-        var last = SaveAsync(chat);
-        (_running, _stop) = (null, null);
-        Refresh();
-        await Task.WhenAll(saving, last);
-    }
-
-    private async Task CancelAsync(string id) {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        try { await _runtime.CancelTurnAsync(id, limit.Token); }
-        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("The service didn't confirm the stop: " + error.Message); }
+    private void StopTurn() {
+        _prompt?.TrySetResult(null);
+        if (_running?.Turns.LastOrDefault() is { IsWorking: true } turn) turn.IsStopping = true;
+        _stop?.Cancel();
     }
 }
