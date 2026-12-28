@@ -7,7 +7,7 @@ using IntelligenceX.Desktop.Sources;
 namespace IntelligenceX.Desktop;
 
 /// <summary>
-/// Starts the app and opens its window. <c>--background</c> starts it in the tray only, <c>--data</c> keeps settings and cache in another folder,
+/// Starts the app and opens its window. <c>--background</c> starts it without the window, with the tray icon and the notch if that is on, <c>--data</c> keeps settings and cache in another folder,
 /// <c>--sample</c> shows a made-up day, <c>--theme</c> forces light or dark and <c>--render</c> draws every surface with
 /// the made-up days to PNG files and exits. A second start leaves the first in charge.
 /// </summary>

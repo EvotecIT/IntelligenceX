@@ -293,7 +293,7 @@ By default, the host, the service and IX Desktop share auth and use separate loc
 - IX Desktop settings and chats: `%LOCALAPPDATA%\\IntelligenceX\\Desktop`
 - Service profile state (service CLI profiles): `%LOCALAPPDATA%\\IntelligenceX.Chat\\state.db`
 - Runtime staging (temporary service runtime copy): `%TEMP%\\IntelligenceX.Chat\\service-runtime\\<guid>`
-- IPC channel: named pipe `intelligencex.chat`
+- IPC channel: named pipe `intelligencex.chat` for a service started by itself, `intelligencex.desktop.<process id>` for the one IX Desktop starts
 
 ### Compatibility Wrappers
 

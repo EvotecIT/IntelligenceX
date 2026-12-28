@@ -4,7 +4,6 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 
 $exportArtifactsProject = Join-Path $repoRoot 'IntelligenceX.Chat\IntelligenceX.Chat.ExportArtifacts\IntelligenceX.Chat.ExportArtifacts.csproj'
-$chatTestsProject = Join-Path $repoRoot 'IntelligenceX.Chat\IntelligenceX.Chat.Tests\IntelligenceX.Chat.Tests.csproj'
 
 $packageModeProperty = '-p:UseLocalOfficeImoCheckout=false'
 Write-Output 'Running OfficeIMO markdown package-mode gate...'
@@ -33,9 +32,6 @@ function Assert-PackageMode($projectPath) {
 }
 
 Assert-PackageMode -projectPath $exportArtifactsProject
-Assert-PackageMode -projectPath $chatTestsProject
 
 Invoke-DotNet -Arguments @('restore', $exportArtifactsProject, $packageModeProperty, '--force-evaluate')
-Invoke-DotNet -Arguments @('restore', $chatTestsProject, $packageModeProperty, '--force-evaluate')
 Invoke-DotNet -Arguments @('build', $exportArtifactsProject, $packageModeProperty, '--configuration', 'Release', '--no-restore')
-Invoke-DotNet -Arguments @('build', $chatTestsProject, $packageModeProperty, '--configuration', 'Release', '--no-restore')

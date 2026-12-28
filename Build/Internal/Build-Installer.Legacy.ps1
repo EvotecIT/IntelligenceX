@@ -11,7 +11,7 @@
     [string] $Frontend = 'app',
 
     [string] $Framework = 'net10.0-windows',
-    [string] $AppFramework = 'net10.0-windows10.0.26100.0',
+    [string] $AppFramework = 'net10.0',
     [string] $PayloadDir,
     [string] $PortableOutDir,
     [string] $BundleName,
@@ -19,7 +19,7 @@
     [switch] $IncludeSymbols,
     [string] $TestimoXRoot,
 
-    [string] $ProductName = 'IntelligenceX Chat',
+    [string] $ProductName = 'IntelligenceX',
     [string] $Manufacturer = 'Evotec',
     [string] $ProductVersion,
     [string] $UpgradeCode = '{a2b787a5-f539-4763-add6-2baa2c2518c7}',
@@ -30,7 +30,7 @@
     [string] $SignThumbprint,
     [string] $SignSubjectName,
     [string] $SignTimestampUrl = 'http://timestamp.digicert.com',
-    [string] $SignDescription = 'IntelligenceX Chat',
+    [string] $SignDescription = 'IntelligenceX',
     [string] $SignUrl,
     [string] $SignCsp,
     [string] $SignKeyContainer,

@@ -116,5 +116,5 @@ For heavy or domain-specific logic:
 1. Tools call engines and return typed/structured JSON (plus `summary_markdown` previews).
 2. The assistant decides whether to visualize:
    - Show a table (use `render.kind="table"`).
-   - Emit Mermaid in assistant markdown (or tool `summary_markdown`) when the user requests a diagram.
-3. The app renders the markdown.
+   - Emit Mermaid in the answer when the user requests a diagram.
+3. IX Desktop renders the answer. It does not show tool `summary_markdown`, and it shows Mermaid as code for now.
