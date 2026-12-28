@@ -119,6 +119,8 @@ public sealed partial class TranscriptMarkdownNormalizerTests {
     [InlineData("- Hosts:\n  - `AD1`\n  - `AD2`", "- Hosts:\n  - `AD1`\n  - `AD2`")]
     [InlineData("one\\ntwo `a\\nb`", "one\ntwo `a\\nb`")]
     [InlineData("```json\n{\"m\":\"x\\ny:- z\"}\n```", "```json\n{\"m\":\"x\\ny:- z\"}\n```")]
+    [InlineData("~~~text\n~~~`\na\\nb\n~~~\nc\\nd", "~~~text\n~~~`\na\\nb\n~~~\nc\nd")]
+    [InlineData("```text\n```~\na\\nb\n````\nc\\nd", "```text\n```~\na\\nb\n````\nc\nd")]
     public void NormalizeForRendering_RepairsLineBreaksOnlyInProse(string text, string expected) {
         Assert.Equal(expected, TranscriptMarkdownNormalizer.NormalizeForRendering(text));
     }

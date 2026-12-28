@@ -11,7 +11,7 @@ namespace IntelligenceX.Chat.App.Rendering;
 internal static class TranscriptMarkdownNormalizer {
     private static readonly MarkdownInputNormalizationOptions TranscriptInputNormalizationOptions = new MarkdownInputNormalizationOptions().ApplyPreset(MarkdownInputNormalizationPreset.IntelligenceXTranscript);
     private static readonly Regex CodeRegex = new(
-        @"^[ \t]{0,3}(?<fence>`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n(?![ \t]{0,3}\k<fence>[`~]*[ \t\r]*$)[^\n]*)*(?:\n[^\n]*)?"
+        @"^[ \t]{0,3}(?<fence>(?<mark>`){3,}(?=[^`\n]*$)|(?<mark>~){3,})[^\n]*(?:\n(?![ \t]{0,3}\k<fence>\k<mark>*[ \t\r]*$)[^\n]*)*(?:\n[^\n]*)?"
         + @"|(?<!`)(?<ticks>`+)(?!`)(?:(?!\n[ \t\r]*\n)[\s\S])*?(?<!`)\k<ticks>(?!`)"
         + @"|(?<unclosed>`+(?:(?!\n[ \t\r]*\n)[\s\S])*)",
         RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.Multiline);

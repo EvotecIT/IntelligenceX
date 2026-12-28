@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <LocalOfficeImoExportProjectsAvailable Condition="'$(UseLocalOfficeImoProjects)' == 'true' AND Exists('$(OfficeImoMarkdownProject)') AND Exists('$(OfficeImoExcelProject)') AND Exists('$(OfficeImoWordMarkdownProject)')">true</LocalOfficeImoExportProjectsAvailable>
+    <LocalOfficeImoExportProjectsAvailable Condition="'$(UseLocalOfficeImoProjects)' == 'true' AND Exists('$(OfficeImoMarkdownProject)') AND Exists('$(OfficeImoMarkdownRendererIntelligenceXProject)') AND Exists('$(OfficeImoExcelProject)') AND Exists('$(OfficeImoWordMarkdownProject)')">true</LocalOfficeImoExportProjectsAvailable>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(LocalOfficeImoExportProjectsAvailable)' == 'true'">
