@@ -431,8 +431,11 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             WHERE state.id=1
             """, row => (Host: row.IsDBNull(0) ? null : JsonSerializer.Deserialize<CoordinationHost>(row.GetString(0), Json),
                 GrantSeconds: row.GetInt32(1)), new Dictionary<string, object?> { ["machine"] = machine }, cancellationToken: token);
-        return rows.Count == 0 ? CoordinationEngine.AgentStatus(null, null, now) :
-            CoordinationEngine.AgentStatus(rows[0].Host, rows[0].GrantSeconds, now);
+        if (rows.Count == 0) return CoordinationEngine.AgentStatus(null, null, now);
+        var host = rows[0].Host;
+        if (host is not null && _pulses.GetValueOrDefault(machine).DriveWarning == host.ObservedAtUtc)
+            host = host with { DriveNotResponding = true };
+        return CoordinationEngine.AgentStatus(host, rows[0].GrantSeconds, now);
     }
 
     /// <summary>Reads the committed projection without waiting for a command in progress.</summary>

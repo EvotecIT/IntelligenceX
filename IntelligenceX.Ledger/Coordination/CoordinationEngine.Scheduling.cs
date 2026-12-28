@@ -17,6 +17,7 @@ public sealed partial class CoordinationEngine {
         var providers = fresh ? host.CreatableProviders : null;
         return new(fresh ? "healthy" : "agent-silent", host.ObservedAtUtc, providers?.Take(4).ToArray()) {
             CreatableProviderCount = providers?.Length,
+            DriveNotResponding = fresh && host.DriveNotResponding,
             Scratch = fresh && host.Scratch is { } sample && sample.ObservedAtUtc <= now.AddSeconds(10) &&
                 now - sample.ObservedAtUtc < TimeSpan.FromMinutes(15) ? sample : null
         };

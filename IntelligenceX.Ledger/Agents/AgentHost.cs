@@ -209,7 +209,8 @@ internal sealed partial class AgentService {
         _ledger = ledger ?? LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(settings.CoordinationConfig));
         _codex = new(settings.CodexExecutable, settings.CodexControlSocket);
         Directory.CreateDirectory(settings.StateDirectory);
-        Directory.CreateDirectory(settings.WorkspaceRoot);
+        if (IntelligenceX.Telemetry.Agents.MacVolumeScan.Allowed(settings.WorkspaceRoot))
+            Directory.CreateDirectory(settings.WorkspaceRoot);
         _codexRefresh = codexRefresh ?? new(settings.StateDirectory, _publishSignIn);
         _claudeHelper = new(settings.ClaudeExecutable, settings.ClaudeHelperPermissionMode);
         _claudeApp = new(settings.HookState);
@@ -332,6 +333,7 @@ internal sealed partial class AgentService {
             var ack = await _ledger.HostAsync(new CoordinationHost(_machineId, _bootId, DateTimeOffset.UtcNow, capabilities.Distinct(StringComparer.Ordinal).Take(64).ToArray(),
                 CreatableProviders: creatable) {
                     ProviderBlocks = _acceptsProviderBlocks && blocks.Count > 0 ? blocks : null,
+                    DriveNotResponding = IntelligenceX.Telemetry.Agents.MacVolumeScan.NotResponding,
                     ClaudeApp = _acceptsObservations ? ClaudeAppJobs.Route(_settings.HookState, DateTimeOffset.UtcNow) : null,
                     Scratch = _acceptsScratch ? _settings.Scratch.Latest?.Summary : null, ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null },
                 stop, FleetProfile.BuildId).ConfigureAwait(false);
