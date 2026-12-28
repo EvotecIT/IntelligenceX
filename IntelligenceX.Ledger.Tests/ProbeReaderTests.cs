@@ -192,7 +192,7 @@ public sealed class ProbeReaderTests : IDisposable {
     [InlineData("timeout")]
     public async Task OptionalFailuresReturnBoundedUnavailableEvidence(string failure) {
         await SaveAllowedAsync();
-        var stalled = false;
+        var stalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var handler = new Handler((_, _) => {
             if (failure == "connect") throw new HttpRequestException("Synthetic unavailable Probe.");
             var response = failure switch {
@@ -204,15 +204,22 @@ public sealed class ProbeReaderTests : IDisposable {
                     Content = new StreamContent(new UnknownLengthStream(new byte[128 * 1024 + 1]))
                 },
                 "timeout" => new HttpResponseMessage(HttpStatusCode.OK) {
-                    Content = new StreamContent(new StalledStream(() => stalled = true))
+                    Content = new StreamContent(new StalledStream(() => stalled.TrySetResult()))
                 },
                 _ => throw new InvalidOperationException("Unknown fixture.")
             };
             return Task.FromResult(response);
         });
         using var client = new HttpClient(handler);
-        var elapsed = Stopwatch.StartNew();
-        var result = await Reader(client, failure == "timeout" ? TimeProvider.System : null).ReadAsync();
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var pending = Reader(client, clock).ReadAsync();
+        if (failure == "timeout") {
+            await stalled.Task;
+            clock.Advance(TimeSpan.FromMilliseconds(1999));
+            Assert.False(pending.IsCompleted);
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+        }
+        var result = await pending;
         Assert.Equal("unavailable", result.State);
         Assert.Equal(failure switch {
             "connect" => "transport-unavailable", "http" => "http-503", "json" or "schema" => "invalid-response",
@@ -221,10 +228,6 @@ public sealed class ProbeReaderTests : IDisposable {
         Assert.NotNull(result.ObservedAtUtc);
         Assert.Null(result.SampledAtUtc);
         Assert.Null(result.CpuUse);
-        if (failure == "timeout") {
-            Assert.True(stalled);
-            Assert.InRange(elapsed.Elapsed, TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(8));
-        }
     }
 
     [Fact]

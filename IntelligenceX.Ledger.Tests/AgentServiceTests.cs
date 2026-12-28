@@ -12,7 +12,7 @@ public sealed class AgentServiceTests {
     [Fact]
     public async Task WatchedReviewFindsTheMergeBaseBeyondTheShallowFetch() {
         var directory = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("review-source")).FullName;
-        var fixtureTimeout = TimeSpan.FromSeconds(30);
+        var fixtureTimeout = LedgerTestLimits.Hang;
         try {
             var origin = Directory.CreateDirectory(Path.Combine(directory, "origin")).FullName;
             var cache = Directory.CreateDirectory(Path.Combine(directory, "cache")).FullName;

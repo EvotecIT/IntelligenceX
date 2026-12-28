@@ -54,7 +54,7 @@ public static class LocalReporter {
 
     /// <summary>The reporter's authenticated Ledger client: https (or loopback http), no redirects or proxy, and the
     /// configured certificate pin. The agent service uses it for its sign-in items too.</summary>
-    internal static HttpClient CreateClient(ReporterSettings settings) {
+    internal static HttpClient CreateClient(ReporterSettings settings, LedgerTransportLimits? limits = null) {
         var endpoint = new Uri(settings.Endpoint);
         if ((endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && endpoint.IsLoopback)) ||
             endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0 ||
@@ -66,7 +66,8 @@ public static class LocalReporter {
                 AlternateEndpoints = settings.AlternateEndpoints
             };
             transport.Validate();
-            return LedgerReadClient.Create(transport, TimeSpan.FromSeconds(15), pooled: true, checkCertificateLifetime: true);
+            return LedgerReadClient.Create(transport, (limits ?? LedgerTransportLimits.Default).Request, pooled: true,
+                checkCertificateLifetime: true, limits);
         }
         var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
         if (settings.CertificateSha256 is { } pin) handler.ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>

@@ -39,7 +39,7 @@ public sealed class McpProcessLifetimeTests(ITestOutputHelper output) {
         var stderr = parent.StandardError.ReadToEndAsync();
         var children = new List<Process>();
         try {
-            using var readiness = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var readiness = new CancellationTokenSource(LedgerTestLimits.Hang);
             await parent.StandardInput.WriteLineAsync("""
                 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"lifetime-regression","version":"1"}}}
                 """);
@@ -73,14 +73,14 @@ public sealed class McpProcessLifetimeTests(ITestOutputHelper output) {
             }
 
             foreach (var child in children.OrderBy(child => child.Id != hostProcess.Id)) {
-                var exited = await ExitsWithinAsync(child, TimeSpan.FromSeconds(8));
+                var exited = await ExitsWithinAsync(child, LedgerTestLimits.Hang);
                 output.WriteLine($"Child PID {child.Id} exited={exited} after {elapsed.Elapsed.TotalSeconds:F3}s");
                 Assert.True(exited, $"MCP PID {child.Id} survived client disconnect (original parent {parent.Id}, started {parentStartedAtUtc:O}).");
                 Assert.Equal(0, child.ExitCode);
             }
-            Assert.True(await ExitsWithinAsync(parent, TimeSpan.FromSeconds(8)), "Windowless launcher survived its MCP host.");
-            Assert.Equal(string.Empty, await stderr.WaitAsync(TimeSpan.FromSeconds(8)));
-            Assert.Equal(string.Empty, await stdout.WaitAsync(TimeSpan.FromSeconds(8)));
+            Assert.True(await ExitsWithinAsync(parent, LedgerTestLimits.Hang), "Windowless launcher survived its MCP host.");
+            Assert.Equal(string.Empty, await stderr.WaitAsync(LedgerTestLimits.Hang));
+            Assert.Equal(string.Empty, await stdout.WaitAsync(LedgerTestLimits.Hang));
         } finally {
             // Capture any children even when initialization failed. Retained handles
             // keep cleanup bound to these original processes despite PID reuse.
@@ -107,7 +107,7 @@ public sealed class McpProcessLifetimeTests(ITestOutputHelper output) {
         if (process.HasExited) return;
         output.WriteLine($"Cleaning up owned PID {process.Id}, started {process.StartTime.ToUniversalTime():O}");
         process.Kill();
-        Assert.True(await ExitsWithinAsync(process, TimeSpan.FromSeconds(8)), $"Owned PID {process.Id} could not be cleaned up.");
+        Assert.True(await ExitsWithinAsync(process, LedgerTestLimits.Hang), $"Owned PID {process.Id} could not be cleaned up.");
     }
 
     private static void CaptureDescendants(Process root, List<Process> descendants) {

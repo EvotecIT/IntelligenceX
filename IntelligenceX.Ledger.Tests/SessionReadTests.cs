@@ -102,7 +102,7 @@ public sealed class SessionReadTests : IDisposable {
             var context = store.RecordContextReadAsync(new("pc", "codex", Guid.NewGuid().ToString()),
                 new("ok", [new("plan", "private-context")]), new ProjectContextService(null), Now,
                 default, bestEffort: true);
-            await Task.WhenAll(handoff, context).WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.WhenAll(handoff, context).WaitAsync(LedgerTestLimits.Hang);
         } finally { store.WriterGate.Release(); }
         Assert.Empty(await store.SessionReadsAsync(Now));
     }

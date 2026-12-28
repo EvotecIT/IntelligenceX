@@ -36,7 +36,7 @@ public sealed class LedgerRouteTests {
             await context.Response.WriteAsJsonAsync(new CoordinationAcknowledgement(true));
         });
 
-        using var ledger = LedgerReadClient.ForCoordination(Settings(rejected, writer, writerCertificate));
+        using var ledger = LedgerReadClient.ForCoordination(Settings(rejected, writer, writerCertificate), LedgerTestLimits.Unhurried);
         Assert.True((await ledger.HostAsync(Observation() with { DriveNotResponding = true })).Acknowledged);
         Assert.Equal(0, wrongWriterRequests);
         Assert.Equal(1, writerRequests);
@@ -58,7 +58,7 @@ public sealed class LedgerRouteTests {
             await context.Response.WriteAsJsonAsync(new CoordinationAcknowledgement(true));
         });
 
-        using var ledger = LedgerReadClient.ForCoordination(Settings(first, second, certificate));
+        using var ledger = LedgerReadClient.ForCoordination(Settings(first, second, certificate), LedgerTestLimits.Unhurried);
         await Assert.ThrowsAnyAsync<HttpRequestException>(() => ledger.HostAsync(Observation()));
         Assert.Equal(1, firstRequests);
         Assert.Equal(0, secondRequests);
@@ -75,7 +75,7 @@ public sealed class LedgerRouteTests {
         closed.Stop();
         using var ledger = LedgerReadClient.ForCoordination(new($"https://127.0.0.1:{port}/", Token, Pin(certificate)) {
             AlternateEndpoints = [writer.Urls.Single()]
-        });
+        }, LedgerTestLimits.Unhurried);
 
         Assert.True((await ledger.HostAsync(Observation())).Acknowledged);
     }
@@ -96,7 +96,7 @@ public sealed class LedgerRouteTests {
         using var reporter = LocalReporter.CreateClient(new() {
             Endpoint = rejected.Urls.Single(), Token = Token, CertificateSha256 = Pin(writerCertificate),
             AlternateEndpoints = [writer.Urls.Single()], MachineId = "worker", ReporterId = "test", SpoolDirectory = "."
-        });
+        }, LedgerTestLimits.Unhurried);
         using var response = await reporter.PostAsJsonAsync("api/coordination/v1/hosts", Observation());
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(1, writerRequests);
@@ -109,8 +109,15 @@ public sealed class LedgerRouteTests {
         using var third = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         foreach (var endpoint in new[] { first, second, third }) endpoint.Start();
         static string Address(System.Net.Sockets.TcpListener listener) => $"https://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/";
-        using var ledger = LedgerReadClient.ForCoordination(new(Address(first), Token, new string('a', 64)) {
+        var settings = new CoordinationClientSettings(Address(first), Token, new string('a', 64)) {
             AlternateEndpoints = [Address(second), Address(third)]
+        };
+        // The real limits leave time for a third address. This client keeps their order but much more room between them,
+        // so a slow computer cannot run into the request limit first.
+        var limits = LedgerTransportLimits.Default;
+        Assert.True(3 * limits.RouteSetup < limits.Request);
+        using var ledger = LedgerReadClient.ForCoordination(settings, new() {
+            RouteSetup = TimeSpan.FromSeconds(1), Request = LedgerTestLimits.Hang
         });
 
         var failure = await Assert.ThrowsAsync<LedgerUnreachableException>(() => ledger.HostAsync(Observation()));
@@ -119,8 +126,10 @@ public sealed class LedgerRouteTests {
         Assert.True(second.Pending());
         Assert.True(third.Pending());
 
+        // Without setup limits only the caller can end this attempt.
+        using var patient = LedgerReadClient.ForCoordination(settings, LedgerTestLimits.Unhurried);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ledger.HostAsync(Observation(), cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => patient.HostAsync(Observation(), cancellation.Token));
         Assert.True(cancellation.IsCancellationRequested);
     }
 

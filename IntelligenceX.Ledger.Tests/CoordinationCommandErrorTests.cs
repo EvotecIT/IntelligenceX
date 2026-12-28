@@ -100,7 +100,7 @@ public sealed class CoordinationCommandErrorTests {
         WithResponses("requests/request/accept", [new(status, body, chunked)], run);
 
     private static async Task WithResponses(string route, HttpReply[] replies, Func<LedgerReadClient, Task> run) {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;

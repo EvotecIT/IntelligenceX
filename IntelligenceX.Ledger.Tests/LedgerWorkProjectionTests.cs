@@ -129,7 +129,8 @@ public sealed class LedgerWorkProjectionTests {
                 Provider = "machine", Session = null, Heartbeat = true }], now);
             var settings = new LedgerSettings { DataDirectory = root, ReadToken = new('r', 32), WriteToken = new('w', 32),
                 ExpectedReporters = new() { ["synthetic-machine"] = ["synthetic-reporter"] } };
-            var runtime = new LedgerRuntime(store, settings);
+            // How long a refresh takes must not decide which view these reads get.
+            var runtime = new LedgerRuntime(store, settings) { FreshViewWait = Timeout.InfiniteTimeSpan };
             var context = new ProjectContextService(null);
 
             var initial = await runtime.WorkAsync(context, now, default);

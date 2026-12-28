@@ -747,7 +747,7 @@ public sealed class CoordinationHttpTests {
         var sourceToken = new string('s', 32);
         var helperToken = new string('h', 32);
         await WithService(new() {
-            InitialPolicy = CoordinationLifecycleTests.Policy with { GrantSeconds = 15 },
+            InitialPolicy = CoordinationLifecycleTests.Policy with { GrantSeconds = interruption == "expiry" ? 15 : 120 },
             Principals = [CoordinationLifecycleTests.Requester with { Token = requesterToken },
                 CoordinationLifecycleTests.SourceHost with { Token = sourceToken },
                 CoordinationLifecycleTests.HelperHost with { Token = helperToken }]
@@ -827,6 +827,8 @@ public sealed class CoordinationHttpTests {
             Assert.Null(rejected.Result);
             Assert.Null(rejected.Retirement);
 
+            // Reconciling needs a live host, and the checks above can outlast the short grant window.
+            await helper.HostAsync(new("helper-host", currentBoot, DateTimeOffset.UtcNow, ["platform-help", "review"]), token);
             Assert.Equal("failed", (await helper.ReconcileAsync(proof, token)).State);
             var recovered = await requester.RequestAsync("help", token);
             Assert.Equal(binding, recovered.Attempt);
@@ -895,7 +897,7 @@ public sealed class CoordinationHttpTests {
             for (var index = 0; index < 17; index++)
                 engine.Submit(new("reservation-" + index, goal.Id, "build", "help", "target", null,
                     new(BuildSlots: 1), candidate, [], goal.ControlRevision, "authorization", ReadOnly: true), client);
-        }, timeout: TimeSpan.FromMinutes(1));
+        });
     }
 
     private static LedgerReadClient Client(string endpoint, string token) => LedgerReadClient.ForCoordination(new(endpoint, token));
@@ -985,7 +987,7 @@ public sealed class CoordinationHttpTests {
     internal static async Task WithService(CoordinationConfiguration enrollment,
         Func<string, LedgerSettings, CancellationToken, Task> run,
         Action<CoordinationEngine, CoordinationState>? initialize = null,
-        Action<LedgerSettings>? prepare = null, TimeSpan? timeout = null) {
+        Action<LedgerSettings>? prepare = null) {
         var directory = LedgerTestPaths.NewDirectory("coordination-http");
         Directory.CreateDirectory(directory);
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -1010,7 +1012,7 @@ public sealed class CoordinationHttpTests {
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
         try {
-            using var deadline = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(30));
+            using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
             using var readiness = new HttpClient { BaseAddress = new(endpoint) };
             readiness.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.ReadToken);
             while (true) {
@@ -1026,7 +1028,7 @@ public sealed class CoordinationHttpTests {
             // Windows refuses to end a child that is already exiting; the wait below still needs the service itself to end.
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
             catch (AggregateException) when (OperatingSystem.IsWindows()) { }
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); await Task.WhenAll(stdout, stderr);
+            await process.WaitForExitAsync().WaitAsync(LedgerTestLimits.Hang); await Task.WhenAll(stdout, stderr);
             await LedgerTestPaths.DeleteServedDirectoryAsync(directory);
         }
     }

@@ -13,7 +13,7 @@ public sealed class LedgerReadClientTests {
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         using var serverStop = new CancellationTokenSource();
-        using var callerDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        using var callerDeadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         var receive = Task.Run(async () => {
             using var socket = await listener.AcceptTcpClientAsync(serverStop.Token);
             await using var stream = socket.GetStream();
@@ -34,7 +34,7 @@ public sealed class LedgerReadClientTests {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         var receive = Task.Run(async () => {
             using var socket = await listener.AcceptTcpClientAsync(deadline.Token);
             await using var stream = socket.GetStream();
@@ -59,7 +59,7 @@ public sealed class LedgerReadClientTests {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         var receive = Task.Run(async () => {
             using var socket = await listener.AcceptTcpClientAsync(deadline.Token);
             await using var stream = socket.GetStream();
@@ -83,7 +83,7 @@ public sealed class LedgerReadClientTests {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         var receive = Task.Run(async () => {
             var bodies = new List<string>();
             foreach (var response in new[] {

@@ -10,6 +10,8 @@ public sealed partial class LedgerReadClient {
     private const int MaximumCoordinationRecordBytes = 8 * 1024 * 1024;
     /// <summary>Uses the same bounded transport with a separately enrolled coordination principal.</summary>
     public static LedgerReadClient ForCoordination(CoordinationClientSettings settings) => new(settings.TransportSettings());
+    internal static LedgerReadClient ForCoordination(CoordinationClientSettings settings, LedgerTransportLimits limits) =>
+        new(settings.TransportSettings(), limits);
     internal Task<ScratchResult> ScratchAsync(ScratchCommand command, CancellationToken token) =>
         PostAsync("scratch", command, LedgerReadJson.Default.ScratchCommand, LedgerReadJson.Default.ScratchResult, token);
 

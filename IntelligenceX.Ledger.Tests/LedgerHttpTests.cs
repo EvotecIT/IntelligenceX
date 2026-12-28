@@ -43,8 +43,7 @@ public sealed class LedgerHttpTests {
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync(); var error = process.StandardError.ReadToEndAsync();
         try {
-            // Startup and the complete multi-request scenario share this budget.
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            using var timeout = new CancellationTokenSource(LedgerTestLimits.Hang);
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/api/ledger/v1/"), Timeout = Timeout.InfiniteTimeSpan };
             HttpResponseMessage? ready = null;
             while (ready is null) {
@@ -144,7 +143,7 @@ public sealed class LedgerHttpTests {
                 Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
             using (var status = await client.GetFromJsonAsync<JsonDocument>("status", timeout.Token))
                 Assert.Equal(1, status!.RootElement.GetProperty("pausedCount").GetInt32());
-            var refreshedWork = await reader.WorkAsync(timeout.Token);
+            var refreshedWork = await FreshWorkAsync(reader, timeout.Token);
             Assert.Contains(refreshedWork.Items, row => row.Item.Id == "synthetic-budget-item");
             var workingOnly = await reader.WorkAsync(timeout.Token, "working", 1);
             Assert.Empty(workingOnly.Items);
@@ -240,6 +239,15 @@ public sealed class LedgerHttpTests {
         }
     }
 
+    /// <summary>The service answers with the previous view when a refresh is slow, and says so. Reads until the refresh lands.</summary>
+    internal static async Task<LedgerWorkView> FreshWorkAsync(LedgerReadClient reader, CancellationToken token) {
+        while (true) {
+            var view = await reader.WorkAsync(token);
+            if (!view.Coverage.Contains("work-view-cache:previous-view-while-refreshing")) return view;
+            await Task.Delay(50, token);
+        }
+    }
+
     private static async Task VerifyOpenWorkAsync(HttpClient client, HttpClient ingress, LedgerReadClient reader,
         LedgerEvent pc, LedgerEvent mac, CancellationToken token) {
         var now = DateTimeOffset.UtcNow;
@@ -261,7 +269,7 @@ public sealed class LedgerHttpTests {
 
         using var defaultView = await client.GetFromJsonAsync<JsonDocument>("work", token);
         Assert.False(defaultView!.RootElement.TryGetProperty("openCount", out _));
-        var current = await reader.WorkAsync(token);
+        var current = await FreshWorkAsync(reader, token);
         Assert.DoesNotContain(current.Items, row => row.Item.Id == newest.ItemId || row.Item.Id == older.ItemId);
         var limit = Assert.Single(current.Items, row => row.Item.Id == stopped.ItemId).Item;
         Assert.Equal(("stuck", "usage-limit", new UsageLimitView(stopped.Session!.TurnEndedAtUtc!.Value, null, false)),

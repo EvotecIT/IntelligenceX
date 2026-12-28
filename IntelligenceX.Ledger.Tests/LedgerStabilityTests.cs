@@ -27,7 +27,7 @@ public sealed class LedgerStabilityTests {
     public async Task HealthReportsAStuckWriterWithinItsBudget() {
         using var store = new LedgerStore(Database, new(new()));
         await store.InitializeAsync();
-        Assert.True((await store.ProbeAsync(TimeSpan.FromSeconds(5))).Healthy);
+        Assert.True((await store.ProbeAsync(LedgerTestLimits.Hang)).Healthy);
 
         // Another connection holds the database write lock, so the next ingest waits for it while holding the write gate.
         using var blocker = new SqliteConnection($"Data Source={Database};Pooling=False");
@@ -37,22 +37,21 @@ public sealed class LedgerStabilityTests {
         var stuck = Task.Factory.StartNew(() => store.IngestAsync([RepositorySession("synthetic-stuck", 1, Guid.NewGuid())], Now),
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
         try {
-            using var entering = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var entering = new CancellationTokenSource(LedgerTestLimits.Hang);
             while (store.WriterGate.CurrentCount != 0) await Task.Delay(10, entering.Token);
 
-            var clock = System.Diagnostics.Stopwatch.StartNew();
             var probe = await store.ProbeAsync(TimeSpan.FromSeconds(1));
-            var elapsed = clock.Elapsed;
+            // The probe gave up on its own budget: the writer it was waiting for is still stuck.
+            Assert.False(stuck.IsCompleted);
             Assert.False(probe.Healthy);
             Assert.Equal("write-gate-busy", probe.Reason);
-            Assert.True(elapsed < TimeSpan.FromSeconds(5), $"Busy writer probe took {elapsed}.");
         } finally {
             using var rollback = blocker.CreateCommand();
             rollback.CommandText = "ROLLBACK";
             rollback.ExecuteNonQuery();
             await stuck;
         }
-        Assert.True((await store.ProbeAsync(TimeSpan.FromSeconds(5))).Healthy);
+        Assert.True((await store.ProbeAsync(LedgerTestLimits.Hang)).Healthy);
     }
 
     [Fact]

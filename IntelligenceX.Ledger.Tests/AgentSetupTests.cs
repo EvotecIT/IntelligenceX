@@ -339,7 +339,7 @@ public sealed class AgentSetupTests : IDisposable {
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         var process = System.Diagnostics.Process.Start(info)!;
         started.Add(process);
-        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var limit = new CancellationTokenSource(LedgerTestLimits.Hang);
         var output = process.StandardOutput.ReadToEndAsync(limit.Token);
         var errors = process.StandardError.ReadToEndAsync(limit.Token);
         await process.WaitForExitAsync(limit.Token);

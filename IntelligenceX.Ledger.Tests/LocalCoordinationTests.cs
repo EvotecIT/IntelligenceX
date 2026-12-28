@@ -25,7 +25,6 @@ public sealed class LocalCoordinationTests {
     public async Task AsksForThisMachineUseTheLocalStoreWhileTheLedgerIsDownAndAreImportedOnce() {
         var hostToken = new string('h', 32);
         var sessionsToken = new string('s', 32);
-        // The deadline covers process startup and all of the outage and recovery requests.
         await CoordinationHttpTests.WithService(new() {
             InitialPolicy = Policy,
             Principals = [
@@ -124,7 +123,7 @@ public sealed class LocalCoordinationTests {
             } finally {
                 if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             }
-        }, timeout: TimeSpan.FromMinutes(1));
+        });
     }
 
     [Fact]

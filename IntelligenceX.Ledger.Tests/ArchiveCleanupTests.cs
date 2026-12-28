@@ -387,7 +387,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var repository = CreateDirectory("git-primary");
         var worktree = Path.Combine(_root, "git-linked");
         async Task Git(params string[] args) =>
-            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, LedgerTestLimits.Hang));
         await Git("init", "--initial-branch=main");
         File.WriteAllText(Path.Combine(repository, ".gitignore"), "private.txt\n");
         await Git("add", ".gitignore");
@@ -472,7 +472,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var repository = CreateDirectory("git-primary");
         var worktree = Path.Combine(_root, "git-linked");
         async Task Git(params string[] args) =>
-            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, LedgerTestLimits.Hang));
         await Git("init", "--initial-branch=main");
         await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
         await Git("worktree", "add", "--detach", worktree);
@@ -511,7 +511,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var repository = CreateDirectory("git-primary");
         var worktree = Path.Combine(_root, "git-linked");
         async Task Git(params string[] args) =>
-            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, LedgerTestLimits.Hang));
         await Git("init", "--initial-branch=main");
         await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
         await Git("worktree", "add", "--detach", worktree);
@@ -547,7 +547,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var repository = CreateDirectory("git-primary");
         var worktree = Path.Combine(_root, "git-linked");
         async Task Git(params string[] args) =>
-            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, LedgerTestLimits.Hang));
         await Git("init", "--initial-branch=main");
         await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
         await Git("worktree", "add", "--detach", worktree);
@@ -572,7 +572,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var repository = CreateDirectory("git-primary");
         var worktree = Path.Combine(_root, "git-linked");
         async Task Git(params string[] args) =>
-            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, TimeSpan.FromSeconds(15)));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(repository, args, token, LedgerTestLimits.Hang));
         await Git("init", "--initial-branch=main");
         await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid", "commit", "--allow-empty", "-m", "Fixture");
         await Git("worktree", "add", "--detach", worktree);
@@ -677,7 +677,7 @@ public sealed class ArchiveCleanupTests : IDisposable {
         var checkout = Directory.CreateDirectory(Path.Combine(target, "repository")).FullName;
         File.WriteAllText(Path.Combine(checkout, "work.txt"), "never pushed");
         foreach (var args in new[] { new[] { "init" }, ["add", "work.txt"] })
-            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(checkout, args, CancellationToken.None, TimeSpan.FromSeconds(15)));
+            Assert.NotNull(await ReporterWorkspaceCache.GitAsync(checkout, args, CancellationToken.None, LedgerTestLimits.Hang));
         var deep = target;
         for (var i = 0; i < 70; i++) deep = Path.Combine(deep, "d");
         Directory.CreateDirectory(deep);

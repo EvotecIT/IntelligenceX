@@ -52,7 +52,7 @@ public sealed class DiscussionTransportTests {
             Assert.Equal("agreed", accepted.State);
             Assert.Equal(accepted, resumed);
             Assert.Null(resumed.Delivery);
-        }, timeout: TimeSpan.FromSeconds(60));
+        });
     }
 
     private static async Task<DiscussionView> Invoke(string config, string? codex, string? claude,
@@ -101,7 +101,7 @@ public sealed class DiscussionTransportTests {
             finally {
                 if (!process.HasExited) {
                     process.Kill(entireProcessTree: true);
-                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                    await process.WaitForExitAsync().WaitAsync(LedgerTestLimits.Hang);
                 }
             }
             Assert.True(process.ExitCode == 0, await errors);

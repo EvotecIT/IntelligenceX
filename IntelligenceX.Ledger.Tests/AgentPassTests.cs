@@ -6,7 +6,7 @@ namespace IntelligenceX.Ledger.Tests;
 public sealed class AgentPassTests {
     [Fact]
     public async Task ASlowHeartbeatDoesNotOverlapItselfOrStopTheFeeds() {
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var stop = new CancellationTokenSource(LedgerTestLimits.Hang);
         var continued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var beats = 0;
         var scansWhileBlocked = 0;
@@ -32,7 +32,7 @@ public sealed class AgentPassTests {
 
     [Fact]
     public async Task ABlockedSweepDoesNotHideTheHostAndShutdownDrainsIt() {
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var stop = new CancellationTokenSource(LedgerTestLimits.Hang);
         var renewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var beats = 0;
