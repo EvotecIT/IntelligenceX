@@ -67,7 +67,8 @@ internal static class ChatExport {
             if (indent.Length > 3) continue;
             var marks = line.Length > 0 && line[0] is '`' or '~' ? line[..(line.Length - line.TrimStart(line[0]).Length)] : "";
             if (fence.Length > 0) { if (marks.StartsWith(fence, StringComparison.Ordinal) && line.Trim().Length == marks.Length) fence = ""; continue; }
-            if (marks.Length >= 3) { (fence, fenceIndent, start, inBlock) = (marks, indent, -1, false); continue; }
+            // With another backtick on the line it is code inside a sentence.
+            if (marks.Length >= 3 && (marks[0] == '~' || !line[marks.Length..].Contains('`'))) { (fence, fenceIndent, start, inBlock) = (marks, indent, -1, false); continue; }
             if (start >= 0 && line.TrimEnd() is var under && (under.Trim('=').Length == 0 || under.Trim('-').Length == 0)) {
                 var heading = lines[start][..(lines[start].Length - lines[start].TrimStart(' ').Length)] + (under[0] == '=' ? "### " : "#### ") + string.Join(' ', lines.Skip(start).Take(lines.Count - 1 - start).Select(part => part.Trim()));
                 lines.RemoveRange(start, lines.Count - start);
@@ -89,9 +90,19 @@ internal static class ChatExport {
     /// <summary>Whether this line ends the paragraph above it. A number does so only when it is 1.</summary>
     private static bool Interrupts(string line) => line[0] != '|' && StartsBlock(line) && (!char.IsAsciiDigit(line[0]) || line[0] == '1' && line[1] is '.' or ')');
 
+    /// <summary>Whether the line begins an HTML block. A link in angle brackets and a tag that is used inside a sentence don't.</summary>
+    private static bool StartsHtml(string line) {
+        if (line.Length > 1 && line[1] is '!' or '?') return true;
+        var tag = line.TrimStart('<').TrimStart('/');
+        var end = tag.IndexOfAny([' ', '\t', '>', '/']);
+        var name = (end < 0 ? tag : tag[..end]).ToLowerInvariant();
+        return name.Length > 0 && name.All(char.IsAsciiLetterOrDigit)
+            && name is not ("a" or "b" or "i" or "u" or "s" or "em" or "strong" or "code" or "kbd" or "br" or "span" or "sub" or "sup" or "del" or "ins" or "mark" or "small" or "img");
+    }
+
     private static bool StartsBlock(string line) {
         var digits = line.Length - line.TrimStart("0123456789".ToCharArray()).Length;
         var mark = digits is > 0 and < 10 && digits < line.Length && line[digits] is '.' or ')' ? digits + 1 : line[0] is '-' or '*' or '+' ? 1 : 0;
-        return line[0] is '>' or '|' or '<' || mark > 0 && (line.Length == mark || line[mark] is ' ' or '\t');
+        return line[0] is '>' or '|' || line[0] == '<' && StartsHtml(line) || mark > 0 && (line.Length == mark || line[mark] is ' ' or '\t');
     }
 }

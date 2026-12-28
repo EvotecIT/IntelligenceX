@@ -21,7 +21,7 @@ internal sealed partial class ChatDesk {
     /// <summary>Sends what the person agreed to. Only the tools the action names are on, and only for this one answer.</summary>
     public Task RunAsync(ChatAction action) {
         if (IsRunning || !IsReady) return Task.CompletedTask;
-        action = action.With(ChangeTools());
+        action = action.With(ChangeTools(), Current?.Turns.LastOrDefault() is not { } turn || Knows(turn));
         if (!action.CanRun) { Refresh(); return Task.CompletedTask; }
         return SendAsync(Current ?? new(), action.Title, action.Reply, action.Changes ? action.Usable : null, approval: true);
     }
@@ -36,7 +36,7 @@ internal sealed partial class ChatDesk {
     /// <summary>A stored action can name a tool that has gone since, so its button follows the tools there are now.</summary>
     private void CheckActions() {
         if (!IsReady || ChangeTools() is not { } tools) return;
-        foreach (var chat in Chats) if (chat.Waits) chat.Turns[^1].CheckActions(tools);
+        foreach (var chat in Chats) if (chat.Waits) chat.Turns[^1].CheckActions(tools, Knows(chat.Turns[^1]));
     }
 
     public void Dismiss(ChatTurn turn) {
@@ -67,7 +67,7 @@ internal sealed partial class ChatDesk {
         if (IsRunning || !IsReady || Chats.Where(chat => chat is { HasWaiting: true, IsHeld: false, Waits: false }).MinBy(chat => chat.Waiting[0].Order) is not { } next) return Task.CompletedTask;
         var question = next.Waiting[0];
         next.Waiting.RemoveAt(0);
-        return SendAsync(next, question.Text);
+        return SendAsync(next, question.Text, waited: question);
     }
 
     /// <summary>What waits was written for the provider and account in use, so the person decides whether another one gets it.</summary>
@@ -114,7 +114,7 @@ internal sealed partial class ChatDesk {
         await SendAsync(chat, question, cut: cut, thread: thread);
     }
 
-    private async Task SendAsync(Conversation chat, string question, string? send = null, ChangeTool[]? agreed = null, bool approval = false, ChatTurn[]? cut = null, string? thread = null) {
+    private async Task SendAsync(Conversation chat, string question, string? send = null, ChangeTool[]? agreed = null, bool approval = false, ChatTurn[]? cut = null, string? thread = null, WaitingQuestion? waited = null) {
         // What another provider was told stays there.
         var earlier = chat.Turns.Where(said => Choice!.MaySee(said.Source)).TakeLast(EarlierTurns).Select(turn => new ChatEarlierTurn(turn.Question, turn.Answer)).ToArray();
         // The service's thread holds everything that was said in it, so another provider or account starts one of its own.
@@ -175,6 +175,12 @@ internal sealed partial class ChatDesk {
             chat.ShowLatest();
             chat.ThreadId = thread;
             _notice = turn.State is AnswerState.Stopped ? "Stopped before there was a new answer, so the earlier one is back." : "There is no new answer, so the earlier one is back. " + turn.Error;
+        }
+        if (!sent && waited is not null) {
+            chat.CutFrom(turn);
+            chat.Waiting.Insert(0, waited);
+            chat.ShowLatest();
+            _notice = "The next question wasn't sent, so it still waits. " + turn.Error;
         }
         // What waits in any chat now needs a click, also when the answer was complete just before the stop reached it.
         if (turn.State is not AnswerState.Done || stop.IsCancellationRequested) HoldWaiting();

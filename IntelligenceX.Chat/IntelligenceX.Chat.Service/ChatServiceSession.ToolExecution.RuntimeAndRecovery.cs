@@ -610,8 +610,7 @@ internal sealed partial class ChatServiceSession {
     /// </summary>
     private bool IsToolExposed(ToolDefinition definition, ChatRequestOptions? exposure) =>
         exposure is null
-        || NormalizeToolNameSet(exposure.DisabledTools)?.Contains(definition.CanonicalName) != true
-        && ApplyToolExposureOverrides([definition], exposure.EnabledTools, exposure.DisabledTools, exposure.EnabledPackIds, exposure.DisabledPackIds, _toolOrchestrationCatalog).Count > 0;
+        || ApplyToolExposureOverrides([definition], exposure.EnabledTools, exposure.DisabledTools, exposure.EnabledPackIds, exposure.DisabledPackIds, _toolOrchestrationCatalog).Count > 0;
 
     private ToolOutputDto BuildToolNotRegisteredOutput(string callId, string? toolName, bool activationAttempted) {
         var hints = new List<string> { "Call list_tools to list available tools." };

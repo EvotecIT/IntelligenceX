@@ -29,20 +29,25 @@ internal sealed record ChatAction(string Title, string Request, string Reply, bo
     /// <summary>Those of <see cref="Tools"/> that are there now. All of them until that was checked.</summary>
     [JsonIgnore] public ChangeTool[]? Usable { get => field ?? Tools; private init; }
     /// <summary>A change that doesn't say which tool makes it, or whose tools are gone, can't be agreed to.</summary>
-    [JsonIgnore] public bool CanRun => !Changes || Usable is { Length: > 0 };
+    [JsonIgnore] public bool CanRun => !IsForeign && (!Changes || Usable is { Length: > 0 });
+    /// <summary>It comes from an answer that the provider and account in use never saw, so agreeing would tell them something new.</summary>
+    [JsonIgnore] public bool IsForeign { get; private init; }
 
-    /// <summary>The same action for the tools there are now. Null means they aren't known.</summary>
-    public ChatAction With(string[]? tools) {
+    /// <summary>The same action for the tools there are now, where null means they aren't known. <paramref name="known"/> says whether the provider in use saw the answer it comes from.</summary>
+    public ChatAction With(string[]? tools, bool known) {
+        if (known == IsForeign) return (this with { IsForeign = !known }).With(tools, known);
         if (tools is null || Tools is not { Length: > 0 }) return this;
         var usable = Tools.Where(tool => tools.Contains(tool.Name, StringComparer.OrdinalIgnoreCase)).ToArray();
         return usable.SequenceEqual(Usable!) ? this : this with { Usable = usable };
     }
 
     private static string Names(ChangeTool[] tools) => string.Join(", ", tools.Select(tool => tool.Label == tool.Name ? tool.Name : tool.Label + " (" + tool.Name + ")"));
-    [JsonIgnore] public string Effect => !Changes ? "" : CanRun
+    [JsonIgnore] public string Effect => IsForeign ? "This was suggested to another provider or account, so it can't run here. Ask the question again to get it from the one in use."
+        : !Changes ? "" : CanRun
         ? "This changes something. For this answer only, it can use " + Names(Usable!) + "."
         : Tools is { Length: > 0 } ? "This would change something with " + Names(Tools) + ", which isn't available now, so it can't run."
         : "This would change something, but it doesn't say which tool it needs, so it can't run. Ask again and have it name the tool.";
+    [JsonIgnore] public bool HasEffect => Effect.Length > 0;
 }
 
 /// <summary>A question and everything that came back. This is also how it is stored.</summary>
@@ -168,8 +173,8 @@ internal sealed class ChatTurn(string question, string? source = null, bool appr
     /// <summary>The service lost its side of the conversation, so the same question is asked once more.</summary>
     public void Restart() { _text.Reset(); Answer = ""; Steps.Clear(); Notify(); }
 
-    public void CheckActions(string[] tools) {
-        for (var index = 0; index < Actions.Count; index++) if (Actions[index].With(tools) is var now && !ReferenceEquals(now, Actions[index])) Actions[index] = now;
+    public void CheckActions(string[] tools, bool known) {
+        for (var index = 0; index < Actions.Count; index++) if (Actions[index].With(tools, known) is var now && !ReferenceEquals(now, Actions[index])) Actions[index] = now;
     }
 
     public void ClearActions() { Actions.Clear(); Notify(); }

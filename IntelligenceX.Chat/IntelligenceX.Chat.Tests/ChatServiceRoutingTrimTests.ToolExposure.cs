@@ -31,6 +31,14 @@ public sealed partial class ChatServiceRoutingTrimTests {
     }
 
     [Fact]
+    public void ApplyToolExposureOverrides_LeavesOutTheAliasesOfADisabledTool() {
+        var tool = new ToolDefinition("ad_summary", "Test tool", aliases: [new ToolAliasDefinition("ad_health")]);
+
+        Assert.Empty(InvokeApplyToolExposure([tool, tool.CreateAliasDefinition("ad_health")], disabledTools: [" ad_summary "]));
+        Assert.Equal("ad_summary", Assert.Single(InvokeApplyToolExposure([tool, tool.CreateAliasDefinition("ad_health")], disabledTools: ["ad_health"])).Name);
+    }
+
+    [Fact]
     public void ApplyToolExposureOverrides_IgnoresUnknownAndWhitespaceEntries() {
         var defs = BuildToolDefinitions("ad_search", "dnsclientx_query");
 

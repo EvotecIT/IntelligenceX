@@ -197,7 +197,10 @@ internal sealed partial class ChatServiceSession {
 
         var rest = ApplyToolExposureOverrides(_registry.GetDefinitions(), options.EnabledTools, null, options.EnabledPackIds, options.DisabledPackIds, _toolOrchestrationCatalog);
         return rest
-            .Where(definition => disabled.Contains(definition.Name) && ToolIsWriteCapable(definition, _toolOrchestrationCatalog))
+            // An alias doesn't run while its tool is off, so only the tool's own name is worth asking for.
+            .Where(definition => disabled.Contains(definition.Name)
+                && (string.Equals(definition.Name, definition.CanonicalName, StringComparison.OrdinalIgnoreCase) || !disabled.Contains(definition.CanonicalName))
+                && ToolIsWriteCapable(definition, _toolOrchestrationCatalog))
             .Select(static definition => definition.Name)
             .ToArray();
     }

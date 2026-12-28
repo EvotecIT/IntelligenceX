@@ -490,6 +490,50 @@ public sealed class ChatDeskTests : IDisposable {
     }
 
     [Fact]
+    public async Task A_waiting_question_that_could_not_be_sent_keeps_waiting() {
+        var first = Pending();
+        await _desk.ConnectAsync();
+        var asking = _desk.AskAsync("One");
+        await _desk.AskAsync("Two");
+        await _desk.AskAsync("Three");
+        var tools = _service.ToolDefinitions;
+        _service.ToolDefinitions = null;
+        first.SetResult();
+        await asking;
+        var chat = _desk.Current!;
+        Assert.Single(_service.Asked);
+        Assert.Equal("One", Assert.Single(chat.Turns).Question);
+        Assert.Equal(["Two", "Three"], chat.Waiting.Select(waiting => waiting.Text));
+        Assert.True(chat.CanSendWaiting);
+        Assert.Contains("still waits", _desk.Notice);
+        _service.ToolDefinitions = tools;
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, "Done"));
+        _desk.SendWaiting.Execute(null);
+        Assert.Equal(["One", "Two", "Three"], _service.Asked.Select(request => request.Text));
+    }
+
+    [Theory]
+    [InlineData("mutating: true\ntools: ad_reset\n")]
+    [InlineData("mutating: false\n")]
+    public async Task An_action_that_was_suggested_to_another_account_cannot_run(string kind) {
+        _service.Account = "a";
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, Approval.Replace("MUTATING", kind)));
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("Fix it");
+        Assert.True(Assert.Single(_desk.Current!.Turns[0].Actions).CanRun);
+        _service.Account = "b";
+        await _desk.UseAsync(new(ChatProvider.ChatGpt, Account: "b"));
+        _desk.Open(_desk.Chats[0]);
+        var (action, asked) = (_desk.Current!.Turns[0].Actions[0], _service.Asked.Count);
+        Assert.Equal((false, true), (action.CanRun, action.HasEffect));
+        await _desk.RunAsync(action);
+        Assert.Equal(asked, _service.Asked.Count);
+        _service.Account = "a";
+        await _desk.UseAsync(new(ChatProvider.ChatGpt, Account: "a"));
+        Assert.True(_desk.Chats[0].Turns[0].Actions[0].CanRun);
+    }
+
+    [Fact]
     public async Task A_decision_comes_before_the_questions_that_wait() {
         var first = Pending(Approval.Replace("MUTATING", "mutating: true\ntools: ad_reset\n"));
         await _desk.ConnectAsync();
