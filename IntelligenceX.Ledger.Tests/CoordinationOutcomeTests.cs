@@ -110,12 +110,12 @@ public sealed class CoordinationOutcomeTests {
         var before = Hosting.ReadAccounting.Missed;
         await Hosting.ReadAccounting.TryRecordAsync(_ => throw new IOException("fixture"), default);
         await Hosting.ReadAccounting.TryRecordAsync(ct => Task.Delay(Timeout.Infinite, ct), default)
-            .WaitAsync(TimeSpan.FromSeconds(5));
+            .WaitAsync(LedgerTestLimits.Hang);
         Assert.True(Hosting.ReadAccounting.Missed > before);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try {
             await Hosting.ReadAccounting.TryRecordAsync(_ => release.Task, default)
-                .WaitAsync(TimeSpan.FromSeconds(5));
+                .WaitAsync(LedgerTestLimits.Hang);
             Assert.False(release.Task.IsCompleted);
         } finally { release.SetResult(); }
         using var caller = new CancellationTokenSource();

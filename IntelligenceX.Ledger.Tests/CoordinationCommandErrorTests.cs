@@ -15,7 +15,7 @@ public sealed class CoordinationCommandErrorTests {
             InitialPolicy = new(1, [new("synthetic-machine", 1, 1, 4, 4096, ["reservation"])]),
             Principals = [new("requester", "client", credential, ["sample"])]
         }, async (endpoint, _, token) => {
-            using var client = LedgerReadClient.ForCoordination(new(endpoint, credential));
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, credential), LedgerTestLimits.Unhurried);
             var command = new CoordinationGoalCommand(new("goal", "", 0, false, false, "authorization", ["accepted"]), 0);
             var committed = await client.SetGoalAsync(command, token);
             var error = await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() => client.SetGoalAsync(command, token));
@@ -100,13 +100,13 @@ public sealed class CoordinationCommandErrorTests {
         WithResponses("requests/request/accept", [new(status, body, chunked)], run);
 
     private static async Task WithResponses(string route, HttpReply[] replies, Func<LedgerReadClient, Task> run) {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         var serving = ServeAsync();
         try {
-            using var client = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{port}/", new('s', 32)));
+            using var client = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{port}/", new('s', 32)), LedgerTestLimits.Unhurried);
             await run(client);
             await serving;
         } finally {

@@ -8,7 +8,7 @@ using Xunit;
 namespace IntelligenceX.Ledger.Tests;
 
 public sealed class LedgerReadConcurrencyTests : IDisposable {
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Bound = LedgerTestLimits.Hang;
     private readonly string _directory = LedgerTestPaths.NewDirectory("read-concurrency");
     private static readonly Guid SessionId = Guid.Parse("10000000-0000-4000-8000-0000000000c1");
 
@@ -106,7 +106,9 @@ public sealed class LedgerReadConcurrencyTests : IDisposable {
         var opened = new DateTimeOffset(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
         await store.IngestAsync([Session(opened, 1, turnOpen: true)], opened);
         var runtime = new LedgerRuntime(store, new LedgerSettings { DataDirectory = _directory, ReadToken = new('r', 32),
-            WriteToken = new('w', 32), ExpectedReporters = new() { ["synthetic-machine"] = ["synthetic-reporter"] } });
+            WriteToken = new('w', 32), ExpectedReporters = new() { ["synthetic-machine"] = ["synthetic-reporter"] } }) {
+            FreshViewWait = Timeout.InfiniteTimeSpan
+        };
         var context = new ProjectContextService(null);
         Assert.Equal(opened, (await runtime.WorkAsync(context, opened, default)).AsOfUtc);
 
@@ -119,13 +121,8 @@ public sealed class LedgerReadConcurrencyTests : IDisposable {
             Assert.Equal(opened, meanwhile.AsOfUtc);
             Assert.Contains("work-view-cache:previous-view-while-refreshing", meanwhile.Coverage);
         } finally { runtime.WorkGate.Release(); }
-        // Under load the initiating read can use the same fallback. Assert publication after the refresh releases its gate.
-        var started = await runtime.WorkAsync(context, later, default).WaitAsync(Bound);
-        if (started.AsOfUtc == opened) Assert.Contains("work-view-cache:previous-view-while-refreshing", started.Coverage);
-        else Assert.Equal(later, started.AsOfUtc);
-        Assert.True(await runtime.WorkGate.WaitAsync(Bound), "The background refresh did not finish.");
-        runtime.WorkGate.Release();
-        Assert.Equal(later, (await runtime.WorkAsync(context, later.AddSeconds(1), default).WaitAsync(Bound)).AsOfUtc);
+        // With no refresh running, the reader makes its own and waits for it.
+        Assert.Equal(later, (await runtime.WorkAsync(context, later, default).WaitAsync(Bound)).AsOfUtc);
     }
 
     // Protects the session-start hook, which allows four seconds: a lone reader must not wait for a whole slow refresh

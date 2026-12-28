@@ -39,7 +39,7 @@ public sealed class LedgerMessageEvidenceProjectionTests {
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         try {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            using var timeout = new CancellationTokenSource(LedgerTestLimits.Hang);
             using var client = new HttpClient {
                 BaseAddress = new Uri($"http://127.0.0.1:{port}/api/ledger/v1/"), Timeout = Timeout.InfiniteTimeSpan
             };
@@ -93,7 +93,7 @@ public sealed class LedgerMessageEvidenceProjectionTests {
             using (var ingested = await client.PostAsJsonAsync("events", events, LedgerJson.Options, timeout.Token))
                 Assert.Equal(HttpStatusCode.OK, ingested.StatusCode);
             client.DefaultRequestHeaders.Authorization = new("Bearer", settings.ReadToken);
-            using var reader = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             foreach (var receipt in receipts.Where(e => e.Session is not null)) {
                 var item = await reader.ItemAsync(receipt.ItemId, timeout.Token);
                 Assert.Equal("delivery", item.Kind);
@@ -112,7 +112,7 @@ public sealed class LedgerMessageEvidenceProjectionTests {
             Assert.Equal(1, counts.GetProperty("working").GetInt32());
             Assert.Equal(1, counts.GetProperty("needs-you").GetInt32());
             Assert.Equal(4, counts.GetProperty("stuck").GetInt32());
-            var work = await reader.WorkAsync(timeout.Token);
+            var work = await LedgerHttpTests.FreshWorkAsync(reader, timeout.Token);
             string[] expected = ["synthetic-held-delivery", "synthetic-input", "synthetic-ordinary-delivery", "synthetic-session"];
             expected = expected.Concat(collisions.Select(test => test.Delivery.ItemId)).Order(StringComparer.Ordinal).ToArray();
             Assert.Equal(expected, work.Items.Select(row => row.Item.Id).Order(StringComparer.Ordinal));
@@ -142,7 +142,7 @@ public sealed class LedgerMessageEvidenceProjectionTests {
             using (var ingested = await client.PostAsJsonAsync("events", laterReceipts, LedgerJson.Options, timeout.Token))
                 Assert.Equal(HttpStatusCode.OK, ingested.StatusCode);
             client.DefaultRequestHeaders.Authorization = new("Bearer", settings.ReadToken);
-            var afterCompletion = await reader.WorkAsync(timeout.Token);
+            var afterCompletion = await LedgerHttpTests.FreshWorkAsync(reader, timeout.Token);
             Assert.All(collisions, test => Assert.Equal("unknown",
                 Assert.Single(afterCompletion.Items, row => row.Item.Id == test.Delivery.ItemId).Item.ReasonCode));
             var paged = new List<string>();

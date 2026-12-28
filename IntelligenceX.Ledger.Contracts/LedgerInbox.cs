@@ -23,7 +23,10 @@ public static partial class LedgerInbox {
     }
 
     /// <summary>Reads the agent service's configuration (machine id, coordination client, state folder), then runs the hook.</summary>
-    public static async Task<int> RunAsync(string agentConfig, TextReader input, TextWriter output) {
+    public static Task<int> RunAsync(string agentConfig, TextReader input, TextWriter output) =>
+        RunAsync(agentConfig, input, output, LedgerInboxLimits.Default);
+
+    internal static async Task<int> RunAsync(string agentConfig, TextReader input, TextWriter output, LedgerInboxLimits limits) {
         string machineId, coordinationConfig, stateDirectory;
         try {
             using var settings = JsonDocument.Parse(File.ReadAllText(agentConfig));
@@ -34,7 +37,7 @@ public static partial class LedgerInbox {
         } catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException) {
             return 0;
         }
-        return await RunAsync(machineId, coordinationConfig, stateDirectory, input, output).ConfigureAwait(false);
+        return await RunAsync(machineId, coordinationConfig, stateDirectory, input, output, limits).ConfigureAwait(false);
     }
 
     /// <summary>The boot identity the machine's agent service stored, which the recipient attestation must carry.</summary>
@@ -48,11 +51,12 @@ public static partial class LedgerInbox {
     private static string Hash(params object?[] parts) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", parts)))).ToLowerInvariant();
 
-    private static async Task<int> RunAsync(string machineId, string coordinationConfig, string stateDirectory, TextReader input, TextWriter output) {
+    private static async Task<int> RunAsync(string machineId, string coordinationConfig, string stateDirectory, TextReader input, TextWriter output,
+        LedgerInboxLimits limits) {
         var hookStarted = DateTimeOffset.UtcNow;
         try {
             // Claude stops the hook after 15 s (agent-install registers that); collecting gets 8 s and recording 4 s.
-            using var timeout = new CancellationTokenSource(CollectBudget);
+            using var timeout = new CancellationTokenSource(limits.Collect);
             var payload = await input.ReadToEndAsync(timeout.Token).ConfigureAwait(false);
             using var hook = JsonDocument.Parse(payload.Length > 1024 * 1024 ? "{}" : payload);
             if (!hook.RootElement.TryGetProperty("session_id", out var id) || id.GetString() is not { Length: > 0 } session) return 0;
@@ -71,11 +75,11 @@ public static partial class LedgerInbox {
             }
             if (eventName == "FileChanged")
                 return IsWakeSignal(stateDirectory, session, hook.RootElement)
-                    ? await RequestWakeTurnAsync(machineId, coordinationConfig, stateDirectory, session, output, timeout.Token).ConfigureAwait(false)
+                    ? await RequestWakeTurnAsync(machineId, coordinationConfig, stateDirectory, session, output, limits, timeout.Token).ConfigureAwait(false)
                     : 0;
             if (eventName == "Stop") {
                 ClaudeAppJobs.TurnEnded(stateDirectory, session, hookStarted);
-                await ConfirmWakeTurnAsync(machineId, coordinationConfig, stateDirectory, session, hook.RootElement, timeout.Token).ConfigureAwait(false);
+                await ConfirmWakeTurnAsync(machineId, coordinationConfig, stateDirectory, session, hook.RootElement, limits.Transport, timeout.Token).ConfigureAwait(false);
                 return 0;
             }
             if (eventName != "UserPromptSubmit" || BootId(stateDirectory) is not { } bootId) return 0;
@@ -94,17 +98,17 @@ public static partial class LedgerInbox {
                 ? TranscriptLength(path) : null;
             if (messageSignal && (transcriptStart is null || !File.Exists(WakeSignalPath(stateDirectory, session)))) return 0;
             using var collect = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-            collect.CancelAfter(CollectBudget - OutputReserve);
+            collect.CancelAfter(limits.Stores);
             using var wakes = CancellationTokenSource.CreateLinkedTokenSource(collect.Token);
-            wakes.CancelAfter(CollectBudget - WakeReserve);
+            wakes.CancelAfter(limits.Wakes);
             var budget = new InboxBudget();
             var jobs = runsJobs ? ClaudeAppJobs.Claim(stateDirectory, session, DateTimeOffset.UtcNow, budget.TryReserve, budget.Release) : [];
             var held = await Task.WhenAll(
                 CollectStoreAsync(() => CoordinationClientSettings.Load(coordinationConfig), bootId, machineId, session,
-                    wakeEvidence, transcriptStart, budget, collect.Token, wakes.Token),
+                    wakeEvidence, transcriptStart, budget, limits.Transport, collect.Token, wakes.Token),
                 CollectStoreAsync(() => LocalHostSettings(coordinationConfig, stateDirectory, machineId),
                     bootId, machineId, session, wakeEvidence, transcriptStart,
-                    budget, collect.Token, wakes.Token)).ConfigureAwait(false);
+                    budget, limits.Transport, collect.Token, wakes.Token)).ConfigureAwait(false);
             if (held.Any(items => items.Failed)) MarkPickupMissed(stateDirectory, session);
             var parts = jobs.Select(job => job.Text).Concat(held.SelectMany(items => items.Parts)).ToArray();
             var printed = false;
@@ -118,7 +122,7 @@ public static partial class LedgerInbox {
                 }
             } finally {
                 ClaudeAppJobs.Delivered(jobs, printed);
-                await Task.WhenAll(held.Select(items => items.RecordAsync(printed))).ConfigureAwait(false);
+                await Task.WhenAll(held.Select(items => items.RecordAsync(printed, limits.Record))).ConfigureAwait(false);
             }
             return 0;
         } catch (Exception error) when (error is IOException or JsonException or HttpRequestException or InvalidDataException or
@@ -131,7 +135,7 @@ public static partial class LedgerInbox {
     public static readonly TimeSpan CollectBudget = TimeSpan.FromSeconds(8);
     public static readonly TimeSpan RecordBudget = TimeSpan.FromSeconds(4);
     public static readonly TimeSpan WakeReserve = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan OutputReserve = TimeSpan.FromSeconds(1);
+    internal static readonly TimeSpan OutputReserve = TimeSpan.FromSeconds(1);
 
     private static CoordinationClientSettings? LocalHostSettings(string coordinationConfig, string stateDirectory, string machineId) {
         var folder = Path.GetDirectoryName(Path.GetFullPath(coordinationConfig))!;
@@ -147,11 +151,11 @@ public static partial class LedgerInbox {
 
     private static async Task<Collected> CollectStoreAsync(Func<CoordinationClientSettings?> settings, string bootId,
         string machineId, string session, string wakeEvidence, long? transcriptStart, InboxBudget budget,
-        CancellationToken token, CancellationToken wakeToken) {
+        LedgerTransportLimits transport, CancellationToken token, CancellationToken wakeToken) {
         var collected = new Collected();
         try {
             if (settings() is not { } config) return collected;
-            collected.Client = LedgerReadClient.ForCoordination(config);
+            collected.Client = LedgerReadClient.ForCoordination(config, transport);
             await CollectAsync(collected.Client, machineId, bootId, session, wakeEvidence, transcriptStart,
                 collected, budget, token, wakeToken).ConfigureAwait(false);
             return collected;
@@ -191,8 +195,8 @@ public static partial class LedgerInbox {
         }
     }
 
-    private static async Task RecordAsync(IEnumerable<Func<CancellationToken, Task>> receipts) {
-        using var timeout = new CancellationTokenSource(RecordBudget);
+    private static async Task RecordAsync(IEnumerable<Func<CancellationToken, Task>> receipts, TimeSpan limit) {
+        using var timeout = new CancellationTokenSource(limit);
         foreach (var receipt in receipts) {
             try { await receipt(timeout.Token).ConfigureAwait(false); }
             catch (Exception error) when (error is IOException or HttpRequestException or CoordinationCommandRejectedException or
@@ -209,8 +213,8 @@ public static partial class LedgerInbox {
         public List<Func<CancellationToken, Task>> Receipts { get; } = [];
         public List<Func<CancellationToken, Task>> Undo { get; } = [];
         public List<Func<CancellationToken, Task>> Release { get; } = [];
-        public async Task RecordAsync(bool printed) {
-            try { await LedgerInbox.RecordAsync(printed ? Receipts.Concat(Release) : Release).ConfigureAwait(false); }
+        public async Task RecordAsync(bool printed, TimeSpan limit) {
+            try { await LedgerInbox.RecordAsync(printed ? Receipts.Concat(Release) : Release, limit).ConfigureAwait(false); }
             finally { Client?.Dispose(); }
         }
         public static string Text(string[] parts) =>

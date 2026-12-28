@@ -14,7 +14,7 @@ namespace IntelligenceX.Ledger.Tests;
 public sealed class AskToolsTests {
     [Fact]
     public async Task AnOversizedBriefReportsTheByteCountBeforeResolvingTheSessionOrSending() {
-        using var ledger = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)));
+        using var ledger = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)), LedgerTestLimits.Unhurried);
         var oversized = new string('é', CoordinationAsk.MaximumTaskBytes / 2) + "a";
 
         var refused = await Assert.ThrowsAsync<McpException>(() => new AskTools(ledger).Ask(oversized, sessionProvider: "unrecognized"));
@@ -102,7 +102,7 @@ public sealed class AskToolsTests {
             endpoint = $"http://127.0.0.1:{port}/", token = new string('t', 32), fallback = "Use the local bridge."
         }));
         try {
-            using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(config));
+            using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(config), LedgerTestLimits.Unhurried);
 
             var error = await Assert.ThrowsAsync<McpException>(() => AskAsync(new AskTools(client), null));
 
@@ -133,7 +133,7 @@ public sealed class AskToolsTests {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         var server = Task.Run(async () => {
             using var socket = await listener.AcceptTcpClientAsync(deadline.Token);
             await using var stream = socket.GetStream();
@@ -147,7 +147,7 @@ public sealed class AskToolsTests {
             socket.Client.LingerState = new LingerOption(true, 0);
             return request;
         });
-        using var client = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{port}/", new string('t', 32)));
+        using var client = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{port}/", new string('t', 32)), LedgerTestLimits.Unhurried);
 
         var error = await Assert.ThrowsAsync<McpException>(() => AskAsync(new AskTools(client), "ask-dropped-1"));
 

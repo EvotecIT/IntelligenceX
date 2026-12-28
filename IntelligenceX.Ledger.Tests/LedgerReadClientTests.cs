@@ -13,7 +13,7 @@ public sealed class LedgerReadClientTests {
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         using var serverStop = new CancellationTokenSource();
-        using var callerDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        using var callerDeadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         var receive = Task.Run(async () => {
             using var socket = await listener.AcceptTcpClientAsync(serverStop.Token);
             await using var stream = socket.GetStream();
@@ -34,7 +34,7 @@ public sealed class LedgerReadClientTests {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         var receive = Task.Run(async () => {
             using var socket = await listener.AcceptTcpClientAsync(deadline.Token);
             await using var stream = socket.GetStream();
@@ -42,7 +42,7 @@ public sealed class LedgerReadClientTests {
             await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/credential-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), deadline.Token);
             return headers;
         });
-        using var client = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = new('r', 32) });
+        using var client = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = new('r', 32) }, LedgerTestLimits.Unhurried);
 
         var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.WorkAsync(deadline.Token));
 
@@ -59,7 +59,7 @@ public sealed class LedgerReadClientTests {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         var receive = Task.Run(async () => {
             using var socket = await listener.AcceptTcpClientAsync(deadline.Token);
             await using var stream = socket.GetStream();
@@ -72,7 +72,7 @@ public sealed class LedgerReadClientTests {
             await stream.WriteAsync(new byte[size], deadline.Token);
             await stream.WriteAsync("\r\n0\r\n\r\n"u8.ToArray(), deadline.Token);
         });
-        using var client = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = new('r', 32) });
+        using var client = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = new('r', 32) }, LedgerTestLimits.Unhurried);
 
         await Assert.ThrowsAsync<InvalidDataException>(() => client.WorkAsync(deadline.Token));
         await receive;
@@ -83,7 +83,7 @@ public sealed class LedgerReadClientTests {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         var receive = Task.Run(async () => {
             var bodies = new List<string>();
             foreach (var response in new[] {
@@ -103,7 +103,7 @@ public sealed class LedgerReadClientTests {
             }
             return bodies;
         });
-        using var client = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = new('r', 32) });
+        using var client = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = new('r', 32) }, LedgerTestLimits.Unhurried);
         var receipt = new ExecutionReceipt("grant", 1, "boot", "execution", "result-1", false, true) {
             FailureCode = ExecutionReceipt.GitHubAuthBlocked
         };

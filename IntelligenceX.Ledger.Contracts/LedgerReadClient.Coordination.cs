@@ -10,6 +10,8 @@ public sealed partial class LedgerReadClient {
     private const int MaximumCoordinationRecordBytes = 8 * 1024 * 1024;
     /// <summary>Uses the same bounded transport with a separately enrolled coordination principal.</summary>
     public static LedgerReadClient ForCoordination(CoordinationClientSettings settings) => new(settings.TransportSettings());
+    internal static LedgerReadClient ForCoordination(CoordinationClientSettings settings, LedgerTransportLimits limits) =>
+        new(settings.TransportSettings(), limits);
     internal Task<ScratchResult> ScratchAsync(ScratchCommand command, CancellationToken token) =>
         PostAsync("scratch", command, LedgerReadJson.Default.ScratchCommand, LedgerReadJson.Default.ScratchResult, token);
 
@@ -109,7 +111,7 @@ public sealed partial class LedgerReadClient {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(value, inputType);
         if (bytes.Length > maximumBytes) throw new InvalidDataException("Coordination command exceeds its bound.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        deadline.CancelAfter(_requestLimit);
         using var content = new ByteArrayContent(bytes);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var message = new HttpRequestMessage(HttpMethod.Post, "api/coordination/v1/" + route) { Content = content };

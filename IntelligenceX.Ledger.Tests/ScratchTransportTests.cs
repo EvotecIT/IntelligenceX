@@ -18,7 +18,7 @@ public sealed class ScratchTransportTests {
     public async Task BothClientsUseTheLocalAgentAndSeeOnlyTheirTickets() {
         var root = LedgerTestPaths.NewDirectory("scratch-mcp");
         Directory.CreateDirectory(root);
-        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        using var limit = new CancellationTokenSource(LedgerTestLimits.Hang);
         try {
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();

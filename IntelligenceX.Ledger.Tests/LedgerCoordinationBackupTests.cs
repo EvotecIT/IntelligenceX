@@ -85,7 +85,7 @@ public sealed class LedgerCoordinationBackupTests(ITestOutputHelper output) {
                 command.ArgumentList.Add(config);
                 using var process = Process.Start(command)!;
                 try {
-                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
                     while (true) {
                         Assert.False(process.HasExited, "Synthetic service exited before it accepted reads.");
                         try {
@@ -105,7 +105,7 @@ public sealed class LedgerCoordinationBackupTests(ITestOutputHelper output) {
                     var nativeTerminationObserved = process.WaitForExit(0);
                     output.WriteLine($"Service {process.Id}, cycle {start}, native termination after async wait: {nativeTerminationObserved}.");
                     // The Windows exit code can become available before its process handle signals termination.
-                    Assert.True(process.WaitForExit(10_000), "Synthetic service did not signal native termination before fixture cleanup.");
+                    Assert.True(process.WaitForExit(LedgerTestLimits.Hang), "Synthetic service did not signal native termination before fixture cleanup.");
                 }
             }
             Assert.Equal(before, await File.ReadAllBytesAsync(Path.Combine(data, "coordination.sqlite")));

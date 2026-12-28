@@ -25,7 +25,7 @@ public sealed class ReporterWorkspaceTests {
             await File.WriteAllTextAsync(Path.Combine(root, "base.txt"), "modified");
             var session = new AgentSessionState { Id = "synthetic-session", Provider = "codex", Repository = "example/project",
                 Branch = "feature/synthetic", WorkingDirectory = root, Title = "Synthetic task", TurnOpen = true, LastActivityAtUtc = DateTimeOffset.UtcNow };
-            var cache = new ReporterWorkspaceCache();
+            var cache = new ReporterWorkspaceCache { GitTimeout = LedgerTestLimits.Hang };
             await cache.RefreshAsync([session], DateTimeOffset.UtcNow, default);
             var fact = cache.For(session)!;
             Assert.Equal("observed", fact.GitState);
@@ -69,7 +69,7 @@ public sealed class ReporterWorkspaceTests {
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         try {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var timeout = new CancellationTokenSource(LedgerTestLimits.Hang);
             await process.WaitForExitAsync(timeout.Token);
             Assert.True(process.ExitCode == 0, await error);
             await output;

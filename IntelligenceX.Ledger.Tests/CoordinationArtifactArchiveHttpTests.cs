@@ -16,8 +16,8 @@ public sealed class CoordinationArtifactArchiveHttpTests(ITestOutputHelper outpu
             InitialPolicy = Policy,
             Principals = [Requester with { Token = requesterToken }, HelperHost with { Token = helperToken }]
         }, async (endpoint, settings, token) => {
-            using var requester = LedgerReadClient.ForCoordination(new(endpoint, requesterToken));
-            using var helper = LedgerReadClient.ForCoordination(new(endpoint, helperToken));
+            using var requester = LedgerReadClient.ForCoordination(new(endpoint, requesterToken), LedgerTestLimits.Unhurried);
+            using var helper = LedgerReadClient.ForCoordination(new(endpoint, helperToken), LedgerTestLimits.Unhurried);
             var work = await requester.SubmitAsync(Help(), true, token);
             var binding = new CoordinationSessionBinding("help", work.Generation, work.GrantId!, work.Assignee!,
                 work.Machine!, "provider-a", "helper-session", "helper-workspace", Candidate with {

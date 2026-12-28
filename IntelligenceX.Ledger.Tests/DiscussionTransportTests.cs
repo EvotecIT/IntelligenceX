@@ -52,7 +52,7 @@ public sealed class DiscussionTransportTests {
             Assert.Equal("agreed", accepted.State);
             Assert.Equal(accepted, resumed);
             Assert.Null(resumed.Delivery);
-        }, timeout: TimeSpan.FromSeconds(60));
+        });
     }
 
     private static async Task<DiscussionView> Invoke(string config, string? codex, string? claude,
@@ -66,6 +66,8 @@ public sealed class DiscussionTransportTests {
             ArgumentList = { Path.Combine(AppContext.BaseDirectory, "IntelligenceX.Ledger.Mcp.dll"), "--coordination-config", config },
             UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
+        // Runs StartupHook below in the server before it starts.
+        start.Environment["DOTNET_STARTUP_HOOKS"] = typeof(StartupHook).Assembly.Location;
         start.Environment.Remove("CODEX_THREAD_ID");
         start.Environment.Remove("CLAUDE_CODE_SESSION_ID");
         if (codex != null) start.Environment["CODEX_THREAD_ID"] = codex;
@@ -101,7 +103,7 @@ public sealed class DiscussionTransportTests {
             finally {
                 if (!process.HasExited) {
                     process.Kill(entireProcessTree: true);
-                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                    await process.WaitForExitAsync().WaitAsync(LedgerTestLimits.Hang);
                 }
             }
             Assert.True(process.ExitCode == 0, await errors);

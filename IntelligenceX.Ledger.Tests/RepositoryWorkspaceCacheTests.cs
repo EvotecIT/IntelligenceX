@@ -17,7 +17,7 @@ public sealed class RepositoryWorkspaceCacheTests {
             await GitAsync(directory, "-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.test",
                 "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Synthetic fixture");
             foreach (var name in new[] { "z.cs", "a.cs", "m.cs" }) await File.WriteAllTextAsync(Path.Combine(directory, name), "synthetic");
-            var cache = new ReporterWorkspaceCache();
+            var cache = new ReporterWorkspaceCache { GitTimeout = LedgerTestLimits.Hang };
             var session = new AgentSessionState { Id = "synthetic-session", Provider = "codex", Repository = "synthetic/repository",
                 WorkingDirectory = directory, TurnOpen = true, PullRequests = [
                     new() { Url = "https://example.test/pull/2" }, new() { Url = "https://example.test/pull/1" }, new() { Url = "https://example.test/pull/2" }

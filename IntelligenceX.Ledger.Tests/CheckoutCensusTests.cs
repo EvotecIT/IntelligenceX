@@ -22,7 +22,7 @@ public sealed class CheckoutCensusTests : IDisposable {
         await File.WriteAllTextAsync(Path.Combine(main, "untracked.txt"), "untracked");
         await GitAsync(main, "add", "staged.txt");
 
-        var row = Assert.Single((await CheckoutScanner.ScanAsync([root], Now, CancellationToken.None)).Checkouts);
+        var row = Assert.Single((await CheckoutScanner.ScanAsync([root], Now, CancellationToken.None, gitTimeout: LedgerTestLimits.Hang)).Checkouts);
 
         Assert.Equal(("observed", 1, 1), (row.State, row.ChangedFiles, row.UntrackedFiles));
         Assert.Null(row.Commit);
@@ -59,7 +59,7 @@ public sealed class CheckoutCensusTests : IDisposable {
         // Same text with Windows line endings: status calls it modified, but it is not work anyone would lose.
         await File.WriteAllTextAsync(Path.Combine(main, "line-endings.txt"), "one\r\ntwo\r\n");
 
-        var census = await CheckoutScanner.ScanAsync([root], Now, CancellationToken.None);
+        var census = await CheckoutScanner.ScanAsync([root], Now, CancellationToken.None, gitTimeout: LedgerTestLimits.Hang);
 
         Assert.False(census.Truncated);
         Assert.Equal(2, census.Checkouts.Length);

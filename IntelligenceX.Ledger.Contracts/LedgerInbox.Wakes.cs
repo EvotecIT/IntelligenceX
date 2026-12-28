@@ -49,12 +49,12 @@ public static partial class LedgerInbox {
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     private static async Task<int> RequestWakeTurnAsync(string machine, string coordination, string state, string session,
-        TextWriter output, CancellationToken token) {
+        TextWriter output, LedgerInboxLimits limits, CancellationToken token) {
         // A notification to a closing client can be lost. Keep the wake due until Claude enters UserPromptSubmit.
         using var lookups = CancellationTokenSource.CreateLinkedTokenSource(token);
-        lookups.CancelAfter(CollectBudget - WakeReserve);
-        var shared = InboxTriggerAsync(() => CoordinationClientSettings.Load(coordination), machine, session, lookups.Token);
-        var local = InboxTriggerAsync(() => LocalHostSettings(coordination, state, machine), machine, session, lookups.Token);
+        lookups.CancelAfter(limits.Wakes);
+        var shared = InboxTriggerAsync(() => CoordinationClientSettings.Load(coordination), machine, session, limits.Transport, lookups.Token);
+        var local = InboxTriggerAsync(() => LocalHostSettings(coordination, state, machine), machine, session, limits.Transport, lookups.Token);
         var first = await Task.WhenAny(shared, local).ConfigureAwait(false);
         var (trigger, failed) = await first.ConfigureAwait(false);
         if (trigger is null) {
@@ -72,10 +72,11 @@ public static partial class LedgerInbox {
         return 2;
     }
 
-    private static async Task<(string? Trigger, bool Failed)> InboxTriggerAsync(Func<CoordinationClientSettings?> load, string machine, string session, CancellationToken token) {
+    private static async Task<(string? Trigger, bool Failed)> InboxTriggerAsync(Func<CoordinationClientSettings?> load, string machine, string session,
+        LedgerTransportLimits transport, CancellationToken token) {
         try {
             if (load() is not { } config) return (null, false);
-            using var ledger = LedgerReadClient.ForCoordination(config);
+            using var ledger = LedgerReadClient.ForCoordination(config, transport);
             // First, because the turn this starts collects the session's due wakes as well.
             if ((await ledger.ResultsAsync(0, "claude", session, token).ConfigureAwait(false)).Items.Any(r => r.ReturnTo.MachineId == machine) ||
                 (await ledger.QuestionsAsync(0, "claude", session, token).ConfigureAwait(false)).Items.Any(q => q.ReturnTo.MachineId == machine))

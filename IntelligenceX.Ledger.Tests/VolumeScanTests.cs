@@ -20,7 +20,7 @@ public sealed class VolumeScanTests {
             attempts++;
             return ready ? Task.FromResult(true) : Task.FromException<bool>(new TimeoutException());
         }, clock);
-        var healthy = new VolumeScanGate(() => Task.FromResult(true), clock);
+        var healthy = new VolumeScanGate(() => Task.FromResult(true), clock, Timeout.InfiniteTimeSpan);
         for (var second = 0; second < 720; second++) {
             for (var i = 0; i < 8; i++) Assert.False(gate.Available());
             Assert.True(healthy.Available());
@@ -56,7 +56,7 @@ public sealed class VolumeScanTests {
     [Fact]
     public void HealthyMountCannotResetBackoffForChildTimeouts() {
         var clock = new Clock();
-        var gate = new VolumeScanGate(() => Task.FromResult(true), clock);
+        var gate = new VolumeScanGate(() => Task.FromResult(true), clock, Timeout.InfiniteTimeSpan);
         var calls = 0;
         bool Read() => gate.Read<bool>(() => { calls++; throw new TimeoutException(); }, false);
         Assert.False(Read());
@@ -86,7 +86,7 @@ public sealed class VolumeScanTests {
     [Fact]
     public async Task ScanDeadlinesAreDistinctFromGitFailuresAndCallerCancellation() {
         var directory = Path.GetTempPath();
-        Assert.Null(await Reporting.ReporterWorkspaceCache.ScanGitAsync(directory, ["rev-parse", "--verify", "invalid revision"], default, TimeSpan.FromSeconds(30)));
+        Assert.Null(await Reporting.ReporterWorkspaceCache.ScanGitAsync(directory, ["rev-parse", "--verify", "invalid revision"], default, Timeout.InfiniteTimeSpan));
         await Assert.ThrowsAsync<TimeoutException>(() =>
             Reporting.ReporterWorkspaceCache.RunBoundedAsync("git", directory, ["--version"], default,
                 TimeSpan.FromMilliseconds(20), false, (_, ct) => Task.Delay(Timeout.Infinite, ct), backgroundScan: true));
@@ -96,15 +96,15 @@ public sealed class VolumeScanTests {
 
     [Fact]
     public async Task ConcurrentReadSkipsBusyMountInsteadOfWaitingBehindInventory() {
-        var gate = new VolumeScanGate(() => Task.FromResult(true), new Clock());
+        var gate = new VolumeScanGate(() => Task.FromResult(true), new Clock(), Timeout.InfiniteTimeSpan);
         using var release = new ManualResetEventSlim();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var inventory = Task.Run(() => gate.Read(() => {
             started.SetResult();
-            return release.Wait(TimeSpan.FromSeconds(20));
-        }, false, TimeSpan.FromSeconds(30)));
+            return release.Wait(LedgerTestLimits.Hang);
+        }, false));
         try {
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await started.Task.WaitAsync(LedgerTestLimits.Hang);
             Assert.False(gate.Read(() => true, false));
             Assert.False(gate.NotResponding);
         } finally { release.Set(); }
@@ -113,9 +113,9 @@ public sealed class VolumeScanTests {
 
     [Fact]
     public async Task BusyScanSkipsMeasurementsWithoutReportingDriveFailure() {
-        var gate = new VolumeScanGate(() => Task.FromResult(true), new Clock());
+        var gate = new VolumeScanGate(() => Task.FromResult(true), new Clock(), Timeout.InfiniteTimeSpan);
         var exit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var operation = gate.ScanAsync(() => exit.Task, TimeSpan.FromSeconds(30), default);
+        var operation = gate.ScanAsync(() => exit.Task, Timeout.InfiniteTimeSpan, default);
         Assert.False(gate.Read(() => true, false));
         Assert.False(gate.NotResponding);
         exit.SetResult(true);
@@ -136,7 +136,7 @@ public sealed class VolumeScanTests {
         await Assert.ThrowsAsync<TimeoutException>(() => gate.ScanAsync(Launch, TimeSpan.FromSeconds(1), default));
         Assert.False(gate.Read(() => true, false));
         exit.SetResult(true);
-        Assert.True(SpinWait.SpinUntil(gate.Available, TimeSpan.FromSeconds(10)));
+        Assert.True(SpinWait.SpinUntil(gate.Available, LedgerTestLimits.Hang));
         Assert.Equal(1, calls);
         Assert.False(gate.NotResponding);
     }

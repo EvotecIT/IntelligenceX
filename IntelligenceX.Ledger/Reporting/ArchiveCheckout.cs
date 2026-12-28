@@ -2,7 +2,9 @@ namespace IntelligenceX.Ledger.Reporting;
 
 /// <summary>The exact checkout recorded for an archive request.</summary>
 internal sealed record ArchiveCheckout(string Root, string Head, string GitDirectory, bool Linked) {
-    private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(10);
+    /// <summary>How long one Git command may take. Only tests change it. It isn't part of the record, which is
+    /// stored and compared.</summary>
+    internal static TimeSpan GitTimeout { get; set; } = TimeSpan.FromSeconds(10);
     private const string CleanupIdentityFile = "ix-ledger-cleanup-id";
 
     internal static bool SamePath(string? first, string second) => ArchiveCleanupStore.TryNormalize(first, out var a) &&

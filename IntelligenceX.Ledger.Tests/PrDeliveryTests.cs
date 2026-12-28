@@ -130,7 +130,7 @@ public sealed class PrDeliveryTests {
         var root = LedgerTestPaths.NewDirectory("pr-delivery");
         var remote = Path.Combine(root, "origin.git");
         async Task<string> Git(params string[] args) =>
-            (await ReporterWorkspaceCache.GitAsync(root, args, default, TimeSpan.FromSeconds(20)) ??
+            (await ReporterWorkspaceCache.GitAsync(root, args, default, LedgerTestLimits.Hang) ??
                 throw new IOException(args[0])).Trim();
         try {
             Directory.CreateDirectory(root);

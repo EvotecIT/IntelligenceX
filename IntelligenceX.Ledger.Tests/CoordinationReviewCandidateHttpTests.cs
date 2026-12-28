@@ -16,8 +16,8 @@ public sealed class CoordinationReviewCandidateHttpTests {
         await CoordinationHttpTests.WithService(new() {
             InitialPolicy = Policy, Principals = [own, host]
         }, async (endpoint, _, token) => {
-            using var reader = LedgerReadClient.ForCoordination(new(endpoint, host.Token));
-            using var requester = LedgerReadClient.ForCoordination(new(endpoint, own.Token));
+            using var reader = LedgerReadClient.ForCoordination(new(endpoint, host.Token), LedgerTestLimits.Unhurried);
+            using var requester = LedgerReadClient.ForCoordination(new(endpoint, own.Token), LedgerTestLimits.Unhurried);
             Assert.Null((await reader.WorkerStatusAsync("claude", reviewer.SessionId!, token)).Assignment);
             var admitted = await requester.SubmitAsync(Help("admission-race") with {
                 Kind = "review", Capability = "review", RequiredProvider = "claude", ReadOnly = true, ReuseSession = true
@@ -66,10 +66,10 @@ public sealed class CoordinationReviewCandidateHttpTests {
             InitialPolicy = Policy,
             Principals = [own, host, foreign, otherScope, unscoped]
         }, async (endpoint, settings, token) => {
-            using var reader = LedgerReadClient.ForCoordination(new(endpoint, host.Token));
-            using var foreignReader = LedgerReadClient.ForCoordination(new(endpoint, otherScope.Token));
-            using var unscopedReader = LedgerReadClient.ForCoordination(new(endpoint, unscoped.Token));
-            using var clientReader = LedgerReadClient.ForCoordination(new(endpoint, own.Token));
+            using var reader = LedgerReadClient.ForCoordination(new(endpoint, host.Token), LedgerTestLimits.Unhurried);
+            using var foreignReader = LedgerReadClient.ForCoordination(new(endpoint, otherScope.Token), LedgerTestLimits.Unhurried);
+            using var unscopedReader = LedgerReadClient.ForCoordination(new(endpoint, unscoped.Token), LedgerTestLimits.Unhurried);
+            using var clientReader = LedgerReadClient.ForCoordination(new(endpoint, own.Token), LedgerTestLimits.Unhurried);
             using var database = new DBAClientX.SQLite();
             await using var session = await database.OpenSessionAsync(Path.Combine(settings.DataDirectory, "coordination.sqlite"), token);
             async Task<string> State() => (string)(await session.ExecuteScalarAsync(

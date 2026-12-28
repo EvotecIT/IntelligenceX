@@ -22,7 +22,7 @@ public sealed class ClaudeAppJobsTests : IDisposable {
         using var output = new StringWriter();
         var exit = await LedgerInbox.RunAsync(_config, new StringReader(JsonSerializer.Serialize(new {
             session_id = session, hook_event_name = name, prompt, permission_mode = mode, file_path = LedgerInbox.WakeSignalPath(_state, session)
-        })), output);
+        })), output, LedgerTestLimits.UnhurriedInbox);
         return (exit, output.ToString());
     }
 
@@ -41,7 +41,7 @@ public sealed class ClaudeAppJobsTests : IDisposable {
     // Protects the only way jobs run without a CLI sign-in: one turn starts per job, only in the chosen chat, and its answer comes back.
     [Fact]
     public async Task AJobRunsOnceInTheChosenChatAndItsAnswerSurvivesARestart() {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var limit = new CancellationTokenSource(LedgerTestLimits.Hang);
         await TurnOnAsync();
         var folder = Path.Combine(ClaudeAppJobs.Root(_state), Job, "one");
         var accepted = 0;
@@ -80,7 +80,7 @@ public sealed class ClaudeAppJobsTests : IDisposable {
     // Protects cancelled work: nobody is waiting for a job the agent stopped refreshing, so opening the chat must not start it.
     [Fact]
     public async Task AJobTheAgentNoLongerWaitsForIsNotStarted() {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var limit = new CancellationTokenSource(LedgerTestLimits.Hang);
         await TurnOnAsync();
         var turn = Run("one", false, () => { }, limit.Token);
         var job = Path.Combine(ClaudeAppJobs.Root(_state), Job, "one", ClaudeAppJobs.JobFile);
@@ -96,7 +96,7 @@ public sealed class ClaudeAppJobsTests : IDisposable {
     // also after the chat stopped taking new jobs.
     [Fact]
     public async Task NothingElseRunsUntilTheChatConfirmsTheStop() {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var limit = new CancellationTokenSource(LedgerTestLimits.Hang);
         await TurnOnAsync();
         var folder = Path.Combine(ClaudeAppJobs.Root(_state), Job, "one");
         var answer = Path.Combine(folder, ClaudeAppJobs.AnswerFile);
@@ -128,7 +128,7 @@ public sealed class ClaudeAppJobsTests : IDisposable {
 
     [Fact]
     public async Task AnAnswerInTheWrongFormatFailsTheTurnOnlyAfterTheStop() {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var limit = new CancellationTokenSource(LedgerTestLimits.Hang);
         await TurnOnAsync();
         var folder = Path.Combine(ClaudeAppJobs.Root(_state), Job, "one");
         var runner = new ClaudeAppRunner(_state, TimeSpan.FromMilliseconds(20)) { InvalidLimit = TimeSpan.FromMilliseconds(100) };
@@ -148,7 +148,7 @@ public sealed class ClaudeAppJobsTests : IDisposable {
 
     [Fact]
     public async Task AJobEndedByAClosedChatIsNotStoppedAgainWhenTheChatReturns() {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var limit = new CancellationTokenSource(LedgerTestLimits.Hang);
         await TurnOnAsync();
         var folder = Path.Combine(ClaudeAppJobs.Root(_state), Job, "one");
         var turn = Run("one", false, () => { }, limit.Token);
@@ -223,7 +223,7 @@ public sealed class ClaudeAppJobsTests : IDisposable {
     // A working chat can be busy for longer than an idle one gets to pick a job up.
     [Fact]
     public async Task AJobWaitsForAChatThatIsStillWorking() {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var limit = new CancellationTokenSource(LedgerTestLimits.Hang);
         await TurnOnAsync();
         await HookAsync(Chat, "UserPromptSubmit", "Fix the parser.");
         var runner = new ClaudeAppRunner(_state, TimeSpan.FromMilliseconds(20)) { PickupLimit = TimeSpan.FromMilliseconds(100) };

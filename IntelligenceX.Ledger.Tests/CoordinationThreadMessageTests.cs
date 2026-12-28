@@ -21,7 +21,7 @@ public sealed class CoordinationThreadMessageTests {
             var agent = Path.Combine(root, "agent-custom.json");
             File.WriteAllText(Path.Combine(cfg, "inbox-agent-path"), agent);
             var route = LocalRoute.Load(Path.Combine(cfg, "sessions-client.json"), Sender);
-            using var client = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)));
+            using var client = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)), LedgerTestLimits.Unhurried);
             var tools = new AskTools(client, route);
             var messages = new ThreadMessageTools(client, route);
             Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", Sender)));
@@ -115,10 +115,10 @@ public sealed class CoordinationThreadMessageTests {
                 new("mac-host", "host", macHostToken, ["sample"], "mac"),
                 new("mac-sessions", "client", macToken, ["sample"], "mac")]
         }, async (endpoint, _, token) => {
-            using var pc = LedgerReadClient.ForCoordination(new(endpoint, pcToken));
-            using var mac = LedgerReadClient.ForCoordination(new(endpoint, macToken));
-            using var pcHost = LedgerReadClient.ForCoordination(new(endpoint, pcHostToken));
-            using var macHost = LedgerReadClient.ForCoordination(new(endpoint, macHostToken));
+            using var pc = LedgerReadClient.ForCoordination(new(endpoint, pcToken), LedgerTestLimits.Unhurried);
+            using var mac = LedgerReadClient.ForCoordination(new(endpoint, macToken), LedgerTestLimits.Unhurried);
+            using var pcHost = LedgerReadClient.ForCoordination(new(endpoint, pcHostToken), LedgerTestLimits.Unhurried);
+            using var macHost = LedgerReadClient.ForCoordination(new(endpoint, macHostToken), LedgerTestLimits.Unhurried);
 
             var offline = await pc.SendThreadMessageAsync(Send with { Id = "offline-now" }, token);
             Assert.Equal(("refused", "target-machine-offline"), (offline.State, offline.Reason));
@@ -186,7 +186,7 @@ public sealed class CoordinationThreadMessageTests {
             InitialPolicy = new(1, [new("pc", 1, 1, 4, 4096, ["reservation"])]),
             Principals = [new("pc-sessions", "client", token, ["sample"], "pc")]
         }, async (endpoint, settings, cancel) => {
-            using var pc = LedgerReadClient.ForCoordination(new(endpoint, token));
+            using var pc = LedgerReadClient.ForCoordination(new(endpoint, token), LedgerTestLimits.Unhurried);
             var tools = new ThreadMessageTools(pc);
             async Task<string> Refusal(CoordinationThreadMessageRequest r) {
                 var error = await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => tools.Send(r.Id, r.Project, r.Machine,
@@ -339,10 +339,10 @@ public sealed class CoordinationThreadMessageTests {
                 new("target", "client", recipientToken, ["sample"], "mac"),
                 new("source", "client", senderToken, ["sample"], "pc")]
         }, async (endpoint, settings, token) => {
-            using var sender = LedgerReadClient.ForCoordination(new(endpoint, senderToken));
-            using var recipient = LedgerReadClient.ForCoordination(new(endpoint, recipientToken));
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
-            using var sourceHost = LedgerReadClient.ForCoordination(new(endpoint, sourceHostToken));
+            using var sender = LedgerReadClient.ForCoordination(new(endpoint, senderToken), LedgerTestLimits.Unhurried);
+            using var recipient = LedgerReadClient.ForCoordination(new(endpoint, recipientToken), LedgerTestLimits.Unhurried);
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
+            using var sourceHost = LedgerReadClient.ForCoordination(new(endpoint, sourceHostToken), LedgerTestLimits.Unhurried);
             var hostConfig = Path.Combine(settings.DataDirectory, "host.json");
             var agentConfig = Path.Combine(settings.DataDirectory, "agent.json");
             var transcript = Path.Combine(settings.DataDirectory, Recipient + ".jsonl");
@@ -356,7 +356,7 @@ public sealed class CoordinationThreadMessageTests {
                 output.GetStringBuilder().Clear();
                 var input = JsonSerializer.Serialize(new { session_id = session, hook_event_name = name, file_path = file,
                     prompt, transcript_path = path, permission_mode = "default" });
-                return await LedgerInbox.RunAsync(agentConfig, new StringReader(input), output);
+                return await LedgerInbox.RunAsync(agentConfig, new StringReader(input), output, LedgerTestLimits.UnhurriedInbox);
             }
             var tools = new ThreadMessageTools(sender);
             Task<CoordinationThreadMessageStatus> Submit(bool apply) => tools.Send(Send.Id, Send.Project, Send.Machine, "claude",

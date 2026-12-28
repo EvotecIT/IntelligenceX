@@ -59,7 +59,7 @@ public sealed class CoordinationInboxFeedTests {
             File.WriteAllText(config, JsonSerializer.Serialize(settings, LedgerJson.Options));
             await using var local = await LocalCoordination.StartAsync(settings, CancellationToken.None);
             Assert.NotNull(local);
-            using var host = LedgerReadClient.ForCoordination(new(local.Endpoint, local.HostToken));
+            using var host = LedgerReadClient.ForCoordination(new(local.Endpoint, local.HostToken), LedgerTestLimits.Unhurried);
             await host.HostAsync(new(machine, "shared-boot", DateTimeOffset.UtcNow, ["reservation"]));
 
             // A paused ask's result isn't offered: its host would be refused on every attempt.
@@ -68,7 +68,7 @@ public sealed class CoordinationInboxFeedTests {
             // The agent's signal alone starts the turn that collects the result; nothing is claimed until that turn.
             using var resultTrigger = new StringWriter();
             Assert.Equal(2, await LedgerInbox.RunAsync(config, new StringReader(JsonSerializer.Serialize(new { session_id = desired,
-                hook_event_name = "FileChanged", file_path = LedgerInbox.WakeSignalPath(settings.StateDirectory, desired) })), resultTrigger));
+                hook_event_name = "FileChanged", file_path = LedgerInbox.WakeSignalPath(settings.StateDirectory, desired) })), resultTrigger, LedgerTestLimits.UnhurriedInbox));
             Assert.DoesNotContain("Local helper result", resultTrigger.ToString(), StringComparison.Ordinal);
             Assert.Single((await host.ResultsAsync(0, "claude", desired)).Items);
 
@@ -76,7 +76,7 @@ public sealed class CoordinationInboxFeedTests {
             var payload = JsonSerializer.Serialize(new { session_id = desired,
                 hook_event_name = "UserPromptSubmit", prompt = resultTrigger.ToString() });
             using var output = new StringWriter();
-            await LedgerInbox.RunAsync(config, new StringReader(payload), output);
+            await LedgerInbox.RunAsync(config, new StringReader(payload), output, LedgerTestLimits.UnhurriedInbox);
             Assert.Contains("Local helper result", output.ToString(), StringComparison.Ordinal);
             Assert.Contains("Local result notice", output.ToString(), StringComparison.Ordinal);
             Assert.Empty((await host.QuestionsAsync(0, "claude", desired)).Items);
@@ -86,16 +86,16 @@ public sealed class CoordinationInboxFeedTests {
             var stop = JsonSerializer.Serialize(new { session_id = desired, transcript_path = transcript, hook_event_name = "Stop" });
             File.WriteAllText(transcript, JsonSerializer.Serialize(new { type = "attachment", sessionId = desired, attachment =
                 new { type = "hook_additional_context", hookEvent = "UserPromptSubmit", content = new[] { context } } }) + "\n");
-            await LedgerInbox.RunAsync(config, new StringReader(stop), TextWriter.Null);
+            await LedgerInbox.RunAsync(config, new StringReader(stop), TextWriter.Null, LedgerTestLimits.UnhurriedInbox);
             Assert.Null((await host.RequestAsync(id)).Result?.ConsumedAtUtc);
             File.AppendAllText(transcript, JsonSerializer.Serialize(new { type = "assistant", sessionId = desired,
                 uuid = Guid.NewGuid(), requestId = "native" }) + "\n");
-            await LedgerInbox.RunAsync(config, new StringReader(stop), TextWriter.Null);
+            await LedgerInbox.RunAsync(config, new StringReader(stop), TextWriter.Null, LedgerTestLimits.UnhurriedInbox);
             var delivered = await host.RequestAsync(id);
             Assert.Equal("submitted", delivered.Result?.State);
             Assert.Equal("submitted", Assert.Single(delivered.Questions!).Delivery?.Stage);
             using var repeated = new StringWriter();
-            await LedgerInbox.RunAsync(config, new StringReader(payload), repeated);
+            await LedgerInbox.RunAsync(config, new StringReader(payload), repeated, LedgerTestLimits.UnhurriedInbox);
             Assert.Empty(repeated.ToString());
 
             using var stalledShared = new TcpListener(IPAddress.Loopback, 0);
@@ -106,27 +106,29 @@ public sealed class CoordinationInboxFeedTests {
             var wakePayload = JsonSerializer.Serialize(new { session_id = wakeSession, hook_event_name = "FileChanged",
                 file_path = LedgerInbox.WakeSignalPath(settings.StateDirectory, wakeSession) });
             using var trigger = new StringWriter();
-            Assert.Equal(2, await LedgerInbox.RunAsync(config, new StringReader(wakePayload), trigger));
+            Assert.Equal(2, await LedgerInbox.RunAsync(config, new StringReader(wakePayload), trigger, LedgerTestLimits.UnhurriedInbox));
             Assert.NotEmpty(trigger.ToString());
             Assert.Null(Assert.Single((await host.WakesAsync(sessionId: wakeSession)).Items).Delivery);
 
-            // A store that doesn't answer leaves a note for the agent; one that has nothing doesn't.
+            // A store that doesn't answer leaves a note for the agent; one that has nothing doesn't. Only the limits can end
+            // these two runs, so they are short.
+            var impatient = LedgerTestLimits.UnhurriedInbox with { Stores = TimeSpan.FromSeconds(1), Wakes = TimeSpan.FromSeconds(1) };
             var missed = LedgerInbox.MissedPickupPath(settings.StateDirectory, desired)!;
             Directory.CreateDirectory(Path.GetDirectoryName(missed)!);
             File.WriteAllText(LedgerInbox.WakeSignalPath(settings.StateDirectory, desired)!, "");
-            await LedgerInbox.RunAsync(config, new StringReader(payload), repeated);
+            await LedgerInbox.RunAsync(config, new StringReader(payload), repeated, impatient);
             Assert.True(File.Exists(missed));
             File.Delete(missed);
             // The same goes for the check that decides whether to start a turn at all.
             var probe = JsonSerializer.Serialize(new { session_id = desired, hook_event_name = "FileChanged",
                 file_path = LedgerInbox.WakeSignalPath(settings.StateDirectory, desired) });
-            Assert.Equal(0, await LedgerInbox.RunAsync(config, new StringReader(probe), repeated));
+            Assert.Equal(0, await LedgerInbox.RunAsync(config, new StringReader(probe), repeated, impatient));
             Assert.True(File.Exists(missed));
             File.Delete(missed);
             File.WriteAllText(settings.CoordinationConfig, JsonSerializer.Serialize(
                 new CoordinationClientSettings(local.Endpoint, local.HostToken), LedgerJson.Options));
-            await LedgerInbox.RunAsync(config, new StringReader(payload), repeated);
-            Assert.Equal(0, await LedgerInbox.RunAsync(config, new StringReader(probe), repeated));
+            await LedgerInbox.RunAsync(config, new StringReader(payload), repeated, LedgerTestLimits.UnhurriedInbox);
+            Assert.Equal(0, await LedgerInbox.RunAsync(config, new StringReader(probe), repeated, LedgerTestLimits.UnhurriedInbox));
             Assert.False(File.Exists(missed));
         } finally { await LedgerTestPaths.DeleteServedDirectoryAsync(path); }
     }
@@ -151,7 +153,7 @@ public sealed class CoordinationInboxFeedTests {
             InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["fixture"])]),
             Principals = [new("host", "host", hostToken, [], machine), new("client", "client", clientToken, [], machine)]
         }, async (endpoint, settings, token) => {
-            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken));
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken), LedgerTestLimits.Unhurried);
             var hostConfig = Path.Combine(settings.DataDirectory, "host.json");
             var agentConfig = Path.Combine(settings.DataDirectory, "agent.json");
             await File.WriteAllTextAsync(hostConfig, JsonSerializer.Serialize(new CoordinationClientSettings(endpoint, hostToken), LedgerJson.Options), token);
@@ -165,7 +167,7 @@ public sealed class CoordinationInboxFeedTests {
                 var payload = JsonSerializer.Serialize(new {
                     session_id = targetSession ?? session, hook_event_name = name, file_path = file, prompt, transcript_path = transcript
                 });
-                return await LedgerInbox.RunAsync(agentConfig, new StringReader(payload), output);
+                return await LedgerInbox.RunAsync(agentConfig, new StringReader(payload), output, LedgerTestLimits.UnhurriedInbox);
             }
             Assert.Equal(0, await Invoke("SessionStart"));
             using var enrollment = JsonDocument.Parse(output.ToString());
@@ -240,7 +242,7 @@ public sealed class CoordinationInboxFeedTests {
             Assert.Equal(0, await Invoke("Stop", transcript: transcript));
             Assert.Equal(delivered.Delivery, (await client.WakeStatusAsync(wakeId, token)).Delivery);
 
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
             var lateReceipt = await host.WakeDeliveryAsync("earlier-wake-1", new("earlier-attempt-1", "queued", "claude-hook-rewake"), token);
             Assert.Equal("claude-turn-" + earlierTurn, lateReceipt.Delivery?.EvidenceRef);
 
@@ -295,7 +297,7 @@ public sealed class CoordinationInboxFeedTests {
             InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["fixture"])]),
             Principals = [new("host", "host", hostToken, ["sample"], machine), new("client", "client", clientToken, ["sample"], machine)]
         }, async (endpoint, settings, token) => {
-            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken));
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken), LedgerTestLimits.Unhurried);
             var hostConfig = Path.Combine(settings.DataDirectory, "host.json");
             var agentConfig = Path.Combine(settings.DataDirectory, "agent.json");
             var transcript = Path.Combine(settings.DataDirectory, session + ".jsonl");
@@ -304,7 +306,7 @@ public sealed class CoordinationInboxFeedTests {
                 machineId = machine, coordinationConfig = hostConfig, stateDirectory = settings.DataDirectory
             }), token);
             var stop = JsonSerializer.Serialize(new { session_id = session, hook_event_name = "Stop", transcript_path = transcript });
-            async Task Confirm() => Assert.Equal(0, await LedgerInbox.RunAsync(agentConfig, new StringReader(stop), TextWriter.Null));
+            async Task Confirm() => Assert.Equal(0, await LedgerInbox.RunAsync(agentConfig, new StringReader(stop), TextWriter.Null, LedgerTestLimits.UnhurriedInbox));
             async Task<string> Status(string id) => (await client.ThreadMessageStatusAsync(id, token)).State;
             string Evidence(int order) => JsonSerializer.Serialize(new {
                 type = "attachment", sessionId = session, attachment = new {
@@ -354,7 +356,7 @@ public sealed class CoordinationInboxFeedTests {
             InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["reservation"])]),
             Principals = [new(machine + "-host", "host", hostToken, ["sample"], machine)]
         }, async (endpoint, settings, token) => {
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
             Assert.DoesNotContain((await host.ResultsAsync(token)).Items, item => item.RequestId == "notice-130");
             Assert.DoesNotContain((await host.QuestionsAsync(token)).Items, item => item.Question.RequestId == "notice-130");
             var result = Assert.Single((await host.ResultsAsync(0, "claude", "desired", token)).Items);
@@ -376,7 +378,7 @@ public sealed class CoordinationInboxFeedTests {
             await File.WriteAllTextAsync(agent, JsonSerializer.Serialize(new { machineId = machine,
                 coordinationConfig = centralConfig, stateDirectory = hook }), token);
             using var output = new StringWriter();
-            await LedgerInbox.RunAsync(agent, new StringReader("""{"session_id":"central-only","hook_event_name":"UserPromptSubmit"}"""), output);
+            await LedgerInbox.RunAsync(agent, new StringReader("""{"session_id":"central-only","hook_event_name":"UserPromptSubmit"}"""), output, LedgerTestLimits.UnhurriedInbox);
             Assert.Contains("Test notice", output.ToString(), StringComparison.Ordinal);
             Assert.Empty((await host.QuestionsAsync(0, "claude", "central-only", token)).Items);
         }, initialize: (_, state) => {

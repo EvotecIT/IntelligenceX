@@ -139,7 +139,7 @@ public sealed class LeaseApprovalTests : IDisposable {
             InitialPolicy = new(1, [new("synthetic-machine", 2, 2, 8, 8192, ["build"])]),
             Principals = [new("editor", "operator", operatorToken, []), new("requester", "client", requesterToken, ["sample"])]
         }, async (endpoint, settings, token) => {
-            using var leases = LedgerReadClient.ForLeases(new() { Endpoint = endpoint, ReadToken = settings.ReadToken, WriteToken = settings.WriteToken });
+            using var leases = LedgerReadClient.ForLeases(new() { Endpoint = endpoint, ReadToken = settings.ReadToken, WriteToken = settings.WriteToken }, LedgerTestLimits.Unhurried);
             var asked = await leases.AcquireLeaseAsync(new("test:synthetic-machine", "worker", "synthetic-machine", "long suite", 10800), token);
             Assert.Equal(("needs-approval", 3600), (asked.State, asked.MaximumTtlSeconds));
 
@@ -149,7 +149,7 @@ public sealed class LeaseApprovalTests : IDisposable {
                 using var denied = await http.GetAsync("api/coordination/v1/lease-approvals", token);
                 Assert.NotEqual(HttpStatusCode.OK, denied.StatusCode);
             }
-            using var editor = LedgerReadClient.ForCoordination(new(endpoint, operatorToken));
+            using var editor = LedgerReadClient.ForCoordination(new(endpoint, operatorToken), LedgerTestLimits.Unhurried);
             Assert.Equal(asked.Lease!.LeaseId, Assert.Single((await editor.PendingLeaseApprovalsAsync(token)).Pending).Lease.LeaseId);
             var approved = await editor.ApproveLeaseAsync(new(asked.Lease.LeaseId, true, 5400), token);
             Assert.Equal(("acquired", 5400), (approved.State, approved.Lease!.ApprovedTtlSeconds));

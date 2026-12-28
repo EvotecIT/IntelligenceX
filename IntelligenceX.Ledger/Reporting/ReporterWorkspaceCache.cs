@@ -12,6 +12,10 @@ internal sealed class ReporterWorkspaceCache {
     private readonly Dictionary<(string Provider, string Id, string Repo), (string[] Urls, bool Known)> _pullRequests = new();
     private readonly object _gate = new();
 
+    /// <summary>How long each Git read may take before its fact is reported as unknown.</summary>
+    internal TimeSpan GitTimeout { get; init; } = DefaultGitTimeout;
+    private static readonly TimeSpan DefaultGitTimeout = TimeSpan.FromSeconds(3);
+
     internal async Task RefreshAsync(IEnumerable<AgentSessionState> sessions, DateTimeOffset now, CancellationToken token, SessionPolicy? policy = null) {
         var paths = sessions.Where(s => s.Repository is not null && s.WorkingDirectory is not null &&
             (s.TurnOpen == true || s.LastActivityAtUtc >= now.AddDays(-1) || policy is not null && !s.IsArchived &&
@@ -55,27 +59,28 @@ internal sealed class ReporterWorkspaceCache {
             workspace?.FileCount, workspace?.Dirty, workspace?.Unpushed, workspace?.Commit);
     }
 
-    private static async Task<Workspace> ReadAsync(string path, DateTimeOffset now, CancellationToken token) {
+    private async Task<Workspace> ReadAsync(string path, DateTimeOffset now, CancellationToken token) {
+        Task<string?> Git(string directory, string[] arguments) => ScanGitAsync(directory, arguments, token, GitTimeout);
         if (MacVolumeScan.IsDirectory(path) is not { } exists) return new(now, null, null, null, false, null, "git-unavailable");
         if (!exists) return new(now, null, null, null, false, null, "workspace-missing");
-        var root = (await ScanGitAsync(path, ["rev-parse", "--show-toplevel"], token))?.Trim();
+        var root = (await Git(path, ["rev-parse", "--show-toplevel"]))?.Trim();
         if (string.IsNullOrEmpty(root)) return new(now, null, null, null, false, null, "git-unavailable");
-        var head = (await ScanGitAsync(root, ["rev-parse", "HEAD"], token))?.Trim();
-        var branch = (await ScanGitAsync(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], token))?.Trim();
-        var defaultBranch = (await ScanGitAsync(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], token))?.Trim();
+        var head = (await Git(root, ["rev-parse", "HEAD"]))?.Trim();
+        var branch = (await Git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]))?.Trim();
+        var defaultBranch = (await Git(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]))?.Trim();
         string? baseRef = null, baseCommit = null;
         foreach (var candidate in new[] { defaultBranch, "origin/main", "origin/master", "main", "master" }.Where(c => !string.IsNullOrWhiteSpace(c)).Distinct(StringComparer.Ordinal)) {
-            var commit = (await ScanGitAsync(root, ["merge-base", "HEAD", candidate!], token))?.Trim();
+            var commit = (await Git(root, ["merge-base", "HEAD", candidate!]))?.Trim();
             if (commit is { Length: 40 or 64 } && commit.All(Uri.IsHexDigit)) { baseRef = candidate; baseCommit = commit; break; }
         }
         if (baseCommit is null) return new(now, branch, root, null, false, null, "base-unknown");
-        var tracked = await ScanGitAsync(root, ["diff", "--no-ext-diff", "--name-only", "-z", baseCommit, "--"], token);
-        var untracked = await ScanGitAsync(root, ["ls-files", "--others", "--exclude-standard", "-z"], token);
+        var tracked = await Git(root, ["diff", "--no-ext-diff", "--name-only", "-z", baseCommit, "--"]);
+        var untracked = await Git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
         if (tracked is null || untracked is null) return new(now, branch, root, null, false, baseRef, "git-unavailable");
         var files = (tracked + untracked).Split('\0', StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        var status = await ScanGitAsync(root, ["status", "--porcelain", "-z", "--untracked-files=normal"], token);
-        var published = await ScanGitAsync(root, ["branch", "-r", "--contains", "HEAD", "--list", "origin/*"], token);
-        var currentHead = (await ScanGitAsync(root, ["rev-parse", "HEAD"], token))?.Trim();
+        var status = await Git(root, ["status", "--porcelain", "-z", "--untracked-files=normal"]);
+        var published = await Git(root, ["branch", "-r", "--contains", "HEAD", "--list", "origin/*"]);
+        var currentHead = (await Git(root, ["rev-parse", "HEAD"]))?.Trim();
         if (head is null || head != currentHead) return new(now, branch, root, null, false, baseRef, "git-unavailable");
         return new(now, branch, root, files.Take(20).ToArray(), files.Length > 20, baseRef, "observed", files.Length,
             status is null ? null : status.Length != 0, published is null ? null : string.IsNullOrWhiteSpace(published), head);
@@ -85,7 +90,7 @@ internal sealed class ReporterWorkspaceCache {
 
     internal static async Task<string?> ScanGitAsync(string directory, string[] arguments, CancellationToken token, TimeSpan? timeout = null) {
         token.ThrowIfCancellationRequested();
-        var limit = timeout ?? TimeSpan.FromSeconds(3);
+        var limit = timeout ?? DefaultGitTimeout;
         try {
             return await MacVolumeScan.ScanAsync(directory, () => RunBoundedAsync("git", directory,
                 GitArguments(directory, arguments), token, limit, false, backgroundScan: true), limit, token);
@@ -103,7 +108,7 @@ internal sealed class ReporterWorkspaceCache {
         CancellationToken token, TimeSpan? timeout, bool nonInteractive,
         Func<Process, CancellationToken, Task>? exchange = null, string? workingDirectory = null, bool backgroundScan = false) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(3));
+        deadline.CancelAfter(timeout ?? DefaultGitTimeout);
         using var process = new Process { StartInfo = new(executable) { WorkingDirectory = workingDirectory ?? (executable == "gh" ? directory : ""), UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = exchange is not null, RedirectStandardOutput = true, RedirectStandardError = true } };
         foreach (var key in new[] { "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",

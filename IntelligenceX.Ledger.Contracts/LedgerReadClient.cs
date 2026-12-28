@@ -18,9 +18,6 @@ public sealed partial class LedgerReadClient : IDisposable {
         return error;
     }
 
-    // A host that is off often drops connection attempts silently, so the connect step gets its own short limit and
-    // fails as unreachable instead of running into the whole request's timeout.
-    internal static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
     private readonly string _endpoint;
     private readonly string? _fallback;
     private readonly HttpClient _client;
@@ -30,22 +27,28 @@ public sealed partial class LedgerReadClient : IDisposable {
     // Image uploads and downloads move up to 8 MB, so they get their own client with a longer timeout; every other
     // request keeps the short one.
     private readonly HttpClient _transfers;
+    private readonly TimeSpan _requestLimit;
 
     /// <summary>Creates a reader for the explicitly configured local service.</summary>
-    public LedgerReadClient(LedgerClientSettings settings) {
+    public LedgerReadClient(LedgerClientSettings settings) : this(settings, LedgerTransportLimits.Default) { }
+
+    internal LedgerReadClient(LedgerClientSettings settings, LedgerTransportLimits limits) {
         settings.Validate();
         _endpoint = settings.Endpoint;
         _fallback = settings.Fallback;
-        _client = Create(settings, TimeSpan.FromSeconds(15), pooled: true);
-        _commands = Create(settings, TimeSpan.FromSeconds(15), pooled: false);
-        _transfers = Create(settings, TimeSpan.FromMinutes(2), pooled: false);
+        _requestLimit = limits.Request;
+        _client = Create(settings, limits.Request, pooled: true, limits: limits);
+        _commands = Create(settings, limits.Request, pooled: false, limits: limits);
+        _transfers = Create(settings, TimeSpan.FromMinutes(2), pooled: false, limits: limits);
     }
 
-    internal static HttpClient Create(LedgerClientSettings settings, TimeSpan timeout, bool pooled, bool checkCertificateLifetime = false) {
+    internal static HttpClient Create(LedgerClientSettings settings, TimeSpan timeout, bool pooled, bool checkCertificateLifetime = false,
+        LedgerTransportLimits? limits = null) {
+        limits ??= LedgerTransportLimits.Default;
         var endpoint = new Uri(settings.Endpoint);
         var alternateRoutes = settings.AlternateRoutes(endpoint);
         // Leave the outer TLS deadline room to distinguish a failed TCP connect from a request timeout.
-        var budget = alternateRoutes.Length == 0 ? ConnectTimeout : TimeSpan.FromSeconds(2);
+        var budget = alternateRoutes.Length == 0 ? limits.Connect : limits.RouteConnect;
         var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false,
             ConnectCallback = (context, token) => ConnectAsync(context, token, budget) };
         if (!pooled) handler.PooledConnectionIdleTimeout = TimeSpan.Zero;
@@ -58,16 +61,16 @@ public sealed partial class LedgerReadClient : IDisposable {
                         c.NotBefore.ToUniversalTime() <= DateTime.UtcNow && c.NotAfter.ToUniversalTime() > DateTime.UtcNow)
             };
         }
-        // SocketsHttpHandler bounds both TCP and TLS with its own cancellation source. Even three setup attempts
-        // leave time under the 15-second command deadline while the caller's cancellation remains independent.
-        if (alternateRoutes.Length > 0) handler.ConnectTimeout = TimeSpan.FromSeconds(3);
+        // SocketsHttpHandler bounds both TCP and TLS with its own cancellation source, so the caller's cancellation
+        // remains independent.
+        if (alternateRoutes.Length > 0) handler.ConnectTimeout = limits.RouteSetup;
         var transport = alternateRoutes.Length == 0 ? (HttpMessageHandler)handler : new LedgerRouteHandler(endpoint, alternateRoutes, handler);
         var client = new HttpClient(transport) { BaseAddress = endpoint, Timeout = timeout };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.ReadToken);
         return client;
     }
 
-    /// <summary>Opens the TCP connection within <see cref="ConnectTimeout"/>. Running out of time is reported as a socket
+    /// <summary>Opens the TCP connection within <paramref name="budget"/>. Running out of time is reported as a socket
     /// timeout, so it reads as a connect failure rather than as the request timing out after it was sent.</summary>
     private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token, TimeSpan budget) {
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
@@ -125,7 +128,7 @@ public sealed partial class LedgerReadClient : IDisposable {
     private async Task<T> GetAsync<T>(string route, JsonTypeInfo<T> type, CancellationToken token, bool acceptUnavailable = false,
         int maximumBytes = LedgerJson.MaximumResponseBytes, bool readRejection = false) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        deadline.CancelAfter(_requestLimit);
         try { return await ReadAsync(route, type, deadline.Token, acceptUnavailable, maximumBytes, readRejection).ConfigureAwait(false); }
         catch (OperationCanceledException error) when (!token.IsCancellationRequested && deadline.IsCancellationRequested) {
             throw new TaskCanceledException("Ledger read request timed out.", error, deadline.Token);

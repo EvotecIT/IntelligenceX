@@ -40,7 +40,7 @@ public sealed class LedgerHostingRegressionTests : IDisposable {
         await store.InitializeAsync();
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2030, 1, 1, 12, 0, 0, TimeSpan.Zero));
         using var worker = new ShadowReportWorker(store, new() { DataDirectory = _directory, ReadToken = new('r', 32), WriteToken = new('w', 32) }, clock);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var deadline = new CancellationTokenSource(LedgerTestLimits.Hang);
         var now = clock.GetUtcNow();
         var path = Path.Combine(_directory, "shadow", now.UtcDateTime.ToString("yyyy-MM-dd") + ".json");
         await store.IngestAsync([Heartbeat(now)], now);

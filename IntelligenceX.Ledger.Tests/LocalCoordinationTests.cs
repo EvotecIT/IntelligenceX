@@ -25,7 +25,6 @@ public sealed class LocalCoordinationTests {
     public async Task AsksForThisMachineUseTheLocalStoreWhileTheLedgerIsDownAndAreImportedOnce() {
         var hostToken = new string('h', 32);
         var sessionsToken = new string('s', 32);
-        // The deadline covers process startup and all of the outage and recovery requests.
         await CoordinationHttpTests.WithService(new() {
             InitialPolicy = Policy,
             Principals = [
@@ -42,11 +41,11 @@ public sealed class LocalCoordinationTests {
                 };
                 Directory.CreateDirectory(Path.GetDirectoryName(settings.CoordinationConfig)!);
                 LocalCoordination.Cache(settings, Policy, ["sample"]);
-                var route = LocalRoute.Load(settings.CoordinationConfig);
+                var route = LocalRoute.Load(settings.CoordinationConfig, null, limits: LedgerTestLimits.Unhurried);
                 Assert.Null(route.Current());
                 await using var local = await LocalCoordination.StartAsync(settings, token);
                 Assert.NotNull(local);
-                using var down = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{FreePort()}/", new string('t', 32)));
+                using var down = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)), LedgerTestLimits.Unhurried);
                 var asks = new AskTools(down, route);
                 var requests = new CoordinationTools(down, route);
 
@@ -62,18 +61,18 @@ public sealed class LocalCoordinationTests {
                 Assert.Equal("cancelled", (await requests.Cancel(work.Request.Id, new(0, "no-longer-needed"), apply: true)).State);
                 // With the Ledger answering (here: refusing this token), a follow-up of the local ask still goes to the local
                 // store, which judges it; the Ledger would leave the outcome uncertain.
-                using var refusing = LedgerReadClient.ForCoordination(new(endpoint, new string('x', 32)));
+                using var refusing = LedgerReadClient.ForCoordination(new(endpoint, new string('x', 32)), LedgerTestLimits.Unhurried);
                 var followUp = await Assert.ThrowsAsync<McpException>(() => AskAsync(new AskTools(refusing, route), null, null, continues: work.Request.Id));
                 Assert.Equal("rejected", Outcome(followUp));
                 await Task.Delay(TimeSpan.FromSeconds(1.5), token);
                 var pending = await AskAsync(asks, null, null); // a later command moves the finished request to the local archive
 
-                using var ledger = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+                using var ledger = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
                 // What the agent caches for its local store: this machine only.
                 Assert.Equal(["synthetic-machine"], (await ledger.HostPolicyAsync(token)).Machines.Select(m => m.Id));
                 Assert.Equal(1, await local!.ExportAsync(ledger, token));
                 Assert.Equal(0, await local.ExportAsync(ledger, token));
-                using var sessions = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken));
+                using var sessions = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken), LedgerTestLimits.Unhurried);
                 var imported = await sessions.RequestAsync(work.Request.Id, token);
                 Assert.Equal("cancelled", imported.Work.State);
                 // Its title and image came with it: a retry naming them matches the Ledger's copy, and the image reads there.
@@ -89,7 +88,7 @@ public sealed class LocalCoordinationTests {
                 await ledger.ImportAsync(new(JsonSerializer.SerializeToElement(legacy, LedgerJson.Options), null) { Title = "Local probe" }, token);
                 Assert.Equal(legacyId, (await AskAsync(new AskTools(sessions), legacyId, null, images: [image])).Request.Id);
                 Assert.Empty((await sessions.CoordinationStatusAsync("sample", token)).Items);
-                var combined = await new CoordinationTools(sessions, route).Status("sample", token);
+                var combined = await new CoordinationTools(sessions, route) { LocalStatusLimit = LedgerTestLimits.Hang }.Status("sample", token);
                 Assert.Equal("ledger+local", combined.Route);
                 var remaining = Assert.Single(combined.Items);
                 Assert.Equal(pending.Request.Id, remaining.Request.Id);
@@ -117,14 +116,14 @@ public sealed class LocalCoordinationTests {
                 // the Ledger never sees it.
                 await local.DisposeAsync();
                 Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(settings.CoordinationConfig)!, LocalCoordination.ClientFileName)));
-                var stopped = new AskTools(sessions, LocalRoute.Load(settings.CoordinationConfig));
+                var stopped = new AskTools(sessions, LocalRoute.Load(settings.CoordinationConfig, null, limits: LedgerTestLimits.Unhurried));
                 Assert.Equal("unreachable", Outcome(await Assert.ThrowsAsync<McpException>(() => AskAsync(stopped, pending.Request.Id, null))));
                 Assert.Equal(HttpStatusCode.NotFound, (await Assert.ThrowsAsync<HttpRequestException>(() =>
                     sessions.RequestAsync(pending.Request.Id, token))).StatusCode);
             } finally {
                 if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             }
-        }, timeout: TimeSpan.FromMinutes(1));
+        });
     }
 
     [Fact]
@@ -140,7 +139,7 @@ public sealed class LocalCoordinationTests {
                 StateDirectory = Path.Combine(service.DataDirectory, "agent"), WorkspaceRoot = Path.Combine(service.DataDirectory, "work"),
                 Capabilities = ["reservation"], LocalCoordinationPort = FreePort()
             };
-            using var ledger = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var ledger = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
             var ack = await ledger.HostAsync(new("synthetic-machine", "boot", DateTimeOffset.UtcNow, ["reservation"]), token);
             var alias = Assert.Single(ack.RepositoryAliases!);
             Assert.Equal(new("exampleorg/widget", "LegacyWidget"), alias);
@@ -149,8 +148,8 @@ public sealed class LocalCoordinationTests {
 
             await using var local = await LocalCoordination.StartAsync(settings, token);
             Assert.NotNull(local);
-            using var down = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{FreePort()}/", new string('t', 32)));
-            var asks = new AskTools(down, LocalRoute.Load(settings.CoordinationConfig));
+            using var down = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)), LedgerTestLimits.Unhurried);
+            var asks = new AskTools(down, LocalRoute.Load(settings.CoordinationConfig, null, limits: LedgerTestLimits.Unhurried));
             var work = await Ask(asks, "ExampleOrg/Widget", "codex");
             Assert.Equal("local", work.Route);
             Assert.Equal("LegacyWidget", work.Request.Checkpoint.Project);
@@ -207,8 +206,8 @@ public sealed class LocalCoordinationTests {
             LocalCoordination.CloseBootstrap(refused);
             Assert.Null(await LocalCoordination.StartAsync(refused, CancellationToken.None));
 
-            var route = LocalRoute.Load(settings.CoordinationConfig);
-            using var down = LedgerReadClient.ForCoordination(new($"http://127.0.0.1:{FreePort()}/", new string('t', 32)));
+            var route = LocalRoute.Load(settings.CoordinationConfig, null, limits: LedgerTestLimits.Unhurried);
+            using var down = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)), LedgerTestLimits.Unhurried);
             var asks = new AskTools(down, route);
             var local = await LocalCoordination.StartAsync(settings, CancellationToken.None);
             try {
@@ -328,8 +327,8 @@ public sealed class LocalCoordinationTests {
                 new("synthetic-machine-host", "host", hostToken, ["sample"], "synthetic-machine"),
                 new("synthetic-machine-sessions", "client", sessionsToken, ["sample"], "synthetic-machine")]
         }, async (endpoint, _, token) => {
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
-            using var client = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken));
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken), LedgerTestLimits.Unhurried);
             var local = Finished("finished-during-outage", "synthetic-machine");
             var accepted = local with { Work = local.Work with { State = "succeeded" } };
             await host.ImportAsync(new(JsonSerializer.SerializeToElement(accepted, LedgerJson.Options), null), token);
@@ -383,8 +382,8 @@ public sealed class LocalCoordinationTests {
             LocalCoordination.Cache(settings, Policy, ["sample"]);
             await using var local = await LocalCoordination.StartAsync(settings, CancellationToken.None);
             Assert.NotNull(local);
-            using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(Path.Combine(root, LocalCoordination.ClientFileName)));
-            using var hostRole = LedgerReadClient.ForCoordination(new(local.Endpoint, local.HostToken));
+            using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(Path.Combine(root, LocalCoordination.ClientFileName)), LedgerTestLimits.Unhurried);
+            using var hostRole = LedgerReadClient.ForCoordination(new(local.Endpoint, local.HostToken), LedgerTestLimits.Unhurried);
             var directory = DiscussionKeyStore.DirectoryFor(settings.CoordinationConfig);
             var id = Guid.NewGuid();
             var command = new DiscussionCommand("inbox", "", "codex", id.ToString("D"), DateTimeOffset.UtcNow);

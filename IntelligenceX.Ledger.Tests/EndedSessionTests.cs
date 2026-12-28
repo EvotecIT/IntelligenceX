@@ -208,6 +208,6 @@ public sealed class EndedSessionTests {
         ExpectedReporters = new() { ["synthetic-machine"] = ["synthetic-reporter"] }
     }) {
         // These tests are about the current view, however slow the computer is.
-        FreshViewWait = TimeSpan.FromMinutes(1)
+        FreshViewWait = Timeout.InfiniteTimeSpan
     };
 }

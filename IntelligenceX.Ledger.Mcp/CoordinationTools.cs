@@ -12,6 +12,9 @@ namespace IntelligenceX.Ledger.Mcp;
 public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? localRoute = null) {
     private readonly LocalRoute _local = localRoute ?? LocalRoute.None;
 
+    /// <summary>How long a status that the Ledger already answered waits for this machine's local store.</summary>
+    internal TimeSpan LocalStatusLimit { get; init; } = TimeSpan.FromSeconds(2);
+
     /// <summary>The client for one request: this machine's local store when it holds the request, otherwise the Ledger.</summary>
     private Task<LedgerReadClient> For(string requestId, CancellationToken token) => _local.ClientForAsync(requestId, client, token);
 
@@ -69,7 +72,7 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
         }
         if (_local.Current() is not { } local) return central;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        deadline.CancelAfter(LocalStatusLimit);
         try {
             var nearby = await local.Client.CoordinationStatusAsync(project, deadline.Token).ConfigureAwait(false);
             return MergeSummary(central, nearby);

@@ -52,7 +52,7 @@ public sealed class LedgerSessionObservationHttpTests {
             Assert.Equal("watcher", evidence.GetProperty("source").GetString());
             Assert.Equal("synthetic-parser", evidence.GetProperty("sourceVersion").GetString());
             Assert.Equal(observedAt, evidence.GetProperty("observedAtUtc").GetDateTimeOffset());
-            using var reader = new LedgerReadClient(new() { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new() { Endpoint = endpoint, ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             var status = await reader.SessionStatusAsync(sessionId.ToString(), token);
             Assert.Equal("found", status.State);
             Assert.Equal(sessionId.ToString(), status.Id);
