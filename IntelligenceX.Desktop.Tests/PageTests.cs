@@ -82,6 +82,14 @@ public sealed class PageTests : IDisposable {
         Directory.CreateDirectory(Path.Combine(file + ".unreadable", "in the way"));
         await Run(() => Scan([]));
         Assert.Equal("{ cut off", File.ReadAllText(file));
+
+        // Once it can be read again, it joins what was read meanwhile.
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var recovered = await Run(() => {
+            File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new UsageHistory([new(today, "Codex", "b", 9, 0, 0, 0)])));
+            return Scan([new("1", "claude", "test", "root", DateTimeOffset.UtcNow) { Model = "a", TotalTokens = 5 }]);
+        });
+        Assert.Equal([("Claude", 5L), ("Codex", 9L)], recovered[1].Slices.Select(slice => (slice.Provider, slice.Tokens)).Order());
     }
 
     private static UsagePage Usage(DeskPart part, bool off = false) {

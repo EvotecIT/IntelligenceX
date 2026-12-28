@@ -22,7 +22,7 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
             try {
                 var before = known;
                 var snapshot = await scan(new Steps(text => Report(before with { Reading = text }), _time), token).ConfigureAwait(false);
-                if (!_maySave && Load() is var saved && _maySave) known = saved;
+                if (!_maySave && Load() is var saved && _maySave) known = known with { Slices = Most(saved.Slices.Concat(known.Slices)) };
                 known = Combine(known, snapshot, _time.GetUtcNow());
                 if (_maySave) Save(known);
             } catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException)) {
@@ -46,27 +46,32 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
             }).Where(slice => slice.Tokens > 0 || slice.Cost > 0).ToList();
         var failed = snapshot.Errors.Select(error => Providers.Name(error.Split(':')[0].Trim())).Distinct().Order(StringComparer.Ordinal).ToArray();
         var partial = snapshot.Health?.IsPartialScan == true;
-        slices = [.. slices.Concat(known.Slices.Where(old => old.Day >= first).Except(slices)).GroupBy(slice => (slice.Day, slice.Provider, slice.Model)).Select(group => {
-            // More tokens can still cost less: the read may hold other calls than the ones known.
-            var dearest = group.MaxBy(slice => slice.Cost)!;
-            return group.MaxBy(slice => slice.Tokens)! with { Cost = dearest.Cost, Estimated = dearest.Estimated };
-        })];
         foreach (var error in snapshot.Errors) DeskLog.Write("Usage: " + error);
-        return new(slices.OrderBy(slice => slice.Day).ToArray()) {
+        return new(Most(slices.Concat(known.Slices.Where(old => old.Day >= first)))) {
             ReadAtUtc = partial ? known.ReadAtUtc : now,
             Problem = failed.Length > 0 ? "Some logs couldn't be read: " + string.Join(", ", failed) + ". Their usage may be out of date."
                 : partial ? "Only the newest logs could be read, so some usage may be missing." : null
         };
     }
 
+    /// <summary>The most that was read for each day and model.</summary>
+    private static UsageSlice[] Most(IEnumerable<UsageSlice> slices) => [.. slices.GroupBy(slice => (slice.Day, slice.Provider, slice.Model)).Select(group => {
+        // More tokens can still cost less: one read may hold other calls than another.
+        var dearest = group.MaxBy(slice => slice.Cost)!;
+        return group.MaxBy(slice => slice.Tokens)! with { Cost = dearest.Cost, Estimated = dearest.Estimated };
+    }).OrderBy(slice => slice.Day)];
+
     private static long Tokens(UsageEventRecord item) => item.TotalTokens ?? (item.InputTokens ?? 0) + (item.OutputTokens ?? 0);
 
     private UsageHistory Load() {
         _maySave = false;
         try {
-            var saved = File.Exists(file) ? JsonSerializer.Deserialize<UsageHistory>(File.ReadAllText(file)) : null;
+            // File.Exists also says no when the folder can't be reached, so the read itself tells.
+            var saved = JsonSerializer.Deserialize<UsageHistory>(File.ReadAllText(file));
             _maySave = true;
             if (saved is { Slices: not null }) return saved;
+        } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) {
+            _maySave = true;
         } catch (JsonException error) {
             DeskLog.Write("Saved usage is damaged: " + error.Message);
             try { File.Move(file, file + ".unreadable", overwrite: true); _maySave = true; } catch (Exception move) when (move is IOException or UnauthorizedAccessException) { DeskLog.Write("It couldn't be set aside: " + move.Message); }
