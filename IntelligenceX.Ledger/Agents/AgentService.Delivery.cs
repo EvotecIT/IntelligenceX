@@ -108,12 +108,12 @@ internal sealed partial class AgentService {
             return;
         }
         foreach (var group in pending.Where(wake => wake.MachineId == _machineId && wake.Provider == "codex" &&
-            wake.Delivery is not null).GroupBy(wake => (wake.SessionId, Addressed: wake.Message is not null))) {
+            wake.Delivery is not null).GroupBy(wake => wake.SessionId)) {
             stop.ThrowIfCancellationRequested();
             try {
                 static DateTimeOffset? Since(CoordinationWake wake) => wake.Delivery!.AtUtc ?? wake.DueAtUtc;
                 if (group.Min(Since) is not { } earliest) continue;
-                var turns = await _codex.ReadTurnsAsync(group.Key.SessionId, earliest, stop, group.Key.Addressed).ConfigureAwait(false);
+                var turns = await _codex.ReadTurnsAsync(group.Key, earliest, stop).ConfigureAwait(false);
                 foreach (var wake in group) {
                     var receipt = wake.Delivery!;
                     var since = Since(wake);
@@ -126,7 +126,7 @@ internal sealed partial class AgentService {
                 }
             } catch (Exception error) when (error is IOException or TimeoutException or HttpRequestException or
                 System.ComponentModel.Win32Exception or System.Net.WebSockets.WebSocketException) {
-                Log("wake-pickup-read-held", group.Key.SessionId + " " + error.GetType().Name);
+                Log("wake-pickup-read-held", group.Key + " " + error.GetType().Name);
             }
         }
     }

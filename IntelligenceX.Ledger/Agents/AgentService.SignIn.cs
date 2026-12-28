@@ -242,6 +242,13 @@ internal sealed partial class AgentService {
     /// <summary>Exit code 0 is signed in and any other finished exit signed out; a check that didn't finish is "unknown".</summary>
     internal static string CodexStatus(int? code) => code switch { null => "unknown", 0 => "signed-in", _ => "signed-out" };
 
+    internal static async Task CheckRemoteQueueCliAsync(string executable, CancellationToken token) {
+        var help = await RunAsync(executable, ["queue", "--help"], token).ConfigureAwait(false);
+        var options = help.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (help.Code != 0 || !options.Contains("--remote") || !options.Contains("--resume"))
+            throw new IOException("A shared Codex server requires a CLI with queue --remote and --resume.");
+    }
+
     /// <summary>Runs a CLI for at most 30 seconds. Code is null when it didn't finish in time; Missing when it isn't installed.</summary>
     private static async Task<(int? Code, string Output, bool Missing)> RunAsync(string executable, string[] arguments, CancellationToken stop) {
         try {

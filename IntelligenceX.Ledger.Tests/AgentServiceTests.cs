@@ -348,6 +348,11 @@ public sealed class AgentServiceTests {
     [InlineData("Error: the remote app server does not support thread/queue/add; update or restart the remote app server")]
     public void OnlyProvenRemoteQueueRejectionsAreRetryable(string error) {
         Assert.Throws<IOException>(() => CodexRunner.ClassifyQueue(1, error, true, remote: true));
+        const string startup = "WARNING: failed to clean up stale arg0 temp dirs: temp\n" +
+            "WARNING: proceeding, even though we could not create PATH aliases: temp\r\n";
+        Assert.Throws<IOException>(() => CodexRunner.ClassifyQueue(1, startup + error, true, remote: true));
+        Assert.Equal(CodexRunner.QueueOutcome.Failed, CodexRunner.ClassifyQueue(1,
+            "Warning: message was queued, but could not resume thread\n" + error, true, remote: true));
         Assert.Equal(CodexRunner.QueueOutcome.Failed, CodexRunner.ClassifyQueue(1, error, true));
         Assert.Equal(CodexRunner.QueueOutcome.Failed, CodexRunner.ClassifyQueue(1, "lost acknowledgement: " + error, true, remote: true));
         Assert.Equal(CodexRunner.QueueOutcome.Parked, CodexRunner.ClassifyQueue(0,

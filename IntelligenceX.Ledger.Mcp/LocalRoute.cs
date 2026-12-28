@@ -79,8 +79,7 @@ public sealed class LocalRoute {
                     // Legacy relative paths depend on the launching directory. Verify the agent's own
                     // config marker before relying on an empty job list from that location.
                     using var marker = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(state, "agent-process.json")));
-                    if (!marker.RootElement.TryGetProperty("config", out var source) || !string.Equals(source.GetString(),
-                        Path.GetFullPath(config), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    if (!CurrentAgent(marker.RootElement, config))
                         throw new InvalidDataException("Cannot locate the configured agent state directory.");
                 }
             }
@@ -90,6 +89,18 @@ public sealed class LocalRoute {
             or InvalidOperationException or InvalidDataException or ArgumentException) {
             throw new ModelContextProtocol.McpException("Cannot verify the Claude inbox owner.", error);
         }
+    }
+
+    private static bool CurrentAgent(System.Text.Json.JsonElement marker, string config) {
+        if (!marker.TryGetProperty("config", out var source) || !string.Equals(source.GetString(), Path.GetFullPath(config),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
+            !marker.TryGetProperty("pid", out var id) || !id.TryGetInt32(out var pid) || pid <= 0 ||
+            !marker.TryGetProperty("startedAtUtc", out var timestamp) || !timestamp.TryGetDateTimeOffset(out var started)) return false;
+        try {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            return !process.HasExited && process.StartTime.ToUniversalTime() == started.UtcDateTime;
+        } catch (Exception error) when (error is ArgumentException or InvalidOperationException or
+            System.ComponentModel.Win32Exception or NotSupportedException) { return false; }
     }
 
     /// <summary>The local store as the client file describes it now, or null while there is none.</summary>

@@ -345,22 +345,24 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
 
     /// <summary>Reads the thread's latest turns, back to the one running at <paramref name="since"/>, without resuming or
     /// taking ownership of the thread.</summary>
-    internal async Task<JsonElement> ReadTurnsAsync(string threadId, DateTimeOffset since, CancellationToken token, bool addressed = false) {
-        // Addressed messages are delivered through an isolated client, independently of helper availability.
-        await using var server = addressed ? await CodexAppServer.OpenPrivateAsync(Executable, token).ConfigureAwait(false)
+    internal async Task<JsonElement> ReadTurnsAsync(string threadId, DateTimeOffset since, CancellationToken token) {
+        // Confirmation only reads persisted turns in the same Codex home. Keep receipt collection
+        // independent of a required helper endpoint, including during an outage after queue acceptance.
+        await using var server = CodexAppServer.RequiredSocket(controlSocket) is not null
+            ? await CodexAppServer.OpenPrivateAsync(Executable, token).ConfigureAwait(false)
             : await OpenAsync(token).ConfigureAwait(false);
         // The pickup match allows this much clock skew for receipts without the sender's own time.
         var from = since.AddSeconds(-LegacyClockSkewSeconds);
-        var read = _turnReads.GetValueOrDefault((threadId, addressed));
+        var read = _turnReads.GetValueOrDefault(threadId);
         // A finished turn takes no more input, so a later check of the same chat only reads what is new. A turn still
         // running in the app reads as interrupted from here, so interrupted ones are read again.
         var turns = await RecentTurnsAsync(server.CallAsync, threadId, from, token,
             read.Since <= from.ToUnixTimeSeconds() ? read.Turns : null).ConfigureAwait(false);
-        _turnReads[(threadId, addressed)] = (from.ToUnixTimeSeconds(), turns);
+        _turnReads[threadId] = (from.ToUnixTimeSeconds(), turns);
         return turns;
     }
 
-    private readonly ConcurrentDictionary<(string Thread, bool Addressed), (long Since, JsonElement? Turns)> _turnReads = new();
+    private readonly ConcurrentDictionary<string, (long Since, JsonElement? Turns)> _turnReads = new();
 
     private const long LegacyClockSkewSeconds = 5 * 60;
 
@@ -869,9 +871,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             throw new IOException("The Codex CLI does not support a remote queue.");
         // Only the CLI's top-level connection and method rejections prove that queue/add did not run.
         // Never retry on a nested transport error, a lost acknowledgement or a post-queue resume warning.
-        if (remote && exitCode == 1 &&
-            (stderr.StartsWith("Error: failed to connect to remote app server:", StringComparison.Ordinal) ||
-             stderr.StartsWith("Error: the remote app server does not support thread/queue/add;", StringComparison.Ordinal)))
+        if (remote && exitCode == 1 && RemoteQueueRejected(stderr))
             throw new IOException("The shared Codex queue is unavailable.");
         if (exitCode == 2 && askedToResume && stderr.Contains("unexpected argument '--resume'", StringComparison.Ordinal)) return QueueOutcome.ResumeUnsupported;
         if (exitCode != 0) return QueueOutcome.Failed;
@@ -879,6 +879,17 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         if (!stderr.Contains("could not resume thread", StringComparison.OrdinalIgnoreCase)) return QueueOutcome.Resumed;
         // The resume was refused because a client already holds the thread: that client takes the queued message next.
         return stderr.Contains("active writer", StringComparison.OrdinalIgnoreCase) ? QueueOutcome.HolderOwned : QueueOutcome.Parked;
+    }
+
+    private static bool RemoteQueueRejected(string stderr) {
+        using var lines = new StringReader(stderr);
+        while (lines.ReadLine() is { } line) {
+            if (line.Length == 0 || line.StartsWith("WARNING: proceeding, even though we could not create PATH aliases:", StringComparison.Ordinal) ||
+                line.StartsWith("WARNING: failed to clean up stale arg0 temp dirs:", StringComparison.Ordinal)) continue;
+            return line.StartsWith("Error: failed to connect to remote app server:", StringComparison.Ordinal) ||
+                line.StartsWith("Error: the remote app server does not support thread/queue/add;", StringComparison.Ordinal);
+        }
+        return false;
     }
 
     private async Task<QueueOutcome> QueueAsync(string threadId, string text, bool requireResume, CancellationToken token, string? remote = null) {

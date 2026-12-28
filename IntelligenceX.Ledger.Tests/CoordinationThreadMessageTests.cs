@@ -63,7 +63,12 @@ public sealed class CoordinationThreadMessageTests {
             var marker = Path.Combine(state, "agent-process.json");
             File.WriteAllText(marker, JsonSerializer.Serialize(new { config = "different.json" }));
             Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", Sender)));
-            File.WriteAllText(marker, JsonSerializer.Serialize(new { config }));
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            var pid = self.Id;
+            var startedAtUtc = self.StartTime.ToUniversalTime();
+            File.WriteAllText(marker, JsonSerializer.Serialize(new { config, pid, startedAtUtc = startedAtUtc.AddMinutes(-1) }));
+            Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", Sender)));
+            File.WriteAllText(marker, JsonSerializer.Serialize(new { config, pid, startedAtUtc }));
             route.RequireDistinctInbox(("claude", Sender));
             var job = Directory.CreateDirectory(Path.Combine(ClaudeAppJobs.Root(state), "job", "turn")).FullName;
             Assert.True(ClaudeAppJobs.TryClaim(job, Sender));

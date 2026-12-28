@@ -297,7 +297,11 @@ with the same required address when the thread is busy.
 
 Run `IntelligenceX.Ledger agent-check --config <agent.json>` before restarting the agent.
 Look for `codex.available` and `codex.transport` (`shared-socket` or `private-stdio`).
-A shared connection only establishes that the server answered. For live sidebar updates,
+For a required socket the check also verifies the CLI queue options and, when there is a
+thread to inspect, reads its queue. It leaves `queueWrite` unverified because adding test
+input would change a real conversation. Verify a busy-thread wake on a test thread before
+relying on queued delivery. Confirmation reads persisted history in the same Codex home
+even if the shared server goes offline. For live sidebar updates,
 Desktop must also connect to that same server. An app using private stdio has no address
 that Ledger can join. Starting a separate server does not connect Desktop to it.
 
@@ -324,7 +328,7 @@ with the job result or wait. Ledger refuses new wakes, messages, replies and PR 
 inbox becomes available again when all its jobs have answered or confirmed they stopped.
 A Claude launcher that supplies no session ID must wait for all active jobs on the machine.
 Use an absolute `stateDirectory` in `agent.json`. With a legacy relative path the MCP server
-must find the matching `agent-process.json` in that directory to verify ownership.
+must verify a matching live process using `agent-process.json` in that directory.
 
 The service no longer opens a sign-in window for Claude. The command line's sign-in state is still shown.
 
