@@ -11,6 +11,8 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
     /// <summary>Days kept, which is also the longest range the page offers.</summary>
     public const int Days = 90;
     private readonly TimeProvider _time = time ?? TimeProvider.System;
+    /// <summary>False while there is a saved file that couldn't be read or set aside, which a save would write over.</summary>
+    private bool _maySave;
 
     public async Task RunAsync(Action<DeskPart> report, CancellationToken token) {
         var known = Load();
@@ -20,8 +22,9 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
             try {
                 var before = known;
                 var snapshot = await scan(new Steps(text => Report(before with { Reading = text }), _time), token).ConfigureAwait(false);
+                if (!_maySave && Load() is var saved && _maySave) known = saved;
                 known = Combine(known, snapshot, _time.GetUtcNow());
-                Save(known);
+                if (_maySave) Save(known);
             } catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException)) {
                 DeskLog.Write("Usage not read: " + error.Message);
                 known = known with { Problem = "The logs couldn't be read." + (known.ReadAtUtc is null ? " IntelligenceX tries again in a few minutes." : " The last known usage is shown.") };
@@ -31,8 +34,8 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
         }
     }
 
-    /// <summary>Adds the events up by local day. Days before a provider's first log keep what was known, because logs get
-    /// deleted or can't be read, and a read of only the newest logs never makes a day smaller.</summary>
+    /// <summary>Adds the events up by local day. A read never makes a day smaller: logs get deleted, a folder can be
+    /// away, and sometimes only the newest logs are read.</summary>
     internal static UsageHistory Combine(UsageHistory known, UsageTelemetrySnapshot snapshot, DateTimeOffset now) {
         var first = DateOnly.FromDateTime(now.ToLocalTime().DateTime).AddDays(1 - Days);
         var slices = snapshot.RawEvents.GroupBy(item => (Day: DateOnly.FromDateTime(item.TimestampUtc.ToLocalTime().DateTime), item.ProviderId, Model: item.Model is { Length: > 0 } model ? model : "unknown model"))
@@ -42,10 +45,8 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
                 return new UsageSlice(group.Key.Day, Providers.Name(group.Key.ProviderId), group.Key.Model, group.Sum(Tokens), cost.TotalCostUsd, cost.EstimatedFallbackCostUsd, cost.UncoveredTokens);
             }).Where(slice => slice.Tokens > 0 || slice.Cost > 0).ToList();
         var failed = snapshot.Errors.Select(error => Providers.Name(error.Split(':')[0].Trim())).Distinct().Order(StringComparer.Ordinal).ToArray();
-        var starts = slices.GroupBy(slice => slice.Provider).ToDictionary(group => group.Key, group => group.Min(slice => slice.Day));
-        slices.AddRange(known.Slices.Where(old => old.Day >= first && !(starts.TryGetValue(old.Provider, out var start) && old.Day >= start)));
         var partial = snapshot.Health?.IsPartialScan == true;
-        if (partial) slices = [.. slices.Concat(known.Slices.Where(old => old.Day >= first).Except(slices)).GroupBy(slice => (slice.Day, slice.Provider, slice.Model)).Select(group => {
+        slices = [.. slices.Concat(known.Slices.Where(old => old.Day >= first).Except(slices)).GroupBy(slice => (slice.Day, slice.Provider, slice.Model)).Select(group => {
             // More tokens can still cost less: the read may hold other calls than the ones known.
             var dearest = group.MaxBy(slice => slice.Cost)!;
             return group.MaxBy(slice => slice.Tokens)! with { Cost = dearest.Cost, Estimated = dearest.Estimated };
@@ -61,13 +62,15 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
     private static long Tokens(UsageEventRecord item) => item.TotalTokens ?? (item.InputTokens ?? 0) + (item.OutputTokens ?? 0);
 
     private UsageHistory Load() {
+        _maySave = false;
         try {
-            if (File.Exists(file) && JsonSerializer.Deserialize<UsageHistory>(File.ReadAllText(file)) is { Slices: not null } saved) return saved;
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) {
-            DeskLog.Write("Saved usage not read: " + error.Message);
-            // The next save would write over it.
-            try { File.Move(file, file + ".unreadable", overwrite: true); } catch (Exception move) when (move is IOException or UnauthorizedAccessException) { }
-        }
+            var saved = File.Exists(file) ? JsonSerializer.Deserialize<UsageHistory>(File.ReadAllText(file)) : null;
+            _maySave = true;
+            if (saved is { Slices: not null }) return saved;
+        } catch (JsonException error) {
+            DeskLog.Write("Saved usage is damaged: " + error.Message);
+            try { File.Move(file, file + ".unreadable", overwrite: true); _maySave = true; } catch (Exception move) when (move is IOException or UnauthorizedAccessException) { DeskLog.Write("It couldn't be set aside: " + move.Message); }
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { DeskLog.Write("Saved usage not read: " + error.Message); }
         return new([]);
     }
 

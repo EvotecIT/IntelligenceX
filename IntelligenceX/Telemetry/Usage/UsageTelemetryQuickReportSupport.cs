@@ -118,7 +118,7 @@ internal static class UsageTelemetryQuickReportSupport {
                 total += most.Total - known.Total;
                 seen[key] = most;
             }
-            if (total == 0) {
+            if (total == 0 && input == 0 && cached == 0 && output == 0 && reasoning == 0) {
                 continue;
             }
 

@@ -31,7 +31,7 @@ public sealed class PageTests : IDisposable {
         Assert.Null(before.Problem);
 
         var after = UsageSource.Combine(before, Scan([Event("claude", "a", 0, 200)], "codex: scan failed - locked"), Now);
-        // A day older than the first log left was read before that log was deleted.
+        // The day whose log is gone keeps what was read before.
         Assert.Equal([("Claude", 7L), ("Claude", 200L), ("Codex", 30L)], after.Slices.Select(slice => (slice.Provider, slice.Tokens)).Order());
         Assert.Contains("Codex", after.Problem);
     }
@@ -75,6 +75,13 @@ public sealed class PageTests : IDisposable {
         File.WriteAllText(file, "{ cut off");
         Assert.Empty((await Run(() => Scan([])))[0].Slices);
         Assert.Equal("{ cut off", File.ReadAllText(file + ".unreadable"));
+
+        // One that can't even be set aside is never written over.
+        File.WriteAllText(file, "{ cut off");
+        File.Delete(file + ".unreadable");
+        Directory.CreateDirectory(Path.Combine(file + ".unreadable", "in the way"));
+        await Run(() => Scan([]));
+        Assert.Equal("{ cut off", File.ReadAllText(file));
     }
 
     private static UsagePage Usage(DeskPart part, bool off = false) {

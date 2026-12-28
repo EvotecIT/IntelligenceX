@@ -7,7 +7,7 @@ using Xunit;
 
 namespace IntelligenceX.UnitTests;
 
-public sealed class ClaudeQuickReportTests {
+public sealed class LocalLogQuickReportTests {
     [Fact]
     public async Task SessionsOfOneDay_AddUp_AndKeepTheirTimes() {
         var folder = Directory.CreateTempSubdirectory("ix-claude-").FullName;
@@ -30,6 +30,25 @@ public sealed class ClaudeQuickReportTests {
                 Assert.Equal(new[] { (7, 45L), (8, 30L) }, result.RawEvents.GroupBy(item => item.TimestampUtc.Hour).Select(hour => (hour.Key, hour.Sum(item => item.TotalTokens!.Value))).OrderBy(hour => hour.Key));
                 Assert.Equal(75, Assert.Single(result.Events).TotalTokens);
             }
+        } finally {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CopiedLmStudioChat_CountsOnce() {
+        var folder = Directory.CreateTempSubdirectory("ix-lmstudio-").FullName;
+        try {
+            static string Step(string id) => "{\"stepIdentifier\":\"" + id + "\",\"genInfo\":{\"identifier\":\"test\",\"stats\":{\"promptTokensCount\":10,\"predictedTokensCount\":5,\"totalTokensCount\":15}}}";
+            static string Chat(params string[] steps) =>
+                "{\"messages\":[{\"currentlySelected\":0,\"versions\":[{\"role\":\"assistant\",\"steps\":[" + string.Join(",", steps) + "]}]}]}";
+            var chats = Directory.CreateDirectory(Path.Combine(folder, "conversations")).FullName;
+            File.WriteAllText(Path.Combine(chats, "one.conversation.json"), Chat(Step("1772608817846-0.1")));
+            File.WriteAllText(Path.Combine(chats, "two.conversation.json"), Chat(Step("1772608817846-0.1"), Step("1772608818000-0.2")));
+
+            var result = await new UsageTelemetryQuickReportScanner().ScanAsync(new[] { new SourceRootRecord("root", "lmstudio", UsageSourceKind.LocalLogs, folder) });
+
+            Assert.Equal(30, result.RawEvents.Sum(item => item.TotalTokens!.Value));
         } finally {
             Directory.Delete(folder, recursive: true);
         }

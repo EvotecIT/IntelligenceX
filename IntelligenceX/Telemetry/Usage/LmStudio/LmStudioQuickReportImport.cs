@@ -41,7 +41,10 @@ internal static class LmStudioQuickReportImport {
                 outputTokens: record.OutputTokens ?? 0L,
                 reasoningTokens: record.ReasoningTokens ?? 0L,
                 totalTokens: record.TotalTokens ?? 0L,
-                identity: record.EventId);
+                // A step's own id starts with its time. Without one, it can only be told apart by where it is.
+                identity: LmStudioConversationImportSupport.TryParseStepTimestampUtc(record.ResponseId ?? string.Empty, out _)
+                    ? record.ResponseId + "|" + record.RawHash
+                    : record.EventId);
         }
 
         return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId, filePath);
