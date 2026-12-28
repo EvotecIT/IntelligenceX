@@ -62,7 +62,7 @@
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
               </StackPanel>
-              <dfx:MarkdownView Text="{Binding Answer}" IsVisible="{Binding HasAnswer}" Open="{Binding $parent[views:ChatView].Links}" />
+              <dfx:MarkdownView CodeControls="{x:Static views:ChatView.Diagrams}" TableCommands="{Binding $parent[views:ChatView].Tables}" Text="{Binding Answer}" IsVisible="{Binding HasAnswer}" Open="{Binding $parent[views:ChatView].Links}" />
               <TextBlock Classes="caption" Text="Stopped" IsVisible="{Binding IsStopped}" />
               <Border Classes="card" Padding="20,16" IsVisible="{Binding HasError}">
                 <StackPanel Spacing="4">

@@ -5,13 +5,22 @@ namespace IntelligenceX.Desktop.Chat;
 
 /// <summary>A whole chat as a document someone can keep, print or send.</summary>
 internal static class ChatExport {
-    /// <summary>Word when the name ends in .docx, Markdown otherwise. A file that is there stays as it was when this fails.</summary>
-    public static Task SaveAsync(SavedChat chat, string path) => Task.Run(() => {
+    /// <summary>Word when the name ends in .docx, Markdown otherwise.</summary>
+    public static Task SaveAsync(SavedChat chat, string path) => WriteAsync(path, draft => {
         var markdown = Markdown(chat);
+        if (Path.GetExtension(path).Equals(".docx", StringComparison.OrdinalIgnoreCase)) OfficeImoArtifactWriter.WriteDocxTranscript(chat.Title, markdown, draft);
+        else File.WriteAllText(draft, markdown);
+    });
+
+    /// <summary>A table from an answer as an Excel workbook.</summary>
+    public static Task SaveTableAsync(string title, IReadOnlyList<string> headers, IReadOnlyList<IReadOnlyList<string>> rows, string path) =>
+        WriteAsync(path, draft => OfficeImoArtifactWriter.WriteXlsx(title, [[.. headers], .. rows.Select(row => row.ToArray())], draft));
+
+    /// <summary>Writes beside the file first, so one that is there stays as it was when this fails.</summary>
+    private static Task WriteAsync(string path, Action<string> write) => Task.Run(() => {
         var draft = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "." + Guid.NewGuid().ToString("N") + Path.GetExtension(path));
         try {
-            if (Path.GetExtension(path).Equals(".docx", StringComparison.OrdinalIgnoreCase)) OfficeImoArtifactWriter.WriteDocxTranscript(chat.Title, markdown, draft);
-            else File.WriteAllText(draft, markdown);
+            write(draft);
             File.Move(draft, path, overwrite: true);
         } finally { File.Delete(draft); }
     });

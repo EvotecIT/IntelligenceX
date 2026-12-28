@@ -6,8 +6,12 @@ using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DesktopForgeX;
+using DesktopForgeX.Diagrams;
+using DesktopForgeX.Markdown;
 using DesktopForgeX.Shell;
 using DesktopForgeX.Theming;
+using IntelligenceX.Chat.Abstractions.Protocol;
+using IntelligenceX.Chat.Client;
 using IntelligenceX.Desktop.Chat;
 using IntelligenceX.Desktop.Views;
 using Xunit;
@@ -192,6 +196,49 @@ public sealed class MainWindowTests : IDisposable {
         Assert.Equal("Usage", window.Shell.SelectedKey);
         return Task.CompletedTask;
     });
+
+    [Fact]
+    public Task A_diagram_is_drawn_once_its_block_is_complete_while_the_answer_goes_on() => On(async (window, chat, _) => {
+        Asked(chat, "How does mail get in?");
+        var turn = chat.Current!.Turns[0];
+        void Write(string text) => turn.Apply(ChatTurnUpdate.FromMessage(new ChatDeltaMessage { Kind = ChatServiceMessageKind.Event, RequestId = "1", ThreadId = "1", Text = text })!, name => name);
+        DiagramView[] Diagrams() => window.GetVisualDescendants().OfType<DiagramView>().ToArray();
+        bool Shows(string text) => window.GetVisualDescendants().OfType<MarkdownView>().Any(view => view.Text?.Contains(text, StringComparison.Ordinal) == true) && window.GetVisualDescendants().OfType<TextBlock>().Any(block => (block.Text ?? block.Inlines?.Text)?.Contains(text, StringComparison.Ordinal) == true);
+        Write("Before\n\n```mermaid\nflowchart LR\n  a --> b\n");
+        await Until(() => Shows("a --> b"));
+        Assert.Empty(Diagrams());
+        Write("```\n\nAfter the drawing");
+        await Until(() => Diagrams().Length == 1 && Shows("After the drawing"));
+        var drawn = Diagrams()[0];
+        Write(" and more\n\n```mermaid\nflowchart LR\n  a --> [\n```\n");
+        await Until(() => Diagrams().Length == 2 && Diagrams().All(view => !view.IsDrawing));
+        Assert.True(turn.IsWorking);
+        Assert.Same(drawn, Diagrams()[0]);
+        Assert.NotNull(drawn.ToSvg());
+        // The second one has a mistake, so its text is there instead.
+        Assert.NotNull(Diagrams()[1].Problem);
+        await Until(() => Diagrams()[1].GetVisualDescendants().OfType<DesktopForgeX.Controls.CodeBlock>().Any(code => code.Text?.Contains("a --> [", StringComparison.Ordinal) == true));
+    });
+
+    [Fact]
+    public Task A_table_in_an_answer_can_be_saved() => On(async (window, chat, _) => {
+        Asked(chat, "Which servers?");
+        Dispatcher.UIThread.RunJobs();
+        var answer = window.GetVisualDescendants().OfType<MarkdownView>().Single();
+        Assert.NotNull(answer.TableCommands);
+        Assert.Equal(["Save as CSV…", "Save as Excel…"], answer.TableCommands(new(["Server"], [["DC01"]])).OfType<AppCommand>().Select(command => command.Title));
+        await chat.SaveTableAsync(() => Task.FromResult<string?>(null));
+        Assert.Equal("", chat.Notice);
+        await chat.SaveTableAsync(() => Task.FromResult<string?>("servers.csv"));
+        Assert.Equal("Saved the table to servers.csv.", chat.Notice);
+        await chat.SaveTableAsync(() => throw new IOException("The file is open."));
+        Assert.Equal("The table couldn't be saved there. The file is open.", chat.Notice);
+    });
+
+    private static async Task Until(Func<bool> done) {
+        for (var wait = 0; wait < 200 && !done(); wait++) await Task.Delay(50);
+        Assert.True(done());
+    }
 
     /// <summary>Puts a chat into the list and opens it, as asking a question does.</summary>
     private static void Asked(ChatDesk desk, string question) {

@@ -21,7 +21,8 @@ IX Chat is the chat in IX Desktop, an app that stays in the notification area. Y
 - **Tool Calling** -- AI assistants can execute registered tool packs during conversations
 - **Persistent Conversations** -- Chats are saved locally. Search, rename, pin or delete them in the sidebar
 - **Keep asking** -- Questions you write during an answer go out one after another. Edit an earlier question or ask it again
-- **Take it with you** -- Copy an answer, or save a whole chat as a Word document or Markdown
+- **Diagrams** -- Mermaid diagrams in an answer are drawn in the app's colors, and you can enlarge, copy or save them
+- **Take it with you** -- Copy an answer, copy a table or save it as CSV or Excel, or save a whole chat as a Word document or Markdown
 - **No IntelligenceX cloud** -- The app talks to the provider you picked, with your own sign-in
 
 ## How it works

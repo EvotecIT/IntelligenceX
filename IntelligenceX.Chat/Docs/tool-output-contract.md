@@ -117,4 +117,4 @@ For heavy or domain-specific logic:
 2. The assistant decides whether to visualize:
    - Show a table (use `render.kind="table"`).
    - Emit Mermaid in the answer when the user requests a diagram.
-3. IX Desktop renders the answer. It does not show tool `summary_markdown`, and it shows Mermaid as code for now.
+3. IX Desktop renders the answer. It does not show tool `summary_markdown`, and it draws Mermaid blocks. A block it can't draw is shown as text.

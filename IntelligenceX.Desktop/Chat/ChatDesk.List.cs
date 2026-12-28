@@ -45,6 +45,12 @@ internal sealed partial class ChatDesk {
         await _store.DeleteAsync(chat.Id);
     }
 
+    /// <summary>Saves a table from an answer and says how that went. <paramref name="save"/> gives the file's name, or null when it was called off.</summary>
+    public async Task SaveTableAsync(Func<Task<string?>> save) {
+        try { if (await save() is { } file) Say("Saved the table to " + file + "."); }
+        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Table not saved: " + error); Say("The table couldn't be saved there. " + error.Message); }
+    }
+
     /// <summary>Writes the chat as it is now to a file someone picked: Word for .docx, Markdown for anything else.</summary>
     public async Task ExportAsync(Conversation chat, string path) {
         try { await ChatExport.SaveAsync(chat.Save(), path); Say("Saved “" + chat.Title + "” to " + Path.GetFileName(path) + "."); }
