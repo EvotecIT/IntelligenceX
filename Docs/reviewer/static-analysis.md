@@ -213,7 +213,7 @@ You can override configured packs per run with `intelligencex analyze run --pack
 
 ### Whole-repository quality runs
 
-The reviewer normally uses analysis artifacts as PR context and applies file filters before rendering inline comments. The analysis engine itself is not limited to PR diffs: running `intelligencex analyze run --config .intelligencex/reviewer.json --out artifacts --framework net8.0` from the repository root scans the configured workspace and emits SARIF plus `artifacts/intelligencex.findings.json` for the whole checkout. That makes it suitable for a scheduled quality posture job similar to GitHub's repository-level code scanning view.
+The reviewer normally uses analysis artifacts as PR context and applies file filters before rendering inline comments. The analysis engine itself is not limited to PR diffs: running `intelligencex analyze run --config .intelligencex/reviewer.json --out artifacts --framework net10.0` from the repository root scans the configured workspace and emits SARIF plus `artifacts/intelligencex.findings.json` for the whole checkout. That makes it suitable for a scheduled quality posture job similar to GitHub's repository-level code scanning view.
 
 For a ready-to-copy GitHub Actions example, use `IntelligenceX.Cli/Templates/repository-quality-scheduled.yml`. The template runs weekly by default, validates the catalog, runs whole-repository analysis, uploads SARIF to code scanning when available, uploads the generated artifacts, and evaluates `analyze gate --new-only --baseline ...` when a committed baseline exists. If the baseline is missing, the first run writes `artifacts/analysis-baseline.bootstrap.json` so maintainers can review and commit a starting point intentionally.
 
@@ -356,17 +356,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
       - name: Validate analysis catalog
-        run: dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- analyze validate-catalog --workspace .
+        run: dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- analyze validate-catalog --workspace .
       - name: Run static analysis
-        run: dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- analyze run --config .intelligencex/reviewer.json --out artifacts --framework net8.0
+        run: dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- analyze run --config .intelligencex/reviewer.json --out artifacts --framework net10.0
       - name: Compute changed files
-        run: dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- ci changed-files --workspace . --out artifacts/changed-files.txt
+        run: dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- ci changed-files --workspace . --out artifacts/changed-files.txt
       - name: Static analysis gate
         # Gate reads findings from analysis.results.inputs in reviewer.json
         # (defaults include artifacts/**/*.sarif and artifacts/intelligencex.findings.json).
-        run: dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- analyze gate --config .intelligencex/reviewer.json --workspace . --changed-files artifacts/changed-files.txt
+        run: dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- analyze gate --config .intelligencex/reviewer.json --workspace . --changed-files artifacts/changed-files.txt
       - name: Upload analysis artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -385,14 +385,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
       - name: Download analysis artifacts
         uses: actions/download-artifact@v4
         with:
           name: ix-analysis
           path: artifacts
       - name: Run reviewer
-        run: dotnet run --project IntelligenceX.Reviewer/IntelligenceX.Reviewer.csproj -c Release -f net8.0
+        run: dotnet run --project IntelligenceX.Reviewer/IntelligenceX.Reviewer.csproj -c Release -f net10.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INTELLIGENCEX_AUTH_B64: ${{ secrets.INTELLIGENCEX_AUTH_B64 }}

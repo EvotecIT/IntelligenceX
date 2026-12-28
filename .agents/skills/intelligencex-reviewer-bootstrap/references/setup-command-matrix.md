@@ -2,7 +2,7 @@
 
 ## Setup (recommended)
 ```bash
-dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- \
+dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- \
   setup \
   --repo <owner/name> \
   --github-token <token> \
@@ -20,7 +20,7 @@ After dry-run extraction, verify:
 
 ## Setup (explicit secrets workflow block)
 ```bash
-dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- \
+dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- \
   setup \
   --repo <owner/name> \
   --github-token <token> \
@@ -34,7 +34,7 @@ dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8
 
 ## Update Secret
 ```bash
-dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- \
+dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- \
   setup \
   --repo <owner/name> \
   --github-token <token> \
@@ -44,7 +44,7 @@ dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8
 
 ## Cleanup
 ```bash
-dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- \
+dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- \
   setup \
   --repo <owner/name> \
   --github-token <token> \

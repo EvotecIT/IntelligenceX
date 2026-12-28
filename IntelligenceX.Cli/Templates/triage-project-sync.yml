@@ -54,13 +54,13 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
 
       - name: Build triage index
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- \
+          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- \
             todo build-triage-index \
             --repo "${{ github.repository }}" \
             --max-prs 1000 \
@@ -75,7 +75,7 @@ jobs:
           DRIFT_THRESHOLD="${{ github.event.inputs.drift_threshold }}"
           if [ -z "$DRIFT_THRESHOLD" ]; then DRIFT_THRESHOLD="{{VisionDriftThreshold}}"; fi
 
-          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- \
+          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- \
             todo vision-check \
             --repo "${{ github.repository }}" \
             --vision VISION.md \
@@ -91,7 +91,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- \
+          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- \
             todo issue-review \
             --repo "${{ github.repository }}" \
             --proposal-only \
@@ -130,7 +130,7 @@ jobs:
             EXTRA_ARGS+=(--apply-pr-watch-governance-fields)
           fi
 
-          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- \
+          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- \
             todo project-sync \
             --owner "$OWNER" \
             --project "$PROJECT_NUMBER" \
@@ -162,7 +162,7 @@ jobs:
             VIEW_ARGS+=(--include-pr-watch-governance-views)
           fi
 
-          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- \
+          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- \
             todo project-view-apply \
             --repo "${{ github.repository }}" \
             --owner "$OWNER" \

@@ -26,7 +26,7 @@ internal static partial class Program {
         var (exit, output) = RunAnalyzeRunWithMissingDotnetAndCaptureOutput(
             strict: true,
             strictBeforeFramework: true,
-            frameworkOverride: "net8.0");
+            frameworkOverride: "net10.0");
         AssertEqual(1, exit, "analyze run strict missing dotnet with framework exits failure");
         AssertContainsText(output, "analysis command '__ix_missing_dotnet_command__' is unavailable",
             "analyze run strict missing dotnet with framework reports unavailable command guidance");

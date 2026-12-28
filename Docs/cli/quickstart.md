@@ -5,7 +5,7 @@ description: Run the most common IntelligenceX CLI workflows for setup, local PR
 
 # CLI Quickstart
 
-> If `dotnet run` complains about multiple frameworks, add `-f net8.0`.
+> If `dotnet run` complains about multiple frameworks, add `-f net10.0`.
 
 ## Single repository (wizard)
 

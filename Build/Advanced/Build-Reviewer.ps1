@@ -4,7 +4,7 @@
     [ValidateSet('Debug','Release')]
     [string] $Configuration = 'Release',
 
-    [string] $Framework = 'net8.0',
+    [string] $Framework = 'net10.0',
 
     [string[]] $Runtimes = @('win-x64','linux-x64','osx-x64'),
 

@@ -17,7 +17,6 @@ permissions:
 
 env:
     DOTNET_VERSION: |
-        8.x
         10.0.x
     BUILD_CONFIGURATION: 'Release'
     CI_SOLUTION: 'IntelligenceX.CI.slnf'
@@ -81,10 +80,6 @@ jobs:
               run: pwsh -ExecutionPolicy Bypass -File ./.github/scripts/run-officeimo-markdown-package-gate.ps1
               timeout-minutes: 25
 
-            - name: Run executable test harness (net8.0)
-              run: dotnet ./IntelligenceX.Tests/bin/${{ env.BUILD_CONFIGURATION }}/net8.0/IntelligenceX.Tests.dll
-              timeout-minutes: 10
-
             - name: Run executable test harness (net10.0)
               run: dotnet ./IntelligenceX.Tests/bin/${{ env.BUILD_CONFIGURATION }}/net10.0/IntelligenceX.Tests.dll
               timeout-minutes: 10
@@ -138,10 +133,6 @@ jobs:
               shell: bash
               run: bash .github/scripts/run-chat-scenario-quality-gate.sh
 
-            - name: Run executable test harness (net8.0)
-              run: dotnet ./IntelligenceX.Tests/bin/${{ env.BUILD_CONFIGURATION }}/net8.0/IntelligenceX.Tests.dll
-              timeout-minutes: 10
-
             - name: Run executable test harness (net10.0)
               run: dotnet ./IntelligenceX.Tests/bin/${{ env.BUILD_CONFIGURATION }}/net10.0/IntelligenceX.Tests.dll
               timeout-minutes: 10
@@ -180,10 +171,6 @@ jobs:
 
             - name: Run tests
               run: dotnet test ${{ env.CI_SOLUTION }} --configuration ${{ env.BUILD_CONFIGURATION }} --no-build --verbosity normal --logger trx --collect:"XPlat Code Coverage"
-              timeout-minutes: 10
-
-            - name: Run executable test harness (net8.0)
-              run: dotnet ./IntelligenceX.Tests/bin/${{ env.BUILD_CONFIGURATION }}/net8.0/IntelligenceX.Tests.dll
               timeout-minutes: 10
 
             - name: Run executable test harness (net10.0)

@@ -43,7 +43,7 @@
       "Name": "Cli",
       "Kind": "Project",
       "ProjectPath": "IntelligenceX.Cli/IntelligenceX.Cli.csproj",
-      "Framework": "net8.0",
+      "Framework": "net10.0",
       "PassExtraArgs": true,
       "Description": "CLI entrypoint for setup, doctor, auth, and maintenance flows.",
       "Example": "pwsh ./Build/Run-Project.ps1 -Target Cli -ExtraArgs setup,wizard"

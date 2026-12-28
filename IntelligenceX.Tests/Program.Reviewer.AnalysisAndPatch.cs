@@ -121,7 +121,7 @@ internal static partial class Program {
             strict: false,
             strictOverride: true,
             strictBeforeFramework: true,
-            frameworkOverride: "net8.0",
+            frameworkOverride: "net10.0",
             packsOverride: "internal-default");
         AssertEqual(0, exit, "analyze run --strict keeps known option lookahead with framework value");
     }
@@ -208,7 +208,7 @@ internal static partial class Program {
                 File.WriteAllText(Path.Combine(src, "Sample.csproj"), """
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
 </Project>
 """);

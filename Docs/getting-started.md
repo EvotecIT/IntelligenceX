@@ -17,7 +17,7 @@ The fastest path is the reviewer onboarding flow, but the platform also includes
 
 ## Prerequisites
 
-- .NET 8.0 or later
+- .NET 10.0 or later
 - GitHub account with repository access
 - One of:
   - ChatGPT / OpenAI access

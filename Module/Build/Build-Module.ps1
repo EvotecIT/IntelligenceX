@@ -89,7 +89,7 @@ Build-Module -ModuleName 'IntelligenceX' {
         NETProjectName                    = 'IntelligenceX.PowerShell'
         NETBinaryModule                   = 'IntelligenceX.PowerShell.dll'
         NETConfiguration                  = 'Release'
-        NETFramework                      = 'net472', 'net8.0'
+        NETFramework                      = 'net472', 'net10.0'
         DotSourceLibraries                = $true
         NETSearchClass                    = 'IntelligenceX.PowerShell.CmdletConnectIntelligenceX'
         NETBinaryModuleDocumentation      = $true

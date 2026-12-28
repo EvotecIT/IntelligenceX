@@ -1,6 +1,6 @@
 # IntelligenceX.Ledger.Contracts
 
-Typed Ledger contracts and authenticated HTTP clients for .NET 8 and .NET 10.
+Typed Ledger contracts and authenticated HTTP clients for .NET 10.
 Use the shared client in dashboards, tray applications and command-line tools
 that read evidence-backed work state from a Ledger service.
 

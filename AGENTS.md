@@ -33,10 +33,9 @@ tool packs, a CLI, a .NET library, a PowerShell module and a Swift package.
 ```powershell
 dotnet build IntelligenceX.CI.slnf -c Release        # what CI builds (cross-platform)
 dotnet test IntelligenceX.CI.slnf -c Release --no-build
-dotnet ./IntelligenceX.Tests/bin/Release/net8.0/IntelligenceX.Tests.dll    # custom harness, CI runs it
-dotnet ./IntelligenceX.Tests/bin/Release/net10.0/IntelligenceX.Tests.dll
+dotnet ./IntelligenceX.Tests/bin/Release/net10.0/IntelligenceX.Tests.dll    # custom harness, CI runs it
 dotnet build IntelligenceX.sln -c Release            # everything, including Chat and Tools (Windows)
-dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- analyze validate-catalog --workspace .
+dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- analyze validate-catalog --workspace .
 ./Build/Build-Project.ps1 -Plan $true                # NuGet packages (project.build.json)
 pwsh ./Build/Test-Packages.ps1 -PackageDirectory <dir>   # validate built .nupkg files
 pwsh ./Build/Build-Product.ps1 -Plan                 # app, installer and tool release graph
@@ -47,9 +46,9 @@ pwsh ./Build/Build-Product.ps1 -Plan                 # app, installer and tool r
 - `IntelligenceX.Tests` is an executable harness, not an xUnit project. xUnit
   suites: `IntelligenceX.UnitTests`, `IntelligenceX.Ledger.Tests`,
   `IntelligenceX.Chat/*.Tests`, `IntelligenceX.Tools/*.Tests`.
-- Targets: core library `netstandard2.0`, `net472`, `net8.0`, `net10.0`
+- Targets: core library `netstandard2.0`, `net472`, `net10.0`
   (`net472`/`netstandard2.0` on Windows only). CLI, Reviewer and most tool packs
-  `net8.0`/`net10.0` (Windows packs use `-windows`). Chat, Desktop and Ledger
+  `net10.0` (Windows packs use `-windows`). Chat, Desktop and Ledger
   `net10.0` / `net10.0-windows`.
 - Warnings are errors (`Directory.Build.props`).
 - Publishing (`-PublishNuget`, `-PublishGitHub`, `-Publish*` on the product

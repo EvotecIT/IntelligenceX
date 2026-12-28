@@ -8,7 +8,7 @@
 
 The package depends on `IntelligenceX` and `DBAClientX.SQLite`. Applications that only need the in-memory SDK should install `IntelligenceX` alone.
 
-The package currently supports .NET 8 and .NET 10. The dependency-light `IntelligenceX` SDK also supports .NET Standard 2.0 and .NET Framework 4.7.2; SQLite packaging for .NET Framework remains unavailable until its database dependency provides a compatible standalone runtime graph.
+The package currently supports .NET 10. The dependency-light `IntelligenceX` SDK also supports .NET Standard 2.0 and .NET Framework 4.7.2; SQLite packaging for .NET Framework remains unavailable until its database dependency provides a compatible standalone runtime graph.
 
 ```powershell
 dotnet add package IntelligenceX.Storage.SQLite

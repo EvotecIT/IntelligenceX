@@ -56,7 +56,7 @@ new ToolDefinition(
 2. Ensure each tool has explicit `PackId` + `Role`.
 3. Add setup/handoff/recovery contracts where applicable.
 4. Run catalog validation:
-   - `dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- analyze validate-catalog --workspace .`
+   - `dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- analyze validate-catalog --workspace .`
 5. Run targeted tests:
    - pack contract tests
    - routing/domain-intent tests

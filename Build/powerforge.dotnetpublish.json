@@ -44,7 +44,7 @@
       "ProjectId": "cli",
       "Kind": "Cli",
       "Publish": {
-        "Framework": "net8.0",
+        "Framework": "net10.0",
         "Styles": [
           "FrameworkDependent",
           "PortableCompat"

@@ -41,7 +41,7 @@ Optional flags:
 - `--workspace <path>`: repository root for catalog/config discovery.
 - `--out <dir>`: output directory for SARIF/findings JSON (default: `artifacts`).
 - `--dotnet-command <path>`: override `dotnet` executable path.
-- `--framework <tfm>`: restrict C# analysis build to a target framework (for example `net8.0`).
+- `--framework <tfm>`: restrict C# analysis build to a target framework (for example `net10.0`).
 - `--pwsh-command <path>`: override `pwsh` executable path.
 - `--npx-command <path>`: override `npx` executable path used by ESLint runner.
 - `--ruff-command <path>`: override `ruff` executable path.
@@ -120,6 +120,6 @@ Optional environment variables:
 - `FILES`: number of generated files (default `200`).
 - `LINES`: repeated line count per file (default `120`).
 - `LANGUAGE`: `csharp|powershell|javascript|typescript|python` (default `csharp`).
-- `FRAMEWORK`: `dotnet run` framework for CLI (default `net8.0`).
+- `FRAMEWORK`: `dotnet run` framework for CLI (default `net10.0`).
 - `KEEP_WORKDIR`: keep generated workspace (`1`) instead of deleting it.
 - `WORKDIR`: custom workspace path (by default a temp directory is created).

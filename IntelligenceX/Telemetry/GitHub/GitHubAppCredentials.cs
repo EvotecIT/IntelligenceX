@@ -1,5 +1,5 @@
 #if NET8_0_OR_GREATER
-// GitHub App sign-in reads PEM keys, which needs .NET 8 or newer; older targets keep user tokens only.
+// GitHub App sign-in reads PEM keys, which needs .NET 10 or newer; older targets keep user tokens only.
 using System;
 using System.Collections.Generic;
 using System.IO;

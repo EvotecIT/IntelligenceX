@@ -56,7 +56,7 @@ internal static partial class AnalyzeRunCommand {
             return new RunnerResult(true, string.Empty);
         }
 
-        // When a framework is specified (CI uses net8.0), build only projects that explicitly target that framework.
+        // When a framework is specified (CI uses net10.0), build only projects that explicitly target that framework.
         // This avoids failures on Linux runners when the repo contains Windows-only TFMs (e.g. net10.0-windows).
         var candidates = DiscoverDotnetProjects(workspace);
         var projectsToBuild = candidates

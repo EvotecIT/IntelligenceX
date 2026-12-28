@@ -12,7 +12,7 @@ The IntelligenceX PowerShell module exposes the app-server client as native cmdl
 - Strongly-typed cmdlets for common IntelligenceX workflows.
 - Raw JSON mode (`-Raw`) when you need full protocol payloads.
 - MCP management cmdlets for status, OAuth login, and config reload.
-- Compatible build targets for Windows PowerShell and PowerShell 7+.
+- Compatible build targets for Windows PowerShell 5.1 and PowerShell 7.6+.
 
 ## Build The Module
 

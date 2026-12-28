@@ -8,7 +8,7 @@
 - tool identity, domain presentation, selection metadata, and reporting models
 
 The package does not install the IntelligenceX desktop applications and does not bring in SQLite or Windows UI dependencies.
-It provides assets for .NET Standard 2.0, .NET Framework 4.7.2, .NET 8, and .NET 10.
+It provides assets for .NET Standard 2.0, .NET Framework 4.7.2, and .NET 10.
 
 ```powershell
 dotnet add package IntelligenceX
@@ -76,7 +76,7 @@ foreach (GitHubNotificationThread thread in snapshot.Threads) {
 }
 ```
 
-For persistent SQLite-backed telemetry and GitHub monitoring stores on .NET 8 or .NET 10, add [`IntelligenceX.Storage.SQLite`](https://www.nuget.org/packages/IntelligenceX.Storage.SQLite).
+For persistent SQLite-backed telemetry and GitHub monitoring stores on .NET 10, add [`IntelligenceX.Storage.SQLite`](https://www.nuget.org/packages/IntelligenceX.Storage.SQLite).
 
 Documentation and source are available in the [IntelligenceX repository](https://github.com/EvotecIT/IntelligenceX).
 

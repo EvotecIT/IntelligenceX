@@ -371,10 +371,10 @@ jobs:
 """), "reusable workflow keeps author-skip overrides as explicit empty string pass-through");
         AssertContainsText(content, "default: 180",
             "reusable workflow gives PR-sized reviewer prompts a longer default wait window");
-        AssertContainsText(content, "dotnet-version: '8.0.x'",
-            "reusable workflow provisions the .NET 8 SDK for source reviewer runs");
-        AssertContainsText(content, "dotnet build IntelligenceX.Reviewer/IntelligenceX.Reviewer.csproj -c Release -f net8.0",
-            "reusable workflow pins the source reviewer build to net8.0 on the provisioned SDK");
+        AssertContainsText(content, "dotnet-version: '10.0.x'",
+            "reusable workflow provisions the .NET 10 SDK for source reviewer runs");
+        AssertContainsText(content, "dotnet build IntelligenceX.Reviewer/IntelligenceX.Reviewer.csproj -c Release -f net10.0",
+            "reusable workflow pins the source reviewer build to net10.0 on the provisioned SDK");
         AssertContainsText(content, "log_path=\"artifacts/reviewer-run-source.log\"",
             "reusable workflow captures source reviewer build output in the shared source log");
         AssertEqual(1, CountOccurrences(content, "REVIEW_FAIL_OPEN: true"),

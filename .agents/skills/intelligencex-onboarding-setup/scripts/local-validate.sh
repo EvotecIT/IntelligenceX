@@ -13,7 +13,6 @@ case "$MODE" in
   full)
     dotnet build IntelligenceX.sln -c Release
     dotnet test IntelligenceX.sln -c Release --no-build -v minimal
-    dotnet ./IntelligenceX.Tests/bin/Release/net8.0/IntelligenceX.Tests.dll
     dotnet ./IntelligenceX.Tests/bin/Release/net10.0/IntelligenceX.Tests.dll
     ;;
   *)
