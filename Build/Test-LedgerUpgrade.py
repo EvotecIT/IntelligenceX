@@ -38,8 +38,10 @@ def exercise(previous, candidate, root, size=5):
         coordinationConfigPath=str(enrollment))))
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def call(path, token, body=None, build=None):
+    def call(path, token, body=None, build=None, warning=False):
         headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+        if warning:
+            headers["X-Ledger-Drive-Not-Responding"] = "1"
         if build:
             headers["X-Ledger-Build"] = build
         request = urllib.request.Request(url + path, data=json.dumps(body).encode() if body else None, headers=headers)
@@ -74,10 +76,14 @@ def exercise(previous, candidate, root, size=5):
                     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
                     host = dict(machineId=machine, bootId="boot", observedAtUtc=now, capabilities=["test"],
                                 creatableProviders=["codex"], providerBlocks=dict(claude="signed-out"))
-                    ack = call(command + "hosts", token, host, build if index else None)
+                    # A live agent keeps reporting the warning through writer-only rollback.
+                    ack = call(command + "hosts", token, host, build if index else None, warning=index == 0)
                     assert ack["acknowledged"] and ack["acceptsProviderBlocks"]
                     call("/api/ledger/v1/reporters/health", write, dict(machineId=machine, reporterId="report-" + machine,
                          sourceVersion="1", observedAtUtc=now, coverage=[]), build)
+                    if phase % 2:
+                        status = call("/api/ledger/v1/machine-status/" + machine, read)
+                        assert status.get("driveNotResponding", False) == (index == 0)
                 work = call(command + ("ask/recover" if phase % 2 else "ask"), user, ask)
                 assert work["state"] == "queued" and work["blocker"]["code"] == "provider-signed-out"
                 if order is None:

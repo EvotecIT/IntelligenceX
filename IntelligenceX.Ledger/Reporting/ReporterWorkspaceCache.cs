@@ -21,7 +21,9 @@ internal sealed class ReporterWorkspaceCache {
                     ? TimeSpan.FromMinutes(1) : TimeSpan.FromHours(policy!.CleanupIntervalHours), StringComparer.Ordinal);
         foreach (var path in paths) {
             lock (_gate) { if (_workspaces.TryGetValue(path.Key, out var old) && now - old.CheckedAtUtc < path.Value) continue; }
-            var observed = await ReadAsync(path.Key, now, token);
+            Workspace observed;
+            try { observed = await ReadAsync(path.Key, now, token); }
+            catch (ScanTimeoutException) { observed = new(now, null, null, null, false, null, "git-unavailable"); }
             lock (_gate) _workspaces[path.Key] = observed;
         }
         var identities = sessions.Select(session => (session.Provider, session.Id, session.Repository ?? "")).ToHashSet();
@@ -54,37 +56,52 @@ internal sealed class ReporterWorkspaceCache {
     }
 
     private static async Task<Workspace> ReadAsync(string path, DateTimeOffset now, CancellationToken token) {
-        if (!Directory.Exists(path)) return new(now, null, null, null, false, null, "workspace-missing");
-        var root = (await GitAsync(path, ["rev-parse", "--show-toplevel"], token))?.Trim();
+        if (MacVolumeScan.IsDirectory(path) is not { } exists) return new(now, null, null, null, false, null, "git-unavailable");
+        if (!exists) return new(now, null, null, null, false, null, "workspace-missing");
+        var root = (await ScanGitAsync(path, ["rev-parse", "--show-toplevel"], token))?.Trim();
         if (string.IsNullOrEmpty(root)) return new(now, null, null, null, false, null, "git-unavailable");
-        var head = (await GitAsync(root, ["rev-parse", "HEAD"], token))?.Trim();
-        var branch = (await GitAsync(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], token))?.Trim();
-        var defaultBranch = (await GitAsync(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], token))?.Trim();
+        var head = (await ScanGitAsync(root, ["rev-parse", "HEAD"], token))?.Trim();
+        var branch = (await ScanGitAsync(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], token))?.Trim();
+        var defaultBranch = (await ScanGitAsync(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], token))?.Trim();
         string? baseRef = null, baseCommit = null;
         foreach (var candidate in new[] { defaultBranch, "origin/main", "origin/master", "main", "master" }.Where(c => !string.IsNullOrWhiteSpace(c)).Distinct(StringComparer.Ordinal)) {
-            var commit = (await GitAsync(root, ["merge-base", "HEAD", candidate!], token))?.Trim();
+            var commit = (await ScanGitAsync(root, ["merge-base", "HEAD", candidate!], token))?.Trim();
             if (commit is { Length: 40 or 64 } && commit.All(Uri.IsHexDigit)) { baseRef = candidate; baseCommit = commit; break; }
         }
         if (baseCommit is null) return new(now, branch, root, null, false, null, "base-unknown");
-        var tracked = await GitAsync(root, ["diff", "--no-ext-diff", "--name-only", "-z", baseCommit, "--"], token);
-        var untracked = await GitAsync(root, ["ls-files", "--others", "--exclude-standard", "-z"], token);
+        var tracked = await ScanGitAsync(root, ["diff", "--no-ext-diff", "--name-only", "-z", baseCommit, "--"], token);
+        var untracked = await ScanGitAsync(root, ["ls-files", "--others", "--exclude-standard", "-z"], token);
         if (tracked is null || untracked is null) return new(now, branch, root, null, false, baseRef, "git-unavailable");
         var files = (tracked + untracked).Split('\0', StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        var status = await GitAsync(root, ["status", "--porcelain", "-z", "--untracked-files=normal"], token);
-        var published = await GitAsync(root, ["branch", "-r", "--contains", "HEAD", "--list", "origin/*"], token);
-        var currentHead = (await GitAsync(root, ["rev-parse", "HEAD"], token))?.Trim();
+        var status = await ScanGitAsync(root, ["status", "--porcelain", "-z", "--untracked-files=normal"], token);
+        var published = await ScanGitAsync(root, ["branch", "-r", "--contains", "HEAD", "--list", "origin/*"], token);
+        var currentHead = (await ScanGitAsync(root, ["rev-parse", "HEAD"], token))?.Trim();
         if (head is null || head != currentHead) return new(now, branch, root, null, false, baseRef, "git-unavailable");
         return new(now, branch, root, files.Take(20).ToArray(), files.Length > 20, baseRef, "observed", files.Length,
             status is null ? null : status.Length != 0, published is null ? null : string.IsNullOrWhiteSpace(published), head);
     }
 
+    internal sealed class ScanTimeoutException : IOException;
+
+    internal static async Task<string?> ScanGitAsync(string directory, string[] arguments, CancellationToken token, TimeSpan? timeout = null) {
+        token.ThrowIfCancellationRequested();
+        var limit = timeout ?? TimeSpan.FromSeconds(3);
+        try {
+            return await MacVolumeScan.ScanAsync(directory, () => RunBoundedAsync("git", directory,
+                GitArguments(directory, arguments), token, limit, false, backgroundScan: true), limit, token);
+        } catch (TimeoutException) { throw new ScanTimeoutException(); }
+    }
+
+    private static string[] GitArguments(string directory, string[] arguments) =>
+        ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory, .. arguments];
+
     internal static Task<string?> GitAsync(string directory, string[] arguments, CancellationToken token, TimeSpan? timeout = null, bool nonInteractive = false) =>
-        RunBoundedAsync("git", directory, ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory, .. arguments],
+        RunBoundedAsync("git", directory, GitArguments(directory, arguments),
             token, timeout, nonInteractive);
 
     internal static async Task<string?> RunBoundedAsync(string executable, string directory, string[] arguments,
         CancellationToken token, TimeSpan? timeout, bool nonInteractive,
-        Func<Process, CancellationToken, Task>? exchange = null, string? workingDirectory = null) {
+        Func<Process, CancellationToken, Task>? exchange = null, string? workingDirectory = null, bool backgroundScan = false) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(3));
         using var process = new Process { StartInfo = new(executable) { WorkingDirectory = workingDirectory ?? (executable == "gh" ? directory : ""), UseShellExecute = false, CreateNoWindow = true,
@@ -120,12 +137,22 @@ internal sealed class ReporterWorkspaceCache {
             return process.ExitCode == 0 ? text : null;
         } catch (Exception error) when (!token.IsCancellationRequested && error is not PrHold &&
             error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) {
+            if (backgroundScan && deadline.IsCancellationRequested) throw new TimeoutException();
             return null;
         } finally {
-            try { if (process.Id > 0 && !process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); } }
+            var grace = backgroundScan && !MacVolumeScan.External(directory) ? TimeSpan.FromSeconds(1) : Timeout.InfiniteTimeSpan;
+            try {
+                if (process.Id > 0 && !process.HasExited) {
+                    try { process.Kill(entireProcessTree: true); }
+                    catch (System.ComponentModel.Win32Exception) when (backgroundScan) { }
+                    await process.WaitForExitAsync().WaitAsync(grace);
+                }
+            } catch (TimeoutException) when (backgroundScan) { }
+            catch (System.ComponentModel.Win32Exception) when (backgroundScan) { }
             catch (InvalidOperationException) { }
             if (output is not null && errorOutput is not null) {
-                try { await Task.WhenAll(output, errorOutput); }
+                try { await Task.WhenAll(output, errorOutput).WaitAsync(grace); }
+                catch (TimeoutException) when (backgroundScan) { }
                 catch (Exception error) when (error is IOException or OperationCanceledException) { }
             }
         }

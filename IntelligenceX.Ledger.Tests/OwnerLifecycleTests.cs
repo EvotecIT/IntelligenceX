@@ -219,7 +219,9 @@ public sealed class OwnerLifecycleTests : IDisposable {
             foreach (var key in new[] { topic, settings.ReadToken, settings.WriteToken })
                 Assert.Equal(HttpStatusCode.Unauthorized, await Post(key, "owner-receipt", receipt));
             Assert.Equal(HttpStatusCode.Conflict, await Post(owner, "owner-receipt", receipt with { Revision = "old" }));
-            Assert.Equal(HttpStatusCode.OK, await Post(owner, "owner-receipt", receipt));
+            using var person = LedgerReadClient.ForOwner(new() { Endpoint = endpoint, OwnerToken = owner });
+            Assert.Null(await person.RespondAsync(receipt with { Revision = "old" }, token));
+            Assert.Equal("displayed", (await person.RespondAsync(receipt, token))?.Receipt);
             Assert.Equal("displayed", Assert.Single((await reader.OwnerDashboardAsync(token: token)).Attention).Receipt);
         }, prepare: settings => File.WriteAllText(Path.Combine(settings.DataDirectory, "settings.json"),
             JsonSerializer.Serialize(settings with { OwnerToken = owner, TopicToken = topic }, LedgerJson.Options)));

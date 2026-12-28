@@ -1,0 +1,138 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:IntelligenceX.Desktop.Views" xmlns:dfx="https://evotec.xyz/desktopforgex"
+             x:Class="IntelligenceX.Desktop.Views.UsageView" x:DataType="views:DeskViewModel" x:ClassModifier="internal">
+  <UserControl.Resources>
+    <DataTemplate x:Key="Choice" x:DataType="views:ChoiceRow">
+      <Button Classes="chip" Classes.selected="{Binding IsOn}" Content="{Binding Text}" Command="{Binding Pick}" />
+    </DataTemplate>
+    <ItemsPanelTemplate x:Key="Side"><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+  </UserControl.Resources>
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="40,4,40,32" MaxWidth="1240" DataContext="{Binding Usage}" x:DataType="views:UsagePage">
+      <TextBlock Classes="headline" Text="Usage" />
+      <TextBlock Classes="secondary" Text="What is left of your limits, and what the agents on this PC used." FontSize="15" TextWrapping="Wrap" Margin="0,4,0,0" />
+
+      <Border Classes="card" Padding="24,32" Margin="0,28,0,0" IsVisible="{Binding IsOff}">
+        <dfx:EmptyState Icon="chart-bar" Title="Coding agents are switched off" Detail="Usage comes from them. Turn them on under “What you use IX for” in the menu of the tray icon." />
+      </Border>
+
+      <StackPanel Spacing="28" Margin="0,28,0,0" IsVisible="{Binding IsOn}">
+        <StackPanel>
+          <TextBlock Classes="heading" Text="Limits" Margin="4,0,4,10" />
+          <Border Classes="card" Padding="24,28" IsVisible="{Binding HasNoAccounts}">
+            <dfx:EmptyState Icon="gauge" Title="{Binding NoLimitsTitle}" Detail="{Binding NoLimitsText}" />
+          </Border>
+          <ItemsControl ItemsSource="{Binding Accounts}" IsVisible="{Binding HasAccounts}">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2" ColumnSpacing="16" RowSpacing="16" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="views:AccountRow">
+                <Border Classes="card" Padding="20,16,20,18">
+                  <StackPanel Spacing="14">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding Note}" VerticalAlignment="Center" />
+                      <TextBlock Classes="heading cut" Text="{Binding Name}" />
+                    </DockPanel>
+                    <ItemsControl ItemsSource="{Binding Windows}">
+                      <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="14" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="views:WindowRow">
+                          <StackPanel Spacing="6" AutomationProperties.Name="{Binding Label}">
+                            <DockPanel>
+                              <TextBlock DockPanel.Dock="Right" Classes="strong" Text="{Binding Percent}" />
+                              <TextBlock Classes="cut"><Run Text="{Binding Name}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Reset}" FontSize="12" Foreground="{DynamicResource Dfx.TextMuted}" /></TextBlock>
+                            </DockPanel>
+                            <dfx:MeterBar Value="{Binding Share}" Tone="{Binding Tone}" />
+                            <TextBlock Classes="caption" Classes.warn="{Binding RunsOut}" Text="{Binding Pace}" IsVisible="{Binding Pace, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+
+        <StackPanel IsVisible="{Binding HasResets}">
+          <TextBlock Classes="heading" Text="Saved resets" Margin="4,0,4,10" />
+          <Border Classes="card" Padding="20,6">
+            <StackPanel>
+              <ItemsControl ItemsSource="{Binding Resets}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="views:ResetRow">
+                    <Grid ColumnDefinitions="200,140,*" ColumnSpacing="14" MinHeight="44">
+                      <TextBlock Classes="strong cut" Text="{Binding Account}" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Text="{Binding Count}" VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,8">
+                        <TextBlock Classes="secondary" FontSize="13" Text="{Binding Expires}" IsVisible="{Binding Expires, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" />
+                        <TextBlock Classes="caption" Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Classes="caption" Text="Use one in the provider's own app. It starts the limit again at once, so what is left of it is lost." TextWrapping="Wrap" Margin="0,2,0,10" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <StackPanel>
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="20" Margin="4,0,0,10">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <TextBlock Classes="heading" Text="On this PC" />
+              <TextBlock Classes="caption" Text="{Binding Freshness}" IsVisible="{Binding HasHistory}" VerticalAlignment="Center" />
+            </StackPanel>
+            <ItemsControl Grid.Column="1" ItemsSource="{Binding Units}" ItemTemplate="{StaticResource Choice}" ItemsPanel="{StaticResource Side}" IsVisible="{Binding HasHistory}" />
+            <ItemsControl Grid.Column="2" ItemsSource="{Binding Ranges}" ItemTemplate="{StaticResource Choice}" ItemsPanel="{StaticResource Side}" IsVisible="{Binding HasHistory}" />
+          </Grid>
+          <Border Classes="card" Padding="24" IsVisible="{Binding IsLoading}">
+            <StackPanel Spacing="14">
+              <TextBlock Classes="secondary" Text="{Binding Progress}" />
+              <dfx:Shimmer Height="140" />
+              <TextBlock Classes="caption" Text="The first time this can take a while when there are many logs. After that only new entries are read." TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+          <Border Classes="card" Padding="24,28" IsVisible="{Binding IsEmpty}">
+            <dfx:EmptyState Icon="chart-bar" Title="{Binding EmptyTitle}" Detail="{Binding EmptyText}" />
+          </Border>
+          <StackPanel Spacing="16" IsVisible="{Binding HasHistory}">
+            <TextBlock Classes="caption warn" Text="{Binding Problem}" IsVisible="{Binding HasProblem}" TextWrapping="Wrap" Margin="4,0" />
+            <Border Classes="card" Padding="20,18,20,16">
+              <StackPanel Spacing="16">
+                <StackPanel Orientation="Horizontal" Spacing="40">
+                  <StackPanel><TextBlock Classes="value" Text="{Binding Cost}" /><TextBlock Classes="caption" Text="cost" /></StackPanel>
+                  <StackPanel><TextBlock Classes="value" Text="{Binding Tokens}" /><TextBlock Classes="caption" Text="tokens" /></StackPanel>
+                  <StackPanel><TextBlock Classes="value" Text="{Binding Today}" /><TextBlock Classes="caption" Text="cost today" /></StackPanel>
+                </StackPanel>
+                <dfx:ColumnChart Data="{Binding Chart}" Height="220" AutomationProperties.Name="Usage by day" />
+                <TextBlock Classes="caption" Text="{Binding CostNote}" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card" Padding="20,18,20,12">
+              <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                  <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding MoreModels}" VerticalAlignment="Center" />
+                  <TextBlock Classes="heading" Text="Models" />
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding Models}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="views:UsedModelRow">
+                      <Grid ColumnDefinitions="*,110,150,80,80" ColumnSpacing="14" Height="36">
+                        <TextBlock Classes="cut" Text="{Binding Name}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Classes="secondary cut" FontSize="13" Text="{Binding Provider}" VerticalAlignment="Center" />
+                        <dfx:MeterBar Grid.Column="2" Value="{Binding Share}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="3" Classes="secondary" FontSize="13" Text="{Binding Tokens}" TextAlignment="Right" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="4" Classes="strong" FontSize="13" Text="{Binding Cost}" TextAlignment="Right" VerticalAlignment="Center" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </StackPanel>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -161,6 +161,14 @@ public static class GitHubCredentialResolver {
     }
 
 #endif
+    /// <summary>Asks the GitHub CLI again next time, for example after someone signed in.</summary>
+    public static void ForgetCliToken() {
+        lock (CacheGate) {
+            _cachedCliToken = null;
+            _cachedCliTokenExpiresAtUtc = default;
+        }
+    }
+
     private static async Task<string?> ResolveFromGitHubCliAsync(CancellationToken cancellationToken) {
         var now = DateTimeOffset.UtcNow;
         lock (CacheGate) {

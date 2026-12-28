@@ -50,4 +50,39 @@ public sealed partial class LedgerReadClient {
         GetAsync("api/ledger/v1/owner-dashboard?" + (repo is null ? "" : "repo=" + Uri.EscapeDataString(repo)) +
             (id is null ? "" : "&id=" + Uri.EscapeDataString(id)),
             LedgerReadJson.Default.OwnerDashboard, token);
+
+    /// <summary>Creates a client that delivers a person's responses with their own credential.</summary>
+    public static LedgerReadClient ForOwner(LedgerOwnerSettings settings) => new(settings.Connection());
+
+    /// <summary>Delivers a response to exactly the revision the person saw, on a client from <see cref="ForOwner"/>.
+    /// Null means the card changed or was answered meanwhile, so nothing was recorded.</summary>
+    public async Task<OwnerCard?> RespondAsync(OwnerReceipt receipt, CancellationToken token = default) {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        using var content = new ByteArrayContent(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(receipt, LedgerReadJson.Default.OwnerReceipt));
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        using var message = new HttpRequestMessage(HttpMethod.Post, "api/ledger/v1/owner-receipt") { Content = content };
+        using var response = await SendAsync(_commands, message, deadline.Token).ConfigureAwait(false);
+        return response.StatusCode == System.Net.HttpStatusCode.Conflict ? null
+            : await ReadResponseAsync(response, LedgerReadJson.Default.OwnerCard, deadline.Token).ConfigureAwait(false);
+    }
+}
+
+/// <summary>Connection and credential of a display on which a person answers. It is kept apart from the read settings,
+/// which can't answer anything.</summary>
+public sealed record LedgerOwnerSettings {
+    public required string Endpoint { get; init; }
+    public required string OwnerToken { get; init; }
+    public string? CertificateSha256 { get; init; }
+
+    /// <summary>Loads a bounded machine-local file and validates its transport and credential.</summary>
+    public static LedgerOwnerSettings Load(string path) {
+        if (new FileInfo(path).Length > 65_536) throw new InvalidDataException("Ledger owner settings exceed their bound.");
+        var settings = System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(path), LedgerReadJson.Default.LedgerOwnerSettings)
+            ?? throw new InvalidDataException("Ledger owner settings are missing.");
+        settings.Connection().Validate();
+        return settings;
+    }
+
+    internal LedgerClientSettings Connection() => new() { Endpoint = Endpoint, ReadToken = OwnerToken, CertificateSha256 = CertificateSha256 };
 }
