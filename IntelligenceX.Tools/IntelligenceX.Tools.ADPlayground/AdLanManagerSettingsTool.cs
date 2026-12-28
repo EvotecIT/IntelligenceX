@@ -34,10 +34,20 @@ public sealed class AdLanManagerSettingsTool : ActiveDirectoryToolBase, ITool {
     private sealed record LanManagerSettingsRow(
         string DomainName,
         string DomainController,
-        bool NoLmHash,
+        bool? NoLmHash,
         int? LmCompatibilityLevel,
-        bool AllowsLmHash,
-        bool LegacyNtlmAllowed);
+        int? EffectiveLmCompatibilityLevel,
+        bool? AllowsLmHash,
+        bool? LegacyNtlmAllowed) {
+        internal static LanManagerSettingsRow From(string domainName, LanManagerSettingsStatus status) => new(
+            DomainName: domainName,
+            DomainController: status.DomainController,
+            NoLmHash: status.NoLmHash,
+            LmCompatibilityLevel: status.LmCompatibilityLevel,
+            EffectiveLmCompatibilityLevel: status.EffectiveLmCompatibilityLevel,
+            AllowsLmHash: !status.NoLmHash,
+            LegacyNtlmAllowed: status.EffectiveLmCompatibilityLevel is int level ? level < 5 : null);
+    }
 
     private sealed record LanManagerSettingsError(
         string Scope,
@@ -76,6 +86,15 @@ public sealed class AdLanManagerSettingsTool : ActiveDirectoryToolBase, ITool {
         var rows = new List<LanManagerSettingsRow>(maxDomainControllers);
         var errors = new List<LanManagerSettingsError>();
 
+        void AddStatus(string domain, LanManagerSettingsStatus status) {
+            var row = LanManagerSettingsRow.From(domain, status);
+            rows.Add(row);
+            // The filters below keep only confirmed answers, so an unread value is reported here.
+            if (row.AllowsLmHash is null || row.LegacyNtlmAllowed is null) {
+                errors.Add(new LanManagerSettingsError(status.DomainController, "Some LAN Manager settings could not be read."));
+            }
+        }
+
         if (explicitDomainControllers.Count > 0) {
             await RunPerTargetCollectionAsync(
                     targets: explicitDomainControllers.Take(maxDomainControllers),
@@ -86,13 +105,7 @@ public sealed class AdLanManagerSettingsTool : ActiveDirectoryToolBase, ITool {
                         return;
                     }
 
-                    rows.Add(new LanManagerSettingsRow(
-                        DomainName: domainName ?? string.Empty,
-                        DomainController: status.DomainController,
-                        NoLmHash: status.NoLmHash,
-                        LmCompatibilityLevel: status.LmCompatibilityLevel,
-                        AllowsLmHash: !status.NoLmHash,
-                        LegacyNtlmAllowed: status.LmCompatibilityLevel.GetValueOrDefault() < 5));
+                    AddStatus(domainName ?? string.Empty, status);
                 },
                 errorFactory: (dc, ex) => new LanManagerSettingsError(dc, ToCollectorErrorMessage(ex)),
                 errors: errors,
@@ -118,13 +131,7 @@ public sealed class AdLanManagerSettingsTool : ActiveDirectoryToolBase, ITool {
                     var snapshot = await LanManagerSettingsService.GetSnapshotAsync(domain, cancellationToken).ConfigureAwait(false);
                     foreach (var status in snapshot.DomainControllers) {
                         cancellationToken.ThrowIfCancellationRequested();
-                        rows.Add(new LanManagerSettingsRow(
-                            DomainName: domain,
-                            DomainController: status.DomainController,
-                            NoLmHash: status.NoLmHash,
-                            LmCompatibilityLevel: status.LmCompatibilityLevel,
-                            AllowsLmHash: !status.NoLmHash,
-                            LegacyNtlmAllowed: status.LmCompatibilityLevel.GetValueOrDefault() < 5));
+                        AddStatus(domain, status);
                         if (rows.Count >= maxDomainControllers) {
                             break;
                         }
@@ -136,8 +143,8 @@ public sealed class AdLanManagerSettingsTool : ActiveDirectoryToolBase, ITool {
         }
 
         var filtered = rows
-            .Where(row => !allowLmHashOnly || row.AllowsLmHash)
-            .Where(row => !legacyNtlmOnly || row.LegacyNtlmAllowed)
+            .Where(row => !allowLmHashOnly || row.AllowsLmHash == true)
+            .Where(row => !legacyNtlmOnly || row.LegacyNtlmAllowed == true)
             .ToArray();
 
         var projectedRows = CapRows(filtered, maxResults, out var scanned, out var truncated);
