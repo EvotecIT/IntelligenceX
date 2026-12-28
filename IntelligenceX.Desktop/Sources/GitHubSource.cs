@@ -48,15 +48,18 @@ internal sealed class GitHubSource(string file, Func<CancellationToken, Task<IGi
     private IGitHubReader? _reader;
     private GitHubDesk _desk = new(GitHubState.Off);
     private volatile bool _allowed = File.Exists(file);
+    private volatile CancellationTokenSource? _reading;
 
     protected override async Task<DeskPart> ReadAsync(CancellationToken token) {
+        using var reading = CancellationTokenSource.CreateLinkedTokenSource(token);
+        _reading = reading;
         if (!_allowed) return Off();
         try {
-            _reader ??= await connect(token).ConfigureAwait(false);
+            _reader ??= await connect(reading.Token).ConfigureAwait(false);
             // It can be turned off while the sign-in is looked up, or while GitHub answers.
             if (!_allowed) return Off();
             if (_reader is null) return Show(new(GitHubState.SignedOut));
-            var read = await _reader.ReadAsync(token).ConfigureAwait(false);
+            var read = await _reader.ReadAsync(reading.Token).ConfigureAwait(false);
             if (!_allowed) return Off();
             return Show(new(GitHubState.Ready) {
                 Inbox = read.Inbox, ReadAtUtc = _clock.GetUtcNow(), Events = Events(read),
@@ -64,13 +67,14 @@ internal sealed class GitHubSource(string file, Func<CancellationToken, Task<IGi
             });
         } catch (Exception error) when (!token.IsCancellationRequested && error is not OutOfMemoryException) {
             DeskLog.Write("GitHub not read: " + (error.Message.Length > 300 ? error.Message[..300] : error.Message));
-            if (!_allowed) return Off();
+            // Stopped, even if it was allowed again since: the next read is already asked for.
+            if (!_allowed || reading.IsCancellationRequested) return Off();
             var fromEnvironment = _reader?.FromEnvironment == true;
             // The sign-in may have been renewed since, so the next read looks for it again.
             Forget();
             return error.Message.Contains("(401)", StringComparison.Ordinal) ? Show(new(GitHubState.SignedOut) { TokenRefused = fromEnvironment })
                 : Show((_desk.State == GitHubState.Ready ? _desk : new(GitHubState.Reading)) with { Problem = "GitHub couldn't be read." });
-        }
+        } finally { _reading = null; }
     }
 
     private DeskPart Off() { Forget(); return Show(new(GitHubState.Off)); }
@@ -97,6 +101,8 @@ internal sealed class GitHubSource(string file, Func<CancellationToken, Task<IGi
             if (on) { Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllText(file, "{ \"read\": true }"); } else File.Delete(file);
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { DeskLog.Write("GitHub choice not saved: " + error.Message); }
         _allowed = on;
+        // Nothing more is asked, not even the rest of a read that is under way.
+        if (!on) try { _reading?.Cancel(); } catch (ObjectDisposedException) { }
         ReadNow();
     }
 

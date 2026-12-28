@@ -44,7 +44,11 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
         var failed = snapshot.Errors.Select(error => Providers.Name(error.Split(':')[0].Trim())).Distinct().Order(StringComparer.Ordinal).ToArray();
         slices.AddRange(known.Slices.Where(old => old.Day >= first && failed.Contains(old.Provider) && slices.All(slice => slice.Provider != old.Provider)).ToArray());
         var partial = snapshot.Health?.IsPartialScan == true;
-        if (partial) slices = [.. slices.Concat(known.Slices.Where(old => old.Day >= first && !failed.Contains(old.Provider)).Except(slices)).GroupBy(slice => (slice.Day, slice.Provider, slice.Model)).Select(group => group.MaxBy(slice => slice.Tokens)!)];
+        if (partial) slices = [.. slices.Concat(known.Slices.Where(old => old.Day >= first && !failed.Contains(old.Provider)).Except(slices)).GroupBy(slice => (slice.Day, slice.Provider, slice.Model)).Select(group => {
+            // More tokens can still cost less: the read may hold other calls than the ones known.
+            var dearest = group.MaxBy(slice => slice.Cost)!;
+            return group.MaxBy(slice => slice.Tokens)! with { Cost = dearest.Cost, Estimated = dearest.Estimated };
+        })];
         foreach (var error in snapshot.Errors) DeskLog.Write("Usage: " + error);
         return new(slices.OrderBy(slice => slice.Day).ToArray()) {
             ReadAtUtc = partial ? known.ReadAtUtc : now,

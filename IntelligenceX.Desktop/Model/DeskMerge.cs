@@ -41,10 +41,11 @@ internal static class DeskMerge {
         };
     }
 
-    /// <summary>A Ledger doesn't say which account its reading is from. A used window that ends at the same moment does.</summary>
+    /// <summary>A Ledger doesn't say which account its reading is from. A used window that ends
+    /// at the same moment does, unless the Ledger saw more of it used: that is another account, or news, and stays on screen.</summary>
     private static bool SameAccount(LimitItem remembered, LimitItem asked) => remembered.Remembered is { } provider &&
         (asked.Key.Equals(provider, StringComparison.OrdinalIgnoreCase) || asked.Key.StartsWith(provider + ":", StringComparison.OrdinalIgnoreCase)) &&
-        remembered.Others.Prepend(remembered).Any(one => asked.Others.Prepend(asked).Any(other => one.UsedPercent > 0 && other.UsedPercent > 0 &&
+        remembered.Others.Prepend(remembered).Any(one => asked.Others.Prepend(asked).Any(other => one.UsedPercent > 0 && one.UsedPercent <= other.UsedPercent + 1 &&
             one.ResetsAtUtc is { } ends && other.ResetsAtUtc is { } end && (ends - end).Duration() < TimeSpan.FromMinutes(2)));
 
     /// <summary>One session seen by several sources: working if any of them sees it work, with each blank filled by the

@@ -47,6 +47,8 @@ public sealed class PageTests : IDisposable {
         Assert.Equal([100, 40, 7], part.Slices.Select(slice => slice.Tokens));
         Assert.Equal(whole.ReadAtUtc, part.ReadAtUtc);
         Assert.Contains("newest logs", part.Problem);
+        var cheap = UsageSource.Combine(whole, Read(true, new UsageEventRecord("4", "copilot", "test", "root", midnight.AddMinutes(10)) { Model = "x", TotalTokens = 90, CostUsd = 0.5m }), Now);
+        Assert.Equal((90L, 1.25m), (cheap.Slices[1].Tokens, cheap.Slices[1].Cost));
     }
 
     [Fact]
@@ -130,7 +132,7 @@ public sealed class PageTests : IDisposable {
         };
         ProviderLimitSnapshot codex = new("codex", "Codex", "test", null, null, [], null, null, Now, [Account("one", "alex@example.com", 40, 1, 2), Account("two", "sam@example.com", 60, 2, 1)]);
         DeskPart asked = new() { Limits = ProviderLimitsSource.Project(codex).ToArray(), Resets = ProviderLimitsSource.Resets([codex], Now).ToArray() };
-        DeskPart Ledger(double days) => new() { Limits = [new("ledger:codex:", "Codex", 38) { Remembered = "codex", ResetsAtUtc = Now.AddDays(days) }], Resets = [new("ledger:codex:", "Codex", 3)] };
+        DeskPart Ledger(double days, double used = 38) => new() { Limits = [new("ledger:codex:", "Codex", used) { Remembered = "codex", ResetsAtUtc = Now.AddDays(days) }], Resets = [new("ledger:codex:", "Codex", 3)] };
 
         var same = DeskMerge.Merge([asked, Ledger(1)], Now, TimeSpan.FromDays(7));
         Assert.Equal(["Codex · sam", "Codex · alex"], same.Limits.Select(limit => limit.Name));
@@ -138,6 +140,8 @@ public sealed class PageTests : IDisposable {
         // Another account on this PC, for all anyone knows: it isn't hidden.
         var other = DeskMerge.Merge([asked, Ledger(3)], Now, TimeSpan.FromDays(7));
         Assert.Equal((3, 3), (other.Limits.Count, other.Resets.Count));
+        // Never hidden behind a smaller number.
+        Assert.Equal(95, DeskMerge.Merge([asked, Ledger(1, 95)], Now, TimeSpan.FromDays(7)).Limits[0].UsedPercent);
     }
 
     [Fact]
@@ -183,6 +187,19 @@ public sealed class PageTests : IDisposable {
         await Walk(Source(), desk => { Assert.Equal(GitHubState.Ready, desk.State); desk.Allow!(false); }, desk => Assert.Equal(GitHubState.Off, desk.State));
         asked = 0;
         await Walk(Source(), desk => Assert.Equal((GitHubState.Off, 0), (desk.State, asked)));
+    }
+
+    private sealed class Endless(Action started) : IGitHubReader {
+        public async Task<GitHubReading> ReadAsync(CancellationToken token) { started(); await Task.Delay(Timeout.Infinite, token); throw new InvalidOperationException(); }
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task Stopping_GitHub_ends_a_read_that_is_under_way() {
+        var file = Path.Combine(_folder, "github.json");
+        GitHubDesk? shown = null;
+        var source = new GitHubSource(file, _ => Task.FromResult<IGitHubReader?>(new Endless(() => shown!.Allow!(false))), new Actions());
+        await Walk(source, desk => { shown = desk; desk.Allow!(true); }, desk => Assert.Equal(GitHubState.Off, desk.State));
     }
 
     [Fact]

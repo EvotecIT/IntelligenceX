@@ -49,16 +49,16 @@ internal static class ClaudeQuickReportImport {
                 continue;
             }
 
-            var key = ClaudeSessionImportSupport.BuildCandidateKey(
-                ClaudeSessionImportSupport.ExtractMessageId(message),
-                ClaudeSessionImportSupport.ExtractRequestId(entry),
-                lineNumber);
+            var messageId = ClaudeSessionImportSupport.ExtractMessageId(message);
+            var requestId = ClaudeSessionImportSupport.ExtractRequestId(entry);
+            var key = ClaudeSessionImportSupport.BuildCandidateKey(messageId, requestId, lineNumber);
             var candidate = new ClaudeUsageCandidate(
                 key,
                 timestampUtc,
                 ClaudeSessionImportSupport.ExtractModel(message) ?? "unknown-model",
                 usage,
-                lineNumber);
+                lineNumber,
+                !string.IsNullOrWhiteSpace(messageId) || !string.IsNullOrWhiteSpace(requestId));
 
             if (candidates.TryGetValue(key, out var existing) &&
                 !ClaudeSessionImportSupport.ShouldReplaceExisting(
@@ -91,10 +91,12 @@ internal static class ClaudeQuickReportImport {
                 cachedInputTokens: candidate.Usage.CachedInputTokens,
                 outputTokens: candidate.Usage.OutputTokens,
                 reasoningTokens: candidate.Usage.ReasoningTokens,
-                totalTokens: candidate.Usage.TotalTokens);
+                totalTokens: candidate.Usage.TotalTokens,
+                // A line without ids can only be told apart by where it is.
+                identity: candidate.HasId ? candidate.Key : UsageTelemetryIdentity.NormalizePath(filePath) + "|" + candidate.Key);
         }
 
-        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId, filePath);
+        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId);
     }
 
     private sealed record ClaudeUsageCandidate(
@@ -102,5 +104,6 @@ internal static class ClaudeQuickReportImport {
         DateTimeOffset TimestampUtc,
         string Model,
         ClaudeSessionImportSupport.ClaudeNormalizedUsage Usage,
-        int LineNumber);
+        int LineNumber,
+        bool HasId);
 }

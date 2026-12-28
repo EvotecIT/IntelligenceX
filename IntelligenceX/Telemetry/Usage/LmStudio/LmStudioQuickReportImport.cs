@@ -40,9 +40,10 @@ internal static class LmStudioQuickReportImport {
                 cachedInputTokens: record.CachedInputTokens ?? 0L,
                 outputTokens: record.OutputTokens ?? 0L,
                 reasoningTokens: record.ReasoningTokens ?? 0L,
-                totalTokens: record.TotalTokens ?? 0L);
+                totalTokens: record.TotalTokens ?? 0L,
+                identity: record.EventId);
         }
 
-        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId, filePath);
+        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId);
     }
 }

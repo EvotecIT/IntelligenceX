@@ -16,6 +16,7 @@ internal static class UsageTelemetryQuickReportSupport {
 
     /// <summary>
     /// Adds usage to its quarter of an hour. Every time zone's days start on one, so readers can still group by local day.
+    /// The identity names this usage in every file that holds a copy of it.
     /// </summary>
     public static void AddAggregate(
         Dictionary<string, UsageAggregateBucket> aggregates,
@@ -30,7 +31,8 @@ internal static class UsageTelemetryQuickReportSupport {
         long cachedInputTokens,
         long outputTokens,
         long reasoningTokens,
-        long totalTokens) {
+        long totalTokens,
+        string identity) {
         var normalizedModel = NormalizeOptional(model) ?? "unknown-model";
         var normalizedSurface = NormalizeOptional(surface) ?? "unknown-surface";
         var startUtc = new DateTime(timestampUtc.UtcTicks - timestampUtc.UtcTicks % TimeSpan.FromMinutes(15).Ticks, DateTimeKind.Utc);
@@ -44,6 +46,7 @@ internal static class UsageTelemetryQuickReportSupport {
             bucket.LatestTimestampUtc = timestampUtc;
         }
 
+        bucket.Identities.Add(identity);
         bucket.InputTokens += Math.Max(0L, inputTokens);
         bucket.CachedInputTokens += Math.Max(0L, cachedInputTokens);
         bucket.OutputTokens += Math.Max(0L, outputTokens);
@@ -54,14 +57,12 @@ internal static class UsageTelemetryQuickReportSupport {
     private static string FormatStart(DateTime startUtc) => startUtc.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Turns one file's buckets into records. The file is part of their identity: two sessions with the same model at the
-    /// same time are separate usage and must not be taken for copies of each other.
+    /// Turns one file's buckets into records. What a bucket holds is part of its identity: history copied into another file
+    /// counts once, while two sessions with the same model at the same time are separate usage.
     /// </summary>
     public static IReadOnlyList<UsageEventRecord> FinalizeAggregates(
         Dictionary<string, UsageAggregateBucket> aggregates,
-        string adapterId,
-        string filePath) {
-        var file = UsageTelemetryIdentity.NormalizePath(filePath);
+        string adapterId) {
         return aggregates.Values
             .OrderBy(static value => value.StartUtc)
             .ThenBy(static value => value.Model, StringComparer.OrdinalIgnoreCase)
@@ -69,7 +70,7 @@ internal static class UsageTelemetryQuickReportSupport {
                 "uev_" + UsageTelemetryIdentity.ComputeStableHash(
                     bucket.ProviderId + "|" +
                     bucket.SourceRootId + "|" +
-                    file + "|" +
+                    string.Join(",", bucket.Identities.OrderBy(static value => value, StringComparer.Ordinal)) + "|" +
                     FormatStart(bucket.StartUtc) + "|" +
                     bucket.Model + "|" +
                     bucket.Surface + "|" +
@@ -230,6 +231,7 @@ internal static class UsageTelemetryQuickReportSupport {
         public string Surface { get; }
         public string? MachineId { get; }
         public string? AccountLabel { get; }
+        public List<string> Identities { get; } = new();
         public long InputTokens { get; set; }
         public long CachedInputTokens { get; set; }
         public long OutputTokens { get; set; }
