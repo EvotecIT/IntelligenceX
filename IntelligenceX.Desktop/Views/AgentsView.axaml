@@ -10,14 +10,15 @@
             <TextBlock Classes="heading" Text="{Binding Item.Title}" TextWrapping="Wrap" />
             <TextBlock Classes="caption" Text="{Binding Meta}" TextWrapping="Wrap" Margin="0,2,0,0" />
             <TextBlock Classes="secondary" Text="{Binding Item.Why}" IsVisible="{Binding Item.Why, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" LineHeight="20" Margin="0,8,0,0" />
-            <ItemsControl ItemsSource="{Binding Answers}" IsVisible="{Binding HasAnswers}" Margin="0,12,0,0">
+            <ItemsControl ItemsSource="{Binding Answers}" IsVisible="{Binding HasAnswers}" IsEnabled="{Binding IsFree}" Margin="0,12,0,0">
               <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="8" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="views:AnswerRow"><Button Content="{Binding Text}" Command="{Binding Pick}" /></DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
+            <TextBlock Classes="caption" Classes.warn="{Binding Failed}" Text="{Binding Outcome}" IsVisible="{Binding HasOutcome}" TextWrapping="Wrap" Margin="0,8,0,0" />
           </StackPanel>
-          <Button Grid.Column="2" Content="{Binding Item.Action}" Command="{Binding Open}" IsVisible="{Binding HasAction}" VerticalAlignment="Top" />
+          <Button Grid.Column="2" Content="{Binding Item.Action}" Command="{Binding Open}" IsEnabled="{Binding IsFree}" IsVisible="{Binding HasAction}" VerticalAlignment="Top" />
         </Grid>
       </Border>
     </DataTemplate>
@@ -107,6 +108,59 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+            </StackPanel>
+          </Border>
+          <Border Classes="card" Padding="20,18,20,16" IsVisible="{Binding HasLedger}">
+            <StackPanel>
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+                  <Ellipse Classes="dot good" Classes.warn="{Binding LedgerIsWarn}" Classes.bad="{Binding LedgerIsBad}" VerticalAlignment="Center" />
+                  <TextBlock Classes="caption" Text="{Binding LedgerState}" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Classes="heading" Text="Ledger" />
+              </DockPanel>
+              <TextBlock Classes="caption" Text="{Binding LedgerDetail}" IsVisible="{Binding LedgerDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" TextWrapping="Wrap" Margin="0,2,0,0" />
+              <TextBlock Classes="caption warn" Text="{Binding LedgerProblem}" IsVisible="{Binding LedgerProblem, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" Margin="0,6,0,0" />
+              <StackPanel IsVisible="{Binding HasSignIns}" Margin="0,14,0,0">
+                <TextBlock Classes="strong" FontSize="13" Text="Sign-ins" />
+                <ItemsControl ItemsSource="{Binding SignIns}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="views:SignInGroup">
+                      <StackPanel Margin="0,8,0,0">
+                        <TextBlock Classes="caption" Text="{Binding Machine}" Margin="0,0,0,2" />
+                        <ItemsControl ItemsSource="{Binding Rows}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="views:SignInRow">
+                              <Grid ColumnDefinitions="8,*,Auto" ColumnSpacing="10" RowDefinitions="Auto,Auto" Margin="0,4">
+                                <Ellipse Classes="dot good" Classes.warn="{Binding IsWarn}" Classes.bad="{Binding IsBad}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Classes="cut" FontSize="13" Text="{Binding Provider}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="2" Classes="caption" Text="{Binding State}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="caption" Text="{Binding Detail}" IsVisible="{Binding Detail, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" />
+                              </Grid>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+              <StackPanel IsVisible="{Binding HasChanges}" Margin="0,16,0,0">
+                <TextBlock Classes="strong" FontSize="13" Text="Recent changes" Margin="0,0,0,2" />
+                <ItemsControl ItemsSource="{Binding Changes}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="views:ChangeRow">
+                      <Grid ColumnDefinitions="8,*" ColumnSpacing="10" Margin="0,5">
+                        <Ellipse Classes="dot good" Classes.warn="{Binding IsWarn}" Classes.bad="{Binding IsBad}" VerticalAlignment="Top" Margin="0,5,0,0" />
+                        <StackPanel Grid.Column="1">
+                          <TextBlock FontSize="13" Text="{Binding Text}" TextWrapping="Wrap" />
+                          <TextBlock Classes="caption cut" Text="{Binding Meta}" />
+                        </StackPanel>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
             </StackPanel>
           </Border>
         </StackPanel>

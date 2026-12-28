@@ -54,6 +54,22 @@ internal static class Wording {
             : then.ToString("d MMM", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>A coming reset with its hour: "14:05", "Thu 14:05" or "12 Jan 14:05".</summary>
+    public static string WhenExactly(DateTimeOffset at, DateTimeOffset now) {
+        var time = at.ToLocalTime().ToString("t", CultureInfo.CurrentCulture);
+        return When(at, now) is var day && day == time ? time : day + " " + time;
+    }
+
+    public static string Tokens(double tokens) => tokens switch {
+        >= 999_500_000 => (tokens / 1e9).ToString("0.0", CultureInfo.InvariantCulture) + "B", >= 999_500 => (tokens / 1e6).ToString("0.0", CultureInfo.InvariantCulture) + "M",
+        >= 1_000 => Math.Round(tokens / 1e3).ToString(CultureInfo.InvariantCulture) + "K", _ => Math.Round(tokens).ToString(CultureInfo.InvariantCulture)
+    };
+
+    /// <summary>Costs are in US dollars, as the providers list them. Cents matter only in small amounts.</summary>
+    public static string Dollars(double cost) => cost switch {
+        0 => "$0", < 0.01 => "under $0.01", < 100 => "$" + cost.ToString("0.00", CultureInfo.InvariantCulture), _ => "$" + cost.ToString("N0", CultureInfo.InvariantCulture)
+    };
+
     /// <summary>How long something has been going on.</summary>
     public static string Elapsed(DateTimeOffset since, DateTimeOffset now) {
         var span = now - since;
@@ -68,9 +84,9 @@ internal static class Wording {
     public static string NotchLabel(DeskSnapshot desk) => (desk.Fresh.Count == 0 ? "Nothing new needs you" : Headline(desk)) + ", " + desk.Working.Count + " working" +
         (desk.Limits.FirstOrDefault() is { UsedPercent: not null } tight ? ", " + tight.Name + " " + Percent(tight.UsedPercent) + " used" : "");
 
-    private static string Window(TimeSpan span) => span.TotalDays switch {
+    public static string Window(TimeSpan span) => span.TotalDays switch {
         >= 28 => "month", >= 6.5 and <= 7.5 => "week", >= 1 => Math.Round(span.TotalDays) + " days", _ => Math.Round(span.TotalHours) + " h"
     };
 
-    private static string Count(int count, string noun) => count + " " + noun + (count == 1 ? "" : "s");
+    public static string Count(int count, string noun) => count + " " + noun + (count == 1 ? "" : "s");
 }

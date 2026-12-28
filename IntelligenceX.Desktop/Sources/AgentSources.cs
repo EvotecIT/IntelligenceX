@@ -10,9 +10,16 @@ internal static class AgentSources {
         var ledger = LedgerLocalFiles.DefaultDirectory();
         // With a Ledger this PC goes by its Ledger name, so both sources describe one machine.
         var name = LedgerLocalFiles.MachineId(ledger);
-        var sources = new List<IDeskSource> { new LocalAgentsSource(name ?? Environment.MachineName, OpenCache(paths)) };
+        var cache = OpenCache(paths);
+        var usage = new UsageTelemetrySnapshotService(cache);
+        var sources = new List<IDeskSource> {
+            new LocalAgentsSource(name ?? Environment.MachineName, cache, LocalActions.Instance),
+            new UsageSource((progress, token) => usage.ScanAsync(token, progress), Path.Combine(paths.Directory, "usage.json")),
+            new GitHubSource(Path.Combine(paths.Directory, "github.json"), GitHubReader.ConnectAsync, LocalActions.Instance)
+        };
         if (settings.ReadProviderLimits && settings.LimitProviders.Length > 0) sources.Add(new ProviderLimitsSource(new ProviderLimitSnapshotService(), settings.LimitProviders));
-        if (OpenLedger(settings.LedgerConfig ?? LedgerLocalFiles.ClientConfig(ledger)) is { } client) sources.Add(new LedgerSource(client, name));
+        if (OpenLedger(settings.LedgerConfig ?? LedgerLocalFiles.ClientConfig(ledger)) is { } client)
+            sources.Add(new LedgerSource(client, name, OpenOwner(LedgerLocalFiles.OwnerConfig(ledger)), LocalActions.Instance));
         return sources;
     }
 
@@ -27,9 +34,15 @@ internal static class AgentSources {
         }
     }
 
-    private static LedgerReadClient? OpenLedger(string config) {
+    private static LedgerReadClient? OpenLedger(string config) => Open(config, file => new LedgerReadClient(LedgerClientSettings.Load(file)));
+
+    /// <summary>Reading a Ledger doesn't include answering its questions. That takes the person's own credential, which is
+    /// there only when this PC was set up for it.</summary>
+    private static LedgerReadClient? OpenOwner(string config) => Open(config, file => LedgerReadClient.ForOwner(LedgerOwnerSettings.Load(file)));
+
+    private static LedgerReadClient? Open(string config, Func<string, LedgerReadClient> open) {
         if (!File.Exists(config)) return null;
-        try { return new LedgerReadClient(LedgerClientSettings.Load(config)); }
+        try { return open(config); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException) {
             DeskLog.Write("Ledger settings not usable: " + error.Message);
             return null;

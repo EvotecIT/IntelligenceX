@@ -1,0 +1,112 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:IntelligenceX.Desktop.Views" xmlns:dfx="https://evotec.xyz/desktopforgex"
+             x:Class="IntelligenceX.Desktop.Views.GitHubView" x:DataType="views:DeskViewModel" x:ClassModifier="internal">
+  <UserControl.Resources>
+    <DataTemplate x:Key="Pull" x:DataType="views:PullRow">
+      <Border BorderBrush="{DynamicResource Dfx.Border}" BorderThickness="0,1,0,0" Margin="0,-1,0,0">
+        <Button Classes="row" Padding="20,12" Command="{Binding Open}" AutomationProperties.Name="{Binding Label}">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+            <StackPanel VerticalAlignment="Center" Spacing="2">
+              <TextBlock Classes="strong cut" Text="{Binding Title}" />
+              <TextBlock Classes="caption cut" Text="{Binding Meta}" />
+              <TextBlock Classes="secondary" Classes.good="{Binding WaitsIsGood}" FontSize="13" Text="{Binding Waits}" IsVisible="{Binding Waits, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" Margin="0,4,0,0" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+              <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                <Border Classes="pill" Classes.good="{Binding ReviewGood}" Classes.bad="{Binding ReviewBad}" IsVisible="{Binding Review, Converter={x:Static ObjectConverters.IsNotNull}}"><TextBlock Text="{Binding Review}" /></Border>
+                <Border Classes="pill" Classes.good="{Binding ChecksGood}" Classes.bad="{Binding ChecksBad}" Classes.warn="{Binding ChecksWarn}"><TextBlock Text="{Binding Checks}" /></Border>
+              </StackPanel>
+              <TextBlock Classes="caption" Text="{Binding Age}" HorizontalAlignment="Right" />
+            </StackPanel>
+          </Grid>
+        </Button>
+      </Border>
+    </DataTemplate>
+  </UserControl.Resources>
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="40,4,40,32" MaxWidth="1240" DataContext="{Binding GitHub}" x:DataType="views:GitHubPage">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Classes="small" Content="Read again" Command="{Binding Again}" IsVisible="{Binding IsReady}" VerticalAlignment="Center" />
+        <TextBlock Classes="headline" Text="{Binding Headline}" TextWrapping="Wrap" />
+      </DockPanel>
+      <TextBlock Classes="secondary" Text="{Binding Subline}" FontSize="15" TextWrapping="Wrap" Margin="0,4,0,0" />
+      <TextBlock Classes="caption warn" Text="{Binding Problem}" IsVisible="{Binding HasProblem}" TextWrapping="Wrap" Margin="0,8,0,0" />
+
+      <Border Classes="card" Padding="24,32" Margin="0,28,0,0" IsVisible="{Binding IsOff}">
+        <StackPanel Spacing="20">
+          <dfx:EmptyState Icon="git-merge" Title="GitHub isn't read yet" Detail="IntelligenceX can ask GitHub every few minutes with the sign-in of the GitHub CLI on this PC. It only reads, and you can turn it off here." />
+          <Button Classes="primary" Content="Show my pull requests" Command="{Binding Connect}" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+      <Border Classes="card" Padding="24" Margin="0,28,0,0" IsVisible="{Binding IsLoading}">
+        <StackPanel Spacing="12">
+          <TextBlock Classes="secondary" Text="Asking GitHub…" />
+          <dfx:Shimmer Height="48" /><dfx:Shimmer Height="48" /><dfx:Shimmer Height="48" />
+        </StackPanel>
+      </Border>
+      <Border Classes="card" Padding="24,32" Margin="0,28,0,0" IsVisible="{Binding IsSignedOut}">
+        <StackPanel Spacing="20">
+          <dfx:EmptyState Icon="login" Title="Sign in to GitHub" Detail="{Binding SignInNote}" />
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+            <Button Classes="primary" Content="Sign in" Command="{Binding SignIn}" />
+            <Button Content="Try again" Command="{Binding Again}" />
+            <Button Classes="quiet" Content="Don't read GitHub" Command="{Binding Disconnect}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+      <Border Classes="card" Padding="24,32" Margin="0,28,0,0" IsVisible="{Binding HasFailed}">
+        <StackPanel Spacing="20">
+          <dfx:EmptyState Icon="alert-triangle" Title="{Binding Problem}" Detail="Check the connection. It is tried again every few minutes." />
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+            <Button Content="Try again" Command="{Binding Again}" />
+            <Button Classes="quiet" Content="Don't read GitHub" Command="{Binding Disconnect}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Grid ColumnDefinitions="*,316" ColumnSpacing="24" Margin="0,28,0,0" IsVisible="{Binding IsReady}">
+        <StackPanel Spacing="28">
+          <Border Classes="card" Padding="24,32" IsVisible="{Binding HasNoPulls}">
+            <dfx:EmptyState Icon="git-merge" Title="No open pull requests" Detail="Yours, and the ones you are asked to review, show up here." />
+          </Border>
+          <StackPanel IsVisible="{Binding HasWaiting}">
+            <TextBlock Classes="heading" Text="Waiting for you" Margin="4,0,4,10" />
+            <Border Classes="card" Padding="0" ClipToBounds="True"><ItemsControl ItemsSource="{Binding Waiting}" ItemTemplate="{StaticResource Pull}" /></Border>
+          </StackPanel>
+          <StackPanel IsVisible="{Binding HasOthers}">
+            <TextBlock Classes="heading" Text="Your other pull requests" Margin="4,0,4,10" />
+            <Border Classes="card" Padding="0" ClipToBounds="True"><ItemsControl ItemsSource="{Binding Others}" ItemTemplate="{StaticResource Pull}" /></Border>
+          </StackPanel>
+          <TextBlock Classes="caption" Text="{Binding NotListed}" IsVisible="{Binding NotListed, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="4,0" />
+          <StackPanel IsVisible="{Binding HasDays}">
+            <TextBlock Classes="heading" Text="{Binding DaysTitle}" Margin="4,0,4,10" />
+            <Border Classes="card" Padding="20,18"><dfx:CalendarHeatmap Cells="{Binding Days}" Height="116" AutomationProperties.Name="{Binding DaysTitle}" /></Border>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Spacing="12">
+          <Border Classes="card" Padding="8,18,8,10">
+            <StackPanel>
+              <TextBlock Classes="heading" Text="Lately" Margin="12,0,12,8" />
+              <TextBlock Classes="caption warn" Text="{Binding EventsProblem}" IsVisible="{Binding EventsProblem, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" Margin="12,0,12,8" />
+              <TextBlock Classes="secondary" FontSize="13" Text="Nothing happened lately." IsVisible="{Binding HasNoEvents}" Margin="12,0,12,8" />
+              <ItemsControl ItemsSource="{Binding Events}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="views:EventRow">
+                    <Button Classes="row" Padding="12,8" Command="{Binding Open}">
+                      <StackPanel Spacing="1">
+                        <TextBlock FontSize="13" Text="{Binding Title}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Classes="caption cut" Text="{Binding Meta}" />
+                        <TextBlock Classes="caption" Text="{Binding Age}" />
+                      </StackPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+          <Button Classes="link" Content="Stop reading GitHub" Command="{Binding Disconnect}" HorizontalAlignment="Left" Margin="4,0" FontSize="13" />
+        </StackPanel>
+      </Grid>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

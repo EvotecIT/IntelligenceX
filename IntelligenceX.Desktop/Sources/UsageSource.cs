@@ -1,0 +1,85 @@
+using System.Text.Json;
+using IntelligenceX.Desktop.Model;
+using IntelligenceX.Telemetry.Usage;
+
+namespace IntelligenceX.Desktop.Sources;
+
+/// <summary>Tokens and cost by day and model, from the providers' own logs on this PC. The first read can take long; its
+/// result is kept in a small file, so the next start shows it at once.</summary>
+internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, CancellationToken, Task<UsageTelemetrySnapshot>> scan, string file, TimeProvider? time = null) : IDeskSource {
+    private static readonly TimeSpan Every = TimeSpan.FromMinutes(10);
+    /// <summary>Days kept, which is also the longest range the page offers.</summary>
+    public const int Days = 90;
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
+    public async Task RunAsync(Action<DeskPart> report, CancellationToken token) {
+        var known = Load();
+        void Report(UsageHistory history) => report(new() { Usage = history });
+        Report(known with { Reading = "Reading the logs on this PC" });
+        while (true) {
+            try {
+                var before = known;
+                var snapshot = await scan(new Steps(text => Report(before with { Reading = text }), _time), token).ConfigureAwait(false);
+                known = Combine(known, snapshot, _time.GetUtcNow());
+                Save(known);
+            } catch (Exception error) when (error is not (OperationCanceledException or OutOfMemoryException)) {
+                DeskLog.Write("Usage not read: " + error.Message);
+                known = known with { Problem = "The logs couldn't be read." + (known.ReadAtUtc is null ? " IntelligenceX tries again in a few minutes." : " The last known usage is shown.") };
+            }
+            Report(known);
+            await Task.Delay(Every, _time, token).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Adds the events up. A provider whose logs couldn't be read keeps what was known about it.</summary>
+    internal static UsageHistory Combine(UsageHistory known, UsageTelemetrySnapshot snapshot, DateTimeOffset now) {
+        var first = DateOnly.FromDateTime(now.ToLocalTime().DateTime).AddDays(1 - Days);
+        var slices = snapshot.Events.GroupBy(item => (Day: DateOnly.FromDateTime(item.TimestampUtc.ToLocalTime().DateTime), item.ProviderId, Model: item.Model is { Length: > 0 } model ? model : "unknown model"))
+            .Where(group => group.Key.Day >= first)
+            .Select(group => {
+                var cost = UsageTelemetryApiPricing.BuildDisplayCost(group);
+                return new UsageSlice(group.Key.Day, Providers.Name(group.Key.ProviderId), group.Key.Model, group.Sum(Tokens), cost.TotalCostUsd, cost.EstimatedFallbackCostUsd, cost.UncoveredTokens);
+            }).Where(slice => slice.Tokens > 0 || slice.Cost > 0).ToList();
+        var failed = snapshot.Errors.Select(error => Providers.Name(error.Split(':')[0].Trim())).Distinct().Order(StringComparer.Ordinal).ToArray();
+        slices.AddRange(known.Slices.Where(old => old.Day >= first && failed.Contains(old.Provider) && slices.All(slice => slice.Provider != old.Provider)).ToArray());
+        foreach (var error in snapshot.Errors) DeskLog.Write("Usage: " + error);
+        return new(slices.OrderBy(slice => slice.Day).ToArray()) {
+            ReadAtUtc = now, Problem = failed.Length == 0 ? null : "Some logs couldn't be read: " + string.Join(", ", failed) + ". Their usage may be out of date."
+        };
+    }
+
+    private static long Tokens(UsageEventRecord item) => item.TotalTokens ?? (item.InputTokens ?? 0) + (item.OutputTokens ?? 0);
+
+    private UsageHistory Load() {
+        try {
+            if (File.Exists(file) && JsonSerializer.Deserialize<UsageHistory>(File.ReadAllText(file)) is { Slices: not null } saved) return saved;
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { DeskLog.Write("Saved usage not read: " + error.Message); }
+        return new([]);
+    }
+
+    private void Save(UsageHistory history) {
+        try {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file + ".new", JsonSerializer.Serialize(history));
+            File.Move(file + ".new", file, overwrite: true);
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { DeskLog.Write("Usage not saved: " + error.Message); }
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    /// <summary>Says how far a read is, at most twice a second.</summary>
+    private sealed class Steps(Action<string> say, TimeProvider time) : IProgress<UsageTelemetryScanProgress> {
+        private readonly Lock _gate = new();
+        private DateTimeOffset _last;
+
+        public void Report(UsageTelemetryScanProgress step) {
+            lock (_gate) {
+                var now = time.GetUtcNow();
+                if (now - _last < TimeSpan.FromMilliseconds(500)) return;
+                _last = now;
+                say(step.ProviderArtifactProgress is { ArtifactCount: > 0 } at
+                    ? "Reading " + Providers.Name(at.ProviderId) + " logs, " + at.ArtifactOrdinal.ToString("N0") + " of " + at.ArtifactCount.ToString("N0") : "Reading the logs on this PC");
+            }
+        }
+    }
+}

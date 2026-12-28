@@ -5,7 +5,7 @@ using IntelligenceX.Telemetry.Usage;
 namespace IntelligenceX.Desktop.Sources;
 
 /// <summary>The agent sessions on this PC, from the providers' own logs. It reads titles, folders and state, never messages.</summary>
-internal sealed class LocalAgentsSource(string machine, IRawArtifactStore? cache = null) : IDeskSource {
+internal sealed class LocalAgentsSource(string machine, IRawArtifactStore? cache = null, ILocalActions? actions = null) : IDeskSource {
     private readonly AgentWorkWatcher _watcher = new(options: new AgentWorkOptions { LocalSourcesOnly = true, Cache = cache });
 
     public async Task RunAsync(Action<DeskPart> report, CancellationToken token) {
@@ -17,6 +17,17 @@ internal sealed class LocalAgentsSource(string machine, IRawArtifactStore? cache
             await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
         } finally { _watcher.SnapshotChanged -= OnChanged; }
     }
+
+    /// <summary>Opens the session that waits, or the sign-in it needs. The person answers there; the logs can't take an answer.</summary>
+    public Task<bool> AnswerAsync(NeedItem need, string answer, CancellationToken token) {
+        if (actions is null) return Task.FromResult(false);
+        var session = _watcher.CurrentSnapshot.Sessions.FirstOrDefault(session => need.Key == NeedKey(session) || need.Key == SignInKey(session, machine));
+        return session is null ? Task.FromResult(false) : need.Kind == NeedKind.Problem ? Task.FromResult(actions.SignIn(session.Provider))
+            : actions.OpenSessionAsync(session.Provider, session.Id, session.WorkingDirectory, token);
+    }
+
+    private static string NeedKey(AgentSessionState session) => "need:" + Providers.SessionKey(session.Provider, session.Id);
+    private static string SignInKey(AgentSessionState session, string machine) => "signin:" + session.Provider + ":" + machine;
 
     internal static DeskPart Project(AgentWorkSnapshot snapshot, string machine) {
         // A helper belongs to the session that started it, so only top-level sessions count.
@@ -39,17 +50,16 @@ internal sealed class LocalAgentsSource(string machine, IRawArtifactStore? cache
         var agent = Providers.Name(session.Provider);
         var title = session.Title ?? ProjectName(session) ?? "a session";
         var meta = string.Join(" · ", new[] { agent, session.Title is null ? null : ProjectName(session), machine }.OfType<string>());
-        var key = "need:" + Providers.SessionKey(session.Provider, session.Id);
         if (session.State == AgentWorkState.WaitingOnPerson) {
             var input = session.PendingInputs.FirstOrDefault(item => item.IsBlocking);
-            return new(key, NeedKind.Question, title, meta) {
+            return new(NeedKey(session), NeedKind.Question, title, meta) {
                 Why = agent + (input?.Kind == AgentInputKind.Approval ? " needs your approval to go on." : " asked you something and is waiting."),
-                SinceUtc = input?.RequestedAtUtc ?? session.LastActivityAtUtc
+                SinceUtc = input?.RequestedAtUtc ?? session.LastActivityAtUtc, Action = LocalActions.CanOpen(session.Provider, session.Id) ? "Open" : null
             };
         }
         return session is { LastTurnOutcome: AgentTurnOutcome.Failed, FailureCause: AgentFailureCause.Authentication }
-            ? new("signin:" + session.Provider + ":" + machine, NeedKind.Problem, agent + " is signed out on " + machine, "Sign in with its own app or command, then try again") {
-                SinceUtc = session.TurnEndedAtUtc ?? session.LastActivityAtUtc
+            ? new(SignInKey(session, machine), NeedKind.Problem, agent + " is signed out on " + machine, "Sign in with its own app or command, then try again") {
+                SinceUtc = session.TurnEndedAtUtc ?? session.LastActivityAtUtc, Action = LocalActions.SignInCommand(session.Provider) is null ? null : "Sign in"
             } : null;
     }
 

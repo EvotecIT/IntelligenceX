@@ -16,10 +16,27 @@ internal sealed class Command(Action run) : ICommand {
 internal sealed record AnswerRow(string Text, ICommand Pick);
 
 /// <summary>One request. The row stays the same while its request does, so a button on it keeps the focus as the age next to it moves.</summary>
-internal sealed class NeedRow(NeedItem item, IReadOnlyList<AnswerRow> answers, ICommand open) : Bindable {
-    public NeedItem Item => item;
-    public IReadOnlyList<AnswerRow> Answers => answers;
-    public ICommand Open => open;
+internal sealed class NeedRow : Bindable {
+    private readonly Func<NeedItem, string, Task<bool>> _answer;
+    private bool _busy;
+
+    public NeedRow(NeedItem item, Func<NeedItem, string, Task<bool>> answer, Action<string> openLink) {
+        (Item, _answer) = (item, answer);
+        Answers = item.Answers.Select(text => new AnswerRow(text, new Command(() => _ = SendAsync(text, "Sent: " + text, "That answer wasn't delivered. The request may have changed, or its source can't be reached.")))).ToArray();
+        Open = new Command(() => {
+            if (item.Url is { } url) openLink(url);
+            else if (item.Action is { } action) _ = SendAsync(action, null, "That didn't open from here. Open " + (item.Kind == NeedKind.Problem ? "a terminal and sign in there." : "the session in its own app."));
+        });
+    }
+
+    public NeedItem Item { get; }
+    public IReadOnlyList<AnswerRow> Answers { get; }
+    public ICommand Open { get; }
+    /// <summary>What became of a click: on its way, delivered, or why not.</summary>
+    public string? Outcome { get; private set; }
+    public bool HasOutcome => Outcome is not null;
+    public bool Failed { get; private set; }
+    public bool IsFree => !_busy;
     public string Meta { get; private set; } = "";
     public bool Divided { get; private set; }
 
@@ -28,14 +45,24 @@ internal sealed class NeedRow(NeedItem item, IReadOnlyList<AnswerRow> answers, I
         return this;
     }
 
-    public bool Shows(NeedItem other) => item with { Answers = [] } == other with { Answers = [] } && item.Answers.SequenceEqual(other.Answers);
+    /// <summary>One answer at a time, and none after it was taken: the request goes away with the next reading.</summary>
+    internal async Task SendAsync(string answer, string? done, string failed) {
+        if (_busy) return;
+        (_busy, Failed, Outcome) = (true, false, done is null ? "Opening…" : "Sending…");
+        Notify();
+        var taken = await _answer(Item, answer);
+        (_busy, Failed, Outcome) = (taken && done is not null, !taken, taken ? done : failed);
+        Notify();
+    }
+
+    public bool Shows(NeedItem other) => Item with { Answers = [] } == other with { Answers = [] } && Item.Answers.SequenceEqual(other.Answers);
 
     public string Mark => Item.Kind switch { NeedKind.Question => "?", NeedKind.Ready => "✓", _ => "!" };
     public bool IsBad => Item.Kind == NeedKind.Problem;
     public bool IsWarn => Item.Kind == NeedKind.Decision;
     public bool IsGood => Item.Kind == NeedKind.Ready;
     public bool HasAnswers => Answers.Count > 0;
-    public bool HasAction => Item is { Action: not null, Url: not null };
+    public bool HasAction => Item.Action is not null;
 }
 
 internal sealed record WorkRow(string Title, string? Project, string Agent, string? Machine, string Time);
@@ -50,6 +77,16 @@ internal sealed record LimitRow(string Name, double? Percent, string Value, stri
 
 internal sealed record MachineRow(string Name, string Tag, string Note, bool IsWarn, bool IsBad);
 
+/// <summary>How the providers are signed in on one machine.</summary>
+internal sealed record SignInGroup(string Machine, IReadOnlyList<SignInRow> Rows) {
+    public bool Equals(SignInGroup? other) => other is not null && Machine == other.Machine && Rows.SequenceEqual(other.Rows);
+    public override int GetHashCode() => Machine.GetHashCode();
+}
+
+internal sealed record SignInRow(string Provider, string State, string? Detail, bool IsWarn, bool IsBad);
+
+internal sealed record ChangeRow(string Text, string Meta, bool IsWarn, bool IsBad);
+
 internal sealed record ProjectRow(string Name, int Count);
 
 /// <summary>What the views bind to. The notch, the glance panel and the pages share one instance, so they can't disagree.</summary>
@@ -59,6 +96,18 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
     private bool _showOlder;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    public UsagePage Usage { get; } = new();
+    public GitHubPage GitHub { get; } = new(openLink);
+
+    public bool HasLedger => _desk.Ledger is not null;
+    public string? LedgerState => _desk.Ledger?.State;
+    public string? LedgerDetail => _desk.Ledger?.Detail;
+    public string? LedgerProblem => _desk.Ledger?.Problem;
+    public bool LedgerIsWarn => _desk.Ledger?.Health == MachineHealth.Warn;
+    public bool LedgerIsBad => _desk.Ledger?.Health == MachineHealth.Bad;
+    public bool HasChanges => Changes.Count > 0;
+    public bool HasSignIns => SignIns.Count > 0;
 
     /// <summary>The chat page and the list of chats.</summary>
     public ChatDesk? Chat { get; init; }
@@ -101,6 +150,8 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
     public ObservableCollection<LimitRow> NotchRings { get; } = [];
     public ObservableCollection<MachineRow> Machines { get; } = [];
     public ObservableCollection<ProjectRow> Projects { get; } = [];
+    public ObservableCollection<SignInGroup> SignIns { get; } = [];
+    public ObservableCollection<ChangeRow> Changes { get; } = [];
 
     public ICommand ToggleOlder => new Command(() => { _showOlder = !_showOlder; Notify(); });
 
@@ -123,6 +174,14 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
         Replace(Machines, desk.Machines.Select(Machine));
         Replace(Projects, desk.Working.Select(item => item.Project).OfType<string>().GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.OrdinalIgnoreCase).Select(group => new ProjectRow(group.Key, group.Count())));
+        Replace(SignIns, (desk.Ledger?.SignIns ?? []).GroupBy(item => item.Machine).Select(group => new SignInGroup(group.Key,
+            group.Select(item => new SignInRow(item.Provider, item.State, item.Detail, item.Health == MachineHealth.Warn, item.Health == MachineHealth.Bad)).ToArray())));
+        Replace(Changes, (desk.Ledger?.Changes ?? []).Select(item => new ChangeRow(item.Text, item.Machine + " · " + Wording.Ago(item.AtUtc, desk.AtUtc),
+            item.Health == MachineHealth.Warn, item.Health == MachineHealth.Bad)));
+        // The sources of both pages belong to the coding agents.
+        var off = _settings.Off.Contains("coding-agents", StringComparer.OrdinalIgnoreCase);
+        Usage.Apply(desk, _settings, off);
+        GitHub.Apply(desk);
         Notify();
     }
 
@@ -130,7 +189,7 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
 
     private NeedRow Need(NeedItem item, int index) {
         var row = _rows.TryGetValue(item.Key, out var known) && known.Shows(item) ? known
-            : new NeedRow(item, item.Answers.Select(text => new AnswerRow(text, new Command(() => _ = answer(item, text)))).ToArray(), new Command(() => { if (item.Url is { } url) openLink(url); }));
+            : new NeedRow(item, answer, openLink);
         return row.With(item.SinceUtc is { } since ? item.Meta + " · " + Wording.Ago(since, _desk.AtUtc) : item.Meta, index > 0);
     }
 

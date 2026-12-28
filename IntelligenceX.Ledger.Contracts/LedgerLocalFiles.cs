@@ -12,6 +12,9 @@ public static class LedgerLocalFiles {
     /// <summary>The read settings an app uses unless told otherwise.</summary>
     public static string ClientConfig(string directory) => Path.Combine(directory, "client.json");
 
+    /// <summary>The settings of a display on which a person answers; there only when this computer was set up as one.</summary>
+    public static string OwnerConfig(string directory) => Path.Combine(directory, "owner.json");
+
     /// <summary>This machine's Ledger name, from the reporter's settings beside the read settings; null when none is installed.</summary>
     public static string? MachineId(string directory) {
         foreach (var name in new[] { "reporter.json", "mac-reporter.json", "agent.json" }) {

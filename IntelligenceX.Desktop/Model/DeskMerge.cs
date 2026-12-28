@@ -23,7 +23,14 @@ internal static class DeskMerge {
         bool IsFresh(NeedItem need) => need.SinceUtc is not { } since || now - since <= freshFor;
         return new(now, known.Length > 0, needs.Where(IsFresh).ToArray(), needs.Where(need => !IsFresh(need)).ToArray(),
             known.Sum(part => part.NeedsNotListed), working, work.Length - working.Length + known.Sum(part => part.IdleNotListed),
-            limits, machines, known.Select(part => part.Problem).OfType<string>().ToArray());
+            limits, machines, known.Select(part => part.Problem).OfType<string>().ToArray()) {
+            Usage = known.Select(part => part.Usage).FirstOrDefault(usage => usage is not null),
+            // The provider's own answer comes before what a Ledger remembers about the same account.
+            Resets = known.SelectMany(part => part.Resets).DistinctBy(reset => reset.Account, StringComparer.OrdinalIgnoreCase)
+                .Where(reset => !(reset.ExpiresAtUtc <= now)).OrderBy(reset => reset.ExpiresAtUtc ?? DateTimeOffset.MaxValue).ToArray(),
+            GitHub = known.Select(part => part.GitHub).FirstOrDefault(desk => desk is not null),
+            Ledger = known.Select(part => part.Ledger).FirstOrDefault(desk => desk is not null)
+        };
     }
 
     /// <summary>One session seen by several sources: working if any of them sees it work, with each blank filled by the
