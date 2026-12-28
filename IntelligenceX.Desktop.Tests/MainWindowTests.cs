@@ -29,7 +29,9 @@ internal sealed class WindowTestApp : Application {
 }
 
 public sealed class MainWindowTests : IDisposable {
-    private static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(WindowTestApp));
+    // One dispatcher for all tests, as in the app: a drawing still under way when a test ends could not finish otherwise,
+    // and would keep one of the two places there are for drawing.
+    private static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(WindowTestApp), AvaloniaTestIsolationLevel.PerAssembly);
     private static readonly RawInputModifiers Ctrl = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
     private readonly DeskPaths _paths = new(Path.Combine(Path.GetTempPath(), "ix-window-" + Guid.NewGuid().ToString("N")));
 
@@ -68,6 +70,18 @@ public sealed class MainWindowTests : IDisposable {
         chat.Chats.Remove(second!);
         window.Shell.GoBack();
         Assert.Null(chat.Current);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_window_that_opens_again_stays_on_settings_when_its_chat_changes() => On((first, chat, _) => {
+        Asked(chat, "First question");
+        var window = new MainWindow((DeskViewModel)first.DataContext!, UseCase.All);
+        window.Show();
+        window.OpenSettings();
+        chat.Rename(chat.Current!, "Another name");
+        Assert.Equal(UseCase.SettingsPage, window.Shell.SelectedKey);
+        window.Close();
         return Task.CompletedTask;
     });
 

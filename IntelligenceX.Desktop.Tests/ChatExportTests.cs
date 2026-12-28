@@ -50,6 +50,8 @@ public sealed class ChatExportTests : IDisposable {
         string Read(string part) { using var reader = new StreamReader(book.GetEntry(part)!.Open()); return reader.ReadToEnd(); }
         var text = string.Concat(book.Entries.Where(entry => entry.FullName.EndsWith(".xml", StringComparison.Ordinal)).Select(entry => Read(entry.FullName)));
         foreach (var value in new[] { "DC01", "DC02", "Łódź", "=1+1" }) Assert.Contains(value, text);
+        // The headings are the ones on screen, not names Excel makes up for its tables.
+        foreach (var renamed in new[] { "Column2", "Server (2)", "Server2" }) Assert.DoesNotContain(renamed, text);
         // What a model wrote stays text and never runs as a formula.
         Assert.DoesNotContain("<x:f>", text);
         Assert.DoesNotContain("<f>", text);

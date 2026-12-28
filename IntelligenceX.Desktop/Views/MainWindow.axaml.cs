@@ -74,6 +74,8 @@ internal sealed partial class MainWindow : Window {
         Chats.OpenRequested += Open;
         Frame.PropertyChanged += (_, change) => { if (change.Property == AppShell.SelectedKeyProperty) Highlight(); };
         if (desk.Chat is { } chats) {
+            // A window that opens again finds the chat that was open; only another one brings its page up.
+            _open = chats.Current;
             chats.PropertyChanged += Follow;
             chats.Setup.Picked += ShowChat;
             Closed += (_, _) => { chats.PropertyChanged -= Follow; chats.Setup.Picked -= ShowChat; };

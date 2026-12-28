@@ -223,7 +223,12 @@ internal sealed partial class App : Application {
     /// <summary>What can be done from anywhere: the window has the keys and the palette, and the tray menu shows some of it.</summary>
     private IEnumerable<AppCommand?> Commands() => [
         NotchCommand,
-        new AppCommand("Dark theme", () => { var dark = IsDark; _preferences.Change(settings => settings with { Theme = dark ? ThemeMode.Light : ThemeMode.Dark }); }) {
+        new AppCommand("Dark theme", () => {
+            var theme = IsDark ? ThemeMode.Light : ThemeMode.Dark;
+            _preferences.Change(settings => settings with { Theme = theme });
+            // With --theme another one can be on screen than the one that is saved, and then nothing was changed.
+            Look.Mode = theme;
+        }) {
             Icon = Icon.Named("moon"), Keys = AppCommand.With(Key.D, KeyModifiers.Shift), IsOn = () => IsDark, Keywords = "light appearance"
         },
         new AppCommand("Open the log", () => OpenFile(Options.Paths.Log)) { Icon = Icon.Named("file-text"), Keywords = "errors problems" },

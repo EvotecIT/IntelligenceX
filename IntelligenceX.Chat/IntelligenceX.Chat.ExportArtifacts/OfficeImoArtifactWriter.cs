@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using OfficeIMO;
 using OfficeIMO.Excel;
@@ -29,7 +30,10 @@ public static partial class OfficeImoArtifactWriter {
             }
         }
 
-        if (rows.Count > 1 && rows[0].Length > 0) {
+        // An Excel table renames headings that are empty or there twice, so those rows stay plain cells.
+        if (rows.Count > 1 && rows[0].Length > 0
+            && rows[0].All(heading => !string.IsNullOrWhiteSpace(heading))
+            && rows[0].Distinct(StringComparer.OrdinalIgnoreCase).Count() == rows[0].Length) {
             var range = "A1:" + BuildSpreadsheetColumnName(rows[0].Length) + rows.Count;
             sheet.AddTable(range, hasHeaderRow: true, name: SanitizeTableName(title), style: ExcelTableStyle.TableStyleMedium2);
         }
