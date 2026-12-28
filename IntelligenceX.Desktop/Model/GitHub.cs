@@ -23,6 +23,8 @@ internal sealed record GitHubDesk(GitHubState State) {
     public string? EventsProblem { get; init; }
     public DateTimeOffset? ReadAtUtc { get; init; }
     public string? Problem { get; init; }
+    /// <summary>GitHub refused a token set in the environment, which no sign-in replaces.</summary>
+    public bool TokenRefused { get; init; }
     public Action<bool>? Allow { get; init; }
     public Action? Again { get; init; }
     public Func<bool>? SignIn { get; init; }

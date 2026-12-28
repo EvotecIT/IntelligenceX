@@ -31,7 +31,6 @@ internal static class LmStudioQuickReportImport {
                 aggregates,
                 providerId: providerId,
                 sourceRootId: root.Id,
-                dayUtc: record.TimestampUtc.UtcDateTime.Date,
                 timestampUtc: record.TimestampUtc,
                 model: record.Model ?? "unknown-model",
                 surface: record.Surface ?? "chat",
@@ -44,6 +43,6 @@ internal static class LmStudioQuickReportImport {
                 totalTokens: record.TotalTokens ?? 0L);
         }
 
-        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId);
+        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId, filePath);
     }
 }

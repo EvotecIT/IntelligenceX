@@ -37,13 +37,13 @@ internal static class Wording {
 
     public static string LimitLine(LimitItem limit, DateTimeOffset now) {
         if (limit.UsedPercent is null) return "no recent reading";
-        var window = limit.Window is { } span ? Window(span) : null;
+        var window = Window(limit);
         var reset = limit.ResetsAtUtc is { } at ? "resets " + When(at, now) : null;
         return string.Join(" · ", new[] { window, reset }.OfType<string>());
     }
 
     public static string LimitShort(LimitItem limit, DateTimeOffset now) =>
-        limit.UsedPercent is null ? "no reading" : limit.ResetsAtUtc is { } at ? When(at, now) : limit.Window is { } span ? Window(span) : "";
+        limit.UsedPercent is null ? "no reading" : limit.ResetsAtUtc is { } at ? When(at, now) : Window(limit) ?? "";
 
     /// <summary>A coming time as people say it: the hour today, the weekday this week, otherwise the date. The
     /// clock follows the system; names of days and months match the English around them.</summary>
@@ -83,6 +83,8 @@ internal static class Wording {
 
     public static string NotchLabel(DeskSnapshot desk) => (desk.Fresh.Count == 0 ? "Nothing new needs you" : Headline(desk)) + ", " + desk.Working.Count + " working" +
         (desk.Limits.FirstOrDefault() is { UsedPercent: not null } tight ? ", " + tight.Name + " " + Percent(tight.UsedPercent) + " used" : "");
+
+    public static string? Window(LimitItem limit) => limit.WindowName ?? (limit.Window is { } span ? Window(span) : null);
 
     public static string Window(TimeSpan span) => span.TotalDays switch {
         >= 28 => "month", >= 6.5 and <= 7.5 => "week", >= 1 => Math.Round(span.TotalDays) + " days", _ => Math.Round(span.TotalHours) + " h"

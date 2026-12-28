@@ -39,12 +39,11 @@ internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine,
     public override async Task<bool> AnswerAsync(NeedItem need, string answer, CancellationToken token) {
         if (need.Key.StartsWith(CardKey, StringComparison.Ordinal)) {
             if (owner is null || need.Version is not { } version || !need.Answers.Contains(answer, StringComparer.Ordinal)) return false;
-            var taken = await owner.RespondAsync(new(need.Key[CardKey.Length..], version, "answer", thisMachine ?? "desktop", Answer: answer), token).ConfigureAwait(false);
-            // Either way the list changed: the card is answered, or it isn't what it was.
-            ReadNow();
-            return taken is not null;
+            try { return await owner.RespondAsync(new(need.Key[CardKey.Length..], version, "answer", thisMachine ?? "desktop", Answer: answer), token).ConfigureAwait(false) is not null; }
+            // The card is answered, it isn't what it was, or nobody knows. The next reading tells.
+            finally { ReadNow(); }
         }
-        if (actions is null || _work?.Items.Select(row => row.Item).FirstOrDefault(item => item.MachineId == thisMachine && (SignInKey(item) == need.Key || "need:" + SessionKey(item) == need.Key)) is not { } item) return false;
+        if (actions is null || _work?.Items.Select(row => row.Item).FirstOrDefault(item => item.MachineId == thisMachine && need.Key == item.Kind switch { "sign-in" => SignInKey(item), "session" => "need:" + SessionKey(item), _ => null }) is not { } item) return false;
         return item.Kind == "sign-in" ? actions.SignIn(item.Provider)
             : item.SourceSessionId is { } id && await actions.OpenSessionAsync(item.Provider, id.ToString(), null, token).ConfigureAwait(false);
     }
@@ -95,7 +94,7 @@ internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine,
             IdleNotListed = Math.Max(0, (work.OpenCount ?? 0) - sessions.Count(row => row.Open)),
             Needs = [.. signIns.Select(item => SignIn(item, thisMachine)), .. sessions.Select(row => Session(row, thisMachine)).OfType<NeedItem>(), .. decisions.Select(card => Card(card, canAnswer))],
             NeedsNotListed = Math.Max(0, waiting - decisions.Length),
-            Resets = budget.Accounts.Where(account => account.FreeResets > 0).Select(account => new ResetItem(Account(account, thisMachine), account.FreeResets!.Value)).ToArray(),
+            Resets = budget.Accounts.Where(account => account.FreeResets > 0).Select(account => new ResetItem(LimitKey(account), Account(account, thisMachine), account.FreeResets!.Value)).ToArray(),
             Limits = budget.Accounts.Select(account => Limit(account, thisMachine, observed ?? work.AsOfUtc)).ToArray(),
             Machines = work.Machines.Select(machine => new MachineItem(machine.Id,
                 machine.State != "healthy" ? MachineHealth.Warn : signIns.Any(item => item.MachineId == machine.Id) ? MachineHealth.Bad : MachineHealth.Good) {
@@ -141,18 +140,23 @@ internal sealed class LedgerSource(LedgerReadClient client, string? thisMachine,
     };
 
     /// <summary>The card's own page, or the first pull request it names.</summary>
-    private static string? Link(OwnerCard card) => card.Url ?? card.PullRequests.Select(name => name.Split('#')).Where(part => part.Length == 2 &&
-        part[0].Count(letter => letter == '/') == 1 && int.TryParse(part[1], out _)).Select(part => "https://github.com/" + part[0] + "/pull/" + part[1]).FirstOrDefault();
+    private static string? Link(OwnerCard card) => card.Url ?? card.PullRequests.Select(PullRequest).FirstOrDefault(url => url is not null);
+
+    /// <summary>A topic names its pull requests by address, other cards as "owner/name#7".</summary>
+    private static string? PullRequest(string name) => name.StartsWith("https://github.com/", StringComparison.Ordinal) ? name
+        : name.Split('#') is [var repository, var number] && repository.Count(letter => letter == '/') == 1 && int.TryParse(number, out _) ? "https://github.com/" + repository + "/pull/" + number : null;
 
     private static string Account(AccountLimit account, string? thisMachine) =>
         Providers.Name(account.Provider) + (account.Machine is null || account.Machine == thisMachine ? "" : " · " + account.Machine);
 
+    private static string LimitKey(AccountLimit account) => "ledger:" + account.Provider + ":" + account.Machine;
+
     private static LimitItem Limit(AccountLimit account, string? thisMachine, DateTimeOffset now) {
         var name = Account(account, thisMachine);
-        var key = "ledger:" + account.Provider + ":" + account.Machine;
+        var key = LimitKey(account);
         return Readings.Current(new(key, name, account.UsedPercent) {
-            Window = account.WindowMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null, ResetsAtUtc = account.ResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc,
-            Others = [new(key, name, account.ShortUsedPercent) { ResetsAtUtc = account.ShortResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc }]
+            Window = account.WindowMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : null, ResetsAtUtc = account.ResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc, Remembered = account.Provider,
+            Others = [new(key, name, account.ShortUsedPercent) { ResetsAtUtc = account.ShortResetsAtUtc, ObservedAtUtc = account.ObservedAtUtc, Remembered = account.Provider }]
         }, now);
     }
 

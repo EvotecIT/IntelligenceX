@@ -25,6 +25,8 @@ public class NeedTests {
         var reading = Assert.Single(Project(Question, false).Needs);
         Assert.Empty(reading.Answers);
         Assert.Equal(("https://github.com/contoso/reports/pull/7", "Open"), (reading.Url, reading.Action));
+        const string address = "https://github.com/contoso/reports/pull/8";
+        Assert.Equal(address, Assert.Single(Project(Question with { PullRequests = [address] }, false).Needs).Url);
     }
 
     /// <summary>Answers each request once with the given status and keeps what was sent.</summary>
@@ -78,6 +80,61 @@ public class NeedTests {
         var (sent, taken) = await Answer(HttpStatusCode.OK, need, "Maybe");
         Assert.False(taken);
         Assert.Empty(sent);
+    }
+
+    [Theory]
+    [InlineData("https://ledger.example.com/", null, true)]
+    [InlineData("https://other.example.com", null, false)]
+    [InlineData("https://ledger.example.com", "b", false)]
+    public void Answers_are_on_only_for_the_ledger_that_asked(string endpoint, string? pin, bool on) {
+        var file = Path.GetTempFileName();
+        try {
+            File.WriteAllText(file, JsonSerializer.Serialize(new { endpoint, ownerToken = new string('b', 32), certificateSha256 = pin is null ? null : new string('b', 64) }));
+            using var owner = AgentSources.OpenOwner(file, new() { Endpoint = "https://ledger.example.com", ReadToken = new('a', 32), CertificateSha256 = new('a', 64) });
+            Assert.Equal(on, owner is not null);
+        } finally { File.Delete(file); }
+    }
+
+    private sealed class Late : IDeskSource {
+        public async Task RunAsync(Action<DeskPart> report, CancellationToken token) { report(new() { Needs = [new("1", NeedKind.Question, "Keep it?", "")] }); await Task.Delay(-1, token); }
+        public Task<bool> AnswerAsync(NeedItem need, string answer, CancellationToken token) => Task.FromException<bool>(new OperationCanceledException());
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task An_answer_that_runs_out_of_time_can_be_given_again() {
+        await using var hub = new DeskHub([new Late()], TimeSpan.FromDays(7));
+        var ready = new TaskCompletionSource<NeedItem>();
+        hub.Changed += desk => { if (desk.Fresh.Count > 0) ready.TrySetResult(desk.Fresh[0]); };
+        hub.Start();
+        var row = new NeedRow(await ready.Task.WaitAsync(TimeSpan.FromSeconds(20)), hub.AnswerAsync, _ => { });
+        await row.SendAsync("Yes", "Sent: Yes", "Not delivered");
+        Assert.Equal((true, true, "Not delivered"), (row.IsFree, row.Failed, row.Outcome));
+    }
+
+    [Fact]
+    public async Task A_sign_in_starts_even_when_a_session_of_the_same_provider_is_listed_first() {
+        LedgerWorkRow Row(string kind) => new("Fix search", null, new(kind, kind, "desk", "claude", "needs-you", "question", Now, "source-event", Now, 1, [], false, null, [], [], [], null, [], Guid.NewGuid()));
+        var actions = new PageTests.Actions();
+        await using var source = new LedgerSource(new LedgerReadClient(new LedgerClientSettings { Endpoint = "http://127.0.0.1:7348", ReadToken = new('a', 32) }), "desk", actions: actions);
+        var part = await source.ReadPartsAsync(Task.FromResult(new LedgerWorkView(Now, 0, [], [], [Row("session"), Row("sign-in")], [], false)),
+            Task.FromResult(new OwnerDashboard(Now, Now, [], false, [], [], [], [])), Task.FromResult(new BudgetStatus([], 0)), default);
+        Assert.True(await source.AnswerAsync(part.Needs.Single(need => need.Action == "Sign in"), "Sign in", default));
+        Assert.Equal(["sign in claude"], actions.Done);
+    }
+
+    [Theory]
+    [InlineData("healthy", "signed-in", true, "usage-limit", null, "at its limit", nameof(MachineHealth.Warn))]
+    [InlineData("healthy", null, true, "usage-limit", null, "at its limit", nameof(MachineHealth.Warn))]
+    [InlineData("healthy", "signed-in", true, "expired", null, "needs a new sign-in", nameof(MachineHealth.Bad))]
+    [InlineData("healthy", "signed-in", false, "ready", null, "signed in", nameof(MachineHealth.Good))]
+    [InlineData("healthy", "not-installed", false, "ready", "ready", "app ready", nameof(MachineHealth.Good))]
+    [InlineData("reporter-silent", "signed-in", false, "ready", null, "signed in", nameof(MachineHealth.Warn))]
+    public void A_sign_in_says_what_is_really_wrong(string reporter, string? state, bool required, string reason, string? app, string shown, string health) {
+        var machine = new AuthMachine("desk", reporter, Now, null, state is null ? [] : [new("claude", state, Now.AddHours(-2))], [new("claude", required, reason, "", Now, Now)]) { ClaudeApp = app };
+        var item = Assert.Single(LedgerFacts.Describe(new("ok", null, null), new(Now, [machine], [], []), null, "desk", Now).SignIns);
+        Assert.Equal((shown, health), (item.State, item.Health.ToString()));
+        Assert.Equal(reporter != "healthy", item.Detail?.Contains("last checked") == true);
     }
 
     [Fact]

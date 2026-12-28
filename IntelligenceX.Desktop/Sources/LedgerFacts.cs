@@ -27,19 +27,24 @@ internal static class LedgerFacts {
     private static SignInItem? SignIn(AuthMachine machine, string provider, DateTimeOffset now) {
         var fact = machine.Providers.FirstOrDefault(item => item.Provider == provider);
         var agent = machine.SignIn.FirstOrDefault(item => item.Provider == provider);
-        if (fact is null && agent is null || fact?.State == "not-installed") return null;
+        // The Claude app can work through jobs without the CLI, and says itself how it is.
+        var app = provider == "claude" ? machine.ClaudeApp : null;
+        if (app is null && (fact is null && agent is null || fact?.State == "not-installed")) return null;
         var facts = fact?.Facts ?? [];
         var (state, health) = (fact?.State, agent) switch {
             (_, { Reason: "refresh-failed" }) => ("sign-in needs a look", MachineHealth.Warn),
-            ("signed-out", _) or (null, { Required: true }) => ("signed out", MachineHealth.Bad),
+            ("signed-out", _) or (_, { Reason: "signed-out" }) => ("signed out", MachineHealth.Bad),
+            // "Required" only means the agent can't work now. A limit or a closed chat is no missing sign-in.
             (_, { Reason: "usage-limit" }) => ("at its limit", MachineHealth.Warn),
+            (_, { Reason: "app-chat-closed" }) => ("chat closed", MachineHealth.Warn),
+            (_, { Required: true }) => ("needs a new sign-in", MachineHealth.Bad),
             ("signed-in", _) or (null, { Reason: not "unknown" }) => ("signed in", MachineHealth.Good),
             _ => ("can't tell", MachineHealth.Warn)
         };
         // The app's own sign-in answers for Claude where the Ledger works through the app.
-        if (provider == "claude" && machine.ClaudeApp is { } app)
-            (state, health) = app == "ready" ? ("app ready", MachineHealth.Good) : app == "waiting" ? ("waiting for a chat", MachineHealth.Warn) : ("chat closed", MachineHealth.Warn);
+        if (app is not null) (state, health) = app == "ready" ? ("app ready", MachineHealth.Good) : app == "waiting" ? ("waiting for a chat", MachineHealth.Warn) : ("chat closed", MachineHealth.Warn);
         var detail = new List<string>();
+        if (app is null && fact is not null && machine.Reporter != "healthy") { detail.Add("last checked " + Wording.Ago(fact.CheckedAtUtc, now)); health = Worse(health); }
         if (facts.GetValueOrDefault("account") is { Length: > 0 } account) detail.Add(account);
         if (facts.GetValueOrDefault("version") is { Length: > 0 } version) detail.Add(version);
         if (facts.GetValueOrDefault("env-override") is { Length: > 0 } token) { detail.Add(token.Split(' ')[0] + " overrides the sign-in"); health = Worse(health); }

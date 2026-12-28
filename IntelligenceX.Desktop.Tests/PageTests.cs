@@ -12,7 +12,8 @@ using Xunit;
 namespace IntelligenceX.Desktop.Tests;
 
 public sealed class PageTests : IDisposable {
-    private static readonly DateTimeOffset Now = new(2026, 12, 22, 12, 0, 0, TimeSpan.Zero);
+    // Midday here, so an hour more or less stays on the same day in every time zone.
+    private static readonly DateTimeOffset Now = new DateTimeOffset(new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Local)).ToUniversalTime();
     private readonly string _folder = Directory.CreateTempSubdirectory("ix-desktop-").FullName;
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
@@ -32,6 +33,20 @@ public sealed class PageTests : IDisposable {
         var after = UsageSource.Combine(before, Scan([Event("claude", "a", 0, 200)], "codex: scan failed - locked"), Now);
         Assert.Equal([("Claude", 200L), ("Codex", 30L)], after.Slices.Select(slice => (slice.Provider, slice.Tokens)).Order());
         Assert.Contains("Codex", after.Problem);
+    }
+
+    [Fact]
+    public void A_day_is_the_local_one_reported_costs_stay_and_a_partial_read_takes_nothing_away() {
+        var midnight = new DateTimeOffset(new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Local)).ToUniversalTime();
+        UsageEventRecord Raw(string id, double minutes, long tokens) => new(id, "copilot", "test", "root", midnight.AddMinutes(minutes)) { Model = "x", TotalTokens = tokens, CostUsd = 1.25m };
+        UsageTelemetrySnapshot Read(bool partial, params UsageEventRecord[] raw) => new([], Now, 1, 1, [], health: new(false, partial, 1, 1, [], 1, 1, 0, 0, null, 0), rawEvents: raw);
+        var whole = UsageSource.Combine(new([]), Read(false, Raw("1", -10, 100), Raw("2", 10, 40)), Now);
+        Assert.Equal([(21, 100L, 1.25m, 0m), (22, 40L, 1.25m, 0m)], whole.Slices.Select(slice => (slice.Day.Day, slice.Tokens, slice.Cost, slice.Estimated)));
+
+        var part = UsageSource.Combine(whole, Read(true, Raw("2", 10, 5), Raw("3", 60 * 24, 7)), Now.AddDays(1));
+        Assert.Equal([100, 40, 7], part.Slices.Select(slice => slice.Tokens));
+        Assert.Equal(whole.ReadAtUtc, part.ReadAtUtc);
+        Assert.Contains("newest logs", part.Problem);
     }
 
     [Fact]
@@ -100,19 +115,48 @@ public sealed class PageTests : IDisposable {
     }
 
     [Fact]
-    public void Saved_resets_come_from_the_provider_before_the_ledger_and_leave_when_they_expire() {
+    public void Weekly_limits_for_one_model_keep_their_own_names() {
+        var claude = new ProviderLimitSnapshot("claude", "Claude", "test", null, null, [new("session", "Session", 10, Now.AddHours(1), windowDuration: TimeSpan.FromHours(5)),
+            new("weekly", "Weekly", 20, Now.AddDays(1), windowDuration: TimeSpan.FromDays(7)), new("opus", "Opus weekly", 30, Now.AddDays(1), windowDuration: TimeSpan.FromDays(7))], null, null, Now);
+        var limit = Assert.Single(ProviderLimitsSource.Project(claude));
+        Assert.StartsWith("Opus weekly", Wording.LimitLine(limit, Now));
+        Assert.Equal(["5 h", "Opus weekly", "Weekly"], Assert.Single(Usage(new() { Limits = [limit] }).Accounts).Windows.Select(window => window.Name).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Two_accounts_on_one_plan_stay_apart_and_what_a_ledger_remembers_joins_the_account_it_is_about() {
+        ProviderLimitAccountSnapshot Account(string id, string mail, double used, double days, int resets) => new(id, mail, "Pro", [new("week", "Week", used, Now.AddDays(days))], null, null, Now) {
+            ResetCredits = ChatGptResetCredits.FromJson(JsonLite.Parse("{\"rate_limit_reset_credits\":{\"available_count\":" + resets + "}}")!.AsObject()!)
+        };
+        ProviderLimitSnapshot codex = new("codex", "Codex", "test", null, null, [], null, null, Now, [Account("one", "alex@example.com", 40, 1, 2), Account("two", "sam@example.com", 60, 2, 1)]);
+        DeskPart asked = new() { Limits = ProviderLimitsSource.Project(codex).ToArray(), Resets = ProviderLimitsSource.Resets([codex], Now).ToArray() };
+        DeskPart Ledger(double days) => new() { Limits = [new("ledger:codex:", "Codex", 38) { Remembered = "codex", ResetsAtUtc = Now.AddDays(days) }], Resets = [new("ledger:codex:", "Codex", 3)] };
+
+        var same = DeskMerge.Merge([asked, Ledger(1)], Now, TimeSpan.FromDays(7));
+        Assert.Equal(["Codex · sam", "Codex · alex"], same.Limits.Select(limit => limit.Name));
+        Assert.Equal([("Codex · alex", 2L), ("Codex · sam", 1L)], same.Resets.Select(reset => (reset.Account, reset.Count)));
+        // Another account on this PC, for all anyone knows: it isn't hidden.
+        var other = DeskMerge.Merge([asked, Ledger(3)], Now, TimeSpan.FromDays(7));
+        Assert.Equal((3, 3), (other.Limits.Count, other.Resets.Count));
+    }
+
+    [Fact]
+    public void Saved_resets_leave_one_by_one_when_they_expire() {
         var credits = ChatGptResetCredits.FromJson(JsonLite.Parse("""{"rate_limit_reset_credits":{"available_count":2}}""")!.AsObject()!);
         ProviderLimitAccountSnapshot account = new("one", null, "Pro", [new("week", "Week", 95, Now.AddDays(1))], null, null, Now) { ResetCredits = credits };
         var read = ProviderLimitsSource.Resets([new("codex", "Codex", "test", null, null, [], null, null, Now, [account])], Now).ToArray();
         var saved = Assert.Single(read);
         Assert.Equal(("Codex", 2L), (saved.Account, saved.Count));
         Assert.Contains("nearly used up", saved.Note);
-        var merged = DeskMerge.Merge([new() { Resets = read }, new() { Resets = [new("Codex", 1), new("Codex · builder", 1) { ExpiresAtUtc = Now.AddDays(1) }] }], Now, TimeSpan.FromDays(7));
-        Assert.Equal([("Codex · builder", 1L), ("Codex", 2L)], merged.Resets.Select(reset => (reset.Account, reset.Count)));
-        Assert.Empty(DeskMerge.Merge([new() { Resets = [new("Codex", 1) { ExpiresAtUtc = Now }] }], Now, TimeSpan.FromDays(7)).Resets);
+        DeskPart two = new() { Resets = [new("a", "Codex", 2) { Expires = [Now.AddDays(1), Now.AddDays(5)] }, new("b", "Claude", 0)] };
+        IReadOnlyList<ResetItem> Left(double days) => DeskMerge.Merge([two], Now.AddDays(days), TimeSpan.FromDays(7)).Resets;
+        Assert.Equal((2L, Now.AddDays(1)), (Assert.Single(Left(0)).Count, Left(0)[0].ExpiresAtUtc));
+        Assert.Equal((1L, Now.AddDays(5)), (Assert.Single(Left(2)).Count, Left(2)[0].ExpiresAtUtc));
+        Assert.Empty(Left(6));
     }
 
-    private sealed class Reader(Func<GitHubReading> read) : IGitHubReader {
+    private sealed class Reader(Func<GitHubReading> read, bool fromEnvironment = false) : IGitHubReader {
+        public bool FromEnvironment => fromEnvironment;
         public Task<GitHubReading> ReadAsync(CancellationToken token) => Task.FromResult(read());
         public void Dispose() { }
     }
@@ -154,6 +198,27 @@ public sealed class PageTests : IDisposable {
     }
 
     [Fact]
+    public async Task GitHub_is_not_read_when_someone_stops_it_during_the_sign_in_and_a_refused_token_is_named() {
+        var file = Path.Combine(_folder, "github.json");
+        File.WriteAllText(file, "{}");
+        GitHubDesk? shown = null;
+        var (stop, reads) = (false, 0);
+        GitHubReading Refuse() { reads++; throw new InvalidOperationException("GitHub GraphQL request failed (401): no"); }
+        var source = new GitHubSource(file, _ => { if (stop) shown!.Allow!(false); return Task.FromResult<IGitHubReader?>(new Reader(Refuse, true)); }, new Actions());
+        await Walk(source,
+            desk => {
+                Assert.Equal((GitHubState.SignedOut, true, 1), (desk.State, desk.TokenRefused, reads));
+                var page = new GitHubPage(_ => { });
+                page.Apply(DeskMerge.Merge([new() { GitHub = desk }], Now, TimeSpan.FromDays(7)));
+                Assert.False(page.CanSignIn);
+                Assert.Contains("GITHUB_TOKEN", page.SignInNote);
+                (shown, stop) = (desk, true);
+                desk.Again!();
+            },
+            desk => Assert.Equal((GitHubState.Off, 1), (desk.State, reads)));
+    }
+
+    [Fact]
     public void Pull_requests_wait_for_the_person_only_when_the_next_step_is_theirs() {
         Assert.Null(GitHubDesk.WaitsFor(Pull));
         Assert.Null(GitHubDesk.WaitsFor(Pull with { IsDraft = true, Checks = AgentCheckState.Failure }));
@@ -180,6 +245,8 @@ public sealed class PageTests : IDisposable {
         Assert.StartsWith("Merged", Assert.Single(page.Events).Meta);
         Assert.Empty(page.Waiting);
         Assert.Single(page.Others);
+        // Someone mentioned the person there after the merge.
+        Assert.Equal(["You were mentioned", "Merged"], GitHubSource.Events(new(new() { Merged = [merged] }, [new("1", "contoso/portal", "One", "PullRequest", "mention", true, Now, null, "https://example.com", Pull.Url)])).Select(item => item.What));
     }
 
     internal sealed class Actions : ILocalActions {

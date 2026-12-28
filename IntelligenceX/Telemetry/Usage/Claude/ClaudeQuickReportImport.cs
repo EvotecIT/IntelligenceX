@@ -82,7 +82,6 @@ internal static class ClaudeQuickReportImport {
                 aggregates,
                 providerId: providerId,
                 sourceRootId: root.Id,
-                dayUtc: candidate.TimestampUtc.UtcDateTime.Date,
                 timestampUtc: candidate.TimestampUtc,
                 model: candidate.Model,
                 surface: "cli",
@@ -95,7 +94,7 @@ internal static class ClaudeQuickReportImport {
                 totalTokens: candidate.Usage.TotalTokens);
         }
 
-        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId);
+        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId, filePath);
     }
 
     private sealed record ClaudeUsageCandidate(

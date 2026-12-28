@@ -56,8 +56,8 @@ internal sealed class SampleSource(string day, DateTimeOffset now) : IDeskSource
             new("laptop", MachineHealth.Good), new("build-agent-03", MachineHealth.Warn) { Problem = "silent for 2 h" }];
         // The windows an account has beside its tightest one.
         limits[1] = limits[1] with { Others = [Limit("Codex", 44, 168, 96)] };
-        limits[3] = limits[3] with { Others = [Limit("Claude", 21, 168, 130)] };
-        ResetItem[] resets = [new("Codex · work", 2) { ExpiresAtUtc = now.AddDays(9), Note = "The limit is nearly used up, so one may help now." }];
+        limits[3] = limits[3] with { Others = [Limit("Claude", 21, 168, 130) with { WindowName = "Weekly" }, Limit("Claude", 9, 168, 130) with { WindowName = "Opus weekly" }] };
+        ResetItem[] resets = [new("Codex · work", "Codex · work", 2) { Expires = [now.AddDays(9), now.AddDays(20)], Note = "The limit is nearly used up, so one may help now." }];
         DeskPart part = day switch {
             "quiet" => new() { Work = work[..2], IdleNotListed = 4, Limits = limits[2..4],
                 Machines = [machines[0], new("builder", MachineHealth.Good), machines[2]] },

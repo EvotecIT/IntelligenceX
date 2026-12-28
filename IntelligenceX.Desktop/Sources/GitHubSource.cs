@@ -7,22 +7,30 @@ namespace IntelligenceX.Desktop.Sources;
 internal sealed record GitHubReading(GitHubPullRequestInbox Inbox, IReadOnlyList<GitHubNotificationThread>? Notifications);
 
 internal interface IGitHubReader : IDisposable {
+    /// <summary>The token is set in the environment, where it comes before the sign-in of the GitHub CLI.</summary>
+    bool FromEnvironment => false;
     Task<GitHubReading> ReadAsync(CancellationToken token);
 }
 
 /// <summary>Reads GitHub with the sign-in of the GitHub CLI, or a token in the environment.</summary>
-internal sealed class GitHubReader(string token) : IGitHubReader {
+internal sealed class GitHubReader(string token, bool fromEnvironment) : IGitHubReader {
     private readonly GitHubDashboardService _pulls = new(token);
     private readonly GitHubNotificationService _notifications = new(token);
 
+    public bool FromEnvironment => fromEnvironment;
+
     /// <summary>Null when there is no sign-in on this PC.</summary>
-    public static async Task<IGitHubReader?> ConnectAsync(CancellationToken token) =>
-        (await GitHubCredentialResolver.ResolveAsync(token).ConfigureAwait(false)).Token is { Length: > 0 } secret ? new GitHubReader(secret) : null;
+    public static async Task<IGitHubReader?> ConnectAsync(CancellationToken token) {
+        // Someone may have signed in since the last look.
+        GitHubCredentialResolver.ForgetCliToken();
+        var found = await GitHubCredentialResolver.ResolveAsync(token).ConfigureAwait(false);
+        return found.Token is { } secret ? new GitHubReader(secret, found.Source == GitHubCredentialSource.Environment) : null;
+    }
 
     public async Task<GitHubReading> ReadAsync(CancellationToken token) {
         var inbox = await _pulls.FetchPullRequestInboxAsync(token).ConfigureAwait(false);
         try { return new(inbox, (await _notifications.FetchAsync(new() { IncludeRead = true, Limit = 30 }, token).ConfigureAwait(false)).Threads); }
-        catch (Exception error) when (error is GitHubNotificationApiException or HttpRequestException or System.Text.Json.JsonException) {
+        catch (Exception error) when (!token.IsCancellationRequested && error is GitHubNotificationApiException or HttpRequestException or System.Text.Json.JsonException or OperationCanceledException) {
             DeskLog.Write("Notifications not read: " + error.Message);
             return new(inbox, null);
         }
@@ -42,31 +50,39 @@ internal sealed class GitHubSource(string file, Func<CancellationToken, Task<IGi
     private volatile bool _allowed = File.Exists(file);
 
     protected override async Task<DeskPart> ReadAsync(CancellationToken token) {
-        if (!_allowed) { Forget(); return Show(new(GitHubState.Off)); }
+        if (!_allowed) return Off();
         try {
             _reader ??= await connect(token).ConfigureAwait(false);
+            // It can be turned off while the sign-in is looked up, or while GitHub answers.
+            if (!_allowed) return Off();
             if (_reader is null) return Show(new(GitHubState.SignedOut));
             var read = await _reader.ReadAsync(token).ConfigureAwait(false);
-            // Turned off while GitHub was answering.
-            if (!_allowed) { Forget(); return Show(new(GitHubState.Off)); }
+            if (!_allowed) return Off();
             return Show(new(GitHubState.Ready) {
                 Inbox = read.Inbox, ReadAtUtc = _clock.GetUtcNow(), Events = Events(read),
                 EventsProblem = read.Notifications is null ? "Notifications aren't shown: this sign-in couldn't read them." : null
             });
         } catch (Exception error) when (!token.IsCancellationRequested && error is not OutOfMemoryException) {
             DeskLog.Write("GitHub not read: " + (error.Message.Length > 300 ? error.Message[..300] : error.Message));
+            if (!_allowed) return Off();
+            var fromEnvironment = _reader?.FromEnvironment == true;
             // The sign-in may have been renewed since, so the next read looks for it again.
             Forget();
-            return error.Message.Contains("(401)", StringComparison.Ordinal) ? Show(new(GitHubState.SignedOut))
+            return error.Message.Contains("(401)", StringComparison.Ordinal) ? Show(new(GitHubState.SignedOut) { TokenRefused = fromEnvironment })
                 : Show((_desk.State == GitHubState.Ready ? _desk : new(GitHubState.Reading)) with { Problem = "GitHub couldn't be read." });
         }
     }
 
+    private DeskPart Off() { Forget(); return Show(new(GitHubState.Off)); }
+
     /// <summary>What happened lately: pull requests that were merged, and what GitHub told the person.</summary>
     internal static GitHubEvent[] Events(GitHubReading read) => [.. read.Inbox.Merged.Select(pull => new GitHubEvent(pull.Title, pull.Repository + " #" + pull.Number, "Merged", pull.MergedAtUtc ?? pull.UpdatedAtUtc ?? default, pull.Url))
-        .Concat((read.Notifications ?? []).Select(item => new GitHubEvent(item.Title, item.RepositoryNameWithOwner, Reason(item.Reason), item.UpdatedAtUtc, item.OpenUrl)))
-        // A merged pull request also sends a notification.
-        .DistinctBy(item => item.Url ?? item.Title, StringComparer.OrdinalIgnoreCase).OrderByDescending(item => item.AtUtc).Take(Listed)];
+        .Concat((read.Notifications ?? []).Where(item => !read.Inbox.Merged.Any(pull => TellsMerge(item, pull))).Select(item => new GitHubEvent(item.Title, item.RepositoryNameWithOwner, Reason(item.Reason), item.UpdatedAtUtc, item.OpenUrl)))
+        .OrderByDescending(item => item.AtUtc).Take(Listed)];
+
+    /// <summary>A merge also sends a notification. What is said about the pull request later is news of its own.</summary>
+    private static bool TellsMerge(GitHubNotificationThread item, GitHubInboxPullRequest pull) => string.Equals(item.OpenUrl, pull.Url, StringComparison.OrdinalIgnoreCase) &&
+        (item.Reason == "state_change" || item.Reason is not ("mention" or "team_mention" or "comment") && pull.MergedAtUtc is { } merged && (item.UpdatedAtUtc - merged).Duration() < TimeSpan.FromMinutes(5));
 
     private static string Reason(string reason) => reason switch {
         "review_requested" => "Review asked", "mention" or "team_mention" => "You were mentioned", "comment" => "New comment", "author" => "News on your thread",

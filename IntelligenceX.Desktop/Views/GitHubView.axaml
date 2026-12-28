@@ -48,7 +48,7 @@
         <StackPanel Spacing="20">
           <dfx:EmptyState Icon="login" Title="Sign in to GitHub" Detail="{Binding SignInNote}" />
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-            <Button Classes="primary" Content="Sign in" Command="{Binding SignIn}" />
+            <Button Classes="primary" Content="Sign in" Command="{Binding SignIn}" IsVisible="{Binding CanSignIn}" />
             <Button Content="Try again" Command="{Binding Again}" />
             <Button Classes="quiet" Content="Don't read GitHub" Command="{Binding Disconnect}" />
           </StackPanel>

@@ -12,26 +12,40 @@ internal static class DeskMerge {
         var needs = known.SelectMany(part => part.Needs).DistinctBy(need => need.Key).OrderByDescending(need => need.SinceUtc ?? now).ToArray();
         var work = known.SelectMany(part => part.Work).GroupBy(item => item.Key, StringComparer.OrdinalIgnoreCase).Select(Combine).ToArray();
         var working = work.Where(item => item.Working).OrderBy(item => item.SinceUtc ?? now).ToArray();
+        // A window can start again between two checks.
+        var readings = known.SelectMany(part => part.Limits).DistinctBy(limit => limit.Key, StringComparer.OrdinalIgnoreCase).Select(limit => Readings.Current(limit, now)).ToArray();
+        var asked = readings.Where(limit => limit.Remembered is null).ToArray();
+        // The provider's own answer comes before what a Ledger remembers about the same account.
+        var same = readings.Select(limit => (limit.Key, Asked: asked.FirstOrDefault(other => SameAccount(limit, other))?.Key)).Where(pair => pair.Asked is not null)
+            .ToDictionary(pair => pair.Key, pair => pair.Asked!, StringComparer.OrdinalIgnoreCase);
+        var names = asked.Select(limit => limit.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var apart = readings.Where(limit => limit.Remembered is not null && !same.ContainsKey(limit.Key) && names.Contains(limit.Name)).Select(limit => limit.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string Name(string key, string name) => apart.Contains(key) ? name + " · Ledger" : name;
         // The tightest limit first: it is the one the notch shows. A missing reading goes last.
-        var limits = known.SelectMany(part => part.Limits).DistinctBy(limit => limit.Key, StringComparer.OrdinalIgnoreCase)
-            // A window can start again between two checks.
-            .Select(limit => Readings.Current(limit, now)).OrderByDescending(limit => limit.UsedPercent ?? -1).ToArray();
+        var limits = readings.Where(limit => !same.ContainsKey(limit.Key)).Select(limit => limit with { Name = Name(limit.Key, limit.Name) }).OrderByDescending(limit => limit.UsedPercent ?? -1).ToArray();
         var machines = known.SelectMany(part => part.Machines).GroupBy(machine => machine.Id, StringComparer.OrdinalIgnoreCase)
             // The sources see different sides of a machine, so the worst of what they say stands.
             .Select(group => group.MaxBy(machine => machine.Health)! with { IsThisPc = group.Any(machine => machine.IsThisPc) })
             .OrderByDescending(machine => machine.IsThisPc).ThenBy(machine => machine.Id, StringComparer.OrdinalIgnoreCase).ToArray();
+        var saved = known.SelectMany(part => part.Resets).DistinctBy(reset => reset.Key, StringComparer.OrdinalIgnoreCase).ToArray();
+        var told = saved.Select(reset => reset.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool IsFresh(NeedItem need) => need.SinceUtc is not { } since || now - since <= freshFor;
         return new(now, known.Length > 0, needs.Where(IsFresh).ToArray(), needs.Where(need => !IsFresh(need)).ToArray(),
             known.Sum(part => part.NeedsNotListed), working, work.Length - working.Length + known.Sum(part => part.IdleNotListed),
             limits, machines, known.Select(part => part.Problem).OfType<string>().ToArray()) {
             Usage = known.Select(part => part.Usage).FirstOrDefault(usage => usage is not null),
-            // The provider's own answer comes before what a Ledger remembers about the same account.
-            Resets = known.SelectMany(part => part.Resets).DistinctBy(reset => reset.Account, StringComparer.OrdinalIgnoreCase)
-                .Where(reset => !(reset.ExpiresAtUtc <= now)).OrderBy(reset => reset.ExpiresAtUtc ?? DateTimeOffset.MaxValue).ToArray(),
+            Resets = saved.Where(reset => !(same.TryGetValue(reset.Key, out var key) && told.Contains(key))).Select(reset => reset.At(now) with { Account = Name(reset.Key, reset.Account) })
+                .Where(reset => reset.Count > 0).OrderBy(reset => reset.ExpiresAtUtc ?? DateTimeOffset.MaxValue).ToArray(),
             GitHub = known.Select(part => part.GitHub).FirstOrDefault(desk => desk is not null),
             Ledger = known.Select(part => part.Ledger).FirstOrDefault(desk => desk is not null)
         };
     }
+
+    /// <summary>A Ledger doesn't say which account its reading is from. A used window that ends at the same moment does.</summary>
+    private static bool SameAccount(LimitItem remembered, LimitItem asked) => remembered.Remembered is { } provider &&
+        (asked.Key.Equals(provider, StringComparison.OrdinalIgnoreCase) || asked.Key.StartsWith(provider + ":", StringComparison.OrdinalIgnoreCase)) &&
+        remembered.Others.Prepend(remembered).Any(one => asked.Others.Prepend(asked).Any(other => one.UsedPercent > 0 && other.UsedPercent > 0 &&
+            one.ResetsAtUtc is { } ends && other.ResetsAtUtc is { } end && (ends - end).Duration() < TimeSpan.FromMinutes(2)));
 
     /// <summary>One session seen by several sources: working if any of them sees it work, with each blank filled by the
     /// first source that knows.</summary>

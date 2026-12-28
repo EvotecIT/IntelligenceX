@@ -22,7 +22,7 @@ internal sealed class NeedRow : Bindable {
 
     public NeedRow(NeedItem item, Func<NeedItem, string, Task<bool>> answer, Action<string> openLink) {
         (Item, _answer) = (item, answer);
-        Answers = item.Answers.Select(text => new AnswerRow(text, new Command(() => _ = SendAsync(text, "Sent: " + text, "That answer wasn't delivered. The request may have changed, or its source can't be reached.")))).ToArray();
+        Answers = item.Answers.Select(text => new AnswerRow(text, new Command(() => _ = SendAsync(text, "Sent: " + text, "That answer may not have arrived. The request changed, or its source can't be reached.")))).ToArray();
         Open = new Command(() => {
             if (item.Url is { } url) openLink(url);
             else if (item.Action is { } action) _ = SendAsync(action, null, "That didn't open from here. Open " + (item.Kind == NeedKind.Problem ? "a terminal and sign in there." : "the session in its own app."));
@@ -50,7 +50,9 @@ internal sealed class NeedRow : Bindable {
         if (_busy) return;
         (_busy, Failed, Outcome) = (true, false, done is null ? "Opening…" : "Sending…");
         Notify();
-        var taken = await _answer(Item, answer);
+        bool taken;
+        try { taken = await _answer(Item, answer); }
+        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Answer not delivered: " + error.Message); taken = false; }
         (_busy, Failed, Outcome) = (taken && done is not null, !taken, taken ? done : failed);
         Notify();
     }

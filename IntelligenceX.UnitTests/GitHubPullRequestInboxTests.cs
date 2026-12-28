@@ -31,7 +31,7 @@ public sealed class GitHubPullRequestInboxTests {
         var inbox = await service.FetchPullRequestInboxAsync();
 
         Assert.Equal(1, requests);
-        Assert.Equal(("alex", 10), (inbox.Login, inbox.OpenNotListed));
+        Assert.Equal(("alex", 58), (inbox.Login, inbox.OpenNotListed));
         Assert.Equal(new[] { 2, 1 }, inbox.Open.Select(item => item.Number));
         // Listed under both searches, it stays a request for review.
         Assert.True(inbox.Open[0].ReviewRequested);
@@ -41,6 +41,15 @@ public sealed class GitHubPullRequestInboxTests {
         Assert.True(first.HasConflicts);
         Assert.Equal(GitHubReviewState.ChangesRequested, first.Review);
         Assert.Equal(3, inbox.Contributions[new DateTime(2026, 12, 21)]);
+    }
+
+    [Theory]
+    [InlineData(false, GitHubReviewState.Approved)]
+    [InlineData(true, GitHubReviewState.None)]
+    public async Task Approval_IsSaidOnlyWhenEveryReviewWasRead(bool more, GitHubReviewState expected) {
+        var pull = "{\"number\":1,\"url\":\"https://github.com/contoso/portal/pull/1\",\"latestOpinionatedReviews\":{\"pageInfo\":{\"hasNextPage\":" + (more ? "true" : "false") + "},\"nodes\":[{\"state\":\"APPROVED\"}]}}";
+        using var service = new GitHubDashboardService("fixture", new Replies(() => "{\"data\":{\"viewer\":{\"login\":\"alex\"},\"mine\":{\"issueCount\":1,\"nodes\":[" + pull + "]}}}"));
+        Assert.Equal(expected, Assert.Single((await service.FetchPullRequestInboxAsync()).Open).Review);
     }
 
     private sealed class Replies(Func<string> reply) : HttpMessageHandler {

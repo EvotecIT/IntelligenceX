@@ -61,7 +61,7 @@ public sealed record GitHubPullRequestInbox {
     public string Login { get; init; } = string.Empty;
     /// <summary>Open pull requests, the most recently changed first.</summary>
     public IReadOnlyList<GitHubInboxPullRequest> Open { get; init; } = Array.Empty<GitHubInboxPullRequest>();
-    /// <summary>Open pull requests that exist beyond the ones in <see cref="Open"/>.</summary>
+    /// <summary>Open pull requests that exist beyond the ones in <see cref="Open"/>, including ones the sign-in may not read.</summary>
     public int OpenNotListed { get; init; }
     /// <summary>The person's pull requests that were merged most recently.</summary>
     public IReadOnlyList<GitHubInboxPullRequest> Merged { get; init; } = Array.Empty<GitHubInboxPullRequest>();
@@ -70,7 +70,6 @@ public sealed record GitHubPullRequestInbox {
 }
 
 public sealed partial class GitHubDashboardService {
-    private const int InboxPageSize = 50;
     private const string InboxQuery = @"query {
   viewer { login contributionsCollection { contributionCalendar { weeks { contributionDays { date contributionCount } } } } }
   mine: search(query: ""is:pr is:open archived:false author:@me sort:updated-desc"", type: ISSUE, first: 50) { issueCount nodes { ...pull } }
@@ -80,7 +79,7 @@ public sealed partial class GitHubDashboardService {
 fragment brief on PullRequest { number title url isDraft updatedAt mergedAt author { login } repository { nameWithOwner } }
 fragment pull on PullRequest {
   ...brief mergeable reviewDecision
-  latestOpinionatedReviews(first: 20) { nodes { state } }
+  latestOpinionatedReviews(first: 20) { pageInfo { hasNextPage } nodes { state } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts {
     checkRunCountsByState { state count } statusContextCountsByState { state count }
   } } } } }
@@ -102,14 +101,14 @@ fragment pull on PullRequest {
             // Someone can be asked to review their own work through a team; it is listed once, as a request.
             Open = asked.Concat(mine).GroupBy(static pull => pull.Url, StringComparer.OrdinalIgnoreCase).Select(static group => group.First())
                 .OrderByDescending(static pull => pull.UpdatedAtUtc).ToArray(),
-            OpenNotListed = NotListed(data, "asked") + NotListed(data, "mine"),
+            OpenNotListed = NotListed(data, "asked", asked.Length) + NotListed(data, "mine", mine.Length),
             Merged = ReadInboxPulls(data, "merged").OrderByDescending(static pull => pull.MergedAtUtc).ToArray(),
             Contributions = ReadContributionDays(viewer)
         };
     }
 
-    private static int NotListed(JsonElement data, string name) =>
-        TryGetProperty(data, name, out var search) ? Math.Max(0, ReadInt(search, "issueCount") - InboxPageSize) : 0;
+    private static int NotListed(JsonElement data, string name, int read) =>
+        TryGetProperty(data, name, out var search) ? Math.Max(0, ReadInt(search, "issueCount") - read) : 0;
 
     private static IEnumerable<GitHubInboxPullRequest> ReadInboxPulls(JsonElement data, string name) {
         if (!TryGetProperty(data, name, out var search)) yield break;
@@ -138,7 +137,10 @@ fragment pull on PullRequest {
         }
         if (!TryGetProperty(node, "latestOpinionatedReviews", out var reviews)) return GitHubReviewState.None;
         var states = InboxNodes(reviews).Select(static review => ReadString(review, "state")).ToArray();
-        return states.Contains("CHANGES_REQUESTED") ? GitHubReviewState.ChangesRequested : states.Contains("APPROVED") ? GitHubReviewState.Approved : GitHubReviewState.None;
+        if (states.Contains("CHANGES_REQUESTED")) return GitHubReviewState.ChangesRequested;
+        // Someone beyond this list may have asked for changes, so only a whole list says approved.
+        var whole = !(TryGetProperty(reviews, "pageInfo", out var page) && ReadBool(page, "hasNextPage"));
+        return whole && states.Contains("APPROVED") ? GitHubReviewState.Approved : GitHubReviewState.None;
     }
 
     private static (int Passed, int Failed, int Running, AgentCheckState State) ReadInboxChecks(JsonElement node) {

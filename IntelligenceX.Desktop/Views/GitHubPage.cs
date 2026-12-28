@@ -67,7 +67,9 @@ internal sealed class GitHubPage : Bindable {
     public bool IsLoading => !IsReady && !IsOff && !IsSignedOut && !HasFailed;
     public string? Problem => _desk?.Problem is { } problem ? problem + (IsReady && _desk.ReadAtUtc is { } at ? " This is from " + Wording.Ago(at, _now) + "." : "") : null;
     public bool HasProblem => IsReady && Problem is not null;
-    public string SignInNote => _signInNote ?? "There is no working GitHub sign-in on this PC. IntelligenceX uses the one of the GitHub CLI.";
+    public bool CanSignIn => _desk?.TokenRefused != true;
+    public string SignInNote => _desk?.TokenRefused == true ? "GitHub doesn't accept the token set in GITHUB_TOKEN, GH_TOKEN or INTELLIGENCEX_GITHUB_TOKEN. Renew or remove it, then restart IntelligenceX."
+        : _signInNote ?? "There is no working GitHub sign-in on this PC. IntelligenceX uses the one of the GitHub CLI.";
     public string Headline => !IsReady ? "GitHub" : Waiting.Count switch {
         0 => "Nothing waits for you", 1 => "One pull request waits for you", var count => count + " pull requests wait for you"
     };
@@ -78,8 +80,8 @@ internal sealed class GitHubPage : Bindable {
     };
     public bool HasWaiting => Waiting.Count > 0;
     public bool HasOthers => Others.Count > 0;
-    public bool HasNoPulls => IsReady && Waiting.Count + Others.Count == 0;
-    public string? NotListed => _desk?.Inbox.OpenNotListed is > 0 and var more ? more + " older pull requests aren't listed." : null;
+    public bool HasNoPulls => IsReady && Waiting.Count + Others.Count == 0 && NotListed is null;
+    public string? NotListed => _desk?.Inbox.OpenNotListed is > 0 and var more ? more == 1 ? "One more pull request isn't listed." : more + " more pull requests aren't listed." : null;
     public bool HasEvents => Events.Count > 0;
     public bool HasNoEvents => Events.Count == 0;
     public string? EventsProblem => _desk?.EventsProblem;

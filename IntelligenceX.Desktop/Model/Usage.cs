@@ -13,9 +13,15 @@ internal sealed record UsageHistory(IReadOnlyList<UsageSlice> Slices) {
     public string? Problem { get; init; }
 }
 
-/// <summary>Limit resets an account has saved up. Using one stays with the provider's own app.</summary>
-internal sealed record ResetItem(string Account, long Count) {
+/// <summary>Limit resets an account has saved up. Using one stays with the provider's own app. <see cref="Key"/> is the key of
+/// the account's limits; two accounts can share a name. A count of zero says the account has none, which is not the same as not knowing.</summary>
+internal sealed record ResetItem(string Key, string Account, long Count) {
+    /// <summary>When they expire, for those that say so.</summary>
+    public IReadOnlyList<DateTimeOffset> Expires { get; init; } = [];
     /// <summary>When the first of them expires.</summary>
-    public DateTimeOffset? ExpiresAtUtc { get; init; }
+    public DateTimeOffset? ExpiresAtUtc => Expires.Count == 0 ? null : Expires.Min();
     public string? Note { get; init; }
+
+    /// <summary>What is left of them: each one leaves at its own time.</summary>
+    public ResetItem At(DateTimeOffset now) => this with { Count = Count - Expires.Count(at => at <= now), Expires = Expires.Where(at => at > now).ToArray() };
 }

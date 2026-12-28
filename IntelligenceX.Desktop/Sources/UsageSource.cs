@@ -31,10 +31,11 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
         }
     }
 
-    /// <summary>Adds the events up. A provider whose logs couldn't be read keeps what was known about it.</summary>
+    /// <summary>Adds the events up by local day. A provider whose logs couldn't be read keeps what was known about it, and a read
+    /// of only the newest logs never makes a day smaller.</summary>
     internal static UsageHistory Combine(UsageHistory known, UsageTelemetrySnapshot snapshot, DateTimeOffset now) {
         var first = DateOnly.FromDateTime(now.ToLocalTime().DateTime).AddDays(1 - Days);
-        var slices = snapshot.Events.GroupBy(item => (Day: DateOnly.FromDateTime(item.TimestampUtc.ToLocalTime().DateTime), item.ProviderId, Model: item.Model is { Length: > 0 } model ? model : "unknown model"))
+        var slices = snapshot.RawEvents.GroupBy(item => (Day: DateOnly.FromDateTime(item.TimestampUtc.ToLocalTime().DateTime), item.ProviderId, Model: item.Model is { Length: > 0 } model ? model : "unknown model"))
             .Where(group => group.Key.Day >= first)
             .Select(group => {
                 var cost = UsageTelemetryApiPricing.BuildDisplayCost(group);
@@ -42,9 +43,13 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
             }).Where(slice => slice.Tokens > 0 || slice.Cost > 0).ToList();
         var failed = snapshot.Errors.Select(error => Providers.Name(error.Split(':')[0].Trim())).Distinct().Order(StringComparer.Ordinal).ToArray();
         slices.AddRange(known.Slices.Where(old => old.Day >= first && failed.Contains(old.Provider) && slices.All(slice => slice.Provider != old.Provider)).ToArray());
+        var partial = snapshot.Health?.IsPartialScan == true;
+        if (partial) slices = [.. slices.Concat(known.Slices.Where(old => old.Day >= first && !failed.Contains(old.Provider)).Except(slices)).GroupBy(slice => (slice.Day, slice.Provider, slice.Model)).Select(group => group.MaxBy(slice => slice.Tokens)!)];
         foreach (var error in snapshot.Errors) DeskLog.Write("Usage: " + error);
         return new(slices.OrderBy(slice => slice.Day).ToArray()) {
-            ReadAtUtc = now, Problem = failed.Length == 0 ? null : "Some logs couldn't be read: " + string.Join(", ", failed) + ". Their usage may be out of date."
+            ReadAtUtc = partial ? known.ReadAtUtc : now,
+            Problem = failed.Length > 0 ? "Some logs couldn't be read: " + string.Join(", ", failed) + ". Their usage may be out of date."
+                : partial ? "Only the newest logs could be read, so some usage may be missing." : null
         };
     }
 

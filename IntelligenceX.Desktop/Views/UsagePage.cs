@@ -100,7 +100,7 @@ internal sealed class UsagePage : Bindable {
         // Minutes into a window every pace looks wild.
         var early = window is { ResetsAtUtc: { } reset, Window: { } length } && length - (reset - _desk.AtUtc) < length / 10;
         var runsOut = used >= 100 || !early && forecast is { ExhaustsBeforeReset: true };
-        return new(window.Window is { } span ? Wording.Window(span) : "limit", Math.Clamp(used / 100, 0, 1), Wording.Percent(used),
+        return new(Wording.Window(window) ?? "limit", Math.Clamp(used / 100, 0, 1), Wording.Percent(used),
             window.ResetsAtUtc is { } at ? "resets " + Wording.WhenExactly(at, _desk.AtUtc) : "reset time not known",
             used >= 100 ? "used up" : early || forecast is null ? null : forecast.EstimatedExhaustionAtUtc is { } end ? "at this pace it runs out " + Wording.WhenExactly(end, _desk.AtUtc) : "lasts until then at this pace",
             runsOut, used >= _settings.BadPercent ? Tone.Danger : used >= _settings.WarnPercent ? Tone.Warning : Tone.None);

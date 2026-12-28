@@ -28,6 +28,9 @@ public class DeskNewsTests {
         Assert.Empty(Take(At(6, Needs(Need("new", 2)))));
         Assert.Empty(Take(At(7, Needs())));
         Assert.Equal(["Ask new"], Take(At(9, Needs(Need("new", 8)))));
+        // Answered elsewhere and asked again between two readings. A board item that only got a comment asks nothing.
+        Assert.Equal(["Ask new"], Take(At(10, Needs(Need("new", 9.5), Need("board", -9) with { Kind = NeedKind.Decision }))));
+        Assert.Empty(Take(At(11, Needs(Need("board", 10.5) with { Kind = NeedKind.Decision }))));
         Assert.Equal(["2 new things need you"], Take(At(12, Needs(Need("a", 11), Need("b", 11)))));
     }
 
@@ -43,8 +46,12 @@ public class DeskNewsTests {
         Assert.Empty(Take(At(62, Used(85, 600))));
         Assert.Equal(["Codex has run out"], Take(At(63, Used(100, 600))));
         // Two sources on one account: the one that is behind doesn't make it go back and forth.
-        Assert.Empty(Take(At(64, Used(100, 600), Used(3, 900, "ledger"))));
-        Assert.Equal(["Codex can be used again"], Take(At(65, Used(5, 900), Used(3, 900, "ledger"))));
+        DeskPart Behind(double used, double reset) => new() { Limits = [new("ledger:codex:", "Codex", used) { Remembered = "codex", ResetsAtUtc = Now.AddMinutes(reset) }] };
+        Assert.Empty(Take(At(64, Used(100, 600), Behind(3, 600))));
+        // A second account of the same name has news of its own.
+        Assert.Empty(Take(At(65, Used(100, 600), Used(80, 700, "codex:two"))));
+        Assert.Equal(["Codex is nearly used up"], Take(At(66, Used(100, 600), Used(95, 700, "codex:two"))));
+        Assert.Equal(["Codex can be used again"], Take(At(67, Used(5, 900), Used(95, 700, "codex:two"))));
     }
 
     [Fact]

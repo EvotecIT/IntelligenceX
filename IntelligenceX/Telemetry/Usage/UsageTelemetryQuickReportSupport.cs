@@ -14,11 +14,13 @@ internal static class UsageTelemetryQuickReportSupport {
         return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
     }
 
+    /// <summary>
+    /// Adds usage to its quarter of an hour. Every time zone's days start on one, so readers can still group by local day.
+    /// </summary>
     public static void AddAggregate(
         Dictionary<string, UsageAggregateBucket> aggregates,
         string providerId,
         string sourceRootId,
-        DateTime dayUtc,
         DateTimeOffset timestampUtc,
         string model,
         string surface,
@@ -31,9 +33,10 @@ internal static class UsageTelemetryQuickReportSupport {
         long totalTokens) {
         var normalizedModel = NormalizeOptional(model) ?? "unknown-model";
         var normalizedSurface = NormalizeOptional(surface) ?? "unknown-surface";
-        var key = string.Join("|", providerId, sourceRootId, dayUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), normalizedModel, normalizedSurface, NormalizeOptional(accountLabel) ?? string.Empty);
+        var startUtc = new DateTime(timestampUtc.UtcTicks - timestampUtc.UtcTicks % TimeSpan.FromMinutes(15).Ticks, DateTimeKind.Utc);
+        var key = string.Join("|", providerId, sourceRootId, FormatStart(startUtc), normalizedModel, normalizedSurface, NormalizeOptional(accountLabel) ?? string.Empty);
         if (!aggregates.TryGetValue(key, out var bucket)) {
-            bucket = new UsageAggregateBucket(providerId, sourceRootId, dayUtc, timestampUtc, normalizedModel, normalizedSurface, machineId, accountLabel);
+            bucket = new UsageAggregateBucket(providerId, sourceRootId, startUtc, timestampUtc, normalizedModel, normalizedSurface, machineId, accountLabel);
             aggregates[key] = bucket;
         }
 
@@ -48,17 +51,26 @@ internal static class UsageTelemetryQuickReportSupport {
         bucket.TotalTokens += Math.Max(0L, totalTokens);
     }
 
+    private static string FormatStart(DateTime startUtc) => startUtc.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Turns one file's buckets into records. The file is part of their identity: two sessions with the same model at the
+    /// same time are separate usage and must not be taken for copies of each other.
+    /// </summary>
     public static IReadOnlyList<UsageEventRecord> FinalizeAggregates(
         Dictionary<string, UsageAggregateBucket> aggregates,
-        string adapterId) {
+        string adapterId,
+        string filePath) {
+        var file = UsageTelemetryIdentity.NormalizePath(filePath);
         return aggregates.Values
-            .OrderBy(static value => value.DayUtc)
+            .OrderBy(static value => value.StartUtc)
             .ThenBy(static value => value.Model, StringComparer.OrdinalIgnoreCase)
             .Select(bucket => new UsageEventRecord(
                 "uev_" + UsageTelemetryIdentity.ComputeStableHash(
                     bucket.ProviderId + "|" +
                     bucket.SourceRootId + "|" +
-                    bucket.DayUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "|" +
+                    file + "|" +
+                    FormatStart(bucket.StartUtc) + "|" +
                     bucket.Model + "|" +
                     bucket.Surface + "|" +
                     (bucket.AccountLabel ?? string.Empty)),
@@ -194,7 +206,7 @@ internal static class UsageTelemetryQuickReportSupport {
         public UsageAggregateBucket(
             string providerId,
             string sourceRootId,
-            DateTime dayUtc,
+            DateTime startUtc,
             DateTimeOffset latestTimestampUtc,
             string model,
             string surface,
@@ -202,7 +214,7 @@ internal static class UsageTelemetryQuickReportSupport {
             string? accountLabel) {
             ProviderId = providerId;
             SourceRootId = sourceRootId;
-            DayUtc = dayUtc;
+            StartUtc = startUtc;
             LatestTimestampUtc = latestTimestampUtc;
             Model = model;
             Surface = surface;
@@ -212,7 +224,7 @@ internal static class UsageTelemetryQuickReportSupport {
 
         public string ProviderId { get; }
         public string SourceRootId { get; }
-        public DateTime DayUtc { get; }
+        public DateTime StartUtc { get; }
         public DateTimeOffset LatestTimestampUtc { get; set; }
         public string Model { get; }
         public string Surface { get; }

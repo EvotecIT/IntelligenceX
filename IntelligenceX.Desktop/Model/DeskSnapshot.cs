@@ -34,6 +34,10 @@ internal sealed record WorkItem(string Key, string Agent, bool Working) {
 /// <summary>One provider window. A null <see cref="UsedPercent"/> means no reading, which is not zero.</summary>
 internal sealed record LimitItem(string Key, string Name, double? UsedPercent) {
     public TimeSpan? Window { get; init; }
+    /// <summary>What the provider calls this window, where its length alone doesn't tell it from the account's others.</summary>
+    public string? WindowName { get; init; }
+    /// <summary>Set to the provider when this is what a Ledger remembers. It doesn't say which account it means.</summary>
+    public string? Remembered { get; init; }
     public DateTimeOffset? ResetsAtUtc { get; init; }
     /// <summary>When the provider said so, if that isn't now.</summary>
     public DateTimeOffset? ObservedAtUtc { get; init; }
