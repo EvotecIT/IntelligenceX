@@ -35,7 +35,7 @@ internal sealed partial class MainWindow : Window {
         desk.PropertyChanged += Count;
         Closed += (_, _) => desk.PropertyChanged -= Count;
         Pages.SelectionChanged += (_, _) => Pick();
-        Chats.Opened += () => { Body.Content = _pages[0].View; Follow(null, new(null)); };
+        Chats.OpenRequested += chat => { _desk.Chat?.Open(chat); Body.Content = _pages[0].View; Follow(null, new(null)); };
         if (desk.Chat is { } chats) {
             chats.PropertyChanged += Follow;
             chats.Setup.Picked += ShowChat;

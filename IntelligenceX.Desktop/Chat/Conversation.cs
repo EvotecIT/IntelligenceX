@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using IntelligenceX.Chat.Abstractions.Protocol;
 using IntelligenceX.Chat.Client;
 
@@ -17,8 +18,20 @@ internal sealed record ChatStep(string Id, string Name, StepState State, double 
     public string Time => Seconds >= 0.05 ? ChatWords.Seconds(Seconds) : "";
 }
 
-/// <summary>Something the assistant asks to do next. <paramref name="Changes"/> means it said it would change something.</summary>
-internal sealed record ChatAction(string Title, string Request, string Reply, bool Changes);
+/// <summary>A tool that can change something, and what a person calls it.</summary>
+internal sealed record ChangeTool(string Name, string Label);
+
+/// <summary>
+/// Something the assistant asks to do next. <paramref name="Changes"/> means it said it would change something, and
+/// <paramref name="Tools"/> are the only tools that agreeing turns on for that.
+/// </summary>
+internal sealed record ChatAction(string Title, string Request, string Reply, bool Changes, ChangeTool[]? Tools = null) {
+    /// <summary>A change that doesn't say which tool makes it can't be agreed to.</summary>
+    [JsonIgnore] public bool CanRun => !Changes || Tools is { Length: > 0 };
+    [JsonIgnore] public string Effect => !Changes ? "" : CanRun
+        ? "This changes something. For this answer only, it can use " + string.Join(", ", Tools!.Select(tool => tool.Label == tool.Name ? tool.Name : tool.Label + " (" + tool.Name + ")")) + "."
+        : "This would change something, but it doesn't say which tool it needs, so it can't run. Ask again and have it name the tool.";
+}
 
 /// <summary>A question and everything that came back. This is also how it is stored.</summary>
 internal sealed record SavedTurn(string Question, string Answer, AnswerState State, string? Error, ChatStep[] Steps, ChatAction[] Actions, double Seconds, string? Source = null, bool Approval = false);
@@ -115,11 +128,13 @@ internal sealed class ChatTurn(string question, string? source = null, bool appr
         return -1;
     }
 
-    public void Finish(ChatResultMessage result, Func<string, string> nameOf) {
+    /// <summary><paramref name="changeTools"/> are the tools that can change something. Other names an action gives turn nothing on.</summary>
+    public void Finish(ChatResultMessage result, Func<string, string> nameOf, IReadOnlyCollection<string> changeTools) {
         ActionModelProtocol.TryStripAndExtractPendingActions(result.Text, out var actions, out var text);
         // Some models leave the final message empty after they have already written the answer.
         if (text.Length > 0 || actions.Count > 0) Answer = text;
-        foreach (var action in actions) Actions.Add(new(action.Title.Length > 0 ? action.Title : action.Request, action.Request, action.Reply, action.Mutating == true));
+        foreach (var action in actions) Actions.Add(new(action.Title.Length > 0 ? action.Title : action.Request, action.Request, action.Reply, action.Mutating == true,
+            changeTools.Where(tool => action.Tools.Contains(tool, StringComparer.OrdinalIgnoreCase)).Select(tool => new ChangeTool(tool, nameOf(tool))).ToArray()));
         foreach (var call in result.Tools?.Calls ?? []) {
             var output = result.Tools!.Outputs.FirstOrDefault(item => item.CallId == call.CallId);
             var index = IndexOf(call.CallId);

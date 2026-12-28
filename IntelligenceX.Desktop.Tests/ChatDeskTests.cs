@@ -54,23 +54,53 @@ public sealed class ChatDeskTests : IDisposable {
     }
 
     [Theory]
-    [InlineData("mutating: true\n", true)]
-    [InlineData("mutating: false\n", false)]
-    [InlineData("", false)]
-    public async Task Tools_that_change_things_are_on_only_for_an_approved_change(string field, bool allowed) {
+    [InlineData("mutating: true\ntools: ad_reset\n", "ad_reset")]
+    [InlineData("mutating: true\ntools: `AD_Reset`, ad_replication_summary, made_up\n", "ad_reset")]
+    [InlineData("mutating: true\ntools: ad_reset, ad_unlock\n", "ad_reset,ad_unlock")]
+    // A change that names no tool, or none that exists, can't be agreed to at all.
+    [InlineData("mutating: true\n", null)]
+    [InlineData("mutating: true\ntools: made_up\n", null)]
+    [InlineData("mutating: true\ntools: ad_replication_summary\n", null)]
+    // It didn't say it changes something, so nothing that does is on.
+    [InlineData("mutating: false\ntools: ad_reset\n", "")]
+    [InlineData("tools: ad_reset\n", "")]
+    [InlineData("", "")]
+    public async Task Agreeing_turns_on_only_the_tools_the_action_names(string field, string? allowed) {
+        _service.ToolDefinitions = [.. _service.ToolDefinitions!, new() { Name = "ad_unlock", Description = "", DisplayName = "Unlock account", IsWriteCapable = true }];
         _service.Turn = (request, _, _) => Task.FromResult(Answer(request, request.Text == "/act sync" ? "Done" : Approval.Replace("MUTATING", field)));
         await _desk.ConnectAsync();
         await _desk.AskAsync("Fix it");
         Assert.True(_desk.Current!.Waits);
-        await _desk.RunAsync(_desk.Current.Turns[0].Actions[0]);
+        var action = _desk.Current.Turns[0].Actions[0];
+        Assert.Equal(allowed is not null, action.CanRun);
+        await _desk.RunAsync(action);
+        Assert.Equal(allowed is null ? 1 : 2, _service.Asked.Count);
         await _desk.AskAsync("And now?");
-        Assert.Equal(["ad_reset"], Held(0));
-        Assert.Equal(allowed ? [] : ["ad_reset"], Held(1));
-        Assert.Equal(["ad_reset"], Held(2));
+        string[] all = ["ad_reset", "ad_unlock"];
+        Assert.Equal(all, Held(0));
+        Assert.Equal(all, Held(_service.Asked.Count - 1));
+        if (allowed is null) return;
+        var on = allowed.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(all.Except(on), Held(1));
+        // The person sees every one of them before the click.
+        foreach (var tool in on) Assert.Contains(tool, action.Effect);
         Assert.Equal("Replicate now?", _desk.Current.Turns[1].Question);
         Assert.False(_desk.Current.Turns[0].HasActions);
 
         List<string> Held(int turn) => [.. _service.Asked[turn].Options!.DisabledTools ?? []];
+    }
+
+    [Fact]
+    public async Task A_saved_action_keeps_its_tools_and_one_from_an_older_version_cannot_run() {
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, Approval.Replace("MUTATING", "mutating: true\ntools: ad_reset\n")));
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("Fix it");
+        var next = Desk();
+        await next.LoadAsync();
+        var action = Assert.Single(next.Chats[0].Turns[0].Actions);
+        Assert.Equal([new ChangeTool("ad_reset", "ad_reset")], action.Tools!);
+        Assert.True(action.CanRun);
+        Assert.False(System.Text.Json.JsonSerializer.Deserialize<ChatAction>("""{"Title":"Sync","Request":"","Reply":"/act sync","Changes":true}""")!.CanRun);
     }
 
     [Fact]
@@ -174,7 +204,7 @@ public sealed class ChatDeskTests : IDisposable {
 
     [Fact]
     public async Task An_approval_that_could_not_be_sent_is_offered_again() {
-        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, Approval.Replace("MUTATING", "mutating: true\n")));
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, Approval.Replace("MUTATING", "mutating: true\ntools: ad_reset\n")));
         await _desk.ConnectAsync();
         await _desk.AskAsync("Fix it");
         var first = _desk.Current!.Turns[0];
@@ -261,7 +291,7 @@ public sealed class ChatDeskTests : IDisposable {
 
     [Fact]
     public async Task Chats_come_back_after_a_restart_and_deleted_ones_do_not() {
-        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, Approval.Replace("MUTATING", "mutating: true\n")));
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, Approval.Replace("MUTATING", "mutating: true\ntools: ad_reset\n")));
         await _desk.ConnectAsync();
         await _desk.AskAsync("Keep this");
         _desk.Open(null);
@@ -452,7 +482,7 @@ public sealed class ChatDeskTests : IDisposable {
 
     [Fact]
     public async Task A_decision_comes_before_the_questions_that_wait() {
-        var first = Pending(Approval.Replace("MUTATING", "mutating: true\n"));
+        var first = Pending(Approval.Replace("MUTATING", "mutating: true\ntools: ad_reset\n"));
         await _desk.ConnectAsync();
         var asking = _desk.AskAsync("Fix it");
         await _desk.AskAsync("And then?");
@@ -524,7 +554,7 @@ public sealed class ChatDeskTests : IDisposable {
 
     [Fact]
     public async Task An_approved_change_is_never_sent_twice() {
-        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, request.Text == "/act sync" ? "Done" : Approval.Replace("MUTATING", "mutating: true\n")));
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, request.Text == "/act sync" ? "Done" : Approval.Replace("MUTATING", "mutating: true\ntools: ad_reset\n")));
         await _desk.ConnectAsync();
         await _desk.AskAsync("Fix it");
         await _desk.RunAsync(_desk.Current!.Turns[0].Actions[0]);

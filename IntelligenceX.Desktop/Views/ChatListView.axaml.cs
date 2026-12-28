@@ -12,15 +12,17 @@ internal sealed partial class ChatListView : UserControl {
     private ChatDesk? _chat;
     private bool _following, _active = true;
 
-    /// <summary>A chat was picked, so its page has to show.</summary>
-    public event Action? Opened;
+    /// <summary>A chat was picked. The window opens it, so it can remember where the person was.</summary>
+    public event Action<Conversation>? OpenRequested;
+
+    /// <summary>Puts the cursor into the search box.</summary>
+    public void FocusSearch() { Search.Focus(); Search.SelectAll(); }
 
     public ChatListView() {
         InitializeComponent();
         List.SelectionChanged += (_, _) => {
             if (_following || _chat is null || List.SelectedItem is not Conversation chat) return;
-            _chat.Open(chat);
-            Opened?.Invoke();
+            OpenRequested?.Invoke(chat);
         };
         List.ContextRequested += (_, e) => {
             if ((e.Source as StyledElement)?.DataContext is not Conversation chat || _chat is null) return;

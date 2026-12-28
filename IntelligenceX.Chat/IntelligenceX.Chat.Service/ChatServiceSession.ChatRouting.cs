@@ -527,7 +527,7 @@ internal sealed partial class ChatServiceSession {
 
         var options = new ChatOptions {
             Model = resolvedModel,
-            Instructions = BuildTurnInstructionsWithRuntimeIdentity(resolvedModel),
+            Instructions = BuildTurnInstructionsWithRuntimeIdentity(resolvedModel, fullToolDefs.Length == 0 ? [] : ToolsHeldForApproval(request.Options)),
             ReasoningEffort = ResolveReasoningEffort(request.Options?.ReasoningEffort, _options.ReasoningEffort),
             ReasoningSummary = ResolveReasoningSummary(request.Options?.ReasoningSummary, _options.ReasoningSummary),
             TextVerbosity = ResolveTextVerbosity(request.Options?.TextVerbosity, _options.TextVerbosity),

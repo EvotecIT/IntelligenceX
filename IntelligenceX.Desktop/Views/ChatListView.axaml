@@ -3,7 +3,7 @@
              x:Class="IntelligenceX.Desktop.Views.ChatListView" x:DataType="chat:ChatDesk" x:ClassModifier="internal">
   <StackPanel IsVisible="{Binding HasChats, FallbackValue=False}">
     <TextBlock Classes="caption" Text="Chats" Margin="12,0,12,6" />
-    <TextBox Text="{Binding Search}" PlaceholderText="Search chats" AutomationProperties.Name="Search chats" FontSize="13" Margin="4,0,4,6">
+    <TextBox Name="Search" Text="{Binding Search}" PlaceholderText="Search chats" AutomationProperties.Name="Search chats" FontSize="{DynamicResource Dfx.FontSize.Control}" Margin="4,0,4,6">
       <TextBox.KeyBindings><KeyBinding Gesture="Escape" Command="{Binding ClearSearch}" /></TextBox.KeyBindings>
     </TextBox>
     <TextBlock Classes="caption" Text="No chat has these words." IsVisible="{Binding FindsNothing}" TextWrapping="Wrap" Margin="12,4" />
@@ -19,7 +19,7 @@
             <dfx:BusyRing DockPanel.Dock="Right" Width="12" Height="12" Thickness="2" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" Margin="8,0,0,0" />
             <dfx:IconView DockPanel.Dock="Left" Kind="star" Size="12" IsVisible="{Binding IsPinned}" Margin="0,0,6,0" ToolTip.Tip="Pinned" />
             <StackPanel VerticalAlignment="Center" Margin="0,5">
-              <TextBlock Classes="cut" Text="{Binding Title}" FontSize="13" ToolTip.Tip="{Binding Title}" />
+              <TextBlock Classes="cut" Text="{Binding Title}" FontSize="{DynamicResource Dfx.FontSize.Control}" ToolTip.Tip="{Binding Title}" />
               <TextBlock Classes="caption cut" FontWeight="Normal" Text="{Binding Hit}" IsVisible="{Binding HasHit}" />
             </StackPanel>
           </DockPanel>

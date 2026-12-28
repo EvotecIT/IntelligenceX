@@ -127,11 +127,11 @@ internal sealed partial class ChatServiceSession {
         return BuildToolRoutingSearchText(definition);
     }
 
-    internal string? BuildTurnInstructionsWithRuntimeIdentityForTesting(string resolvedModel, string? baseInstructions = null) {
+    internal string? BuildTurnInstructionsWithRuntimeIdentityForTesting(string resolvedModel, string? baseInstructions = null, IReadOnlyList<string>? heldTools = null) {
         var previousInstructions = _instructions;
         _instructions = baseInstructions;
         try {
-            return BuildTurnInstructionsWithRuntimeIdentity(resolvedModel);
+            return BuildTurnInstructionsWithRuntimeIdentity(resolvedModel, heldTools);
         } finally {
             _instructions = previousInstructions;
         }

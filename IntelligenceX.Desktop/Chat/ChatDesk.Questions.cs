@@ -18,8 +18,8 @@ internal sealed partial class ChatDesk {
 
     private void Say(string notice) { _notice = notice; Notify(); }
 
-    /// <summary>Sends what the person agreed to. Tools that can change something are only on for this one answer.</summary>
-    public Task RunAsync(ChatAction action) => IsRunning || !IsReady ? Task.CompletedTask : SendAsync(Current ?? new(), action.Title, action.Reply, action.Changes, approval: true);
+    /// <summary>Sends what the person agreed to. Only the tools the action names are on, and only for this one answer.</summary>
+    public Task RunAsync(ChatAction action) => IsRunning || !IsReady || !action.CanRun ? Task.CompletedTask : SendAsync(Current ?? new(), action.Title, action.Reply, action.Changes ? action.Tools : null, approval: true);
 
     public void Dismiss(ChatTurn turn) {
         turn.ClearActions();
@@ -86,7 +86,7 @@ internal sealed partial class ChatDesk {
         await SendAsync(chat, question, cut: cut, thread: thread);
     }
 
-    private async Task SendAsync(Conversation chat, string question, string? send = null, bool changes = false, bool approval = false, ChatTurn[]? cut = null, string? thread = null) {
+    private async Task SendAsync(Conversation chat, string question, string? send = null, ChangeTool[]? agreed = null, bool approval = false, ChatTurn[]? cut = null, string? thread = null) {
         // What another provider was told stays there.
         var earlier = chat.Turns.Where(said => Choice!.MaySee(said.Source)).TakeLast(EarlierTurns).Select(turn => new ChatEarlierTurn(turn.Question, turn.Answer)).ToArray();
         // The service's thread holds everything that was said in it, so another provider or account starts one of its own.
@@ -108,7 +108,8 @@ internal sealed partial class ChatDesk {
             // Without the list there is no way to tell which tools can change something, so nothing is sent.
             var tools = _runtime.ToolDefinitions ?? throw new InvalidOperationException("The chat service didn't say which tools it has.");
             var hidden = Hidden();
-            var held = !TakesTools(Selected()) ? ToolNames() : changes ? [] : tools.Where(tool => tool.IsWriteCapable).Select(tool => tool.Name).ToArray();
+            var changing = tools.Where(tool => tool.IsWriteCapable).Select(tool => tool.Name).ToArray();
+            var held = !TakesTools(Selected()) ? ToolNames() : changing.Where(tool => agreed?.Any(one => string.Equals(one.Name, tool, StringComparison.OrdinalIgnoreCase)) != true).ToArray();
             var names = tools.GroupBy(tool => tool.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.First().DisplayName ?? group.Key, StringComparer.OrdinalIgnoreCase);
             string Name(string tool) => names.GetValueOrDefault(tool, tool);
             var request = new ChatRequest {
@@ -127,7 +128,7 @@ internal sealed partial class ChatDesk {
                 result = await _runtime.RunTurnAsync(request with { ThreadId = null }, Update, stop.Token);
             }
             if (!string.IsNullOrWhiteSpace(result.Response.ThreadId)) chat.ThreadId = result.Response.ThreadId;
-            turn.Finish(result.Response, Name);
+            turn.Finish(result.Response, Name, changing);
         } catch (OperationCanceledException) when (stop.IsCancellationRequested) {
             // The service works on one answer at a time, so the next question has to wait until this one has ended there.
             if (sent) await CancelAsync(id);

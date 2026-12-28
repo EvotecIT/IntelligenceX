@@ -5,6 +5,23 @@ namespace IntelligenceX.Chat.Tests;
 
 public sealed partial class ChatServiceRoutingTrimTests {
 
+    /// <summary>The tools line tells the app what to turn on. It must not end up in the request that is carried out.</summary>
+    [Theory]
+    [InlineData("[Action]\nix:action:v1\n")]
+    [InlineData("")]
+    public void ExpandContinuationUserRequest_KeepsTheToolsLineOutOfTheRequest(string envelope) {
+        var session = ChatServiceTestSessionFactory.CreateIsolatedSession();
+        var draft = envelope + "id: act_sync\ntitle: Replicate now\nrequest: Pull changes on DC04.\nmutating: true\ntools: ad_reset\nreply: /act act_sync";
+
+        RememberPendingActionsMethod.Invoke(session, new object?[] { "thread-001", draft });
+        var expanded = Assert.IsType<string>(ExpandContinuationUserRequestMethod.Invoke(session, new object?[] { "thread-001", "/act act_sync" }));
+
+        using var doc = JsonDocument.Parse(expanded);
+        var selection = doc.RootElement.GetProperty("ix_action_selection");
+        Assert.Equal("Pull changes on DC04.", selection.GetProperty("request").GetString());
+        Assert.True(selection.GetProperty("mutating").GetBoolean());
+    }
+
     [Fact]
     public void ExpandContinuationUserRequest_ResolvesUnknownSinglePendingActionWhenUserEchoesAssistantCallToAction() {
         var session = ChatServiceTestSessionFactory.CreateIsolatedSession();

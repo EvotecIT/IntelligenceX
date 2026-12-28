@@ -28,6 +28,7 @@ internal sealed class SampleChat(bool signedIn = true, string? code = null, bool
         title: Force replication on DC04?
         request: DC04 pulls every pending change from DC01 for contoso.com. Nothing is deleted.
         mutating: true
+        tools: ad_replication_sync
         reply: /act sync-dc04
         """;
 
@@ -37,7 +38,8 @@ internal sealed class SampleChat(bool signedIn = true, string? code = null, bool
         Packs = [Pack("active_directory", "ADPlayground"), Pack("testimox", "TestimoX"), Pack("eventlog", "Event Log"), Pack("system", "ComputerX"), Pack("dnsclientx", "DnsClientX"), Pack("domaindetective", "DomainDetective")]
     };
     public IReadOnlyList<ToolDefinitionDto>? ToolDefinitions { get; } = [
-        new() { Name = "ad_replication_summary", Description = "", DisplayName = "Replication summary" }, new() { Name = "eventlog_live_query", Description = "", DisplayName = "Event log query" }];
+        new() { Name = "ad_replication_summary", Description = "", DisplayName = "Replication summary" }, new() { Name = "eventlog_live_query", Description = "", DisplayName = "Event log query" },
+        new() { Name = "ad_replication_sync", Description = "", DisplayName = "Replicate now", IsWriteCapable = true }];
 
     private static ToolPackInfoDto Pack(string id, string name) => new() { Id = id, Name = name, Tier = CapabilityTier.ReadOnly, Enabled = true, IsDangerous = false };
 
