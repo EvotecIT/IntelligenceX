@@ -35,6 +35,21 @@ public sealed class ActionModelProtocolTests {
         Assert.Equal("I can retry this with safer defaults.", visible);
     }
 
+    /// <summary>Verifies that the tools an action needs are read in both forms of the block and stay out of its request.</summary>
+    [Theory]
+    [InlineData("tools: ad_reset, `ad_unlock`\n", "ad_reset|ad_unlock")]
+    [InlineData("tools:\n", "")]
+    [InlineData("", "")]
+    public void TryStripAndExtractPendingActions_ReadsTheToolsAnActionNeeds(string field, string expected) {
+        var body = "id: act_sync\ntitle: Replicate now\nrequest: Pull changes on DC04.\nmutating: true\n" + field + "reply: /act act_sync";
+        foreach (var text in new[] { "[Action]\nix:action:v1\n" + body, body }) {
+            Assert.True(ActionModelProtocol.TryStripAndExtractPendingActions(text, out var actions, out _));
+            var action = Assert.Single(actions);
+            Assert.Equal(expected, string.Join('|', action.Tools));
+            Assert.Equal(("Pull changes on DC04.", true), (action.Request, action.Mutating));
+        }
+    }
+
     /// <summary>Verifies that the optional mutating field is read, and that it stays unknown when the model left it out.</summary>
     [Theory]
     [InlineData("mutating: true\n", true)]

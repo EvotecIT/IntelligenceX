@@ -186,7 +186,26 @@ internal sealed partial class ChatServiceSession {
                + "Retry the turn, or choose a different model.";
     }
 
-    private string? BuildTurnInstructionsWithRuntimeIdentity(string resolvedModel) {
+    /// <summary>
+    /// Tools that can change something and that this request turned off. The model doesn't get their definitions, so it needs their names
+    /// to say which one an action would use.
+    /// </summary>
+    private string[] ToolsHeldForApproval(ChatRequestOptions? options) {
+        if (options is null || NormalizeToolNameSet(options.DisabledTools) is not { Count: > 0 } disabled) {
+            return [];
+        }
+
+        var rest = ApplyToolExposureOverrides(_registry.GetDefinitions(), options.EnabledTools, null, options.EnabledPackIds, options.DisabledPackIds, _toolOrchestrationCatalog);
+        return rest
+            // An alias doesn't run while its tool is off, so only the tool's own name is worth asking for.
+            .Where(definition => disabled.Contains(definition.Name)
+                && (string.Equals(definition.Name, definition.CanonicalName, StringComparison.OrdinalIgnoreCase) || !disabled.Contains(definition.CanonicalName))
+                && ToolIsWriteCapable(definition, _toolOrchestrationCatalog))
+            .Select(static definition => definition.Name)
+            .ToArray();
+    }
+
+    private string? BuildTurnInstructionsWithRuntimeIdentity(string resolvedModel, IReadOnlyList<string>? heldTools = null) {
         var model = (resolvedModel ?? string.Empty).Trim();
         var compact = HasSmallLocalContext(model);
         var baseInstructions = ((compact ? LoadInstructions(_options, "HostSystemPrompt.Compact.md") : null) ?? _instructions ?? string.Empty).Trim();
@@ -205,6 +224,9 @@ internal sealed partial class ChatServiceSession {
         if (!compact) {
             AppendRuntimeCapabilityHandshake(runtimeIdentity);
             AppendDeferredDescriptorPreviewToolPromptBlock(runtimeIdentity);
+        }
+        if (heldTools is { Count: > 0 }) {
+            runtimeIdentity.AppendLine("tools that change something, off until the user confirms an action that names them: " + string.Join(", ", heldTools));
         }
         runtimeIdentity.AppendLine("When asked about the current model or runtime, use the exact active model value above. Do not guess.");
 

@@ -75,6 +75,11 @@ public sealed class MainWindowTests : IDisposable {
         Press(window, Key.N, PhysicalKey.N, Ctrl);
         Assert.Null(chat.Current);
         Press(window, Key.F, PhysicalKey.F, Ctrl);
+        Assert.Equal("Search", (window.FocusManager!.GetFocusedElement() as Control)?.Name);
+        // The narrow sidebar has no list to search in.
+        window.Width = 800;
+        Dispatcher.UIThread.RunJobs();
+        Press(window, Key.F, PhysicalKey.F, Ctrl);
         Assert.True(window.Shell.Palette!.IsOpen);
         Press(window, Key.Escape, PhysicalKey.Escape, RawInputModifiers.None);
         Press(window, Key.OemComma, PhysicalKey.Comma, Ctrl);
@@ -160,6 +165,31 @@ public sealed class MainWindowTests : IDisposable {
             Assert.Equal(on, Row<ToggleSwitch>(window, "Notifications").IsChecked);
         }
         Assert.Equal([false, true], told);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Many_chats_scroll_inside_a_small_window() => On((window, chat, _) => {
+        for (var number = 1; number <= 40; number++) Asked(chat, "Question " + number);
+        chat.Apply(UseCase.All);
+        window.Height = window.MinHeight;
+        Dispatcher.UIThread.RunJobs();
+        var list = window.GetVisualDescendants().OfType<ListBox>().Single(list => list.Name == "List");
+        Assert.InRange(list.TranslatePoint(new(0, list.Bounds.Height), window)!.Value.Y, 300, window.Height);
+        list.ScrollIntoView(39);
+        Dispatcher.UIThread.RunJobs();
+        var last = list.ContainerFromIndex(39)!;
+        Assert.InRange(last.TranslatePoint(new(0, last.Bounds.Height), window)!.Value.Y, 300, window.Height);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task News_opens_its_page_and_ignores_one_that_is_gone() => On((window, _, _) => {
+        window.OpenPage("Usage");
+        Assert.Equal("Usage", window.Shell.SelectedKey);
+        window.Show([]);
+        window.OpenPage("Agents");
+        Assert.Equal("Usage", window.Shell.SelectedKey);
         return Task.CompletedTask;
     });
 

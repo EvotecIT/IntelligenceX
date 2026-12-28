@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Storage;
+using IntelligenceX.Telemetry.Agents;
 
 namespace IntelligenceX.Ledger.Reporting;
 
@@ -19,44 +20,60 @@ internal static partial class CheckoutScanner {
     /// Configured folders first, then the folders holding the main checkouts that agent sessions work in, so a machine
     /// needs no setting to be scanned.
     /// </summary>
-    internal static async Task<string[]> RootsAsync(IEnumerable<string> configured, IEnumerable<string> sessionDirectories, CancellationToken token) {
+    internal static async Task<(string[] Roots, bool Incomplete)> DiscoverAsync(IEnumerable<string> configured,
+        IEnumerable<string> sessionDirectories, CancellationToken token) {
         var roots = new List<string>();
+        var incomplete = false;
+        bool DirectoryPresent(string path) {
+            token.ThrowIfCancellationRequested();
+            var present = MacVolumeScan.IsDirectory(path);
+            if (present == null) incomplete = true;
+            return present == true;
+        }
         void Add(string? path) {
-            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
+            if (string.IsNullOrWhiteSpace(path) || !DirectoryPresent(path)) return;
             var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
             if (!roots.Contains(full, PathComparer)) roots.Add(full);
         }
         foreach (var path in configured) Add(path);
-        foreach (var directory in sessionDirectories.Where(Directory.Exists).Distinct(PathComparer).Take(200)) {
+        foreach (var directory in sessionDirectories.Distinct(PathComparer).Where(DirectoryPresent).Take(200)) {
             if (roots.Count >= MaximumRoots) break;
-            var common = (await ReporterWorkspaceCache.GitAsync(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"], token))?.Trim();
+            string? common;
+            try {
+                common = (await ReporterWorkspaceCache.ScanGitAsync(directory,
+                    ["rev-parse", "--path-format=absolute", "--git-common-dir"], token))?.Trim();
+            } catch (ReporterWorkspaceCache.ScanTimeoutException) { incomplete = true; continue; }
             // A main checkout keeps its repository in <checkout>/.git, so the folder holding it is two levels up.
             if (string.IsNullOrEmpty(common) || !string.Equals(Path.GetFileName(common), ".git", StringComparison.OrdinalIgnoreCase)) continue;
             Add(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(common))));
         }
-        return roots.Take(MaximumRoots).ToArray();
+        return (roots.Take(MaximumRoots).ToArray(), incomplete);
     }
 
-    internal static async Task<CheckoutCensus> ScanAsync(string[] roots, DateTimeOffset now, CancellationToken token) {
+    internal static async Task<CheckoutCensus> ScanAsync(string[] roots, DateTimeOffset now, CancellationToken token,
+        bool incomplete = false) {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
         budget.CancelAfter(Budget);
         var checkouts = new List<CheckoutObservation>();
         // An incomplete scan only adds to what the service knows; it never makes a missing checkout look gone.
-        var truncated = false;
+        var truncated = incomplete;
         var repositories = new List<string>();
         foreach (var root in roots) {
-            if (Children(root) is { } children) repositories.AddRange(children);
-            else truncated = true;
+            var (children, complete) = Children(root, budget.Token);
+            repositories.AddRange(children);
+            truncated |= !complete;
         }
         var unique = repositories.Distinct(PathComparer).ToArray();
         if (unique.Length > MaximumRepositories) { truncated = true; unique = unique[..MaximumRepositories]; }
         foreach (var repository in unique) {
             if (budget.IsCancellationRequested || checkouts.Count >= MaximumCheckouts) { truncated = true; break; }
+            if (!MacVolumeScan.Allowed(repository)) { truncated = true; continue; }
             try {
                 var (rows, complete) = await RepositoryAsync(repository, budget.Token);
                 checkouts.AddRange(rows);
                 truncated |= !complete;
-            } catch (OperationCanceledException) when (!token.IsCancellationRequested) { truncated = true; break; }
+            } catch (ReporterWorkspaceCache.ScanTimeoutException) { truncated = true; }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { truncated = true; break; }
         }
         // A row the service would refuse would make it refuse the whole health report, so leave such rows out here.
         var valid = checkouts.Where(LedgerStore.ValidCheckout).Take(MaximumCheckouts).ToList();
@@ -67,12 +84,26 @@ internal static partial class CheckoutScanner {
         return census;
     }
 
-    /// <summary>Repositories directly under a root, or null when the root could not be read.</summary>
-    private static string[]? Children(string root) {
+    private static (string[] Children, bool Complete) Children(string root, CancellationToken token) {
         try {
-            return Directory.EnumerateDirectories(root).Where(child => Directory.Exists(Path.Combine(child, ".git")))
-                .Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+            var directories = MacVolumeScan.Read(root, () => Directory.GetDirectories(root), null);
+            if (directories is not null) return Repositories(directories, MacVolumeScan.IsDirectory, token);
+        } catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return ([], false);
+    }
+
+    internal static (string[] Children, bool Complete) Repositories(string[] directories,
+        Func<string, bool?> isDirectory, CancellationToken token) {
+        var children = new List<string>();
+        var complete = true;
+        foreach (var child in directories) {
+            if (token.IsCancellationRequested) { complete = false; break; }
+            var exists = isDirectory(Path.Combine(child, ".git"));
+            if (exists == null) complete = false;
+            else if (exists.Value) children.Add(child);
+        }
+        return (children.Order(StringComparer.OrdinalIgnoreCase).ToArray(), complete);
     }
 
     /// <summary>The repository's checkouts, and whether every Git read needed to decide its membership succeeded.</summary>
@@ -98,7 +129,8 @@ internal static partial class CheckoutScanner {
         var result = new List<CheckoutObservation>();
         foreach (var (entry, index) in Worktrees(list).Select((entry, index) => (entry, index))) {
             var primary = index == 0;
-            var observation = entry.Prunable || !Directory.Exists(entry.Path)
+            if (MacVolumeScan.IsDirectory(entry.Path) is not { } exists) return (result.ToArray(), false);
+            var observation = entry.Prunable || !exists
                 ? new CheckoutObservation(repo, entry.Path, "missing", primary, entry.Branch, entry.Commit)
                 : await CheckoutAsync(repo, entry.Path, primary, entry.Branch, entry.Commit, defaultHead, hasRemoteRefs, token);
             if (primary) observation = RepositoryFacts(observation, unpushed, stashes);
@@ -204,7 +236,7 @@ internal static partial class CheckoutScanner {
     }
 
     private static Task<string?> GitAsync(string directory, string[] arguments, CancellationToken token) =>
-        ReporterWorkspaceCache.GitAsync(directory, arguments, token, GitTimeout);
+        ReporterWorkspaceCache.ScanGitAsync(directory, arguments, token, GitTimeout);
 
 
     private static StringComparer PathComparer => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()

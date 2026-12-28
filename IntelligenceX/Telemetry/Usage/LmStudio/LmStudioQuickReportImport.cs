@@ -31,7 +31,6 @@ internal static class LmStudioQuickReportImport {
                 aggregates,
                 providerId: providerId,
                 sourceRootId: root.Id,
-                dayUtc: record.TimestampUtc.UtcDateTime.Date,
                 timestampUtc: record.TimestampUtc,
                 model: record.Model ?? "unknown-model",
                 surface: record.Surface ?? "chat",
@@ -41,9 +40,13 @@ internal static class LmStudioQuickReportImport {
                 cachedInputTokens: record.CachedInputTokens ?? 0L,
                 outputTokens: record.OutputTokens ?? 0L,
                 reasoningTokens: record.ReasoningTokens ?? 0L,
-                totalTokens: record.TotalTokens ?? 0L);
+                totalTokens: record.TotalTokens ?? 0L,
+                // A step's own id starts with its time. Without one, it can only be told apart by where it is.
+                identity: LmStudioConversationImportSupport.TryParseStepTimestampUtc(record.ResponseId ?? string.Empty, out _)
+                    ? record.ResponseId + "|" + record.RawHash
+                    : record.EventId);
         }
 
-        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId);
+        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId, filePath);
     }
 }

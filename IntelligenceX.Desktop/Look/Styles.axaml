@@ -2,7 +2,7 @@
   What only IX draws: the question box, the request cards, the sign-in code and its glyphs.
   Everything else (tokens, type, buttons, rows, fields, cards, badges, navigation) comes from DesktopForgeX.
 -->
-<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:dfx="https://evotec.xyz/desktopforgex">
   <!-- A limit's short note under its ring in the glance panel, where the columns are narrow. -->
   <Style Selector=":is(TextBlock).tiny"><Setter Property="FontSize" Value="11" /></Style>
   <!-- The code someone types on GitHub's page: large and spaced, so it reads at a glance. -->
@@ -45,8 +45,20 @@
     <Setter Property="BorderThickness" Value="0" />
   </Style>
 
+  <!-- Small buttons under a question and an answer. They show when the pointer or the keyboard gets there, and always under the last answer. -->
+  <Style Selector="Button.tool"><Setter Property="Foreground" Value="{DynamicResource Dfx.TextSecondary}" /><Setter Property="Width" Value="28" /><Setter Property="Height" Value="28" /><Setter Property="MinHeight" Value="0" /><Setter Property="Padding" Value="0" /></Style>
+  <Style Selector="Button.quiet.tool:disabled /template/ ContentPresenter"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" /></Style>
+  <Style Selector="StackPanel.tools"><Setter Property="Opacity" Value="0" /></Style>
+  <Style Selector="StackPanel.tools.last, StackPanel.turn:pointerover StackPanel.tools, StackPanel.tools:focus-within"><Setter Property="Opacity" Value="1" /></Style>
+  <Style Selector="Button.copy dfx|IconView.after, Button.copy.done dfx|IconView.before"><Setter Property="IsVisible" Value="False" /></Style>
+  <Style Selector="Button.copy.done dfx|IconView.after"><Setter Property="IsVisible" Value="True" /></Style>
+  <Style Selector="ListBox.chats Button.more"><Setter Property="Opacity" Value="0" /><Setter Property="Margin" Value="4,0,-6,0" /></Style>
+  <Style Selector="ListBox.chats ListBoxItem:pointerover Button.more, ListBox.chats ListBoxItem:selected Button.more, ListBox.chats Button.more:focus"><Setter Property="Opacity" Value="1" /></Style>
+
   <!-- The chats in the sidebar sit a little closer than the pages above them. -->
   <Style Selector="ListBox.nav.small ListBoxItem"><Setter Property="Height" Value="{DynamicResource Dfx.ControlHeight}" /></Style>
+  <!-- A found chat has a second line with the words around the match. -->
+  <Style Selector="ListBox.nav.small.chats ListBoxItem"><Setter Property="Height" Value="NaN" /><Setter Property="MinHeight" Value="{DynamicResource Dfx.ControlHeight}" /></Style>
   <!-- Looks like the field it opens: the command palette. -->
   <Style Selector="Button.find">
     <Setter Property="Height" Value="{DynamicResource Dfx.ControlHeight}" />

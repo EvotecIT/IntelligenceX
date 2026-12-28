@@ -118,7 +118,8 @@ public sealed partial class LedgerStore {
         var health = await db.QueryAsListAsync("SELECT json FROM reporter_health WHERE machine=@machine ORDER BY observed DESC",
             row => Read<ReporterHealth>(row.GetString(0)), new Dictionary<string, object?> { ["machine"] = lease.Machine }, cancellationToken: token);
         var probe = health.FirstOrDefault(value => value.Probe is not null)?.Probe ?? new ProbeAvailability("unavailable");
-        var status = await MachineResourcesAsync(db, lease.Machine, probe, policy, now, token);
+        // An observed process is advisory. Only an explicit benchmark lease reserves capacity.
+        var status = await MachineResourcesAsync(db, lease.Machine, probe, policy, now, token, running: null);
         return status.Reason is "sustained-cpu" or "memory-pressure" or "machine-disabled" ? status.Reason : null;
     }
 

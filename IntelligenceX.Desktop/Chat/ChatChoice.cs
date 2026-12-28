@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using IntelligenceX.Chat.Client;
 using IntelligenceX.Chat.Client.Launch;
 
@@ -7,7 +9,10 @@ namespace IntelligenceX.Desktop.Chat;
 internal enum ChatProvider { ChatGpt, Copilot, Local }
 
 /// <summary>What a person picked for chat: the provider, the address of a model server, and the model.</summary>
-internal sealed record ChatChoice(ChatProvider Provider, string? Server = null, string? Model = null) {
+/// <param name="Account">Which of several signed-in ChatGPT accounts.</param>
+/// <param name="Effort">How long the model thinks; empty leaves it to the model.</param>
+/// <param name="HasKey">The chat service keeps a key for this server.</param>
+internal sealed record ChatChoice(ChatProvider Provider, string? Server = null, string? Model = null, string? Account = null, string? Effort = null, bool HasKey = false) {
     public bool IsLocal => Provider is ChatProvider.Local;
 
     public string Name => Provider switch {
@@ -17,23 +22,33 @@ internal sealed record ChatChoice(ChatProvider Provider, string? Server = null, 
     };
 
     /// <summary>Names who gets the questions, as it is stored with each answer.</summary>
-    public string Source => !IsLocal ? Provider.ToString()
+    public string Source => !IsLocal ? Account is null ? Provider.ToString() : Provider + ":" + Account
         // The name of a server is the same in any case, but its path isn't: two paths can lead to different places.
         : "server:" + (Uri.TryCreate(Server, UriKind.Absolute, out var server) ? server.AbsoluteUri : Server)?.TrimEnd('/');
 
     private bool IsOnThisPc => IsLocal && Uri.TryCreate(Server, UriKind.Absolute, out var server) && server.IsLoopback;
 
-    /// <summary>Whether an earlier answer may be shown to this provider: it wrote it itself, or it runs on this PC.</summary>
+    /// <summary>
+    /// Whether an earlier answer may be shown to this provider: it wrote it itself, or it runs on this PC. Chats from before accounts
+    /// were told apart don't say which account they belong to, so no account gets those.
+    /// </summary>
     public bool MaySee(string? source) => IsOnThisPc || source == Source;
 
-    public bool SameServer(string address) => string.Equals(Server?.TrimEnd('/'), address.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+    public bool SameServer(string address) => IsLocal && Source == new ChatChoice(ChatProvider.Local, address).Source;
 
-    /// <summary>What to start the chat service with.</summary>
-    public ChatServiceLaunchProfileOptions Launch() => new() {
+    /// <summary>
+    /// What to start the chat service with. The service keeps a key encrypted in a profile of its own. That profile is named after
+    /// the address, so a key can only go to the server it was typed for. <paramref name="scope"/> keeps two copies of the app apart.
+    /// </summary>
+    public ChatServiceLaunchProfileOptions Launch(string scope = "desktop") => new() {
+        LoadProfileName = HasKey && IsLocal ? KeyProfile(scope) : null, SaveProfileName = HasKey && IsLocal ? KeyProfile(scope) : null,
+        OpenAIAccountId = Provider is ChatProvider.ChatGpt ? Account : null,
         Model = Model, OpenAITransport = Provider switch { ChatProvider.ChatGpt => "native", ChatProvider.Copilot => "copilot-native", _ => "compatible-http" },
-        OpenAIBaseUrl = IsLocal ? Server : null, OpenAIAuthMode = IsLocal ? "none" : null,
+        OpenAIBaseUrl = IsLocal ? Server : null, OpenAIAuthMode = IsLocal ? HasKey ? "bearer" : "none" : null,
         OpenAIAllowInsecureHttp = IsLocal && Uri.TryCreate(Server, UriKind.Absolute, out var server) && server.Scheme == Uri.UriSchemeHttp ? true : null
     };
+
+    private string KeyProfile(string scope) => scope + "-server-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Source)))[..16].ToLowerInvariant();
 
     /// <summary>
     /// Reads an address a person typed. Questions and answers go there, so only a server on this PC may be reached without encryption.

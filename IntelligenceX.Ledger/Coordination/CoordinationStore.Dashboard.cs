@@ -5,15 +5,19 @@ namespace IntelligenceX.Ledger.Coordination;
 
 public sealed partial class CoordinationStore {
     private readonly DateTimeOffset _monitoringSince = DateTimeOffset.UtcNow;
-    private readonly ConcurrentDictionary<string, (DateTimeOffset Last, int? Gap, string? Version, ComponentBuild? Build)> _pulses = new();
+    private readonly ConcurrentDictionary<string, (DateTimeOffset Last, int? Gap, string? Version, ComponentBuild? Build, DateTimeOffset? DriveWarning)> _pulses = new();
     private readonly ConcurrentDictionary<(string, string), (long Hits, long Misses, long Conflicts)> _lookups = new();
 
-    internal void RecordPulse(string machine, DateTimeOffset at, string? version, string? build = null) {
+    internal void RecordPulse(string machine, DateTimeOffset at, string? version, string? build = null, DateTimeOffset? driveWarning = null) {
         if (version is not { Length: > 0 and <= 80 } || !version.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '+' or '-'))
             version = null;
         var observed = ComponentBuild.Read(build, at);
-        _pulses.AddOrUpdate(machine, (at, null, version, observed), (_, last) => at <= last.Last ? last :
-            (at, Math.Max(last.Gap ?? 0, Seconds(at - last.Last)), version, observed));
+        _pulses.AddOrUpdate(machine, (at, null, version, observed, driveWarning), (_, last) => {
+            // HTTP handlers may finish out of order. Only a warning matching the committed host time is displayed.
+            var latest = driveWarning is null || last.DriveWarning > driveWarning ? last.DriveWarning : driveWarning;
+            return at <= last.Last ? last with { DriveWarning = latest } :
+                (at, Math.Max(last.Gap ?? 0, Seconds(at - last.Last)), version, observed, latest);
+        });
     }
 
     private void RecordLookup(string project, string caller, int matches) {

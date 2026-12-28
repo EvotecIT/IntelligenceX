@@ -146,20 +146,22 @@ public sealed class AgentSetupTests : IDisposable {
     public void ReadToolsRegisteredFromAnOlderVersionMoveToTheNewOne(string output, string elsewhere, bool moves) {
         var versions = Path.Combine(_root, "versions");
         var config = Path.Combine(_root, "with space", "client.json");
-        string[] Command(string folder) {
-            var command = AgentInstaller.McpCommand(folder, config, "--context-config");
+        string[] Command(string folder, string mode) {
+            var command = AgentInstaller.McpCommand(folder, config, mode);
             if (!OperatingSystem.IsWindows()) command[0] = "/other/dotnet";
             return command;
         }
-        string Get(string folder) => "ix_ledger:\n" + string.Format(output, Command(folder)[0], string.Join(' ', Command(folder).Skip(1)));
+        string Get(string folder, string mode) => "ix_ledger:\n" + string.Format(output, Command(folder, mode)[0], string.Join(' ', Command(folder, mode).Skip(1)));
         var old = Path.Combine(elsewhere.Length > 0 ? Path.Combine(_root, elsewhere) + versions : versions, new string('a', 40));
         // A preview plans from the kit's folder, an install from the installed one.
-        foreach (var target in new[] { Path.Combine(_root, "kit"), Path.Combine(versions, new string('b', 40)) }) {
-            var move = AgentInstaller.ReadMcpMove(Get(old), versions, target);
-            Assert.Equal(moves ? Command(target) : null, move?.Moved);
-            Assert.Equal(moves ? Command(old) : null, move?.Current);
+        foreach (var mode in new[] { "--context-config", "--lease-config" }) {
+            foreach (var target in new[] { Path.Combine(_root, "kit"), Path.Combine(versions, new string('b', 40)) }) {
+                var move = AgentInstaller.ReadMcpMove(Get(old, mode), versions, target);
+                Assert.Equal(moves ? Command(target, mode) : null, move?.Moved);
+                Assert.Equal(moves ? Command(old, mode) : null, move?.Current);
+            }
+            Assert.Null(AgentInstaller.ReadMcpMove(Get(old, mode), versions, old));
         }
-        Assert.Null(AgentInstaller.ReadMcpMove(Get(old), versions, old));
     }
 
     [Fact]

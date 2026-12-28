@@ -225,8 +225,9 @@ public static class LocalReporter {
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) {
                     Console.Error.WriteLine("ledger-auth-unread:" + error.GetType().Name);
                 }
+                var benchmark = await BenchmarkActivity.ObserveAsync(stop.Token);
                 var census = Interlocked.Exchange(ref pendingCensus, null);
-                var receipt = await DeliverAsync(client, spool, Event("machine", "machine", coverage: Volatile.Read(ref coverage)), stop.Token, changes, machineFacts, usage, auth, census);
+                var receipt = await DeliverAsync(client, spool, Event("machine", "machine", coverage: Volatile.Read(ref coverage)), stop.Token, changes, machineFacts, usage, auth, census, benchmark);
                 // An undelivered scan waits for the next report unless a newer scan has replaced it. It gets two more tries:
                 // if the service keeps refusing it, the scan must not hold back every later health report.
                 if (census is not null) {
@@ -248,8 +249,9 @@ public static class LocalReporter {
             do {
                 try {
                     var directories = watcher.CurrentSnapshot.Sessions.Select(session => session.WorkingDirectory).OfType<string>();
-                    var roots = await CheckoutScanner.RootsAsync(settings.RepositoryRoots, directories, stop.Token);
-                    if (roots.Length > 0) Volatile.Write(ref pendingCensus, await CheckoutScanner.ScanAsync(roots, DateTimeOffset.UtcNow, stop.Token));
+                    var (roots, incomplete) = await CheckoutScanner.DiscoverAsync(settings.RepositoryRoots, directories, stop.Token);
+                    if (roots.Length > 0 || incomplete) Volatile.Write(ref pendingCensus,
+                        await CheckoutScanner.ScanAsync(roots, DateTimeOffset.UtcNow, stop.Token, incomplete));
                 } catch (Exception error) when (!stop.IsCancellationRequested &&
                     error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) {
                     Console.Error.WriteLine("ledger-checkouts-unread:" + error.GetType().Name);
@@ -465,10 +467,12 @@ public static class LocalReporter {
     }
     internal static async Task<ReporterHealthReceipt?> DeliverAsync(HttpClient client, ReporterSpool spool, LedgerEvent healthObservation,
         CancellationToken token, ReporterChangeTracker? changes = null, ProbeAvailability? probe = null, GitHubUsageReport[]? githubUsage = null,
-        AuthFact[]? auth = null, CheckoutCensus? checkouts = null) {
+        AuthFact[]? auth = null, CheckoutCensus? checkouts = null, bool? benchmarkRunning = null) {
         var progress = changes?.Progress.Where(p => p.LastActivityAtUtc <= healthObservation.ObservedAtUtc).ToArray() ?? [];
         var coverage = (healthObservation.Coverage ?? []).Distinct(StringComparer.Ordinal).ToList();
         if (progress.Length > 128) coverage.Insert(0, "progress-truncated");
+        if (benchmarkRunning.HasValue) coverage.Insert(0, benchmarkRunning.Value ? "benchmark-running" : "benchmark-idle");
+        if (MacVolumeScan.NotResponding) coverage.Insert(0, "drive-not-responding");
         if (coverage.Count > 32) coverage = [.. coverage.Take(31), "coverage-truncated"];
         var health = new ReporterHealth(healthObservation.MachineId, healthObservation.ReporterId,
             healthObservation.SourceVersion, healthObservation.ObservedAtUtc, coverage.ToArray(), progress.Take(128).ToArray(), probe) {

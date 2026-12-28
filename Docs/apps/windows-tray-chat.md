@@ -21,6 +21,14 @@ To chat in a console instead:
 pwsh ./Build/Chat/Run-Chat.ps1 -AllowRoot C:\Support\GitHub
 ```
 
+## Pages
+
+- **Agents** lists what waits for you, with its answers or a button that opens it, then the running work, your limits and your machines. Choose a project to see only its agents, or click an agent on this PC to open its session or folder. With a Ledger it also shows whether the Ledger works, the sign-ins on each machine and what changed lately.
+- **GitHub** shows your open pull requests with their checks and reviews, the reviews asked of you and recent activity. It reads nothing until you choose **Show my pull requests**, and then uses the token in `INTELLIGENCEX_GITHUB_TOKEN`, `GITHUB_TOKEN` or `GH_TOKEN` if one is set, otherwise the sign-in of the GitHub CLI.
+- **Usage** shows each limit with its reset time, saved resets, and tokens and cost by day and model. History comes from the logs on your PC. Limits come from a Ledger if you use one. To ask the providers directly, turn on **Read limits with my sign-ins** in **Settings**.
+
+Costs are worked out from the providers' API prices. With a subscription you pay its price instead.
+
 ## Related docs
 
 - [IX Chat Overview](/docs/chat/overview/)

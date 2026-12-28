@@ -71,6 +71,41 @@ ix ledger github_budget --config /absolute/path/client.json
 
 The write configuration contains `endpoint`, `readToken`, `writeToken` and optional `certificateSha256`. Protect it locally. Read configuration continues to contain only read credentials. MCP `--config` exposes `who`, `machine_status` and `budget_status` alongside the existing read tools. Explicit `--lease-config` adds `lease_acquire`, `lease_renew` and `lease_release` using separate write credentials.
 
+### Book a build or test from Claude
+
+Run `claude mcp get ix_ledger` and check the arguments and registration scope. Both
+`--config` and `--context-config` omit reservations. For an authorized lease operator,
+register the server with a private lease settings file. This mode also enables
+`session_takeover`. Keep the credentials out of the command line and version control.
+
+```text
+claude mcp add ix_ledger --scope user -- dotnet /absolute/path/IntelligenceX.Ledger.Mcp.dll --lease-config /absolute/path/lease-client.json
+```
+
+For an existing registration, save its original command and settings before replacing
+it in the same scope. Reconnect the server and verify the three lease tools appear.
+Use `build:<machine>` or `test:<machine>` with the target machine as the `machine`
+argument, including when starting work over SSH. Wait for `acquired` and release
+that exact key and lease ID when finished.
+
+### Inspect machine load and drive health
+
+On macOS and Linux the reporter checks the local process list once per minute,
+including processes launched over SSH. It recognizes benchmark executables, common
+.NET benchmark projects, BenchmarkDotNet workers and selected script runners. Only
+the activity flag leaves the machine. A recent observation sets
+`resources.benchmarkRunning` in `machine_status` and counts toward the benchmark
+policy without creating a reservation. The default policy reports
+`canStartHeavy=no` with `benchmark-active`. Observations expire after two minutes.
+Process names alone cannot deny a booking. Use a benchmark lease for reliable
+exclusion, especially for custom launchers.
+
+On macOS, a failed external volume check pauses background scans of that volume.
+The first retries wait at least 5 and 15 seconds. Subsequent waits start at one
+minute and double up to 15 minutes. A check still waiting on the OS keeps its
+slot. On timeout, `machine_status` reports `driveNotResponding=true`. A missing mount
+alone does not trigger the warning. A successful check reopens scanning. An incomplete scan preserves prior checkout evidence.
+
 The corresponding HTTP routes are `GET /leases?key=...&prefix=false`, `POST /leases/acquire`, `POST /leases/renew`, `POST /leases/release`, `GET /machine-status/{id}` and `GET /budget-status` under `/api/ledger/v1`. Mutation payloads use the same field names as the CLI arguments, with `ttlSeconds` for TTL. Read calls require the read token and mutations require the write token. Responses are compact JSON with total counts when rows are omitted to stay within 1 KB.
 
 Machine status includes reporter health, live-session and observed usage-limit counts. Budget status groups observed limits across machines and mapped accounts. Missing account mapping keeps the evidence session-scoped. Remaining credits and reset times remain unknown.
@@ -247,6 +282,30 @@ Visual reviews and continuations keep their original provider constraints.
 Update the Ledger writer first, then the agent, tray and MCP clients. Older clients do not expose
 the reroute command or the new provider health details.
 
+### Connect Codex helpers to a shared server
+
+By default Ledger tries the local Codex control socket and starts a private server if the socket
+does not answer. A plain socket path in `agent.json` keeps that fallback.
+
+To keep helpers on one server, set `"codexControlSocket": "unix:///absolute/path/to/server.sock"`
+using the same address as `codex app-server --listen`. Use a trusted local server running under
+your account, a directory only you can write, and the same Codex home. Ledger uses the official
+CLI proxy for helper creation, follow-up turns and reconnects. If that server is unavailable,
+the connection fails and the next attempt checks the socket again. Addressed messages still
+use an isolated client for approval handling. Scheduled wakes for a busy thread stay in Ledger until
+the shared server can accept a direct turn. If another writer holds the thread, helper
+results and questions use `queue --resume --remote` with that same server.
+
+Run `IntelligenceX.Ledger agent-check --config <agent.json>` before restarting the agent.
+Look for `codex.available` and `codex.transport` (`shared-socket` or `private-stdio`).
+For a required socket the check also verifies the CLI queue options and, when there is a
+thread to inspect, reads its queue. It leaves `queueWrite` unverified because adding test
+input would change a real conversation. Verify a queued follow-up on a test thread before
+relying on queued delivery. Confirmation reads persisted history in the same Codex home
+even if the shared server goes offline. For live sidebar updates,
+Desktop must also connect to that same server. An app using private stdio has no address
+that Ledger can join. Starting a separate server does not connect Desktop to it.
+
 ### Run Claude jobs in the Claude app
 
 The tray shows an active jobs chat, a wait for an eligible chat, or a closed jobs chat when the agent reports
@@ -263,6 +322,14 @@ Jobs for that machine then run there as background subagents, in the permission 
 To skip choosing a chat, create an empty file called `any` in the `claude-jobs` folder of the agent's state folder. The next chat you write in then takes the jobs, whatever it is about, unless another open chat already does. When that chat closes, the next one you write in takes over. Only chats in the app that use Bypass permissions qualify, because a job can't wait for an approval. A job that arrives while the chat is working starts when that work ends. `Ledger jobs: off` keeps jobs out of one chat, and `Ledger jobs: on` still picks one.
 
 The agent service puts each job in `claude-jobs` in its state folder and changes the file the chat's hook already watches, so waiting costs no tokens. The hook also shows the chat is open: every five minutes without a sign of life the service asks for one, again without a model. When the chat or the app is closed, the machine stops offering Claude, new jobs wait, and the sign-in state reads `app-chat-closed`. A job that was running when the chat closed is resumed as a new subagent once, like any other interrupted helper. Cancelling a request withdraws a job that hasn't started. A running one, or one past its time limit, is stopped by the chat, and nothing else runs for that request until the chat confirms it or is closed. Token use isn't recorded per job, because the app doesn't report it to the service.
+
+While any job shares the chat's inbox, both the host and the helper must return follow-ups
+with the job result or wait. Ledger refuses new wakes, messages, replies and PR watches with
+`shared-claude-job-inbox` even if the caller supplies another sender or return address. The
+inbox becomes available again when all its jobs have answered or confirmed they stopped.
+A Claude launcher that supplies no session ID must wait for all active jobs on the machine.
+Use an absolute `stateDirectory` in `agent.json`. With a legacy relative path the MCP server
+must verify a matching live process using `agent-process.json` in that directory.
 
 The service no longer opens a sign-in window for Claude. The command line's sign-in state is still shown.
 

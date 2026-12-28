@@ -178,7 +178,8 @@ internal sealed partial class ChatServiceSession {
                             mutatingToolHintsByName: mutatingToolHints,
                             toolTimeoutSeconds: toolTimeoutSeconds,
                             userRequest: routedUserRequest,
-                            cancellationToken: turnToken)
+                            cancellationToken: turnToken,
+                            exposure: request.Options)
                         .ConfigureAwait(false);
                     var hostStructuredFailedCalls = CountFailedToolOutputs(hostStructuredOutputs);
                     await WriteToolRoundCompletedStatusAsync(

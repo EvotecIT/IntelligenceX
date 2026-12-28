@@ -14,7 +14,7 @@ public class UseCaseTests {
 
     [Fact]
     public void A_new_use_brings_its_pages_without_changing_the_sidebar() {
-        var directory = new UseCase("ad", "Active Directory", [new("Assessments", "activity")], (_, _) => []);
+        var directory = new UseCase("ad", "Active Directory", [new("Assessments", "activity", () => new Avalonia.Controls.Border())], (_, _) => []);
         Assert.Equal(["Chat", "Assessments", "Usage", "Settings"], UseCase.Sidebar([directory]).Select(page => page.Name));
     }
 }

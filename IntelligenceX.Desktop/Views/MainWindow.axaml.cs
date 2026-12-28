@@ -48,7 +48,6 @@ internal sealed partial class MainWindow : Window {
     private readonly DeskViewModel _desk;
     private readonly Func<IEnumerable<AppCommand?>> _commands;
     private readonly Dictionary<PageInfo, ShellItem> _pages = [];
-    private bool _following;
     private Conversation? _open;
 
     public MainWindow() : this(new DeskViewModel(new(), (_, _) => Task.FromResult(false), _ => { }), []) { }
@@ -72,7 +71,7 @@ internal sealed partial class MainWindow : Window {
 
         desk.PropertyChanged += Count;
         Closed += (_, _) => desk.PropertyChanged -= Count;
-        Chats.SelectionChanged += (_, _) => { if (!_following && Chats.SelectedItem is Conversation chat) Open(chat); };
+        Chats.OpenRequested += Open;
         Frame.PropertyChanged += (_, change) => { if (change.Property == AppShell.SelectedKeyProperty) Highlight(); };
         if (desk.Chat is { } chats) {
             chats.PropertyChanged += Follow;
@@ -93,7 +92,13 @@ internal sealed partial class MainWindow : Window {
     /// <summary>Opens the page that lists what waits for the person.</summary>
     public void OpenNeeds() { if (_pages.Keys.FirstOrDefault(page => page.CountsNeeds) is { } page) Frame.SelectedKey = page.Name; }
 
-    public void OpenSettings() => Frame.SelectedKey = UseCase.SettingsPage;
+    public void OpenSettings() => OpenPage(UseCase.SettingsPage);
+
+    /// <summary>Opens a page by its name. One that belongs to a use that is off stays closed.</summary>
+    public void OpenPage(string name) { if (Frame.Items.Any(item => item.Key == name)) Frame.SelectedKey = name; }
+
+    /// <summary>Whether somebody has this page in front of them.</summary>
+    public bool IsShowing(string page) => IsActive && Frame.SelectedKey == page;
 
     /// <summary>Opens a chat, or the start page for a new one.</summary>
     public void Open(Conversation? chat) {
@@ -122,7 +127,7 @@ internal sealed partial class MainWindow : Window {
     }
 
     private ShellItem Item(PageInfo page) => new(page.Name, page.Name, Glyph.Named(page.Icon), () => {
-        var view = page.Create?.Invoke() ?? new EmptyState { Icon = Glyph.Named(page.Icon), Title = page.Name, Detail = "This page isn't built yet." };
+        var view = page.Create();
         // Settings scroll under the bar; the other pages start with their own title.
         if (page.Name != UseCase.SettingsPage) view.Margin = new(0, 20, 0, 0);
         return page.Name == UseCase.ChatPage && _desk.Chat is { } chats ? new ChatPlace(chats, view) : view;
@@ -148,18 +153,19 @@ internal sealed partial class MainWindow : Window {
     /// <summary>Marks the open chat in the list, while the chat page shows it.</summary>
     private void Highlight() {
         New.IsEnabled = CanStartChat;
-        _following = true;
-        try { Chats.SelectedItem = Frame.SelectedKey == UseCase.ChatPage ? _desk.Chat?.Current : null; }
-        finally { _following = false; }
+        Chats.IsActive = Frame.SelectedKey == UseCase.ChatPage;
     }
 
     private IEnumerable<AppCommand?> Commands() => [
         new AppCommand("New chat", () => Open(null)) { Icon = Glyph.Named("plus"), Keys = AppCommand.With(Key.N), When = () => CanStartChat },
-        new AppCommand("Find a chat", () => Frame.Palette!.Open()) { Icon = Glyph.Named("search"), Keys = AppCommand.With(Key.F), When = () => _desk.Chat is { HasChats: true } && !Frame.Palette!.IsOpen },
+        new AppCommand("Find a chat", FindChat) { Icon = Glyph.Named("search"), Keys = AppCommand.With(Key.F), When = () => _desk.Chat is { HasChats: true } && !Frame.Palette!.IsOpen },
         new AppCommand("Open settings", OpenSettings) { Icon = Glyph.Named("settings"), Keys = AppCommand.With(Key.OemComma), Keywords = "preferences options" },
         .. _commands(),
         new AppCommand("Close the window", Close) { Icon = Glyph.Named("x"), Keys = AppCommand.With(Key.W) },
     ];
+
+    /// <summary>The list has its own search, which also looks inside the chats. The narrow sidebar has no list, so the palette helps there.</summary>
+    private void FindChat() { if (Chats.IsEffectivelyVisible) Chats.FocusSearch(); else Frame.Palette!.Open(); }
 
     private IEnumerable<AppCommand> FindChats(string text) => _desk.Chat is not { } chats ? []
         : chats.Chats.Where(chat => chat.Title.Contains(text, StringComparison.CurrentCultureIgnoreCase)).Take(20)

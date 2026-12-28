@@ -24,7 +24,8 @@ internal sealed class DeskHub(IReadOnlyList<IDeskSource> sources, TimeSpan fresh
             lock (_gate) owns = _parts[index]?.Needs.Any(item => item.Key == need.Key) == true;
             if (!owns) continue;
             try { return await sources[index].AnswerAsync(need, answer, _life.Token).ConfigureAwait(false); }
-            catch (Exception error) when (error is not OperationCanceledException) {
+            catch (Exception error) when (!_life.IsCancellationRequested) {
+                // A delivery that ran out of time counts as one that failed.
                 DeskLog.Write("Answer not delivered: " + error.Message);
                 return false;
             }

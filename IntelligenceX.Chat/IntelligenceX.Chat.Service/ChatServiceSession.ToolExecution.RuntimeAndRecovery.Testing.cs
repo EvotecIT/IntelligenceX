@@ -110,8 +110,9 @@ internal sealed partial class ChatServiceSession {
         string userRequest,
         ToolCall call,
         int toolTimeoutSeconds,
-        CancellationToken cancellationToken) {
-        return ExecuteToolAsync(threadId, userRequest, call, toolTimeoutSeconds, cancellationToken);
+        CancellationToken cancellationToken,
+        ChatRequestOptions? exposure = null) {
+        return ExecuteToolAsync(threadId, userRequest, call, toolTimeoutSeconds, cancellationToken, exposure: exposure);
     }
 
     internal void SetStartupToolingBootstrapTaskForTesting(Task? startupToolingBootstrapTask) {
@@ -188,6 +189,6 @@ internal sealed partial class ChatServiceSession {
         ToolCall failedCall,
         string helperToolName,
         out ToolCall helperCall) {
-        return TryBuildRecoveryHelperInvocation(failedCall, helperToolName, out _, out helperCall);
+        return TryBuildRecoveryHelperInvocation(failedCall, helperToolName, exposure: null, out _, out helperCall);
     }
 }

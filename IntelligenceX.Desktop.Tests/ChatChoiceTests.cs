@@ -29,6 +29,21 @@ public sealed class ChatChoiceTests {
     }
 
     [Fact]
+    public void A_key_belongs_to_one_address_in_one_copy_of_the_app() {
+        var choice = new ChatChoice(ChatProvider.Local, "https://models.example.com/v1", HasKey: true);
+        var launch = choice.Launch("desktop");
+        Assert.Equal(("bearer", launch.SaveProfileName), (launch.OpenAIAuthMode, launch.LoadProfileName));
+        // A command line can be read by other programs.
+        Assert.Null(launch.OpenAIApiKey);
+        string? Profile(ChatChoice other, string scope = "desktop") => other.Launch(scope).LoadProfileName;
+        Assert.Equal(launch.LoadProfileName, Profile(choice with { Server = "https://MODELS.example.com/v1/" }));
+        Assert.NotEqual(launch.LoadProfileName, Profile(choice with { Server = "https://models.example.com/v2" }));
+        Assert.NotEqual(launch.LoadProfileName, Profile(choice, "desktop-other"));
+        Assert.Null(Profile(choice with { HasKey = false }));
+        Assert.Equal("a", new ChatChoice(ChatProvider.ChatGpt, Account: "a").Launch().OpenAIAccountId);
+    }
+
+    [Fact]
     public void A_choice_survives_a_restart_and_starts_the_right_transport() {
         Assert.Null(new DeskSettings().Choice());
         Assert.Null(new DeskSettings { ChatProvider = ChatProvider.Local, ChatServer = "http://models.example.com" }.Choice());

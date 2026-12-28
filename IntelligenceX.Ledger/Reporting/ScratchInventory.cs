@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
+using IntelligenceX.Telemetry.Agents;
 
 namespace IntelligenceX.Ledger.Reporting;
 
@@ -105,13 +106,28 @@ internal sealed partial class ScratchCleanupStore {
                     if (ticket.State == "deleted") continue;
                     if (ticket.State is "allocated" or "cancelled") {
                         try {
-                            var (bytes, last) = Measure(ticket, ref remaining, token);
+                            var budget = remaining;
+                            using var scan = CancellationTokenSource.CreateLinkedTokenSource(token);
+                            var readToken = scan.Token;
+                            var current = ticket;
+                            (long, DateTimeOffset)? measured;
+                            try {
+                                measured = MacVolumeScan.Read<(long, DateTimeOffset)?>(ticket.Path,
+                                    () => Measure(current, ref budget, readToken), null, TimeSpan.FromSeconds(15));
+                            } finally {
+                                scan.Cancel();
+                                remaining = Volatile.Read(ref budget);
+                            }
+                            if (measured is null) throw new IOException(MacVolumeScan.Unresponsive(current.Path)
+                                ? "drive-not-responding" : "measurement-unavailable");
+                            var (bytes, last) = measured.Value;
                             ticket = ticket with { Bytes = bytes, LastWriteUtc = last, Review = ticket.State == "allocated" && now - last >= ReviewAge };
                         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or OverflowException) {
                             incomplete++;
                             var reason = e switch {
                                 InvalidDataException { Message: "git-checkout-present" or "linked-content" or
                                     "path-identity-unconfirmed" or "scratch-identity-changed" or "measurement-limit" } => e.Message,
+                                IOException { Message: "drive-not-responding" } => e.Message,
                                 UnauthorizedAccessException => "measurement-denied",
                                 _ => "measurement-unavailable"
                             };
@@ -132,14 +148,15 @@ internal sealed partial class ScratchCleanupStore {
     }
 
     private static (long Bytes, DateTimeOffset Latest) Measure(ScratchTicket ticket, ref int remaining, CancellationToken token) {
-        CheckDirectory(ticket.Path);
-        VerifyMarker(ticket.Path, ticket.Id);
+        CheckDirectory(ticket.Path, background: true);
+        VerifyMarker(ticket.Path, ticket.Id, background: true);
         long bytes = 0;
         var last = ticket.CreatedUtc ?? DateTimeOffset.MinValue;
         var pending = new Stack<(string Path, int Depth)>();
         pending.Push((ticket.Path, 0));
         while (pending.TryPop(out var dir)) {
-            CheckDirectory(dir.Path);
+            token.ThrowIfCancellationRequested();
+            CheckDirectory(dir.Path, background: true);
             var folder = new DirectoryInfo(dir.Path);
             if (folder.LastWriteTimeUtc > last) last = folder.LastWriteTimeUtc;
             foreach (var entry in folder.EnumerateFileSystemInfos()) {
@@ -147,7 +164,7 @@ internal sealed partial class ScratchCleanupStore {
                 if (--remaining < 0) throw new InvalidDataException("measurement-limit");
                 if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("git-checkout-present");
                 if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) {
-                    if (!InternalLink(entry, ticket.Path)) throw new InvalidDataException("linked-content");
+                    if (!InternalLink(entry, ticket.Path, background: true)) throw new InvalidDataException("linked-content");
                     if (entry.LastWriteTimeUtc > last) last = entry.LastWriteTimeUtc;
                     continue;
                 }
@@ -156,7 +173,7 @@ internal sealed partial class ScratchCleanupStore {
                 else if (dir.Depth != 0 || entry.Name != Marker) bytes = checked(bytes + ((FileInfo)entry).Length);
             }
         }
-        VerifyMarker(ticket.Path, ticket.Id);
+        VerifyMarker(ticket.Path, ticket.Id, background: true);
         return (bytes, last);
     }
 }

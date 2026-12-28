@@ -17,14 +17,15 @@
             <StackPanel Grid.Column="1" Spacing="1">
               <TextBlock Classes="strong" Text="{Binding Item.Title}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
               <TextBlock Classes="caption cut" Text="{Binding Meta}" />
-              <ItemsControl ItemsSource="{Binding Answers}" IsVisible="{Binding HasAnswers}" Margin="0,8,0,0">
+              <ItemsControl ItemsSource="{Binding Answers}" IsVisible="{Binding HasAnswers}" IsEnabled="{Binding IsFree}" Margin="0,8,0,0">
                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="6" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="views:AnswerRow"><Button Classes="small" Content="{Binding Text}" Command="{Binding Pick}" /></DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+              <TextBlock Classes="caption" Classes.warn="{Binding Failed}" Text="{Binding Outcome}" IsVisible="{Binding HasOutcome}" TextWrapping="Wrap" Margin="0,4,0,0" />
             </StackPanel>
-            <Button Grid.Column="2" Classes="small" Content="{Binding Item.Action}" Command="{Binding Open}" IsVisible="{Binding HasAction}" VerticalAlignment="Top" />
+            <Button Grid.Column="2" Classes="small" Content="{Binding Item.Action}" Command="{Binding Open}" IsEnabled="{Binding IsFree}" IsVisible="{Binding HasAction}" VerticalAlignment="Top" />
           </Grid>
         </DataTemplate>
       </ItemsControl.ItemTemplate>

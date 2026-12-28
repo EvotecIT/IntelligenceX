@@ -25,9 +25,15 @@ The first start asks what should write the answers:
 
 - **ChatGPT** signs in through your browser.
 - **GitHub Copilot** shows a short code to type on GitHub's page. It needs a GitHub account with a Copilot plan.
-- **On this PC** lists LM Studio and Ollama when their servers run, and takes the address of any other server that speaks the OpenAI protocol without a key.
+- **On this PC** lists LM Studio and Ollama when their servers run, and takes the address of any other server that speaks the OpenAI protocol, with a key when it asks for one.
 
-IX then asks the model one short question, so you know it works before you start. Change the provider later in **Settings**, or pick another model beside the question box. Servers that need a key work in the console host and the service, not in IX Desktop yet.
+IX then asks the model one short question, so you know it works before you start. Change the provider later in **Settings**, or pick another model beside the question box.
+
+A server's key is encrypted for your Windows account and only goes to the address you typed it for. **Forget the key** removes it.
+
+With more than one ChatGPT account, the provider list shows each of them, and **Add ChatGPT account** signs in with another. An account or provider doesn't get the messages you sent to a different one, and a ChatGPT account doesn't get older chats that don't say which account they belong to. A model on this PC gets the whole chat.
+
+Models that can think for longer or shorter show that choice under the model list.
 
 Local models are often loaded with a context of 8,192 tokens or less. IX then sends shorter instructions and only the few tools that fit the question. Long chats and large results still need more room, so load the model with a larger context when your hardware allows it.
 

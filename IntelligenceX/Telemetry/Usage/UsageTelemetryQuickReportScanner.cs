@@ -171,7 +171,7 @@ public sealed class UsageTelemetryQuickReportScanner {
         new UsageTelemetryQuickReportProviderDefinition(
             "claude",
             "claude.quick-report",
-            "claude.quick-report/v2",
+            "claude.quick-report/v4",
             ClaudeQuickReportImport.EnumerateCandidateFiles,
             static (root, filePath, options, cancellationToken, definition) =>
                 ClaudeQuickReportImport.ParseFile(root, filePath, options, definition.AdapterId, definition.ProviderId, cancellationToken)),
@@ -185,7 +185,7 @@ public sealed class UsageTelemetryQuickReportScanner {
         new UsageTelemetryQuickReportProviderDefinition(
             "lmstudio",
             "lmstudio.quick-report",
-            "lmstudio.quick-report/v2",
+            "lmstudio.quick-report/v4",
             LmStudio.LmStudioQuickReportImport.EnumerateCandidateFiles,
             static (root, filePath, options, cancellationToken, definition) =>
                 LmStudio.LmStudioQuickReportImport.ParseFile(root, filePath, options, definition.AdapterId, definition.ProviderId, cancellationToken))
@@ -572,7 +572,14 @@ public sealed class UsageTelemetryQuickReportScanner {
             AddOptionalInt64(obj, "outputTokens", record.OutputTokens);
             AddOptionalInt64(obj, "reasoningTokens", record.ReasoningTokens);
             AddOptionalInt64(obj, "totalTokens", record.TotalTokens);
+            if (record.CostUsd is { } cost) {
+                obj.Add("costUsd", cost.ToString(CultureInfo.InvariantCulture));
+            }
             AddOptionalInt64(obj, "compactCount", record.CompactCount.HasValue ? (long?)record.CompactCount.Value : null);
+
+            if (record.Parts is { } parts) {
+                obj.Add("parts", UsageTelemetryQuickReportSupport.FormatParts(parts));
+            }
 
             array.Add(obj);
         }
@@ -621,6 +628,8 @@ public sealed class UsageTelemetryQuickReportScanner {
                 ReasoningTokens = obj.GetInt64("reasoningTokens"),
                 TotalTokens = obj.GetInt64("totalTokens"),
                 CompactCount = ReadOptionalInt32(obj, "compactCount"),
+                Parts = UsageTelemetryQuickReportSupport.ParseParts(obj.GetString("parts")),
+                CostUsd = decimal.TryParse(obj.GetString("costUsd"), NumberStyles.Number, CultureInfo.InvariantCulture, out var cost) ? cost : null,
                 TruthLevel = UsageTruthLevel.Exact
             });
         }
@@ -632,7 +641,7 @@ public sealed class UsageTelemetryQuickReportScanner {
         var canonicalByKey = new Dictionary<string, UsageEventRecord>(StringComparer.OrdinalIgnoreCase);
         var deduplicated = new List<UsageEventRecord>();
 
-        foreach (var record in records) {
+        foreach (var record in UsageTelemetryQuickReportSupport.WithoutCopies(records)) {
             var keys = record.GetDeduplicationKeys();
             UsageEventRecord? canonical = null;
             for (var i = 0; i < keys.Count; i++) {

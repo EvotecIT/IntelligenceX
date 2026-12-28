@@ -6,9 +6,9 @@ namespace IntelligenceX.Desktop;
 
 /// <summary>
 /// A page in the sidebar. <paramref name="Name"/> also identifies it, and <paramref name="Icon"/> is one of the names in DesktopForgeX's
-/// icon catalog. Without <paramref name="Create"/> the page is planned and says so.
+/// icon catalog.
 /// </summary>
-internal sealed record PageInfo(string Name, string Icon, Func<Control>? Create = null) {
+internal sealed record PageInfo(string Name, string Icon, Func<Control> Create) {
     /// <summary>Shows how many things wait for the person next to the name.</summary>
     public bool CountsNeeds { get; init; }
 }
@@ -35,7 +35,7 @@ internal sealed record UseCase(string Id, string Name, IReadOnlyList<PageInfo> P
         new("domains-email", "Domains and email", [], NoSources, new(["dnsclientx", "domaindetective", "email"],
             ["Check the email setup of a domain", "Is this DNS change live everywhere?", "Which certificate does this site use?"])) { About = "DNS, mail security and certificates." },
         new("coding-agents", "Coding agents",
-            [new("Agents", "activity", () => new AgentsView()) { CountsNeeds = true }, new("GitHub", "git-merge")], AgentSources.Create) { Reports = true, About = "What your agents work on, what they ask you and how much of their limits is left." }
+            [new("Agents", "activity", () => new AgentsView()) { CountsNeeds = true }, new("GitHub", "git-merge", () => new GitHubView())], AgentSources.Create) { Reports = true, About = "What your agents work on, what they ask you and how much of their limits is left." }
     ];
 
     /// <summary>The pages the app itself opens.</summary>
@@ -47,5 +47,5 @@ internal sealed record UseCase(string Id, string Name, IReadOnlyList<PageInfo> P
 
     /// <summary>The sidebar: chat first, then what the uses add, then what every use shares.</summary>
     public static IReadOnlyList<PageInfo> Sidebar(IEnumerable<UseCase> uses) =>
-        [new(ChatPage, "message", () => new ChatView()), .. uses.SelectMany(use => use.Pages), new("Usage", "chart-bar"), new(SettingsPage, "settings", () => new SettingsView())];
+        [new(ChatPage, "message", () => new ChatView()), .. uses.SelectMany(use => use.Pages), new("Usage", "chart-bar", () => new UsageView()), new(SettingsPage, "settings", () => new SettingsView())];
 }

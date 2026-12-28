@@ -30,12 +30,14 @@ public sealed class LedgerRouteTests {
             Assert.Equal("Bearer " + Token, context.Request.Headers.Authorization);
             var observation = await context.Request.ReadFromJsonAsync<CoordinationHost>();
             Assert.Equal("worker", observation!.MachineId);
+            Assert.False(observation.DriveNotResponding);
+            Assert.Equal("1", context.Request.Headers[CoordinationHost.DriveWarningHeader].ToString());
             Interlocked.Increment(ref writerRequests);
             await context.Response.WriteAsJsonAsync(new CoordinationAcknowledgement(true));
         });
 
         using var ledger = LedgerReadClient.ForCoordination(Settings(rejected, writer, writerCertificate));
-        Assert.True((await ledger.HostAsync(Observation())).Acknowledged);
+        Assert.True((await ledger.HostAsync(Observation() with { DriveNotResponding = true })).Acknowledged);
         Assert.Equal(0, wrongWriterRequests);
         Assert.Equal(1, writerRequests);
     }

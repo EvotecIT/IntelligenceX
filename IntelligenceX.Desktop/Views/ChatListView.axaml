@@ -1,0 +1,31 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:chat="using:IntelligenceX.Desktop.Chat" xmlns:dfx="https://evotec.xyz/desktopforgex"
+             x:Class="IntelligenceX.Desktop.Views.ChatListView" x:DataType="chat:ChatDesk" x:ClassModifier="internal">
+  <!-- The list takes the height that is left and scrolls in it. -->
+  <DockPanel IsVisible="{Binding HasChats, FallbackValue=False}">
+    <TextBlock DockPanel.Dock="Top" Classes="caption" Text="Chats" Margin="12,0,12,6" />
+    <TextBox DockPanel.Dock="Top" Name="Search" Text="{Binding Search}" PlaceholderText="Search chats" AutomationProperties.Name="Search chats" FontSize="{DynamicResource Dfx.FontSize.Control}" Margin="4,0,4,6">
+      <TextBox.KeyBindings><KeyBinding Gesture="Escape" Command="{Binding ClearSearch}" /></TextBox.KeyBindings>
+    </TextBox>
+    <TextBlock DockPanel.Dock="Top" Classes="caption" Text="No chat has these words." IsVisible="{Binding FindsNothing}" TextWrapping="Wrap" Margin="12,4" />
+    <ListBox Name="List" Classes="nav rail small chats" ItemsSource="{Binding Found}" AutomationProperties.Name="Chats" VerticalAlignment="Top" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="chat:Conversation">
+          <DockPanel Background="Transparent">
+            <Button DockPanel.Dock="Right" Classes="quiet round tool more" Click="OnMore" AutomationProperties.Name="{Binding Title, StringFormat='More for {0}'}" ToolTip.Tip="Rename, pin, save or delete">
+              <dfx:IconView Kind="dots" Size="15" />
+            </Button>
+            <Ellipse DockPanel.Dock="Right" Classes="dot warn" IsVisible="{Binding Waits}" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip.Tip="Waiting for your answer" />
+            <dfx:BusyRing DockPanel.Dock="Right" Width="12" Height="12" Thickness="2" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" Margin="8,0,0,0" />
+            <dfx:IconView DockPanel.Dock="Left" Kind="star" Size="12" IsVisible="{Binding IsPinned}" Margin="0,0,6,0" ToolTip.Tip="Pinned" />
+            <StackPanel VerticalAlignment="Center" Margin="0,5">
+              <TextBlock Classes="cut" Text="{Binding Title}" FontSize="{DynamicResource Dfx.FontSize.Control}" ToolTip.Tip="{Binding Title}" />
+              <TextBlock Classes="caption cut" FontWeight="Normal" Text="{Binding Hit}" IsVisible="{Binding HasHit}" />
+            </StackPanel>
+          </DockPanel>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </DockPanel>
+</UserControl>

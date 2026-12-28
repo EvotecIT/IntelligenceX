@@ -60,11 +60,14 @@ id: act_<short_ascii_id>
 title: <one-line action title>
 request: <the exact request you will execute when confirmed>
 mutating: <true|false>
+tools: <names of the tools that make the change, separated by commas>
 reply: /act <id>
 
 `mutating` is required and machine-read by the host:
 - `true` for state-changing/write operations
 - `false` for read-only operations
+
+`tools` is required when `mutating` is `true`. Only the tools named there are turned on when the user confirms, so use exact tool names and list no others.
 
 The user may confirm by replying with:
 - `/act <id>` (preferred)

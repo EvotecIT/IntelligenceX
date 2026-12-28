@@ -1939,6 +1939,17 @@ public sealed class ToolPackBootstrapMetadataTests {
     }
 
     [Fact]
+    public void BuildToolDefinitionDtos_SaysWhichToolAnAliasStandsFor() {
+        var tool = new ToolDefinition("ops_reset", "Resets it.", aliases: [new ToolAliasDefinition("ops_renew")]);
+        var definitions = new[] { tool, tool.CreateAliasDefinition("ops_renew") };
+
+        var dtos = ToolCatalogExportBuilder.BuildToolDefinitionDtos(definitions, ToolOrchestrationCatalog.Build(definitions), []);
+
+        Assert.Null(dtos.Single(dto => dto.Name == "ops_reset").AliasOf);
+        Assert.Equal("ops_reset", dtos.Single(dto => dto.Name == "ops_renew").AliasOf);
+    }
+
+    [Fact]
     public void BuildToolDefinitionDtos_OrdersOperationalToolsBeforeHelpersAndPackInfo() {
         var definitions = new ToolDefinition[] {
             new(

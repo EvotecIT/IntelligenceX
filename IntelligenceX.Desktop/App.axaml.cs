@@ -13,9 +13,7 @@ using DesktopForgeX.Theming;
 using IntelligenceX.Desktop.Look;
 using IntelligenceX.Desktop.Model;
 using IntelligenceX.Chat.Client;
-using IntelligenceX.Copilot.Native;
 using IntelligenceX.Desktop.Chat;
-using IntelligenceX.OpenAI.Auth;
 using IntelligenceX.Desktop.Sources;
 using IntelligenceX.Desktop.Views;
 
@@ -66,6 +64,8 @@ internal sealed partial class App : Application {
         (Look.Mode, Look.Density) = (Options.Theme ?? Settings.Theme, Settings.Size);
         _chat = CreateChat();
         _desk = new DeskViewModel(Settings, (need, answer) => _hub?.AnswerAsync(need, answer) ?? Task.FromResult(false), OpenLink) { Chat = _chat, Preferences = _preferences };
+        // What is on screen already needs no telling.
+        _desk.News += news => { if (_window?.IsShowing(news.Page) != true) Tell(news.Title, news.Text, () => _window?.OpenPage(news.Page)); };
         StartHub();
         _tray = new TrayIcon { ToolTipText = "IntelligenceX", IsVisible = true };
         _tray.Clicked += (_, _) => { if (!Reports) ShowWindow(); else (_glance ??= Glance()).Toggle(); };
@@ -102,8 +102,8 @@ internal sealed partial class App : Application {
         ChatDesk chat;
         if (Options.Sample is not null) chat = new ChatDesk(new SampleChat(), new ChatStore(null), Ui, OpenLink, new(ChatProvider.ChatGpt));
         else {
-            _service = new ChatServiceRuntime("intelligencex.desktop." + Environment.ProcessId, () => Settings.Choice()?.Launch(), DeskLog.Write) { StateFolder = Options.Paths.ServiceState };
-            chat = new ChatDesk(_service, new ChatStore(Options.Paths.Chats), Ui, OpenLink, Settings.Choice(), Keep, new(ServerAnswers, HasSignIn));
+            _service = new ChatServiceRuntime("intelligencex.desktop." + Environment.ProcessId, () => Settings.Choice()?.Launch(Options.Paths.ServiceState), DeskLog.Write) { StateFolder = Options.Paths.ServiceState };
+            chat = new ChatDesk(_service, new ChatStore(Options.Paths.Chats), Ui, OpenLink, Settings.Choice(), Keep, new(ServerAnswers, ChatAccounts.ReadAsync, server => Settings.HasKey(server)));
             _service.MetadataInvalidated += chat.Lost;
         }
         chat.Apply(UseCase.On(Settings));
@@ -115,12 +115,6 @@ internal sealed partial class App : Application {
     private void Keep(ChatChoice choice) => _preferences.Keep(settings => settings.With(choice));
 
     private static async Task<bool> ServerAnswers(string address) => LocalModelServers.Answers(await LocalModelServers.ProbeAsync(address));
-
-    /// <summary>Whether a sign-in was saved on this PC. Only the service finds out if it still works.</summary>
-    private static async Task<bool> HasSignIn(ChatProvider provider) {
-        try { return await new FileAuthBundleStore().GetAsync(provider is ChatProvider.Copilot ? CopilotNativeAuthentication.Provider : OpenAICodexDefaults.Provider) is not null; }
-        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Saved sign-ins not read: " + error.Message); return false; }
-    }
 
     /// <summary>Stops the sources and the chat service, and lets them finish writing.</summary>
     public Task StopAsync() => Task.WhenAll(_hub is { } hub ? hub.DisposeAsync().AsTask() : Task.CompletedTask, _service is { } service ? service.DisposeAsync().AsTask() : Task.CompletedTask);

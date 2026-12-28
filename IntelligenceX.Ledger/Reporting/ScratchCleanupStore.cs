@@ -197,8 +197,14 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         }
     }
 
-    private static void VerifyMarker(string path, Guid id) {
+    private static void VerifyMarker(string path, Guid id, bool background = false) {
         var marker = new FileInfo(Path.Combine(path, Marker));
+        if (background && OperatingSystem.IsMacOS()) {
+            try { _ = File.GetAttributes(marker.FullName); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) {
+                throw new InvalidDataException("scratch-identity-changed");
+            }
+        }
         if (!marker.Exists || marker.Length != 16 || marker.Attributes.HasFlag(FileAttributes.ReparsePoint))
             throw new InvalidDataException("scratch-identity-changed");
         using var stream = new FileStream(marker.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -207,8 +213,8 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         if (new Guid(bytes) != id || stream.ReadByte() != -1) throw new InvalidDataException("scratch-identity-changed");
     }
 
-    private static void CheckDirectory(string path) {
-        if (ArchiveCleanupStore.PathState(path) != "directory-present")
+    private static void CheckDirectory(string path, bool background = false) {
+        if (ArchiveCleanupStore.PathState(path, background) != "directory-present")
             throw new InvalidDataException("path-identity-unconfirmed");
     }
 }

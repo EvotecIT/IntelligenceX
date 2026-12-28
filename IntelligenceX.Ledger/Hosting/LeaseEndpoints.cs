@@ -8,22 +8,23 @@ namespace IntelligenceX.Ledger.Hosting;
 internal static class LeaseEndpoints {
     /// <summary>One machine's status, or null for a machine with no expected reporter.</summary>
     internal static async Task<MachineStatus?> ReadMachineStatusAsync(LedgerStore store, LedgerSettings settings, string id,
-        DateTimeOffset now, CancellationToken ct, MachineAgentStatus? agent = null) {
+        DateTimeOffset now, CancellationToken ct, MachineAgentStatus? agent = null, bool forAdmission = false) {
         if (!settings.ExpectedReporters.TryGetValue(id, out var expected)) {
             if (agent is null || agent.State is "not-enrolled" or "not-configured") return null;
-            return await store.MachineStatusAsync(id, "not-configured", now, agent, ct);
+            return await store.MachineStatusAsync(id, "not-configured", now, agent, ct, forAdmission);
         }
         var health = await store.HeartbeatsAsync(ct);
         var state = expected.All(health.ContainsKey) && expected.All(r => now - health[r] <= settings.Rules.ReporterTimeout)
             ? "healthy" : expected.Any(health.ContainsKey) ? "reporter-silent" : "not-enrolled";
-        return await store.MachineStatusAsync(id, state, now, agent, ct);
+        return await store.MachineStatusAsync(id, state, now, agent, ct, forAdmission);
     }
 
     /// <summary>Keep metadata-only operation possible when a configured reporter loses telemetry.
     /// Hosts without a configured reporter retain policy-only scheduling.</summary>
     internal static async Task<string?> HelperLoadHoldAsync(LedgerStore store, LedgerSettings settings, string id, CancellationToken ct) {
         try {
-            var status = await ReadMachineStatusAsync(store, settings, id, DateTimeOffset.UtcNow, ct);
+            // Only enforce reporter load and explicit reservations. Process names are advisory.
+            var status = await ReadMachineStatusAsync(store, settings, id, DateTimeOffset.UtcNow, ct, forAdmission: true);
             if (status is null) return null;
             if (status.Resources?.Reason is "memory-pressure" or "sustained-cpu" or "slots-full" or "benchmark-active")
                 return status.Resources.Reason;

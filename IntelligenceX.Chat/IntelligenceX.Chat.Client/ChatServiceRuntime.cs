@@ -298,6 +298,23 @@ internal sealed class ChatServiceRuntime : IChatServiceRuntime, IAsyncDisposable
         return (await client.ListModelsAsync(forceRefresh: true, cancellationToken).ConfigureAwait(false)).Models;
     }
 
+    public async Task SaveKeyAsync(string? key, CancellationToken cancellationToken) {
+        if (_profileOptionsProvider?.Invoke() is not { SaveProfileName.Length: > 0, OpenAIBaseUrl.Length: > 0 } options)
+            throw new InvalidOperationException("A key needs a server and a profile of its own.");
+        var client = (await EnsureConnectedAsync(_ => Task.CompletedTask, cancellationToken).ConfigureAwait(false)).Client;
+        // The address goes along, so the key can't end up with a server that was picked before.
+        var saved = await client.ApplyRuntimeSettingsAsync(
+                openAITransport: options.OpenAITransport,
+                openAIBaseUrl: options.OpenAIBaseUrl,
+                openAIApiKey: key,
+                clearOpenAIApiKey: key is null,
+                openAIAuthMode: "bearer",
+                profileName: options.SaveProfileName,
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        EnsureAccepted(saved, "save the key");
+    }
+
     public Task RestartAsync(CancellationToken cancellationToken) => ReleaseClientAsync(() => {
         _processHost.Stop(terminateProcess: true);
     }, cancellationToken);

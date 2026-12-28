@@ -447,7 +447,8 @@ internal sealed partial class ChatServiceSession {
                 mutatingToolHintsByName: mutatingToolHintsByName,
                 toolTimeoutSeconds: toolTimeoutSeconds,
                 userRequest: routedUserRequest,
-                cancellationToken: turnToken)
+                cancellationToken: turnToken,
+                exposure: request.Options)
             .ConfigureAwait(false);
         var failedCalls = CountFailedToolOutputs(outputs);
         await WriteToolRoundCompletedStatusAsync(

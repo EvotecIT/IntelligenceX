@@ -446,12 +446,20 @@ public sealed class UsageEventRecord {
     public string? RawHash { get; set; }
 
     /// <summary>
+    /// The messages added up in this event, while their copies in other files still have to be found.
+    /// </summary>
+    internal IReadOnlyList<UsageEventPart>? Parts { get; set; }
+
+    /// <summary>
     /// Returns dedupe keys in priority order for this event.
     /// </summary>
     public IReadOnlyList<string> GetDeduplicationKeys() {
         return UsageTelemetryIdentity.BuildDeduplicationKeys(this);
     }
 }
+
+/// <summary>One message inside an event that adds several up. Its identity is the same in every file that holds a copy.</summary>
+internal readonly record struct UsageEventPart(string Identity, long Input, long CachedInput, long Output, long Reasoning, long Total);
 
 /// <summary>
 /// Manual account-binding rule used to normalize imported telemetry into stable identities.

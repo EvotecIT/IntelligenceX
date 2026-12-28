@@ -38,10 +38,18 @@ internal static class AgentRepositoryIdentity {
         if (string.IsNullOrEmpty(session.WorkingDirectory) || (session.Repository is not null && session.Branch is not null)) return session;
         try {
             var directory = new DirectoryInfo(session.WorkingDirectory);
+#if NET8_0_OR_GREATER
+            if (!MacVolumeScan.Allowed(directory.FullName)) return session;
+#endif
             while (directory is not null) {
                 var marker = Path.Combine(directory.FullName, ".git");
+#if NET8_0_OR_GREATER
+                if (MacVolumeScan.IsDirectory(marker) is not { } present) return session;
+                var gitDirectory = present ? marker : null;
+#else
                 var gitDirectory = Directory.Exists(marker) ? marker : null;
-                if (gitDirectory is null && File.Exists(marker)) {
+#endif
+                if (gitDirectory is null) {
                     var value = ReadSmallFile(marker)?.Trim();
                     if (value?.StartsWith("gitdir: ", StringComparison.Ordinal) == true) {
                         gitDirectory = Path.GetFullPath(Path.Combine(directory.FullName, value.Substring(8).Trim()));
@@ -76,6 +84,20 @@ internal static class AgentRepositoryIdentity {
         return session;
     }
 
-    private static string? ReadSmallFile(string path) => File.Exists(path) && new FileInfo(path).Length <= 1024 * 1024
-        ? File.ReadAllText(path) : null;
+    private static string? ReadSmallFile(string path) {
+#if NET8_0_OR_GREATER
+        var result = MacVolumeScan.Read(path, () => (true, ReadFile(path)), (false, (string?)null));
+        if (!result.Item1) throw new IOException("Repository metadata unavailable.");
+        return result.Item2;
+#else
+        return ReadFile(path);
+#endif
+    }
+
+    private static string? ReadFile(string path) {
+        try {
+            return new FileInfo(path).Length <= 1024 * 1024 ? File.ReadAllText(path) : null;
+        } catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
 }
