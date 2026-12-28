@@ -189,9 +189,18 @@ internal sealed class VolumeScanGate(Func<Task<bool>> check, TimeProvider time, 
     }
 
     private void TimedOut(Task operation) {
-        lock (_sync) {
-            if (ReferenceEquals(_pending, operation)) Failed();
+        // A newer probe can be waiting on the OS. Never extend the expired caller's deadline to record a warning.
+        if (!Monitor.TryEnter(_sync)) {
+            _ = Task.Run(() => {
+                lock (_sync) {
+                    if (ReferenceEquals(_pending, operation)) Failed();
+                }
+            });
+            return;
         }
+        try {
+            if (ReferenceEquals(_pending, operation)) Failed();
+        } finally { Monitor.Exit(_sync); }
     }
 }
 #endif
