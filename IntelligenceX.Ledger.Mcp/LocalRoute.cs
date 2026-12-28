@@ -17,14 +17,32 @@ public sealed class LocalRoute {
     private (DateTime Written, long Length)? _seen;
     private Store? _store;
 
-    private LocalRoute(string? file) => _file = file;
+    private readonly string? _nativeClaudeSession;
+
+    private readonly bool _unidentifiedClaude;
+
+    private LocalRoute(string? file, string? nativeClaudeSession = null, bool claudeCode = false) {
+        _file = file;
+        _nativeClaudeSession = nativeClaudeSession?.Trim();
+        _unidentifiedClaude = claudeCode && string.IsNullOrEmpty(_nativeClaudeSession);
+    }
+
+    private static string? OptionalFile(string path) {
+        try { return File.ReadAllText(path); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
 
     /// <summary>The local store's client and machine.</summary>
     internal sealed record Store(LedgerReadClient Client, string MachineId);
 
     /// <summary>The local route for this coordination client file. The agent may not have written its file yet.</summary>
     public static LocalRoute Load(string coordinationConfig) =>
-        new(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(coordinationConfig))!, FileName));
+        Load(coordinationConfig, Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID"),
+            Environment.GetEnvironmentVariable("CLAUDECODE") is { Length: > 0 });
+
+    internal static LocalRoute Load(string coordinationConfig, string? nativeClaudeSession, bool claudeCode = false) =>
+        new(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(coordinationConfig))!, FileName), nativeClaudeSession, claudeCode);
 
     internal static LocalRoute For(LedgerReadClient client, string machineId) => new(null) { _store = new(client, machineId) };
 
@@ -36,22 +54,51 @@ public sealed class LocalRoute {
     }
 
     internal bool SharedInbox((string Provider, string SessionId) destination) {
-        if (_file is null || destination.Provider != "claude") return false;
+        // An explicit session/provider can select a return address, but cannot give a subagent an independent inbox.
+        var claimed = destination.Provider == "claude" ? destination.SessionId : null;
+        if (_file is null || (!_unidentifiedClaude && claimed is null && string.IsNullOrEmpty(_nativeClaudeSession))) return false;
         var root = Path.GetDirectoryName(Path.GetDirectoryName(_file))!;
         var config = Path.Combine(root, "agent.json");
         try {
             var pointer = Path.Combine(Path.GetDirectoryName(_file)!, "inbox-agent-path");
-            if (File.Exists(pointer)) config = File.ReadAllText(pointer).Trim();
-            var state = Path.Combine(root, "agent");
-            if (File.Exists(config)) {
-                using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(config));
-                if (settings.RootElement.TryGetProperty("stateDirectory", out var path) && path.GetString() is { Length: > 0 } custom)
-                    state = custom;
+            var customConfig = OptionalFile(pointer)?.Trim();
+            if (customConfig is not null) {
+                if (!Path.IsPathFullyQualified(customConfig)) throw new InvalidDataException("Invalid agent path.");
+                config = customConfig;
             }
-            return ClaudeAppJobs.SharesInbox(state, destination.SessionId);
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) {
+            var json = customConfig is null ? OptionalFile(config) : File.ReadAllText(config);
+            var state = Path.Combine(root, "agent");
+            if (json is not null) {
+                using var settings = System.Text.Json.JsonDocument.Parse(json);
+                if (LedgerInbox.StateDirectory(settings.RootElement) is not { Length: > 0 } custom)
+                    throw new InvalidDataException("Invalid agent state directory.");
+                state = Path.GetFullPath(custom);
+                if (!Path.IsPathFullyQualified(custom)) {
+                    // Legacy relative paths depend on the launching directory. Verify the agent's own
+                    // config marker before relying on an empty job list from that location.
+                    using var marker = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(state, "agent-process.json")));
+                    if (!CurrentAgent(marker.RootElement, config))
+                        throw new InvalidDataException("Cannot locate the configured agent state directory.");
+                }
+            }
+            return ClaudeAppJobs.SharesInbox(state, claimed, _nativeClaudeSession, _unidentifiedClaude);
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+            or InvalidOperationException or InvalidDataException or ArgumentException) {
             throw new ModelContextProtocol.McpException("Cannot verify the Claude inbox owner.", error);
         }
+    }
+
+    private static bool CurrentAgent(System.Text.Json.JsonElement marker, string config) {
+        if (!marker.TryGetProperty("config", out var source) || !string.Equals(source.GetString(), Path.GetFullPath(config),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
+            !marker.TryGetProperty("pid", out var id) || !id.TryGetInt32(out var pid) || pid <= 0 ||
+            !marker.TryGetProperty("startedAtUtc", out var timestamp) || !timestamp.TryGetDateTimeOffset(out var started)) return false;
+        try {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            // Match the installer's tolerance for process start times sampled by separate runtimes.
+            return !process.HasExited && Math.Abs((process.StartTime.ToUniversalTime() - started.UtcDateTime).TotalSeconds) <= 2;
+        } catch (Exception error) when (error is ArgumentException or InvalidOperationException or
+            System.ComponentModel.Win32Exception or NotSupportedException) { return false; }
     }
 
     /// <summary>The local store as the client file describes it now, or null while there is none.</summary>

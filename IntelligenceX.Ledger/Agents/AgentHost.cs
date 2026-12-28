@@ -69,9 +69,23 @@ public static class AgentHost {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         object codex;
         try {
-            await using var server = await CodexAppServer.OpenAsync(CodexCli.Resolve(settings.CodexExecutable), settings.CodexControlSocket, timeout.Token);
+            var executable = CodexCli.Resolve(settings.CodexExecutable);
+            await using var server = await CodexAppServer.OpenAsync(executable, settings.CodexControlSocket, timeout.Token);
             var threads = await server.CallAsync("thread/list", new System.Text.Json.Nodes.JsonObject { ["limit"] = 1 }, TimeSpan.FromSeconds(20), timeout.Token);
-            codex = new { available = true, live = server.Live, listed = threads.TryGetProperty("data", out var data) ? data.GetArrayLength() : -1 };
+            var listed = threads.TryGetProperty("data", out var data) ? data.GetArrayLength() : -1;
+            var queueRead = "unchecked";
+            if (CodexAppServer.RequiredSocket(settings.CodexControlSocket) is not null) {
+                await AgentService.CheckRemoteQueueCliAsync(executable, timeout.Token).ConfigureAwait(false);
+                // Never enqueue a probe in a real conversation. Only check the read protocol if history exists.
+                if (listed > 0) {
+                    var id = data[0].GetProperty("id").GetGuid();
+                    var queue = await CodexQueueReader.ReadOneAsync(server.CallAsync, id, timeout.Token).ConfigureAwait(false);
+                    if (queue.State != "known") throw new IOException("Cannot read the shared Codex queue.");
+                    queueRead = "supported";
+                } else queueRead = "no-history";
+            }
+            codex = new { available = true, live = server.Live, transport = server.Live ? "shared-socket" : "private-stdio",
+                listed, queueRead, queueWrite = "unverified" };
         } catch (Exception error) {
             codex = new { available = false, error = error.GetType().Name + ": " + error.Message };
         }

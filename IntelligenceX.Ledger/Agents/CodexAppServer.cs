@@ -8,10 +8,9 @@ using System.Text.Json.Nodes;
 
 namespace IntelligenceX.Ledger.Agents;
 
-/// <summary>A JSON-RPC connection to the Codex app server through the official CLI. When the Codex app runs, the
-/// connection goes to its daemon with <c>codex app-server proxy</c> (WebSocket frames over the proxy's stdio), so
-/// threads and turns are the app's own. Without the app, a private <c>codex app-server</c> serves the same protocol
-/// over JSON lines. Server-initiated requests (approvals) are left to the app's own clients and never answered here.</summary>
+/// <summary>JSON-RPC through the official CLI. A shared server uses WebSocket frames through
+/// <c>codex app-server proxy</c>. A private server speaks JSON lines over stdio. Only clients
+/// connected to the same server can see each other's live threads.</summary>
 internal sealed class CodexAppServer : IAsyncDisposable {
     private const int MaximumMessageBytes = 16 * 1024 * 1024;
     private readonly Process _process;
@@ -31,7 +30,7 @@ internal sealed class CodexAppServer : IAsyncDisposable {
         _reader = Task.Run(ReadLoopAsync);
     }
 
-    /// <summary>True when connected to the Codex app's daemon rather than a private server.</summary>
+    /// <summary>True when connected to a shared server. Desktop membership is unknown.</summary>
     public bool Live => _socket is not null;
     public bool Closed => _failure is not null;
     /// <summary>Completes when the connection ends, whether closed here or lost (the server exited).</summary>
@@ -48,10 +47,30 @@ internal sealed class CodexAppServer : IAsyncDisposable {
         return Path.Combine(home, "app-server-control", "app-server-control.sock");
     }
 
-    /// <summary>Connects to the Codex app's daemon when its control socket answers, otherwise starts a private server.
-    /// On Windows the app serves its threads over stdio and its control socket is usually stale, so the private
-    /// server is the normal route there.</summary>
+    /// <summary>A CLI Unix address pins helper work to an existing local server. Legacy socket
+    /// paths retain automatic fallback. Reject other transports before launching a process.</summary>
+    internal static string? RequiredSocket(string? address) {
+        const string prefix = "unix://";
+        if (address is null || Path.IsPathFullyQualified(address) ||
+            !address.StartsWith("unix:", StringComparison.OrdinalIgnoreCase) && !address.Contains("://", StringComparison.Ordinal)) return null;
+        if (address.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) {
+            var path = address[prefix.Length..];
+            // On Windows a local path must start with a drive. UNC paths accept mixed separators.
+            var local = OperatingSystem.IsWindows() ? path.Length > 2 && char.IsAsciiLetter(path[0]) && path[1] == ':'
+                : path.Length > 1 && path[1] is not ('/' or '\\');
+            if (local && Path.IsPathFullyQualified(path) && path.IndexOfAny(['?', '#', '\0']) < 0 &&
+                path.Length > Path.GetPathRoot(path)!.Length && Path.GetFileName(path).Length > 0) return path;
+        }
+        throw new IOException("codexControlSocket requires unix:// followed by an absolute local socket path.");
+    }
+
     public static async Task<CodexAppServer> OpenAsync(string codex, string? controlSocket, CancellationToken token) {
+        if (RequiredSocket(controlSocket) is { } required) {
+            // Retry on each connection, even if a previous automatic probe marked this socket dead.
+            token.ThrowIfCancellationRequested();
+            if (!File.Exists(required)) throw new IOException("The required shared Codex socket is unavailable.");
+            return await OpenAsync(codex, required, live: true, token).ConfigureAwait(false);
+        }
         var socketPath = controlSocket ?? DefaultControlSocket();
         if (TryLive(socketPath, out var socketStamp)) {
             try { return await OpenAsync(codex, socketPath, live: true, token).ConfigureAwait(false); }
@@ -116,7 +135,17 @@ internal sealed class CodexAppServer : IAsyncDisposable {
         }
     }
 
-    private static async Task HandshakeAsync(Stream stream, CancellationToken token) {
+    internal static async Task HandshakeAsync(Stream stream, CancellationToken token) {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        try { await UpgradeAsync(stream, deadline.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException error) when (!token.IsCancellationRequested) {
+            // No thread input has been sent. Let delivery back off and retry the connection.
+            throw new TimeoutException("Codex control proxy handshake timed out.", error);
+        }
+    }
+
+    private static async Task UpgradeAsync(Stream stream, CancellationToken token) {
         var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
         var request = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
             "Sec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
@@ -125,10 +154,8 @@ internal sealed class CodexAppServer : IAsyncDisposable {
         // Read the response header byte by byte so no WebSocket frame is consumed with it.
         var header = new List<byte>();
         var one = new byte[1];
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
         while (header.Count < 8192) {
-            if (await stream.ReadAsync(one, deadline.Token).ConfigureAwait(false) == 0) throw new IOException("Codex control proxy closed during the handshake.");
+            if (await stream.ReadAsync(one, token).ConfigureAwait(false) == 0) throw new IOException("Codex control proxy closed during the handshake.");
             header.Add(one[0]);
             if (header.Count >= 4 && header[^4] == '\r' && header[^3] == '\n' && header[^2] == '\r' && header[^1] == '\n') break;
         }

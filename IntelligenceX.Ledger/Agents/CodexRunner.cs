@@ -346,7 +346,11 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     /// <summary>Reads the thread's latest turns, back to the one running at <paramref name="since"/>, without resuming or
     /// taking ownership of the thread.</summary>
     internal async Task<JsonElement> ReadTurnsAsync(string threadId, DateTimeOffset since, CancellationToken token) {
-        await using var server = await OpenAsync(token).ConfigureAwait(false);
+        // Confirmation only reads persisted turns in the same Codex home. Keep receipt collection
+        // independent of a required helper endpoint, including during an outage after queue acceptance.
+        await using var server = CodexAppServer.RequiredSocket(controlSocket) is not null
+            ? await CodexAppServer.OpenPrivateAsync(Executable, token).ConfigureAwait(false)
+            : await OpenAsync(token).ConfigureAwait(false);
         // The pickup match allows this much clock skew for receipts without the sender's own time.
         var from = since.AddSeconds(-LegacyClockSkewSeconds);
         var read = _turnReads.GetValueOrDefault(threadId);
@@ -787,14 +791,10 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     private async Task<(CodexDelivery, CodexAppServer, TurnWatch)> QueueInsteadAsync(CodexAppServer server, TurnWatch watch, string threadId,
         string text, string model, int knownInputs, DateTimeOffset began, CodexDeliveryMode mode, CancellationToken token) {
         var requireResume = mode == CodexDeliveryMode.WakeAfterTurn;
-        // Queue --resume can write input even when it cannot connect to its default daemon.
-        // Leave scheduled input in Ledger unless the same native route already answered.
-        if (requireResume && (!server.Live || controlSocket is not null &&
-            !string.Equals(controlSocket, CodexAppServer.DefaultControlSocket(), StringComparison.Ordinal)))
-            throw new CodexDeliveryRefusedException("codex-background-connection-unavailable");
+        var remote = QueueTarget(controlSocket, server.Live, mode);
         if (requireResume) await EnsureNativeQueueEmptyAsync(server, threadId, token).ConfigureAwait(false);
         await server.DisposeAsync().ConfigureAwait(false);
-        var queued = await QueueAsync(threadId, text, requireResume, token).ConfigureAwait(false);
+        var queued = await QueueAsync(threadId, text, requireResume, token, remote).ConfigureAwait(false);
         var route = queued switch {
             QueueOutcome.Resumed => "queue",
             // Scheduled wakes always use the durable pickup feed, even when the holder takes the
@@ -805,6 +805,17 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             _ => "queue-parked"
         };
         return (new(route, "queued", model), server, watch);
+    }
+
+    internal static string? QueueTarget(string? socket, bool live, CodexDeliveryMode mode) {
+        var remote = CodexAppServer.RequiredSocket(socket);
+        if (mode != CodexDeliveryMode.WakeAfterTurn) return remote;
+        // A shared server can acknowledge queue/add and then refuse resume. Keep a scheduled
+        // wake in Ledger until the pinned server accepts a direct turn, without risking a replay.
+        if (remote is not null) throw new CodexDeliveryRefusedException("codex-background-queue-busy");
+        if (!live || socket is not null && !string.Equals(socket, CodexAppServer.DefaultControlSocket(), StringComparison.Ordinal))
+            throw new CodexDeliveryRefusedException("codex-background-connection-unavailable");
+        return null;
     }
 
     private async Task EnsureNativeQueueEmptyAsync(CodexAppServer server, string threadId, CancellationToken token) {
@@ -858,8 +869,16 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         return line.Length <= 200 ? line : line[..200];
     }
 
-    internal static QueueOutcome ClassifyQueue(int exitCode, string stderr, bool askedToResume) {
+    internal static QueueOutcome ClassifyQueue(int exitCode, string stderr, bool askedToResume, bool remote = false) {
         // clap rejects an unknown flag with exit code 2 before doing anything.
+        // A pinned queue must never retry on the default daemon. A pre-send rejection can be retried
+        // after a CLI upgrade, including for results and questions which have no refused receipt.
+        if (remote && exitCode == 2 && stderr.Contains("unexpected argument '--remote'", StringComparison.Ordinal))
+            throw new IOException("The Codex CLI does not support a remote queue.");
+        // Only the CLI's top-level connection and method rejections prove that queue/add did not run.
+        // Never retry on a nested transport error, a lost acknowledgement or a post-queue resume warning.
+        if (remote && exitCode == 1 && RemoteQueueRejected(stderr))
+            throw new IOException("The shared Codex queue is unavailable.");
         if (exitCode == 2 && askedToResume && stderr.Contains("unexpected argument '--resume'", StringComparison.Ordinal)) return QueueOutcome.ResumeUnsupported;
         if (exitCode != 0) return QueueOutcome.Failed;
         if (!askedToResume) return QueueOutcome.Parked;
@@ -868,27 +887,41 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
         return stderr.Contains("active writer", StringComparison.OrdinalIgnoreCase) ? QueueOutcome.HolderOwned : QueueOutcome.Parked;
     }
 
-    private async Task<QueueOutcome> QueueAsync(string threadId, string text, bool requireResume, CancellationToken token) {
-        var (exit, stderr) = await RunQueueAsync(threadId, text, resume: true, token).ConfigureAwait(false);
-        var outcome = ClassifyQueue(exit, stderr, askedToResume: true);
+    private static bool RemoteQueueRejected(string stderr) {
+        using var lines = new StringReader(stderr);
+        while (lines.ReadLine() is { } line) {
+            if (line.Length == 0 || line.StartsWith("WARNING: proceeding, even though we could not create PATH aliases:", StringComparison.Ordinal) ||
+                line.StartsWith("WARNING: failed to clean up stale arg0 temp dirs:", StringComparison.Ordinal)) continue;
+            return line.StartsWith("Error: failed to connect to remote app server:", StringComparison.Ordinal) ||
+                line.StartsWith("Error: the remote app server does not support thread/queue/add;", StringComparison.Ordinal);
+        }
+        return false;
+    }
+
+    private async Task<QueueOutcome> QueueAsync(string threadId, string text, bool requireResume, CancellationToken token, string? remote = null) {
+        var (exit, stderr) = await RunQueueAsync(threadId, text, resume: true, token, remote).ConfigureAwait(false);
+        var outcome = ClassifyQueue(exit, stderr, askedToResume: true, remote: remote is not null);
         // A refused resume that isn't recognised as the app holding the thread is recorded as parked. Its first line is
         // logged, so a new wording from Codex can be told apart from a real absence of any reader.
         if (outcome == QueueOutcome.Parked && stderr.Contains("could not resume thread", StringComparison.OrdinalIgnoreCase))
             AgentService.Log("codex-queue-parked", threadId + " " + FirstLine(stderr));
         if (outcome == QueueOutcome.ResumeUnsupported) {
             if (requireResume) throw new CodexDeliveryRefusedException("codex-background-resume-unavailable");
-            (exit, stderr) = await RunQueueAsync(threadId, text, resume: false, token).ConfigureAwait(false);
-            outcome = ClassifyQueue(exit, stderr, askedToResume: false);
+            (exit, stderr) = await RunQueueAsync(threadId, text, resume: false, token, remote).ConfigureAwait(false);
+            outcome = ClassifyQueue(exit, stderr, askedToResume: false, remote: remote is not null);
         }
         if (outcome == QueueOutcome.Failed) throw new DeliveryUncertainException("codex queue exited with " + exit + ".", new IOException(stderr.Trim()));
         return outcome;
     }
 
-    private async Task<(int Exit, string Error)> RunQueueAsync(string threadId, string text, bool resume, CancellationToken token) {
+    internal static string[] QueueArguments(string threadId, string text, bool resume, string? remote) =>
+        ["queue", "--thread", threadId, "--message", text, .. resume ? new[] { "--resume" } : Array.Empty<string>(),
+            .. remote is null ? Array.Empty<string>() : new[] { "--remote", "unix://" + remote }];
+
+    private async Task<(int Exit, string Error)> RunQueueAsync(string threadId, string text, bool resume, CancellationToken token, string? remote) {
         var start = new System.Diagnostics.ProcessStartInfo(Executable) {
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        foreach (var argument in new[] { "queue", "--thread", threadId, "--message", text }) start.ArgumentList.Add(argument);
-        if (resume) start.ArgumentList.Add("--resume");
+        foreach (var argument in QueueArguments(threadId, text, resume, remote)) start.ArgumentList.Add(argument);
         using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException("codex queue did not start.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
