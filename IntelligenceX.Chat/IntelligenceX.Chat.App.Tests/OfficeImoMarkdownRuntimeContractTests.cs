@@ -70,25 +70,15 @@ public sealed class OfficeImoMarkdownRuntimeContractTests {
     }
 
     /// <summary>
-    /// Verifies the IX runtime contract builds on the explicit OfficeIMO transcript preset rather than re-composing chat behavior locally.
+    /// Verifies a list nested under a "Label:" item keeps all of its items.
     /// </summary>
     [Fact]
-    public void CreateTranscriptRendererOptions_ComposesOnTopOfExplicitOfficeImoTranscriptPreset() {
-        var baseline = TryCreateExplicitOfficeImoTranscriptDesktopShell();
-        if (baseline == null) {
-            return;
-        }
+    public void CreateTranscriptRendererOptions_KeepsListNestedUnderColonLabel() {
+        const string markdown = "- Affected hosts:\n  - `AD1`\n  - `AD2`\n- Next step";
 
-        var options = OfficeImoMarkdownRuntimeContract.CreateTranscriptRendererOptions();
+        var html = MarkdownRenderer.RenderBodyHtml(markdown, OfficeImoMarkdownRuntimeContract.CreateTranscriptRendererOptions());
 
-        Assert.Equal(baseline.HtmlOptions.Style, options.HtmlOptions.Style);
-        Assert.Equal(baseline.HtmlOptions.CssScopeSelector, options.HtmlOptions.CssScopeSelector);
-        Assert.Equal(baseline.EnableCodeCopyButtons, options.EnableCodeCopyButtons);
-        Assert.Equal(baseline.EnableTableCopyButtons, options.EnableTableCopyButtons);
-        Assert.Equal(baseline.MarkdownPreProcessors.Count, options.MarkdownPreProcessors.Count);
-        Assert.Equal(baseline.Mermaid.Enabled, options.Mermaid.Enabled);
-        Assert.Equal(baseline.Chart.Enabled, options.Chart.Enabled);
-        Assert.Equal(baseline.Network.Enabled, options.Network.Enabled);
+        Assert.Contains("Affected hosts:<ul>", html, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -117,10 +107,6 @@ public sealed class OfficeImoMarkdownRuntimeContractTests {
     /// </summary>
     [Fact]
     public void ApplyTranscriptMarkdownPreProcessors_StripsCachedEvidenceMarkerAndUpgradesNetworkPayload() {
-        if (!SupportsExplicitTranscriptPreProcessorBehavior()) {
-            return;
-        }
-
         const string markdown = """
 ix:cached-tool-evidence:v1
 
@@ -148,10 +134,6 @@ ix:cached-tool-evidence:v1
     /// </summary>
     [Fact]
     public void ApplyTranscriptMarkdownPreProcessors_UpgradesCachedEvidenceChartAndDataViewPayloadsOnly() {
-        if (!SupportsExplicitTranscriptPreProcessorBehavior()) {
-            return;
-        }
-
         const string markdown = """
 ix:cached-tool-evidence:v1
 
@@ -184,10 +166,6 @@ Standalone example:
     /// </summary>
     [Fact]
     public void ApplyTranscriptMarkdownPreProcessors_PromotesLegacyToolHeadingBullets() {
-        if (!SupportsExplicitTranscriptPreProcessorBehavior()) {
-            return;
-        }
-
         const string markdown = """
 [Cached evidence fallback]
 
@@ -206,10 +184,6 @@ Recent evidence:
     /// </summary>
     [Fact]
     public void ApplyTranscriptMarkdownPreProcessors_RemovesDuplicateLegacyToolSlugHeading() {
-        if (!SupportsExplicitTranscriptPreProcessorBehavior()) {
-            return;
-        }
-
         const string markdown = """
 [Cached evidence fallback]
 
@@ -228,10 +202,6 @@ Recent evidence:
     /// </summary>
     [Fact]
     public void ApplyTranscriptMarkdownPreProcessors_UpgradesPlainLegacyJsonNetworkFenceWithoutTransportMarker() {
-        if (!SupportsExplicitTranscriptPreProcessorBehavior()) {
-            return;
-        }
-
         const string markdown = """
 ```json
 {"nodes":[{"id":"A","label":"Forest: ad.evotec.xyz"}],"edges":[{"source":"forest_ad.evotec.xyz","target":"domain_ad.evotec.xyz","label":"contains"}]}
@@ -249,10 +219,6 @@ Recent evidence:
     /// </summary>
     [Fact]
     public void ApplyTranscriptMarkdownPreProcessors_RemainsGenericFirst_ForCurrentTranscriptPreparation() {
-        if (!SupportsExplicitTranscriptPreProcessorBehavior()) {
-            return;
-        }
-
         const string markdown = """
 ```json
 {"type":"bar","data":{"labels":["A"],"datasets":[{"label":"Count","data":[1]}]}}
@@ -269,49 +235,6 @@ Recent evidence:
         var contractType = typeof(OfficeImoMarkdownRuntimeContract);
         var method = contractType!.GetMethod(methodName, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
         return (string)(method!.Invoke(null, null) ?? string.Empty);
-    }
-
-    private static MarkdownRendererOptions? TryCreateExplicitOfficeImoTranscriptDesktopShell() {
-        var method = ResolveOptionalBaseHrefFactory("CreateIntelligenceXTranscriptDesktopShell");
-        if (method == null) {
-            return null;
-        }
-
-        var parameters = method.GetParameters();
-        return method.Invoke(null, parameters.Length == 0 ? null : [null]) as MarkdownRendererOptions;
-    }
-
-    private static bool SupportsExplicitTranscriptPreProcessorBehavior() {
-        return Type.GetType(
-                   "OfficeIMO.MarkdownRenderer.MarkdownRendererIntelligenceXLegacyMigration, OfficeIMO.MarkdownRenderer",
-                   throwOnError: false) != null
-               && Type.GetType(
-                   "OfficeIMO.Markdown.MarkdownTranscriptPreparation, OfficeIMO.Markdown",
-                   throwOnError: false) != null;
-    }
-
-    private static System.Reflection.MethodInfo? ResolveOptionalBaseHrefFactory(string methodName) {
-        var methods = typeof(MarkdownRendererPresets).GetMethods(BindingFlags.Public | BindingFlags.Static);
-        for (var i = 0; i < methods.Length; i++) {
-            var method = methods[i];
-            if (!string.Equals(method.Name, methodName, StringComparison.Ordinal)
-                || !typeof(MarkdownRendererOptions).IsAssignableFrom(method.ReturnType)) {
-                continue;
-            }
-
-            var parameters = method.GetParameters();
-            if (parameters.Length == 0) {
-                return method;
-            }
-
-            if (parameters.Length == 1
-                && parameters[0].ParameterType == typeof(string)
-                && parameters[0].IsOptional) {
-                return method;
-            }
-        }
-
-        return null;
     }
 
     private static IReadOnlyDictionary<string, string> LoadMsBuildProperties(string propsPath) {

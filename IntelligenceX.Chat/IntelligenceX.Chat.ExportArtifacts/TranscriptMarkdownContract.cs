@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using OfficeIMO.Markdown;
+using OfficeIMO.MarkdownRenderer;
+using OfficeIMO.MarkdownRenderer.IntelligenceX;
 
 namespace IntelligenceX.Chat.ExportArtifacts;
 
@@ -10,6 +12,9 @@ namespace IntelligenceX.Chat.ExportArtifacts;
 /// against the published OfficeIMO markdown transcript-preparation APIs.
 /// </summary>
 public static class TranscriptMarkdownContract {
+    private static readonly MarkdownInputNormalizationOptions BodyRepairs = CreateRepairs(separateOrderedListItems: true);
+    private static readonly MarkdownInputNormalizationOptions ExportRepairs = CreateRepairs(separateOrderedListItems: false);
+
     /// <summary>
     /// Applies the shared transcript markdown body preparation contract.
     /// </summary>
@@ -19,7 +24,7 @@ public static class TranscriptMarkdownContract {
             return string.Empty;
         }
 
-        return MarkdownTranscriptPreparation.PrepareIntelligenceXTranscriptBody(value);
+        return MarkdownInputNormalizer.Normalize(value, BodyRepairs);
     }
 
     /// <summary>
@@ -32,9 +37,9 @@ public static class TranscriptMarkdownContract {
             return string.Empty;
         }
 
-        return MarkdownTranscriptPreparation.PrepareIntelligenceXTranscriptForExport(
-            withoutMarkers,
-            MarkdownVisualFenceLanguageMode.GenericSemanticFence);
+        return MarkdownDocument.Parse(MarkdownInputNormalizer.Normalize(withoutMarkers, ExportRepairs), CreateExportLoadOptions())
+            .ToMarkdown(MarkdownSaveOptions.CreateOfficeIMOProfile())
+            .TrimEnd();
     }
 
     /// <summary>
@@ -45,11 +50,18 @@ public static class TranscriptMarkdownContract {
         return PrepareTranscriptMarkdownForExport(markdown);
     }
 
-    /// <summary>
-    /// Applies the DOCX-specific normalization contract after the transcript markdown has already been prepared for export.
-    /// </summary>
-    public static string PrepareTranscriptMarkdownForDocx(string markdown, bool preservesGroupedDefinitionLikeParagraphs) {
-        return MarkdownTranscriptPreparation.PrepareIntelligenceXTranscriptForDocx(markdown, preservesGroupedDefinitionLikeParagraphs);
+    private static MarkdownInputNormalizationOptions CreateRepairs(bool separateOrderedListItems) {
+        var repairs = new MarkdownInputNormalizationOptions()
+            .ApplyPreset(MarkdownInputNormalizationPreset.IntelligenceXTranscript);
+        repairs.SeparateOrderedListItems = separateOrderedListItems;
+        return repairs;
+    }
+
+    private static MarkdownLoadOptions CreateExportLoadOptions() {
+        var options = MarkdownLoadOptions.CreateOfficeIMOProfile();
+        options.DocumentTransforms.Add(new MarkdownJsonVisualCodeBlockTransform(MarkdownVisualFenceLanguageMode.GenericSemanticFence));
+        options.ApplyPlugin(IntelligenceXMarkdownRenderer.TranscriptPlugin);
+        return options;
     }
 
     private static string StripCachedEvidenceTransportMarkers(string? markdown) {
@@ -74,5 +86,4 @@ public static class TranscriptMarkdownContract {
 
         return string.Join(newline, output);
     }
-
 }

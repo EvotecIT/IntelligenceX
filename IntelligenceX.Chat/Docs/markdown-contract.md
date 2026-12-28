@@ -34,15 +34,13 @@ The App entrypoint for this stage is `TranscriptMarkdownPreparation`, which now 
 - persisted transcript repair during conversation load
 - streaming preview normalization for in-progress assistant deltas
 
-Streaming preview now delegates conservative delta cleanup through the explicit OfficeIMO utility:
+`TranscriptMarkdownNormalizer` repairs transcript text through `OfficeIMO.Markdown.MarkdownInputNormalizer.Normalize(...)` with the `MarkdownInputNormalizationPreset.IntelligenceXTranscript` preset. Streaming preview uses the same call with `isPartial: true`, which only applies the repairs that don't make visible text jump.
 
-- `MarkdownStreamingPreviewNormalizer.NormalizeIntelligenceXTranscript(...)`
+Around that call the App does three things itself:
 
-`TranscriptMarkdownNormalizer` now delegates explicit transcript-contract cleanup directly through OfficeIMO:
-
-- `OfficeIMO.Markdown.MarkdownInputNormalizer.Normalize(...)` with `MarkdownInputNormalizationPresets.CreateIntelligenceXTranscript()`
-- `OfficeIMO.MarkdownRenderer.MarkdownRendererPreProcessorPipeline.Apply(...)` with `MarkdownRendererPresets.CreateIntelligenceXTranscriptMinimal()`
-- `OfficeIMO.Markdown.MarkdownStreamingPreviewNormalizer.NormalizeIntelligenceXTranscript(...)`
+- decodes escaped line breaks (`\n`) in prose only, because they are content in Mermaid labels and JSON payloads
+- splits `Label:- item` onto two lines without touching lists that already start on their own line
+- keeps an inline code span that never closes unchanged
 
 IX now runs against the published OfficeIMO package line directly. Local checkout fallbacks were removed so package-mode validation is the primary contract surface.
 
@@ -54,9 +52,8 @@ OfficeIMO now also exposes a generic post-parse document-transform pipeline. IX 
 
 It owns:
 
-- invoking the explicit `OfficeIMO.Markdown` transcript-preparation helpers in `MarkdownTranscriptPreparation`
-- transcript-export cleanup like cached transport marker removal, now delegated to the explicit `OfficeIMO.Markdown` helper `MarkdownTranscriptTransportMarkers`
-- DOCX-specific grouped-definition compatibility repair when required, delegated to the shared `OfficeIMO.Markdown` helper `MarkdownDefinitionLines`
+- repairing text with the `IntelligenceXTranscript` preset and writing it with the OfficeIMO Markdown profile
+- transcript-export cleanup like cached transport marker removal
 
 This keeps `ExportArtifacts` focused on orchestration while OfficeIMO remains the canonical markdown-shaping contract.
 
@@ -74,7 +71,7 @@ The App now calls OfficeIMO renderer APIs directly at the orchestration seam.
 
 It owns:
 
-- transcript renderer option creation through the explicit OfficeIMO desktop-shell preset (`CreateIntelligenceXTranscriptDesktopShell`)
+- transcript renderer option creation in `TranscriptRendererOptions`, based on `IntelligenceXMarkdownRenderer.CreateTranscript(IntelligenceXTranscriptVariant.DesktopShell)`
 - runtime diagnostics for loaded OfficeIMO assemblies via a small non-reflection helper
 
 ### 4. DOCX adaptation
@@ -83,14 +80,12 @@ It owns:
 
 `ExportArtifacts` now delegates directly to explicit OfficeIMO.Word.Markdown contracts for transcript DOCX conversion:
 
-- `MarkdownToWordPresets.CreateIntelligenceXTranscript(...)`
-- `MarkdownToWordCapabilities.PreservesNarrativeSingleLineDefinitionsAsSeparateParagraphs()`
+- `MarkdownWordExportOptions.CreateIntelligenceXTranscript(...)`, which also keeps consecutive `Label: value` lines as separate paragraphs
 
 It should be limited to:
 
 - invoking OfficeIMO Word-markdown transcript presets
 - image allow-listing and sizing
-- converter capability probes exposed by OfficeIMO
 - runtime/package diagnostics for loaded OfficeIMO Word markdown assemblies
 - invoking the shared transcript markdown contract for DOCX preparation
 

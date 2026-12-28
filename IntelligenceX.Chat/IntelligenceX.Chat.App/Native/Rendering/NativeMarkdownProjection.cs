@@ -6,7 +6,6 @@ using ChartForgeX.Markup;
 using ChartForgeX.Markup.Mermaid;
 using IntelligenceX.Chat.App.Rendering;
 using OfficeIMO.Markdown;
-using OfficeIMO.MarkdownRenderer.IntelligenceX;
 
 namespace IntelligenceX.Chat.App.Native.Rendering;
 
@@ -32,7 +31,7 @@ internal static class NativeMarkdownProjection {
     }
 
     public static IReadOnlyList<NativeTranscriptContent> Project(string? markdown) {
-        var options = IntelligenceXMarkdownRenderer.CreateTranscriptDesktopShell();
+        var options = TranscriptRendererOptions.Create();
         // The native host never executes HTML. Parsing block HTML here lets OfficeIMO project
         // safe structural Markdown extensions such as <details> while unknown HTML remains text.
         options.ReaderOptions.HtmlBlocks = true;
@@ -349,9 +348,9 @@ internal static class NativeMarkdownProjection {
                 image.Source,
                 label,
                 image.Title,
-                image.LinkUrl,
-                image.Width,
-                image.Height)));
+                image.Hyperlink,
+                image.Width?.ToPixels(),
+                image.Height?.ToPixels())));
     }
 
     private static void AddCode(ICollection<NativeTranscriptContent> result, MarkdownNativeCodeBlock code) {

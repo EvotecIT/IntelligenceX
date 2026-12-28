@@ -4,24 +4,15 @@ This document is the contributor checklist for adopting a new `OfficeIMO.Markdow
 
 ## Current Baseline
 
-The currently pinned package versions in [Directory.Build.props](../Directory.Build.props) are:
-
-- `OfficeIMO.Markdown` = `0.6.2`
-- `OfficeIMO.MarkdownRenderer` = `0.2.2`
-- `OfficeIMO.Word.Markdown` = `1.0.9`
-- `OfficeIMO.Excel` = `0.6.15`
-
-Those pins represent the last published package adoption baseline. The explicit `IntelligenceXTranscript` OfficeIMO API line should be developed and validated against the local OfficeIMO checkout until the next matching package versions are published and the pins are updated in the same adoption PR.
-
-When a sibling OfficeIMO checkout is present, `IntelligenceX.Chat` now prefers it by default. This end-state branch intentionally targets the new unpublished OfficeIMO API line directly, so package mode is expected to fail until those package versions are published.
+All OfficeIMO packages use one release, pinned in [Directory.Build.props](../Directory.Build.props). It is `4.1.0`.
 
 ## What Is Already Cleaned Up
 
 - App transcript normalization entrypoints are centralized in [TranscriptMarkdownPreparation.cs](../IntelligenceX.Chat.App/Markdown/TranscriptMarkdownPreparation.cs).
-- Shared transcript export and DOCX preparation is centralized in [TranscriptMarkdownContract.cs](../IntelligenceX.Chat.ExportArtifacts/TranscriptMarkdownContract.cs), which now composes the explicit OfficeIMO.Markdown helpers in `MarkdownTranscriptPreparation` and `MarkdownTranscriptTransportMarkers`.
-- App transcript rendering now calls `MarkdownRendererPresets.CreateIntelligenceXTranscriptDesktopShell()` directly.
-- App transcript preprocessing now calls `MarkdownRendererPreProcessorPipeline.Apply(...)` and `MarkdownInputNormalizer.Normalize(...)` directly.
-- DOCX export now calls `MarkdownToWordPresets.CreateIntelligenceXTranscript(...)` and `MarkdownToWordCapabilities.PreservesNarrativeSingleLineDefinitionsAsSeparateParagraphs()` directly.
+- Shared transcript export and DOCX preparation is centralized in [TranscriptMarkdownContract.cs](../IntelligenceX.Chat.ExportArtifacts/TranscriptMarkdownContract.cs).
+- App transcript rendering gets its options from [TranscriptRendererOptions.cs](../IntelligenceX.Chat.App/Rendering/TranscriptRendererOptions.cs).
+- App transcript preprocessing now calls `MarkdownInputNormalizer.Normalize(...)` directly.
+- DOCX export now uses `MarkdownWordExportOptions.CreateIntelligenceXTranscript(...)`.
 - Runtime assembly diagnostics are centralized in [OfficeImoAssemblyContractDiagnostics.cs](../IntelligenceX.Chat.App/OfficeImoAssemblyContractDiagnostics.cs).
 - OfficeIMO now owns the generic post-parse markdown document-transform pipeline; IX should continue to consume that only via explicit OfficeIMO contracts/presets.
 - Transcript export and DOCX preparation now use generic semantic visual fences (`chart`, `network`, `dataview`) across the current published contract.

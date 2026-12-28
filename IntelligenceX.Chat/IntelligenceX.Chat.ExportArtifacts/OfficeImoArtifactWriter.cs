@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using OfficeIMO;
 using OfficeIMO.Excel;
 using OfficeIMO.Markdown;
 using OfficeIMO.Word.Markdown;
@@ -19,18 +20,18 @@ public static partial class OfficeImoArtifactWriter {
     /// <param name="outputPath">Destination .xlsx file path.</param>
     public static void WriteXlsx(string title, IReadOnlyList<string[]> rows, string outputPath) {
         using var document = ExcelDocument.Create(outputPath);
-        var sheet = document.AddWorksheet(SanitizeSheetName(title), ExcelSheetNameValidationMode.Sanitize);
+        var sheet = document.AddSheet(SanitizeSheetName(title), ExcelSheetNameValidationMode.Sanitize);
 
         for (int r = 0; r < rows.Count; r++) {
             var values = rows[r];
             for (int c = 0; c < values.Length; c++) {
-                sheet.CellValue(r + 1, c + 1, values[c] ?? string.Empty);
+                sheet.Cell(r + 1, c + 1).Value(values[c] ?? string.Empty);
             }
         }
 
         if (rows.Count > 1 && rows[0].Length > 0) {
             var range = "A1:" + BuildSpreadsheetColumnName(rows[0].Length) + rows.Count;
-            sheet.AddTable(range, hasHeader: true, name: SanitizeTableName(title), style: ExcelTableStyle.TableStyleMedium2);
+            sheet.AddTable(range, hasHeaderRow: true, name: SanitizeTableName(title), style: ExcelTableStyle.TableStyleMedium2);
         }
 
         sheet.AutoFitColumns();
@@ -87,12 +88,12 @@ public static partial class OfficeImoArtifactWriter {
         IReadOnlyList<string>? allowedImageDirectories = null,
         int? docxVisualMaxWidthPx = null) {
         var safeMarkdown = string.IsNullOrWhiteSpace(markdown) ? "# Transcript\n" : markdown;
-        var options = MarkdownToWordPresets.CreateIntelligenceXTranscript(
+        var options = MarkdownWordExportOptions.CreateIntelligenceXTranscript(
             allowedImageDirectories,
-            docxVisualMaxWidthPx);
+            docxVisualMaxWidthPx is int width ? OfficeLength.Pixels(width) : null);
 
-        var markdownDocument = MarkdownReader.Parse(safeMarkdown, options.ReaderOptions);
-        using var document = markdownDocument.ToWordDocument(options);
+        var markdownDocument = MarkdownDocument.Parse(safeMarkdown, options.ReaderOptions);
+        using var document = markdownDocument.ToWord(options);
         document.Save(outputPath);
     }
 
@@ -161,9 +162,8 @@ public static partial class OfficeImoArtifactWriter {
     }
 
     internal static string NormalizeTranscriptMarkdownForDocx(string markdown) {
-        return TranscriptMarkdownContract.PrepareTranscriptMarkdownForDocx(
-            markdown,
-            preservesGroupedDefinitionLikeParagraphs: false);
+        // The Word conversion options split grouped "Label: value" lines into paragraphs.
+        return TranscriptMarkdownContract.PrepareMessageBody(markdown);
     }
 
     private static void AppendMarkdownTableRow(StringBuilder builder, IReadOnlyList<string> cells) {

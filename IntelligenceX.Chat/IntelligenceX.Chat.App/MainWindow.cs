@@ -737,7 +737,7 @@ public sealed partial class MainWindow : Window {
             profileName ?? Environment.GetEnvironmentVariable("IXCHAT_PROFILE"));
         _pipeName = string.IsNullOrWhiteSpace(pipeName) ? "intelligencex.chat" : pipeName.Trim();
         _optionsPanelOpenRequested = openOptionsOnLaunch ? 1 : 0;
-        _markdownOptions = MarkdownRendererPresets.CreateIntelligenceXTranscriptDesktopShell();
+        _markdownOptions = TranscriptRendererOptions.Create();
         StartupLogRendererDiagnostics();
         Title = "IntelligenceX Chat";
         _debugMode = VerboseServiceLogs;

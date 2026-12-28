@@ -112,6 +112,18 @@ public sealed partial class TranscriptMarkdownNormalizerTests {
     }
 
     /// <summary>
+    /// Ensures line breaks are repaired in prose while code and nested lists keep their text.
+    /// </summary>
+    [Theory]
+    [InlineData("Findings:- item", "Findings:\n- item")]
+    [InlineData("- Hosts:\n  - `AD1`\n  - `AD2`", "- Hosts:\n  - `AD1`\n  - `AD2`")]
+    [InlineData("one\\ntwo `a\\nb`", "one\ntwo `a\\nb`")]
+    [InlineData("```json\n{\"m\":\"x\\ny:- z\"}\n```", "```json\n{\"m\":\"x\\ny:- z\"}\n```")]
+    public void NormalizeForRendering_RepairsLineBreaksOnlyInProse(string text, string expected) {
+        Assert.Equal(expected, TranscriptMarkdownNormalizer.NormalizeForRendering(text));
+    }
+
+    /// <summary>
     /// Ensures placeholder-like user content is preserved when inline-code spans are protected/restored.
     /// </summary>
     [Fact]
