@@ -70,7 +70,12 @@ internal static class Snapshots {
                 await chat.AskAsync("Write a short summary for the change request.");
                 chat.Draft = "And who changed them last?";
             }),
-            Page("editing", ChatProvider.ChatGpt, new(), chat => { Open(chat, Long("Which servers need a restart?", 2)); chat.Current!.Turns[1].Edit(true); return Task.CompletedTask; }),
+            Page("editing", ChatProvider.ChatGpt, new(), chat => { 
+                var saved = Long("Which servers need a restart?", 3);
+                Open(chat, saved with { Turns = [.. saved.Turns[..2], saved.Turns[2] with { Question = "Restart SRV02?", Answer = "`SRV02` restarted.", Approval = true }] });
+                chat.Edit(chat.Current!.Turns[1]);
+                return Task.CompletedTask;
+            }),
             Page("search", ChatProvider.ChatGpt, new(), async chat => {
                 await chat.AskAsync("Is replication healthy on contoso.com?");
                 chat.Rename(chat.Current!, "Branch office replication");

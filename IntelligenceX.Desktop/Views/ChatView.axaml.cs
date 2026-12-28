@@ -125,11 +125,10 @@ internal sealed partial class ChatView : UserControl {
     }
 
     private void OnEdit(object? sender, RoutedEventArgs e) {
-        if (TurnOf(sender) is not { } turn || _chat?.Current is not { } chat) return;
-        foreach (var other in chat.Turns) if (other.IsEditing) other.Edit(false);
+        if (TurnOf(sender) is not { } turn || _chat is not { } chat) return;
         // The end moves when the box opens, and the question should stay where it is.
         _atEnd = false;
-        turn.Edit(true);
+        chat.Edit(turn);
         Dispatcher.UIThread.Post(() => {
             if (Turns.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(box => box.DataContext == turn) is not { } box) return;
             box.Focus();

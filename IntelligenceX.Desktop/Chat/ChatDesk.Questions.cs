@@ -97,7 +97,14 @@ internal sealed partial class ChatDesk {
     /// <summary>What the button that asks again says. It names the provider when that one doesn't have the whole chat.</summary>
     public string AskAgain => HasUnseen ? "Ask " + Provider : "Ask again";
     /// <summary>What asking again does, and which account gets the question when it may be a new one.</summary>
-    public string AskAgainNote => "The answers from here on are replaced." + (HasUnseen && Setup.AccountInUse is { Length: > 0 } account ? " The question goes to " + account + "." : "");
+    public string AskAgainNote => "The answers from here on are replaced."
+        + (Current?.Turns.SkipWhile(turn => !turn.IsEditing).Any(turn => turn.IsApproval) == true ? " That includes actions you ran. What they changed stays changed." : "") + (HasUnseen && Setup.AccountInUse is { Length: > 0 } account ? " The question goes to " + account + "." : "");
+
+    /// <summary>Opens a question of this chat for changes. Only one is open at a time.</summary>
+    public void Edit(ChatTurn turn) {
+        foreach (var other in Current?.Turns ?? []) other.Edit(other == turn);
+        Notify(nameof(AskAgainNote));
+    }
 
     /// <summary>
     /// Asks a question again, changed or not. It and everything after it make room for the new answer, and come back when there is none.

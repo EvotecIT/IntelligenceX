@@ -691,6 +691,23 @@ public sealed class ChatDeskTests : IDisposable {
     }
 
     [Fact]
+    public async Task Editing_a_question_says_when_actions_that_ran_leave_the_chat() {
+        _service.Turn = (request, _, _) => Task.FromResult(Answer(request, request.Text == "Fix it" ? Approval.Replace("MUTATING", "mutating: true\ntools: ad_reset\n") : "Done"));
+        await _desk.ConnectAsync();
+        await _desk.AskAsync("Fix it");
+        var turns = _desk.Current!.Turns;
+        _desk.Edit(turns[0]);
+        Assert.DoesNotContain("actions you ran", _desk.AskAgainNote);
+        // The question stays open while the action runs.
+        await _desk.RunAsync(turns[0].Actions[0]);
+        Assert.Contains("actions you ran", _desk.AskAgainNote);
+        await _desk.AskAsync("Thanks");
+        _desk.Edit(turns[2]);
+        Assert.Equal([false, false, true], turns.Select(turn => turn.IsEditing));
+        Assert.DoesNotContain("actions you ran", _desk.AskAgainNote);
+    }
+
+    [Fact]
     public async Task Search_pins_and_names_shape_the_list_and_survive_a_restart() {
         _service.Turn = (request, _, _) => Task.FromResult(Answer(request, request.Text == "Old" ? "The certificate on DC04 has expired" : "Fine"));
         await _desk.ConnectAsync();
