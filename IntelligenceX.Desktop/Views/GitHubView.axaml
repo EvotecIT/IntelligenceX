@@ -34,7 +34,7 @@
 
       <Border Classes="card" Padding="24,32" Margin="0,28,0,0" IsVisible="{Binding IsOff}">
         <StackPanel Spacing="20">
-          <dfx:EmptyState Icon="git-merge" Title="GitHub isn't read yet" Detail="IntelligenceX can ask GitHub every few minutes with the sign-in of the GitHub CLI on this PC. It only reads, and you can turn it off here." />
+          <dfx:EmptyState Icon="git-merge" Title="GitHub isn't read yet" Detail="IntelligenceX can ask GitHub every few minutes with the GitHub token set on this PC, or the GitHub CLI's sign-in when none is set. It only reads, and you can turn it off here." />
           <Button Classes="primary" Content="Show my pull requests" Command="{Binding Connect}" HorizontalAlignment="Center" />
         </StackPanel>
       </Border>

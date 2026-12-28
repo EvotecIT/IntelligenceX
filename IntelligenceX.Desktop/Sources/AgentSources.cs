@@ -38,10 +38,13 @@ internal static class AgentSources {
     /// there only when this PC was set up for it, and it counts only for the Ledger that asked.</summary>
     internal static LedgerReadClient? OpenOwner(string config, LedgerClientSettings reader) {
         if (Load(config, LedgerOwnerSettings.Load) is not { } owner) return null;
-        if (SameLedger(owner, reader)) return LedgerReadClient.ForOwner(owner);
+        // An answer carries the person's credential, so it trusts no more servers than reading does.
+        if (SameLedger(owner, reader)) return LedgerReadClient.ForOwner(Pinned(owner, reader));
         DeskLog.Write("Answers are off: the sign-in for answering belongs to another Ledger than the one shown.");
         return null;
     }
+
+    internal static LedgerOwnerSettings Pinned(LedgerOwnerSettings owner, LedgerClientSettings reader) => owner with { CertificateSha256 = owner.CertificateSha256 ?? reader.CertificateSha256 };
 
     private static bool SameLedger(LedgerOwnerSettings owner, LedgerClientSettings reader) =>
         (reader.AlternateEndpoints ?? []).Prepend(reader.Endpoint).Any(endpoint => new Uri(endpoint) == new Uri(owner.Endpoint)) &&

@@ -49,6 +49,7 @@ internal sealed class GitHubSource(string file, Func<CancellationToken, Task<IGi
     private GitHubDesk _desk = new(GitHubState.Off);
     private volatile bool _allowed = File.Exists(file);
     private volatile CancellationTokenSource? _reading;
+    private volatile bool _comesBack;
 
     protected override async Task<DeskPart> ReadAsync(CancellationToken token) {
         using var reading = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -77,7 +78,9 @@ internal sealed class GitHubSource(string file, Func<CancellationToken, Task<IGi
         } finally { _reading = null; }
     }
 
-    private DeskPart Off() { Forget(); return Show(new(GitHubState.Off)); }
+    private DeskPart Off() { Forget(); return Show(new(GitHubState.Off) {
+        Problem = _comesBack ? "Your choice couldn't be saved, so GitHub will be read again after a restart. Delete " + file + " to stop that." : null
+    }); }
 
     /// <summary>What happened lately: pull requests that were merged, and what GitHub told the person.</summary>
     internal static GitHubEvent[] Events(GitHubReading read) => [.. read.Inbox.Merged.Select(pull => new GitHubEvent(pull.Title, pull.Repository + " #" + pull.Number, "Merged", pull.MergedAtUtc ?? pull.UpdatedAtUtc ?? default, pull.Url))
@@ -100,6 +103,7 @@ internal sealed class GitHubSource(string file, Func<CancellationToken, Task<IGi
         try {
             if (on) { Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllText(file, "{ \"read\": true }"); } else File.Delete(file);
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { DeskLog.Write("GitHub choice not saved: " + error.Message); }
+        _comesBack = !on && File.Exists(file);
         _allowed = on;
         // Nothing more is asked, not even the rest of a read that is under way.
         if (!on) try { _reading?.Cancel(); } catch (ObjectDisposedException) { }

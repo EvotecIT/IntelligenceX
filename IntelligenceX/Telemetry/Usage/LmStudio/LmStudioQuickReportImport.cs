@@ -44,6 +44,6 @@ internal static class LmStudioQuickReportImport {
                 identity: record.EventId);
         }
 
-        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId);
+        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId, filePath);
     }
 }

@@ -31,7 +31,8 @@ public sealed class PageTests : IDisposable {
         Assert.Null(before.Problem);
 
         var after = UsageSource.Combine(before, Scan([Event("claude", "a", 0, 200)], "codex: scan failed - locked"), Now);
-        Assert.Equal([("Claude", 200L), ("Codex", 30L)], after.Slices.Select(slice => (slice.Provider, slice.Tokens)).Order());
+        // A day older than the first log left was read before that log was deleted.
+        Assert.Equal([("Claude", 7L), ("Claude", 200L), ("Codex", 30L)], after.Slices.Select(slice => (slice.Provider, slice.Tokens)).Order());
         Assert.Contains("Codex", after.Problem);
     }
 
@@ -70,6 +71,10 @@ public sealed class PageTests : IDisposable {
         Assert.Equal(5, Assert.Single(second[0].Slices).Tokens);
         Assert.Equal(5, Assert.Single(second[1].Slices).Tokens);
         Assert.Contains("last known", second[1].Problem);
+
+        File.WriteAllText(file, "{ cut off");
+        Assert.Empty((await Run(() => Scan([])))[0].Slices);
+        Assert.Equal("{ cut off", File.ReadAllText(file + ".unreadable"));
     }
 
     private static UsagePage Usage(DeskPart part, bool off = false) {
@@ -140,7 +145,10 @@ public sealed class PageTests : IDisposable {
         // Another account on this PC, for all anyone knows: it isn't hidden.
         var other = DeskMerge.Merge([asked, Ledger(3)], Now, TimeSpan.FromDays(7));
         Assert.Equal((3, 3), (other.Limits.Count, other.Resets.Count));
-        // Never hidden behind a smaller number.
+        // Never hidden behind a smaller number, in any of its windows.
+        var ledger = Ledger(1);
+        ledger = ledger with { Limits = [ledger.Limits[0] with { Others = [new("ledger:codex:", "Codex", 95) { ResetsAtUtc = Now.AddHours(3) }] }] };
+        Assert.Equal(3, DeskMerge.Merge([asked, ledger], Now, TimeSpan.FromDays(7)).Limits.Count);
         Assert.Equal(95, DeskMerge.Merge([asked, Ledger(1, 95)], Now, TimeSpan.FromDays(7)).Limits[0].UsedPercent);
     }
 
@@ -187,6 +195,17 @@ public sealed class PageTests : IDisposable {
         await Walk(Source(), desk => { Assert.Equal(GitHubState.Ready, desk.State); desk.Allow!(false); }, desk => Assert.Equal(GitHubState.Off, desk.State));
         asked = 0;
         await Walk(Source(), desk => Assert.Equal((GitHubState.Off, 0), (desk.State, asked)));
+    }
+
+    [Fact]
+    public async Task Stopping_GitHub_says_so_when_the_choice_cannot_be_saved() {
+        var file = Path.Combine(_folder, "github.json");
+        // Windows doesn't delete a read-only file; elsewhere it goes and there is nothing to say.
+        var source = new GitHubSource(file, _ => Task.FromResult<IGitHubReader?>(new Reader(() => new(new(), []))), new Actions());
+        await Walk(source, desk => desk.Allow!(true),
+            desk => { File.SetAttributes(file, FileAttributes.ReadOnly); desk.Allow!(false); },
+            desk => { Assert.Equal(GitHubState.Off, desk.State); Assert.Equal(File.Exists(file), desk.Problem is not null); });
+        if (File.Exists(file)) File.SetAttributes(file, FileAttributes.Normal);
     }
 
     private sealed class Endless(Action started) : IGitHubReader {

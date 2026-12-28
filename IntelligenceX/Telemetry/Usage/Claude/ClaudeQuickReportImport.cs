@@ -96,7 +96,7 @@ internal static class ClaudeQuickReportImport {
                 identity: candidate.HasId ? candidate.Key : UsageTelemetryIdentity.NormalizePath(filePath) + "|" + candidate.Key);
         }
 
-        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId);
+        return UsageTelemetryQuickReportSupport.FinalizeAggregates(aggregates, adapterId, filePath);
     }
 
     private sealed record ClaudeUsageCandidate(

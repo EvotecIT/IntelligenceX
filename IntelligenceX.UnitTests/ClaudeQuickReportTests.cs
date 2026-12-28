@@ -18,13 +18,18 @@ public sealed class ClaudeQuickReportTests {
             File.WriteAllText(Path.Combine(folder, "portal", "one.jsonl"), Line("a", "07:50:00.000") + Line("b", "07:59:00.000") + Line("c", "08:01:00.000"));
             File.WriteAllText(Path.Combine(folder, "portal", "two.jsonl"), Line("d", "07:55:00.000"));
             // A session continued in a new file starts with a copy of its history.
-            File.WriteAllText(Path.Combine(folder, "portal", "three.jsonl"), Line("a", "07:50:00.000") + Line("b", "07:59:00.000") + Line("c", "08:01:00.000") + Line("e", "09:00:00.000"));
+            File.WriteAllText(Path.Combine(folder, "portal", "three.jsonl"), Line("a", "07:50:00.000") + Line("b", "07:59:00.000") + Line("c", "08:01:00.000") + Line("e", "08:02:00.000"));
 
-            var result = await new UsageTelemetryQuickReportScanner().ScanAsync(new[] { new SourceRootRecord("root", "claude", UsageSourceKind.LocalLogs, folder) });
+            var options = new UsageTelemetryQuickReportOptions { RawArtifactStore = new InMemoryRawArtifactStore() };
+            // The second read takes the files from the cache and has to come to the same result.
+            for (var read = 0; read < 2; read++) {
+                var result = await new UsageTelemetryQuickReportScanner().ScanAsync(new[] { new SourceRootRecord("root", "claude", UsageSourceKind.LocalLogs, folder) }, options);
 
-            // A day can start between 07:59 and 08:01 somewhere, so those two stay apart.
-            Assert.Equal(new[] { 15L, 15L, 15L, 30L }, result.RawEvents.Select(item => item.TotalTokens!.Value).OrderBy(value => value));
-            Assert.Equal(75, Assert.Single(result.Events).TotalTokens);
+                Assert.Equal(read * 3, result.ArtifactsReused);
+                // A day can start at 08:00 somewhere, so what came before and after stays apart.
+                Assert.Equal(new[] { (7, 45L), (8, 30L) }, result.RawEvents.GroupBy(item => item.TimestampUtc.Hour).Select(hour => (hour.Key, hour.Sum(item => item.TotalTokens!.Value))).OrderBy(hour => hour.Key));
+                Assert.Equal(75, Assert.Single(result.Events).TotalTokens);
+            }
         } finally {
             Directory.Delete(folder, recursive: true);
         }

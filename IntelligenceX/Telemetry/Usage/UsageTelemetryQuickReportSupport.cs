@@ -46,23 +46,21 @@ internal static class UsageTelemetryQuickReportSupport {
             bucket.LatestTimestampUtc = timestampUtc;
         }
 
-        bucket.Identities.Add(identity);
-        bucket.InputTokens += Math.Max(0L, inputTokens);
-        bucket.CachedInputTokens += Math.Max(0L, cachedInputTokens);
-        bucket.OutputTokens += Math.Max(0L, outputTokens);
-        bucket.ReasoningTokens += Math.Max(0L, reasoningTokens);
-        bucket.TotalTokens += Math.Max(0L, totalTokens);
+        bucket.Parts.Add(new UsageEventPart(UsageTelemetryIdentity.ComputeStableHash(identity, 8), Math.Max(0L, inputTokens), Math.Max(0L, cachedInputTokens),
+            Math.Max(0L, outputTokens), Math.Max(0L, reasoningTokens), Math.Max(0L, totalTokens)));
     }
 
     private static string FormatStart(DateTime startUtc) => startUtc.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Turns one file's buckets into records. What a bucket holds is part of its identity: history copied into another file
-    /// counts once, while two sessions with the same model at the same time are separate usage.
+    /// Turns one file's buckets into records. The file is part of their identity, because two sessions with the same model at
+    /// the same time are separate usage. Copied messages are left out later, when all files are known.
     /// </summary>
     public static IReadOnlyList<UsageEventRecord> FinalizeAggregates(
         Dictionary<string, UsageAggregateBucket> aggregates,
-        string adapterId) {
+        string adapterId,
+        string filePath) {
+        var file = UsageTelemetryIdentity.NormalizePath(filePath);
         return aggregates.Values
             .OrderBy(static value => value.StartUtc)
             .ThenBy(static value => value.Model, StringComparer.OrdinalIgnoreCase)
@@ -70,7 +68,7 @@ internal static class UsageTelemetryQuickReportSupport {
                 "uev_" + UsageTelemetryIdentity.ComputeStableHash(
                     bucket.ProviderId + "|" +
                     bucket.SourceRootId + "|" +
-                    string.Join(",", bucket.Identities.OrderBy(static value => value, StringComparer.Ordinal)) + "|" +
+                    file + "|" +
                     FormatStart(bucket.StartUtc) + "|" +
                     bucket.Model + "|" +
                     bucket.Surface + "|" +
@@ -83,15 +81,67 @@ internal static class UsageTelemetryQuickReportSupport {
                 MachineId = bucket.MachineId,
                 Model = bucket.Model,
                 Surface = bucket.Surface,
-                InputTokens = bucket.InputTokens,
-                CachedInputTokens = bucket.CachedInputTokens,
-                OutputTokens = bucket.OutputTokens,
-                ReasoningTokens = bucket.ReasoningTokens,
-                TotalTokens = bucket.TotalTokens,
+                InputTokens = bucket.Parts.Sum(static part => part.Input),
+                CachedInputTokens = bucket.Parts.Sum(static part => part.CachedInput),
+                OutputTokens = bucket.Parts.Sum(static part => part.Output),
+                ReasoningTokens = bucket.Parts.Sum(static part => part.Reasoning),
+                TotalTokens = bucket.Parts.Sum(static part => part.Total),
+                Parts = bucket.Parts,
                 TruthLevel = UsageTruthLevel.Exact
             })
             .ToArray();
     }
+
+    /// <summary>
+    /// Leaves out messages that another file holds as well, such as the history a continued session starts with. Where the
+    /// copies differ, the fuller one counts. Events that don't add messages up pass through unchanged.
+    /// </summary>
+    public static IEnumerable<UsageEventRecord> WithoutCopies(IEnumerable<UsageEventRecord> records) {
+        var seen = new Dictionary<string, UsageEventPart>(StringComparer.Ordinal);
+        // The same files give the same result in whatever order they were read.
+        foreach (var record in records.OrderBy(static record => record.Parts is null ? string.Empty : record.EventId, StringComparer.Ordinal)) {
+            if (record.Parts is null) {
+                yield return record;
+                continue;
+            }
+
+            long input = 0, cached = 0, output = 0, reasoning = 0, total = 0;
+            foreach (var part in record.Parts) {
+                var key = record.ProviderId + "|" + part.Identity;
+                seen.TryGetValue(key, out var known);
+                var most = new UsageEventPart(part.Identity, Math.Max(known.Input, part.Input), Math.Max(known.CachedInput, part.CachedInput),
+                    Math.Max(known.Output, part.Output), Math.Max(known.Reasoning, part.Reasoning), Math.Max(known.Total, part.Total));
+                input += most.Input - known.Input;
+                cached += most.CachedInput - known.CachedInput;
+                output += most.Output - known.Output;
+                reasoning += most.Reasoning - known.Reasoning;
+                total += most.Total - known.Total;
+                seen[key] = most;
+            }
+            if (total == 0) {
+                continue;
+            }
+
+            yield return new UsageEventRecord(record.EventId, record.ProviderId, record.AdapterId, record.SourceRootId, record.TimestampUtc) {
+                AccountLabel = record.AccountLabel, MachineId = record.MachineId, Model = record.Model, Surface = record.Surface,
+                InputTokens = input, CachedInputTokens = cached, OutputTokens = output, ReasoningTokens = reasoning, TotalTokens = total,
+                TruthLevel = record.TruthLevel
+            };
+        }
+    }
+
+    /// <summary>Writes parts for the cache, short because there is one for every message.</summary>
+    public static string FormatParts(IEnumerable<UsageEventPart> parts) => string.Join(";", parts.Select(static part => string.Join(",", new[] {
+        part.Identity, Number(part.Input), Number(part.CachedInput), Number(part.Output), Number(part.Reasoning), Number(part.Total) })));
+
+    private static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Reads what <see cref="FormatParts"/> wrote; null when there is none.</summary>
+    public static IReadOnlyList<UsageEventPart>? ParseParts(string? text) => string.IsNullOrEmpty(text) ? null : text!.Split(';').Select(static item => {
+        var fields = item.Split(',');
+        long At(int index) => long.Parse(fields[index], CultureInfo.InvariantCulture);
+        return new UsageEventPart(fields[0], At(1), At(2), At(3), At(4), At(5));
+    }).ToArray();
 
     public static IEnumerable<string> ReadLinesShared(string filePath) {
         using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -231,11 +281,6 @@ internal static class UsageTelemetryQuickReportSupport {
         public string Surface { get; }
         public string? MachineId { get; }
         public string? AccountLabel { get; }
-        public List<string> Identities { get; } = new();
-        public long InputTokens { get; set; }
-        public long CachedInputTokens { get; set; }
-        public long OutputTokens { get; set; }
-        public long ReasoningTokens { get; set; }
-        public long TotalTokens { get; set; }
+        public List<UsageEventPart> Parts { get; } = new();
     }
 }

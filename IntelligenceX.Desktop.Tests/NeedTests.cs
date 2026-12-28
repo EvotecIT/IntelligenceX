@@ -92,6 +92,8 @@ public class NeedTests {
             File.WriteAllText(file, JsonSerializer.Serialize(new { endpoint, ownerToken = new string('b', 32), certificateSha256 = pin is null ? null : new string('b', 64) }));
             using var owner = AgentSources.OpenOwner(file, new() { Endpoint = "https://ledger.example.com", ReadToken = new('a', 32), CertificateSha256 = new('a', 64) });
             Assert.Equal(on, owner is not null);
+            // Without a pin of its own, an answer still trusts only the server that was read from.
+            Assert.Equal(new('a', 64), AgentSources.Pinned(new() { Endpoint = endpoint, OwnerToken = new('b', 32) }, new() { Endpoint = endpoint, ReadToken = new('a', 32), CertificateSha256 = new('a', 64) }).CertificateSha256);
         } finally { File.Delete(file); }
     }
 

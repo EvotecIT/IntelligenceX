@@ -66,7 +66,7 @@ internal sealed class GitHubPage : Bindable {
     public bool HasFailed => State == GitHubState.Reading && !_asked && _desk?.Problem is not null;
     public bool IsLoading => !IsReady && !IsOff && !IsSignedOut && !HasFailed;
     public string? Problem => _desk?.Problem is { } problem ? problem + (IsReady && _desk.ReadAtUtc is { } at ? " This is from " + Wording.Ago(at, _now) + "." : "") : null;
-    public bool HasProblem => IsReady && Problem is not null;
+    public bool HasProblem => (IsReady || IsOff) && Problem is not null;
     public bool CanSignIn => _desk?.TokenRefused != true;
     public string SignInNote => _desk?.TokenRefused == true ? "GitHub doesn't accept the token set in GITHUB_TOKEN, GH_TOKEN or INTELLIGENCEX_GITHUB_TOKEN. Renew or remove it, then restart IntelligenceX."
         : _signInNote ?? "There is no working GitHub sign-in on this PC. IntelligenceX uses the one of the GitHub CLI.";

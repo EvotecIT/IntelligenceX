@@ -31,8 +31,8 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
         }
     }
 
-    /// <summary>Adds the events up by local day. A provider whose logs couldn't be read keeps what was known about it, and a read
-    /// of only the newest logs never makes a day smaller.</summary>
+    /// <summary>Adds the events up by local day. Days before a provider's first log keep what was known, because logs get
+    /// deleted or can't be read, and a read of only the newest logs never makes a day smaller.</summary>
     internal static UsageHistory Combine(UsageHistory known, UsageTelemetrySnapshot snapshot, DateTimeOffset now) {
         var first = DateOnly.FromDateTime(now.ToLocalTime().DateTime).AddDays(1 - Days);
         var slices = snapshot.RawEvents.GroupBy(item => (Day: DateOnly.FromDateTime(item.TimestampUtc.ToLocalTime().DateTime), item.ProviderId, Model: item.Model is { Length: > 0 } model ? model : "unknown model"))
@@ -42,9 +42,10 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
                 return new UsageSlice(group.Key.Day, Providers.Name(group.Key.ProviderId), group.Key.Model, group.Sum(Tokens), cost.TotalCostUsd, cost.EstimatedFallbackCostUsd, cost.UncoveredTokens);
             }).Where(slice => slice.Tokens > 0 || slice.Cost > 0).ToList();
         var failed = snapshot.Errors.Select(error => Providers.Name(error.Split(':')[0].Trim())).Distinct().Order(StringComparer.Ordinal).ToArray();
-        slices.AddRange(known.Slices.Where(old => old.Day >= first && failed.Contains(old.Provider) && slices.All(slice => slice.Provider != old.Provider)).ToArray());
+        var starts = slices.GroupBy(slice => slice.Provider).ToDictionary(group => group.Key, group => group.Min(slice => slice.Day));
+        slices.AddRange(known.Slices.Where(old => old.Day >= first && !(starts.TryGetValue(old.Provider, out var start) && old.Day >= start)));
         var partial = snapshot.Health?.IsPartialScan == true;
-        if (partial) slices = [.. slices.Concat(known.Slices.Where(old => old.Day >= first && !failed.Contains(old.Provider)).Except(slices)).GroupBy(slice => (slice.Day, slice.Provider, slice.Model)).Select(group => {
+        if (partial) slices = [.. slices.Concat(known.Slices.Where(old => old.Day >= first).Except(slices)).GroupBy(slice => (slice.Day, slice.Provider, slice.Model)).Select(group => {
             // More tokens can still cost less: the read may hold other calls than the ones known.
             var dearest = group.MaxBy(slice => slice.Cost)!;
             return group.MaxBy(slice => slice.Tokens)! with { Cost = dearest.Cost, Estimated = dearest.Estimated };
@@ -62,7 +63,11 @@ internal sealed class UsageSource(Func<IProgress<UsageTelemetryScanProgress>, Ca
     private UsageHistory Load() {
         try {
             if (File.Exists(file) && JsonSerializer.Deserialize<UsageHistory>(File.ReadAllText(file)) is { Slices: not null } saved) return saved;
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { DeskLog.Write("Saved usage not read: " + error.Message); }
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) {
+            DeskLog.Write("Saved usage not read: " + error.Message);
+            // The next save would write over it.
+            try { File.Move(file, file + ".unreadable", overwrite: true); } catch (Exception move) when (move is IOException or UnauthorizedAccessException) { }
+        }
         return new([]);
     }
 
