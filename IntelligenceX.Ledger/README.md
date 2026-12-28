@@ -282,6 +282,25 @@ Visual reviews and continuations keep their original provider constraints.
 Update the Ledger writer first, then the agent, tray and MCP clients. Older clients do not expose
 the reroute command or the new provider health details.
 
+### Connect Codex helpers to a shared server
+
+By default Ledger tries the local Codex control socket and starts a private server if the socket
+does not answer. A plain socket path in `agent.json` keeps that fallback.
+
+To keep helpers on one server, set `"codexControlSocket": "unix:///absolute/path/to/server.sock"`
+using the same address as `codex app-server --listen`. Use a trusted local server running under
+your account, a directory only you can write, and the same Codex home. Ledger uses the official
+CLI proxy for helper creation, follow-up turns and reconnects. If that server is unavailable,
+the connection fails and the next attempt checks the socket again. Addressed messages still
+use an isolated client for approval handling. Scheduled wakes use `queue --resume --remote`
+with the same required address when the thread is busy.
+
+Run `IntelligenceX.Ledger agent-check --config <agent.json>` before restarting the agent.
+Look for `codex.available` and `codex.transport` (`shared-socket` or `private-stdio`).
+A shared connection only establishes that the server answered. For live sidebar updates,
+Desktop must also connect to that same server. An app using private stdio has no address
+that Ledger can join. Starting a separate server does not connect Desktop to it.
+
 ### Run Claude jobs in the Claude app
 
 The tray shows an active jobs chat, a wait for an eligible chat, or a closed jobs chat when the agent reports
@@ -298,6 +317,12 @@ Jobs for that machine then run there as background subagents, in the permission 
 To skip choosing a chat, create an empty file called `any` in the `claude-jobs` folder of the agent's state folder. The next chat you write in then takes the jobs, whatever it is about, unless another open chat already does. When that chat closes, the next one you write in takes over. Only chats in the app that use Bypass permissions qualify, because a job can't wait for an approval. A job that arrives while the chat is working starts when that work ends. `Ledger jobs: off` keeps jobs out of one chat, and `Ledger jobs: on` still picks one.
 
 The agent service puts each job in `claude-jobs` in its state folder and changes the file the chat's hook already watches, so waiting costs no tokens. The hook also shows the chat is open: every five minutes without a sign of life the service asks for one, again without a model. When the chat or the app is closed, the machine stops offering Claude, new jobs wait, and the sign-in state reads `app-chat-closed`. A job that was running when the chat closed is resumed as a new subagent once, like any other interrupted helper. Cancelling a request withdraws a job that hasn't started. A running one, or one past its time limit, is stopped by the chat, and nothing else runs for that request until the chat confirms it or is closed. Token use isn't recorded per job, because the app doesn't report it to the service.
+
+While any job shares the chat's inbox, both the host and the helper must return follow-ups
+with the job result or wait. Ledger refuses new wakes, messages, replies and PR watches with
+`shared-claude-job-inbox` even if the caller supplies another sender or return address. The
+inbox becomes available again when all its jobs have answered or confirmed they stopped.
+A Claude launcher that supplies no session ID must wait for all active jobs on the machine.
 
 The service no longer opens a sign-in window for Claude. The command line's sign-in state is still shown.
 

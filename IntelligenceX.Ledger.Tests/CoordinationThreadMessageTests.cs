@@ -13,6 +13,44 @@ public sealed class CoordinationThreadMessageTests {
         new("message-42", "sample", "mac", "codex", Recipient, "Reply with the fixture result.", "now", "codex", Sender);
 
     [Fact]
+    public void NativeClaudeJobCannotOverrideItsHostInboxForFollowUps() {
+        var root = LedgerTestPaths.NewDirectory("claude-host-overrides");
+        try {
+            var cfg = Directory.CreateDirectory(Path.Combine(root, "coordination")).FullName;
+            var state = Path.Combine(root, "custom-state");
+            var agent = Path.Combine(root, "agent-custom.json");
+            File.WriteAllText(Path.Combine(cfg, "inbox-agent-path"), agent);
+            var route = LocalRoute.Load(Path.Combine(cfg, "sessions-client.json"), Sender);
+            using var client = LedgerReadClient.ForCoordination(new("http://127.0.0.1:1", new string('t', 32)));
+            var tools = new AskTools(client, route);
+            var messages = new ThreadMessageTools(client, route);
+            Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", Sender)));
+            File.WriteAllText(agent, "{}");
+            Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", Sender)));
+            File.WriteAllText(agent, JsonSerializer.Serialize(new { StateDirectory = state }));
+            route.RequireDistinctInbox(("claude", Sender));
+            var job = Directory.CreateDirectory(Path.Combine(ClaudeAppJobs.Root(state), "job", "turn")).FullName;
+            File.WriteAllText(Path.Combine(job, ClaudeAppJobs.JobFile), "{}");
+            Assert.True(ClaudeAppJobs.TryClaim(job, Sender));
+            void Refused(Action action) => Assert.Contains("shared-claude-job-inbox",
+                Assert.Throws<ModelContextProtocol.McpException>(action).Message);
+            Refused(() => tools.Wake("wake", afterMinutes: 1, sessionId: Sender, sessionProvider: "claude"));
+            Refused(() => tools.Wake("wake", ci: "example/sample#1", sessionId: Recipient, sessionProvider: "codex"));
+            Refused(() => messages.Send("self", "sample", "machine", "claude", Sender, "test", "queue", true, Recipient, "claude"));
+            Refused(() => messages.Reply("reply", "original", "test", "queue", true, Recipient, "codex"));
+            Refused(() => tools.WatchPullRequest("watch", "sample", "example/sample", 1, sessionId: Recipient, sessionProvider: "codex"));
+            LocalRoute.Load(Path.Combine(cfg, "sessions-client.json"), Recipient).RequireDistinctInbox(("claude", Recipient));
+            var anonymous = LocalRoute.Load(Path.Combine(cfg, "sessions-client.json"), null, claudeCode: true);
+            Refused(() => anonymous.RequireDistinctInbox(("claude", Recipient)));
+            Refused(() => anonymous.RequireDistinctInbox(("codex", Recipient)));
+            LocalRoute.Load(Path.Combine(cfg, "sessions-client.json"), null).RequireDistinctInbox(("codex", Recipient));
+            File.WriteAllText(Path.Combine(job, ClaudeAppJobs.AnswerFile), ClaudeAppJobs.Stopped);
+            anonymous.RequireDistinctInbox(("codex", Recipient));
+            route.RequireDistinctInbox(("claude", Sender));
+        } finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void SharedClaudeInboxHoldsFollowUpsUntilAllClaimedJobsReturn() {
         var root = LedgerTestPaths.NewDirectory("shared-inbox");
         var session = Guid.NewGuid().ToString("D");

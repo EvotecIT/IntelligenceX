@@ -281,6 +281,7 @@ public sealed class AskTools(LedgerReadClient client, LocalRoute? localRoute = n
         "A ci wake that waits past the policy's expiry " +
         "(72 hours by default) arrives saying it expired. Reuse the same id when retrying after an error. A Claude wake stays due " +
         "while its session is closed. An enrolled running Claude Code session can pick it up through its native hook. " +
+        "A Claude app job shares its host inbox. Return follow-ups with the job result while it runs. " +
         "sessionId and the optional sessionAddress are as for ask.")]
     public Task<CoordinationWake> Wake(string prompt, string? ci = null, double? afterMinutes = null, string? id = null,
         string? sessionId = null, string? sessionProvider = null, string? sessionAddress = null, CancellationToken token = default) {

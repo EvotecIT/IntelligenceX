@@ -27,6 +27,46 @@ public sealed class CodexCliTests {
     [InlineData("OpenAI.Codex")]
     public void OnlyTheCodexAppPackageCounts(string fullName) => Assert.Null(CodexCli.PackageVersion(fullName));
 
+    [Theory]
+    [InlineData("unix://relative/socket")]
+    [InlineData("unix:/missing-slash")]
+    [InlineData(@"unix://\/host/share/socket")]
+    [InlineData(@"unix:///\host/share/socket")]
+    [InlineData("unix://")]
+    [InlineData("unix:////host/share/socket")]
+    [InlineData("unix:///tmp/test?auth=value")]
+    [InlineData("ws://127.0.0.1:7777")]
+    public void InvalidServerAddressesCannotSelectPrivateFallback(string address) =>
+        Assert.Throws<IOException>(() => CodexAppServer.RequiredSocket(address));
+
+    [Fact]
+    public async Task HandshakeTimeoutIsRetryableAndCallerCancellationIsPreserved() {
+        using var stream = new TimedOutProxy();
+        await Assert.ThrowsAsync<TimeoutException>(() => CodexAppServer.HandshakeAsync(stream, default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CodexAppServer.HandshakeAsync(stream, new CancellationToken(true)));
+    }
+
+    private sealed class TimedOutProxy : MemoryStream {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromCanceled<int>(new CancellationToken(true));
+    }
+
+    [Fact]
+    public async Task RequiredServerNeverFallsBackWhenOffline() {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "app server.sock");
+        Assert.Null(CodexAppServer.RequiredSocket(null));
+        Assert.Null(CodexAppServer.RequiredSocket(path));
+        var address = "unix://" + path;
+        Assert.Equal(path, CodexAppServer.RequiredSocket(address));
+        Assert.Equal(new[] { "queue", "--thread", "id", "--message", "text", "--resume", "--remote", address },
+            CodexRunner.QueueArguments("id", "text", true, CodexAppServer.RequiredSocket(address)));
+        Assert.DoesNotContain("--remote", CodexRunner.QueueArguments("id", "text", true, null));
+        await Assert.ThrowsAsync<IOException>(() => CodexAppServer.OpenAsync("absent-executable", address, default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CodexAppServer.OpenAsync("absent-executable", address, new CancellationToken(true)));
+    }
+
     [Fact]
     public void AControlSocketThatDidNotAnswerIsSkippedUntilItChanges() {
         var directory = Path.Combine(Path.GetTempPath(), "ix-ledger-tests", Guid.NewGuid().ToString("N"));

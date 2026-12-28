@@ -17,14 +17,32 @@ public sealed class LocalRoute {
     private (DateTime Written, long Length)? _seen;
     private Store? _store;
 
-    private LocalRoute(string? file) => _file = file;
+    private readonly string? _nativeClaudeSession;
+
+    private readonly bool _unidentifiedClaude;
+
+    private LocalRoute(string? file, string? nativeClaudeSession = null, bool claudeCode = false) {
+        _file = file;
+        _nativeClaudeSession = nativeClaudeSession?.Trim();
+        _unidentifiedClaude = claudeCode && string.IsNullOrEmpty(_nativeClaudeSession);
+    }
+
+    private static string? OptionalFile(string path) {
+        try { return File.ReadAllText(path); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
 
     /// <summary>The local store's client and machine.</summary>
     internal sealed record Store(LedgerReadClient Client, string MachineId);
 
     /// <summary>The local route for this coordination client file. The agent may not have written its file yet.</summary>
     public static LocalRoute Load(string coordinationConfig) =>
-        new(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(coordinationConfig))!, FileName));
+        Load(coordinationConfig, Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID"),
+            Environment.GetEnvironmentVariable("CLAUDECODE") is { Length: > 0 });
+
+    internal static LocalRoute Load(string coordinationConfig, string? nativeClaudeSession, bool claudeCode = false) =>
+        new(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(coordinationConfig))!, FileName), nativeClaudeSession, claudeCode);
 
     internal static LocalRoute For(LedgerReadClient client, string machineId) => new(null) { _store = new(client, machineId) };
 
@@ -36,20 +54,33 @@ public sealed class LocalRoute {
     }
 
     internal bool SharedInbox((string Provider, string SessionId) destination) {
-        if (_file is null || destination.Provider != "claude") return false;
+        // An explicit session/provider can select a return address, but cannot give a subagent an independent inbox.
+        var claimed = destination.Provider == "claude" ? destination.SessionId : null;
+        if (_file is null || (!_unidentifiedClaude && claimed is null && string.IsNullOrEmpty(_nativeClaudeSession))) return false;
         var root = Path.GetDirectoryName(Path.GetDirectoryName(_file))!;
         var config = Path.Combine(root, "agent.json");
         try {
             var pointer = Path.Combine(Path.GetDirectoryName(_file)!, "inbox-agent-path");
-            if (File.Exists(pointer)) config = File.ReadAllText(pointer).Trim();
-            var state = Path.Combine(root, "agent");
-            if (File.Exists(config)) {
-                using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(config));
-                if (settings.RootElement.TryGetProperty("stateDirectory", out var path) && path.GetString() is { Length: > 0 } custom)
-                    state = custom;
+            var customConfig = OptionalFile(pointer)?.Trim();
+            if (customConfig is not null) {
+                if (!Path.IsPathFullyQualified(customConfig)) throw new InvalidDataException("Invalid agent path.");
+                config = customConfig;
             }
-            return ClaudeAppJobs.SharesInbox(state, destination.SessionId);
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) {
+            var json = customConfig is null ? OptionalFile(config) : File.ReadAllText(config);
+            string? state = json is null ? Path.Combine(root, "agent") : null;
+            if (json is not null) {
+                using var settings = System.Text.Json.JsonDocument.Parse(json);
+                foreach (var property in settings.RootElement.EnumerateObject()) {
+                    if (!property.Name.Equals("stateDirectory", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (property.Value.GetString() is not { Length: > 0 } custom || !Path.IsPathFullyQualified(custom))
+                        throw new InvalidDataException("Invalid agent state directory.");
+                    state = custom;
+                }
+            }
+            if (state is null) throw new InvalidDataException("Missing agent state directory.");
+            return ClaudeAppJobs.SharesInbox(state, claimed, _nativeClaudeSession, _unidentifiedClaude);
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+            or InvalidOperationException or InvalidDataException or ArgumentException) {
             throw new ModelContextProtocol.McpException("Cannot verify the Claude inbox owner.", error);
         }
     }

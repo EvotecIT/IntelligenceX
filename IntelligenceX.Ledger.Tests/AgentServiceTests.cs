@@ -333,6 +333,16 @@ public sealed class AgentServiceTests {
         Assert.Equal(expectedTurn, CodexRunner.WakePickupTurn(history.RootElement, notice, sent));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnsupportedRemoteQueueFailsBeforeSubmissionForResultsAndQuestions(bool resume) {
+        const string rejected = "error: unexpected argument '--remote' found";
+        Assert.Throws<IOException>(() => CodexRunner.ClassifyQueue(2, rejected, resume, remote: true));
+        Assert.Equal(CodexRunner.QueueOutcome.Failed, CodexRunner.ClassifyQueue(1, rejected, resume, remote: true));
+        Assert.Contains("--remote", CodexRunner.QueueArguments("id", "message", resume, "/sample.sock"));
+    }
+
     [Fact]
     public void AQueuedMessageCountsAsDeliveredOnlyWhenTheDaemonResumedTheThread() {
         // Codex 0.169 (app) and 0.162 (npm) diagnostics with synthetic thread IDs.

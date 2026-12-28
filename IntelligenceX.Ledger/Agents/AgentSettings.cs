@@ -21,7 +21,7 @@ public sealed record AgentSettings {
     /// <summary>Capabilities this host attests, matching the machine's policy entry.</summary>
     public required string[] Capabilities { get; init; }
     public string CodexExecutable { get; init; } = "codex";
-    /// <summary>The Codex app's control socket. Null uses CODEX_HOME or ~/.codex.</summary>
+    /// <summary>A socket path to try, or unix:// plus an absolute path to require a shared server. Null uses the default.</summary>
     public string? CodexControlSocket { get; init; }
     /// <summary>Accepted from existing agent.json files and ignored: the inbox is the only delivery to Claude.</summary>
     public bool ClaudeInboxFirst { get; init; }

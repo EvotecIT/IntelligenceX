@@ -195,13 +195,17 @@ public static class ClaudeAppJobs {
     }
 
     /// <summary>A background job shares its hosting chat's MCP identity until it returns an answer.</summary>
-    public static bool SharesInbox(string stateDirectory, string session) {
+    public static bool SharesInbox(string stateDirectory, string session) => SharesInbox(stateDirectory, session, null);
+
+    /// <summary>Check both the supplied address and the native host in one pass over current claims.</summary>
+    public static bool SharesInbox(string stateDirectory, string? session, string? nativeSession, bool unidentifiedClaude = false) {
         foreach (var job in Jobs(stateDirectory)) {
-            if (!File.Exists(Path.Combine(job, JobFile))) continue;
             string owner;
             try { owner = File.ReadAllText(Path.Combine(job, ClaimFile)).Trim(); }
             catch (FileNotFoundException) { continue; }
-            if (!string.Equals(owner, session, StringComparison.OrdinalIgnoreCase)) continue;
+            // With a Claude launcher but no trusted session ID, any current job might share this inbox.
+            if (owner.Length == 0 || !unidentifiedClaude && !StringComparer.OrdinalIgnoreCase.Equals(owner, session) &&
+                !StringComparer.OrdinalIgnoreCase.Equals(owner, nativeSession)) continue;
             var answerFile = Path.Combine(job, AnswerFile);
             if (!File.Exists(answerFile)) return true;
             var answer = File.ReadAllText(answerFile);
@@ -240,8 +244,13 @@ public static class ClaudeAppJobs {
         return kind != JsonValueKind.Array || schema["items"] is not JsonObject items || value.EnumerateArray().All(item => Matches(item, items));
     }
 
-    private static IEnumerable<string> Jobs(string stateDirectory) => !Directory.Exists(Root(stateDirectory)) ? [] :
-        Directory.EnumerateDirectories(Root(stateDirectory)).SelectMany(job => Directory.EnumerateDirectories(job));
+    private static IEnumerable<string> Jobs(string stateDirectory) {
+        // Only a missing directory means there are no jobs. Directory.Exists also hides access failures.
+        string[] jobs;
+        try { jobs = Directory.GetDirectories(Root(stateDirectory)); }
+        catch (DirectoryNotFoundException) { return []; }
+        return jobs.SelectMany(job => Directory.EnumerateDirectories(job));
+    }
 
     /// <summary>The jobs this chat runs that the agent wants stopped. Asked again when the chat didn't confirm it.</summary>
     private static string[] ToStop(string stateDirectory, string session, DateTimeOffset now) =>

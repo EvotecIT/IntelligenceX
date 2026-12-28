@@ -71,7 +71,8 @@ public static class AgentHost {
         try {
             await using var server = await CodexAppServer.OpenAsync(CodexCli.Resolve(settings.CodexExecutable), settings.CodexControlSocket, timeout.Token);
             var threads = await server.CallAsync("thread/list", new System.Text.Json.Nodes.JsonObject { ["limit"] = 1 }, TimeSpan.FromSeconds(20), timeout.Token);
-            codex = new { available = true, live = server.Live, listed = threads.TryGetProperty("data", out var data) ? data.GetArrayLength() : -1 };
+            codex = new { available = true, live = server.Live, transport = server.Live ? "shared-socket" : "private-stdio",
+                listed = threads.TryGetProperty("data", out var data) ? data.GetArrayLength() : -1 };
         } catch (Exception error) {
             codex = new { available = false, error = error.GetType().Name + ": " + error.Message };
         }
