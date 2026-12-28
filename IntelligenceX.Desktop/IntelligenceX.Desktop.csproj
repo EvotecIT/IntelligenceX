@@ -35,6 +35,10 @@
     <ProjectReference Include="..\IntelligenceX.Chat\IntelligenceX.Chat.Client\IntelligenceX.Chat.Client.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Windows shows it on notifications and reads it from a file. -->
+    <Content Include="Assets\intelligencex.ico" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="IntelligenceX.Desktop.Tests" />
   </ItemGroup>
 </Project>

@@ -62,7 +62,7 @@ public sealed class PreferencesTests : IDisposable {
         // A folder in the file's place can't be written over.
         Directory.CreateDirectory(_paths.Settings);
         var told = 0;
-        preferences.NotSaved += _ => told++;
+        preferences.Failed += (_, _) => told++;
         preferences.Change(settings => settings with { ShowNotch = false });
         Assert.Equal((1, false), (told, preferences.Value.ShowNotch));
     }

@@ -28,6 +28,10 @@ internal sealed record StartOptions(DeskPaths Paths, string? Sample = null, Them
 internal sealed partial class App : Application {
     public static StartOptions Options { get; set; } = new(DeskPaths.Default());
 
+    /// <summary>This copy's place as the only one with its data folder.</summary>
+    public static SingleInstance? Only { get; set; }
+
+    private readonly Notifications _system = new("Evotec.IntelligenceX.Desktop", "IntelligenceX", Path.Combine(AppContext.BaseDirectory, "Assets", "intelligencex.ico") is var icon && File.Exists(icon) ? icon : null);
     private Preferences _preferences = null!;
     private DeskViewModel _desk = null!;
     private DeskHub? _hub;
@@ -58,7 +62,7 @@ internal sealed partial class App : Application {
         }
         _preferences = new(Options.Paths);
         _preferences.Changed += (before, after) => _ = FollowAsync(before, after);
-        _preferences.NotSaved += reason => _window?.Notices.Show(new Notice("Your settings could not be saved") { Text = reason, Tone = Tone.Danger, Key = "settings" });
+        _preferences.Failed += (what, why) => _window?.Notices.Show(new Notice(what) { Text = why, Tone = Tone.Danger, Key = what });
         (Look.Mode, Look.Density) = (Options.Theme ?? Settings.Theme, Settings.Size);
         _chat = CreateChat();
         _desk = new DeskViewModel(Settings, (need, answer) => _hub?.AnswerAsync(need, answer) ?? Task.FromResult(false), OpenLink) { Chat = _chat, Preferences = _preferences };
@@ -75,6 +79,7 @@ internal sealed partial class App : Application {
         _clock = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => _hub?.Refresh());
         _clock.Start();
         if (!Options.Background) ShowWindow();
+        if (Only is { } only) only.Asked += (_, _) => Dispatcher.UIThread.Post(ShowWindow);
     }
 
     private IReadOnlyList<IDeskSource> Sources() => Options.Sample is { } day && Reports
@@ -125,6 +130,8 @@ internal sealed partial class App : Application {
         var uses = !now.Off.SequenceEqual(before.Off);
         if (now.Theme != before.Theme) Look.Mode = now.Theme;
         if (now.Size != before.Size) Look.Density = now.Size;
+        // Shows at once what they look like, and whether the system lets them through.
+        if (now.Notify && !before.Notify) Send("Notifications are on", "IX tells you here when something needs you.", ShowWindow);
         _desk.Apply(now);
         if (uses || now.Edge != before.Edge || now.Style != before.Style) _notch?.Apply(now);
         ShowNotch();
@@ -174,6 +181,21 @@ internal sealed partial class App : Application {
         _window.Show();
         if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
         _window.Activate();
+    }
+
+    /// <summary>
+    /// Tells the person something, and is the only place that does: in the corner of the window when that is in front, otherwise as a
+    /// system notification unless those are off. A click opens the window and then runs <paramref name="open"/>.
+    /// </summary>
+    public void Tell(string title, string text, Action? open = null) {
+        if (_window is { IsActive: true } window) window.Notices.Show(open is null ? new Notice(title) { Text = text } : new Notice(title) { Text = text, Action = "Show", Run = open });
+        else if (Settings.Notify) Send(title, text, () => { ShowWindow(); open?.Invoke(); });
+    }
+
+    private void Send(string title, string text, Action clicked) {
+        if (_system.Show(title, text, () => Dispatcher.UIThread.Post(clicked))) return;
+        DeskLog.Write("Notification not shown: " + _system.Problem?.Message);
+        _window?.Notices.Show(new Notice("The system did not show a notification") { Text = _system.Problem?.Message, Tone = Tone.Warning, Key = "system" });
     }
 
     private bool _saidUnreadable;

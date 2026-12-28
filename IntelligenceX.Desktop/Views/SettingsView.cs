@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Threading;
 using DesktopForgeX;
 using DesktopForgeX.Controls;
 using DesktopForgeX.Shell;
@@ -67,6 +68,13 @@ internal sealed class SettingsView : UserControl {
                 Rows = [.. UseCase.All.Select(use => SettingsRow.ForSwitch(use.Name, now.Uses(use), on => Change(old => old.With(use, on)), use.About))]
             },
             _chat,
+            new SettingsSection("In the background") {
+                Description = "IX keeps running when you close the window. Quit it from the tray icon.",
+                Rows = [
+                    .. LoginItem.IsSupported ? [SettingsRow.ForSwitch("Start when I sign in", preferences.StartsAtSignIn, on => { if (!preferences.StartAtSignIn(on)) Dispatcher.UIThread.Post(Fill); }, "Starts without the window. The tray icon and the notch show as usual.")] : Array.Empty<Control>(),
+                    SettingsRow.ForSwitch("Notifications", now.Notify, on => Change(old => old with { Notify = on }), "Tells you through the system when something needs you and the window isn't in front.")
+                ]
+            },
             new SettingsSection("Notch") {
                 Description = "A small strip at the edge of the screen that says what waits for you.",
                 Rows = [SettingsRow.ForSwitch("Show the notch", now.ShowNotch, on => { Allow(on); Change(old => old with { ShowNotch = on }); }, "It needs a use that reports something, such as coding agents."), edge, style]

@@ -148,6 +148,21 @@ public sealed class MainWindowTests : IDisposable {
         return Task.CompletedTask;
     });
 
+    [Fact]
+    public Task Notifications_can_be_switched_off_and_on() => On((window, _, preferences) => {
+        var told = new List<bool>();
+        preferences.Changed += (_, now) => told.Add(now.Notify);
+        window.OpenSettings();
+        Dispatcher.UIThread.RunJobs();
+        foreach (var on in new[] { false, true }) {
+            Row<ToggleSwitch>(window, "Notifications").IsChecked = on;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(on, Row<ToggleSwitch>(window, "Notifications").IsChecked);
+        }
+        Assert.Equal([false, true], told);
+        return Task.CompletedTask;
+    });
+
     /// <summary>Puts a chat into the list and opens it, as asking a question does.</summary>
     private static void Asked(ChatDesk desk, string question) {
         var chat = new Conversation();
