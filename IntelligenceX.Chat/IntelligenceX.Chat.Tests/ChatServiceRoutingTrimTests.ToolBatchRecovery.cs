@@ -356,7 +356,7 @@ public sealed partial class ChatServiceRoutingTrimTests {
 
         var taskObj = executeToolWithStatusMethod!.Invoke(
             session,
-            new object?[] { writer, "req-001", "thread-001", call, 5, string.Empty, cts.Token });
+            new object?[] { writer, "req-001", "thread-001", call, 5, string.Empty, cts.Token, null });
         var task = Assert.IsAssignableFrom<Task<ToolOutputDto>>(taskObj);
 
         cts.CancelAfter(TimeSpan.FromMilliseconds(10));
@@ -393,7 +393,7 @@ public sealed partial class ChatServiceRoutingTrimTests {
 
         var taskObj = executeToolWithStatusMethod!.Invoke(
             session,
-            new object?[] { writer, "req-002", "thread-002", call, 5, string.Empty, cts.Token });
+            new object?[] { writer, "req-002", "thread-002", call, 5, string.Empty, cts.Token, null });
         var task = Assert.IsAssignableFrom<Task<ToolOutputDto>>(taskObj);
 
         cts.CancelAfter(TimeSpan.FromMilliseconds(10));
@@ -1215,7 +1215,7 @@ public sealed partial class ChatServiceRoutingTrimTests {
 
         var taskObj = executeToolWithStatusMethod!.Invoke(
             session,
-            new object?[] { writer, "req-status-1", "thread-001", call, 5, "Check srv-01 health.", CancellationToken.None });
+            new object?[] { writer, "req-status-1", "thread-001", call, 5, "Check srv-01 health.", CancellationToken.None, null });
         var task = Assert.IsAssignableFrom<Task<ToolOutputDto>>(taskObj);
 
         var output = await task;
@@ -1293,7 +1293,7 @@ public sealed partial class ChatServiceRoutingTrimTests {
 
         var taskObj = executeToolWithStatusMethod!.Invoke(
             session,
-            new object?[] { writer, "req-status-2", "thread-001", call, 5, "Check srv-01 health.", CancellationToken.None });
+            new object?[] { writer, "req-status-2", "thread-001", call, 5, "Check srv-01 health.", CancellationToken.None, null });
         var task = Assert.IsAssignableFrom<Task<ToolOutputDto>>(taskObj);
 
         var output = await task;

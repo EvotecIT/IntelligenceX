@@ -19,7 +19,25 @@ internal sealed partial class ChatDesk {
     private void Say(string notice) { _notice = notice; Notify(); }
 
     /// <summary>Sends what the person agreed to. Only the tools the action names are on, and only for this one answer.</summary>
-    public Task RunAsync(ChatAction action) => IsRunning || !IsReady || !action.CanRun ? Task.CompletedTask : SendAsync(Current ?? new(), action.Title, action.Reply, action.Changes ? action.Tools : null, approval: true);
+    public Task RunAsync(ChatAction action) {
+        if (IsRunning || !IsReady) return Task.CompletedTask;
+        action = action.With(ChangeTools());
+        if (!action.CanRun) { Refresh(); return Task.CompletedTask; }
+        return SendAsync(Current ?? new(), action.Title, action.Reply, action.Changes ? action.Usable : null, approval: true);
+    }
+
+    /// <summary>The tools that can change something right now, or null while the service hasn't said which it has.</summary>
+    private string[]? ChangeTools() {
+        if (!TakesTools(Selected())) return [];
+        var hidden = Hidden();
+        return _runtime.ToolDefinitions?.Where(tool => tool.IsWriteCapable && !hidden.Contains(tool.PackId ?? "", StringComparer.OrdinalIgnoreCase)).Select(tool => tool.Name).ToArray();
+    }
+
+    /// <summary>A stored action can name a tool that has gone since, so its button follows the tools there are now.</summary>
+    private void CheckActions() {
+        if (!IsReady || ChangeTools() is not { } tools) return;
+        foreach (var chat in Chats) if (chat.Waits) chat.Turns[^1].CheckActions(tools);
+    }
 
     public void Dismiss(ChatTurn turn) {
         turn.ClearActions();
@@ -73,6 +91,12 @@ internal sealed partial class ChatDesk {
         _ = SaveAsync(chat);
     }
 
+    /// <summary>Whether asking this question again tells the provider in use nothing new. Otherwise the person has to say so first.</summary>
+    public bool Knows(ChatTurn turn) => Choice?.MaySee(turn.Source) == true;
+
+    /// <summary>What the button that asks again says. It names the provider when that one doesn't have the whole chat.</summary>
+    public string AskAgain => HasUnseen ? "Ask " + Provider : "Ask again";
+
     /// <summary>
     /// Asks a question again, changed or not. It and everything after it make room for the new answer, and come back when there is none.
     /// </summary>
@@ -80,6 +104,8 @@ internal sealed partial class ChatDesk {
         question = question.Trim();
         if (question.Length == 0 || !CanResend || turn.IsApproval || Current is not { } chat || !chat.Turns.Contains(turn)) return;
         _notice = "";
+        // The file keeps the old answers until there is a new one, whatever else is saved meanwhile.
+        chat.KeepStored();
         var (thread, cut) = (chat.ThreadId, chat.CutFrom(turn));
         // The service remembers the old answer in its thread, so this starts another one with the turns that are left.
         chat.ThreadId = null;
@@ -100,14 +126,14 @@ internal sealed partial class ChatDesk {
         if (IsStart && approval) Current = chat;
         using var stop = _stop = new CancellationTokenSource();
         Refresh();
-        // The file keeps the old answer until there is a new one.
-        var saving = cut is null ? SaveAsync(chat) : Task.CompletedTask;
+        var saving = SaveAsync(chat);
         var id = "desktop-" + Guid.NewGuid().ToString("N");
         try {
             await _runtime.EnsureRequestMetadataAsync(stop.Token);
             // Without the list there is no way to tell which tools can change something, so nothing is sent.
             var tools = _runtime.ToolDefinitions ?? throw new InvalidOperationException("The chat service didn't say which tools it has.");
-            var hidden = Hidden();
+            // A model without tools gets no packs at all, so the service doesn't tell it about tools it could ask for either.
+            var hidden = TakesTools(Selected()) ? Hidden() : [.. Hidden().Union(Packs.Select(pack => pack.Id), StringComparer.OrdinalIgnoreCase)];
             var changing = tools.Where(tool => tool.IsWriteCapable).Select(tool => tool.Name).ToArray();
             var held = !TakesTools(Selected()) ? ToolNames() : changing.Where(tool => agreed?.Any(one => string.Equals(one.Name, tool, StringComparison.OrdinalIgnoreCase)) != true).ToArray();
             var names = tools.GroupBy(tool => tool.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(group => group.Key, group => group.First().DisplayName ?? group.Key, StringComparer.OrdinalIgnoreCase);
@@ -120,18 +146,18 @@ internal sealed partial class ChatDesk {
             };
             ValueTask Update(ChatTurnUpdate update, CancellationToken _) { _ui(() => turn.Apply(update, Name)); return ValueTask.CompletedTask; }
             ChatTurnRunResult result;
+            stop.Token.ThrowIfCancellationRequested();
             sent = true;
-            try { result = await _runtime.RunTurnAsync(request, Update, stop.Token); }
+            try { result = await RunAsync(request, Update, stop.Token); }
             catch (Exception error) when (!stop.IsCancellationRequested && chat.ThreadId is not null && ChatThreadRecoveryHeuristics.IsMissingTransportThreadError(error)) {
                 chat.ThreadId = null;
                 turn.Restart();
-                result = await _runtime.RunTurnAsync(request with { ThreadId = null }, Update, stop.Token);
+                result = await RunAsync(request with { ThreadId = null }, Update, stop.Token);
             }
             if (!string.IsNullOrWhiteSpace(result.Response.ThreadId)) chat.ThreadId = result.Response.ThreadId;
             turn.Finish(result.Response, Name, changing);
-        } catch (OperationCanceledException) when (stop.IsCancellationRequested) {
-            // The service works on one answer at a time, so the next question has to wait until this one has ended there.
-            if (sent) await CancelAsync(id);
+        } catch (Exception error) when (stop.IsCancellationRequested && error is not OutOfMemoryException) {
+            if (error is not (OperationCanceledException or ChatServiceRequestException { Code: "chat_canceled" })) DeskLog.Write("Answer failed while it was being stopped: " + error);
             turn.End(AnswerState.Stopped);
         } catch (ChatServiceRequestException error) when (error.Code == "not_authenticated") {
             turn.End(AnswerState.Failed, "You need to sign in first.");
@@ -141,15 +167,16 @@ internal sealed partial class ChatDesk {
             turn.End(AnswerState.Failed, await ExplainAsync(error, error.Message));
         }
         if (!sent) turn.OfferAgain(offered);
-        if (turn.State is not AnswerState.Done) {
-            chat.IsHeld = chat.HasWaiting;
-            if (cut is not null && !turn.HasAnswer) {
-                chat.CutFrom(turn);
-                foreach (var old in cut) chat.Turns.Add(old);
-                chat.ThreadId = thread;
-                _notice = turn.State is AnswerState.Stopped ? "Stopped before there was a new answer, so the earlier one is back." : "There is no new answer, so the earlier one is back. " + turn.Error;
-            }
+        if (turn.State is not AnswerState.Done && cut is not null && !turn.HasAnswer) {
+            chat.CutFrom(turn);
+            foreach (var old in cut) chat.Turns.Add(old);
+            chat.ShowLatest();
+            chat.ThreadId = thread;
+            _notice = turn.State is AnswerState.Stopped ? "Stopped before there was a new answer, so the earlier one is back." : "There is no new answer, so the earlier one is back. " + turn.Error;
         }
+        // What waits in any chat now needs a click, also when the answer was complete just before the stop reached it.
+        if (turn.State is not AnswerState.Done || stop.IsCancellationRequested) HoldWaiting();
+        chat.KeepStored(false);
         chat.Changed();
         // In the queue before the chat can be deleted, so a deleted chat is not written again.
         var last = SaveAsync(chat);
@@ -158,7 +185,25 @@ internal sealed partial class ChatDesk {
         await Task.WhenAll(saving, last, SendNextAsync());
     }
 
-    private async Task SaveAsync(Conversation chat) { var saved = await _store.SaveAsync(chat.Save()); _ui(() => chat.Saved(saved)); }
+    private async Task SaveAsync(Conversation chat) { var saved = await _store.SaveAsync(chat.ToStore()); _ui(() => chat.Saved(saved)); }
+
+    /// <summary>
+    /// Runs one question to its real end. Stopping only asks the service to stop, and a tool may still be at work after that,
+    /// so this goes on until the service has said how the answer ended or is gone.
+    /// </summary>
+    private async Task<ChatTurnRunResult> RunAsync(ChatRequest request, Func<ChatTurnUpdate, CancellationToken, ValueTask> update, CancellationToken stop) {
+        stop.ThrowIfCancellationRequested();
+        var run = _runtime.RunTurnAsync(request, update, CancellationToken.None);
+        var stopped = new TaskCompletionSource();
+        using var watch = stop.Register(() => stopped.TrySetResult());
+        await Task.WhenAny(run, stopped.Task);
+        // Asked again until it works, because the first one can be there before the question is.
+        while (!run.IsCompleted) {
+            await Task.WhenAny(run, CancelAsync(request.RequestId!));
+            await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(1), CancellationToken.None));
+        }
+        return await run;
+    }
 
     private async Task CancelAsync(string id) {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));

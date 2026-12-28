@@ -13,8 +13,8 @@ public sealed partial class ChatServiceRoutingTrimTests {
         var session = ChatServiceTestSessionFactory.CreateIsolatedSession();
         var draft = envelope + "id: act_sync\ntitle: Replicate now\nrequest: Pull changes on DC04.\nmutating: true\ntools: ad_reset\nreply: /act act_sync";
 
-        RememberPendingActionsMethod.Invoke(session, new object?[] { "thread-001", draft });
-        var expanded = Assert.IsType<string>(ExpandContinuationUserRequestMethod.Invoke(session, new object?[] { "thread-001", "/act act_sync" }));
+        session.RememberPendingActionsForTesting("thread-001", draft);
+        var expanded = session.ExpandContinuationUserRequestForTesting("thread-001", "/act act_sync");
 
         using var doc = JsonDocument.Parse(expanded);
         var selection = doc.RootElement.GetProperty("ix_action_selection");

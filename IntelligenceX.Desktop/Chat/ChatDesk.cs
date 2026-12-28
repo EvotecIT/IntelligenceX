@@ -31,7 +31,8 @@ internal sealed partial class ChatDesk : Bindable {
     private readonly ChatSurroundings _around;
     private IReadOnlyList<ModelInfoDto> _models = [];
     private CancellationTokenSource? _connect;
-    private Task? _signingIn;
+    private Task? _signingIn, _keying;
+    private CancellationTokenSource? _keyStop;
     private int _switch;
     private bool _check, _picking, _denied;
     private Uri? _codePage;
@@ -195,6 +196,7 @@ internal sealed partial class ChatDesk : Bindable {
         }).ToArray();
         Models = _models.Select(model => new ModelRow(NameOf(model), TakesTools(model) ? "" : "Can't use tools", model == Selected(), new Command(() => PickModel(model)))).ToArray();
         Efforts = ReadEfforts();
+        CheckActions();
         Arrange();
         Setup.Fill();
         Notify();
@@ -225,37 +227,48 @@ internal sealed partial class ChatDesk : Bindable {
         var mine = ++_switch;
         StopTurn();
         _connect?.Cancel();
-        foreach (var busy in new[] { _signingIn, _connecting }) if (busy is not null) await busy;
+        // A key that is on its way belongs to the server before this one, so it can't arrive after the switch.
+        _keyStop?.Cancel();
+        foreach (var busy in new[] { _signingIn, _connecting, _keying }) if (busy is not null) await busy;
         if (mine != _switch) return;
         Keep(choice);
         (_models, _check, _picking, Current) = ([], true, false, null);
         Link(ChatLink.Connecting);
         try {
             await _runtime.RestartAsync(CancellationToken.None);
-            if (key is not null && mine == _switch) await SaveKeyAsync(choice, key);
-        } catch (Exception error) when (error is not OutOfMemoryException) { await FailAsync(error); return; }
+            if (key is not null && mine == _switch && !await SaveKeyAsync(key) && mine == _switch)
+                throw new InvalidOperationException("The chat service didn't confirm the key, so nothing was asked. Type it again, or remove it with Forget the key.");
+        } catch (Exception error) when (error is not OutOfMemoryException) { if (mine == _switch) await FailAsync(error); return; }
         if (mine != _switch) return;
         _link = ChatLink.Off;
         await ConnectAsync();
     }
 
-    private async Task SaveKeyAsync(ChatChoice choice, string key) {
-        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
-        try { await _runtime.SaveKeyAsync(key, limit.Token); }
-        catch (Exception error) when (error is not OutOfMemoryException) {
-            DeskLog.Write("Key not saved: " + error.Message);
-            Keep(choice with { HasKey = false });
-            throw new InvalidOperationException("The key couldn't be saved, so it wasn't used. Type it again to try once more.");
+    /// <summary>
+    /// Saves or removes the key of the server in use. False means the service didn't confirm it. The key may be there all the same,
+    /// so the server stays marked as having one and the person can still remove it.
+    /// </summary>
+    private async Task<bool> SaveKeyAsync(string? key) {
+        using var limit = _keyStop = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var saving = Save();
+        _keying = saving;
+        return await saving;
+
+        async Task<bool> Save() {
+            try { await _runtime.SaveKeyAsync(key, limit.Token); return true; }
+            catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Key not changed: " + error.Message); return false; }
+            finally { _keyStop = null; }
         }
     }
 
     /// <summary>Removes the key of the server that is in use, and goes on without one.</summary>
     public async Task ForgetKeyAsync() {
-        if (IsRunning || Choice is not { HasKey: true } choice) return;
-        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
-        try { await _runtime.SaveKeyAsync(null, limit.Token); }
-        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Key not removed: " + error.Message); Setup.Say("The key couldn't be removed. Try again."); return; }
-        await UseAsync(choice with { HasKey = false });
+        if (IsRunning || Choice is not { HasKey: true } choice || _keying is { IsCompleted: false }) return;
+        var mine = _switch;
+        var removed = await SaveKeyAsync(null);
+        // Another provider was picked meanwhile, and that one stays.
+        if (mine != _switch) return;
+        if (removed) await UseAsync(choice with { HasKey = false }); else Setup.Say("The key couldn't be removed. Try again.");
     }
 
     /// <summary>Reads the stored chats once, at start.</summary>

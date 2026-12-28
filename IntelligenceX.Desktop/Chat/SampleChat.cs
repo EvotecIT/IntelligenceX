@@ -55,10 +55,13 @@ internal sealed class SampleChat(bool signedIn = true, string? code = null, bool
         new() { Id = "sample", Model = "sample model", DisplayName = "Sample model", IsDefault = true, DefaultReasoningEffort = "medium", SupportedReasoningEfforts = [new() { ReasoningEffort = "low" }, new() { ReasoningEffort = "medium" }, new() { ReasoningEffort = "high" }] }, new() { Id = "small", Model = "small sample", DisplayName = "Small sample", Capabilities = ["vision"] }]);
     public Task SaveKeyAsync(string? key, CancellationToken cancellationToken) => Task.CompletedTask;
     public Task RestartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task CancelTurnAsync(string requestId, CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task CancelTurnAsync(string requestId, CancellationToken cancellationToken) { _turn?.Cancel(); return Task.CompletedTask; }
+    private CancellationTokenSource? _turn;
 
     public async Task<ChatTurnRunResult> RunTurnAsync(ChatRequest request, Func<ChatTurnUpdate, CancellationToken, ValueTask>? onUpdate, CancellationToken cancellationToken) {
         if (expires && request.EarlierTurns is not null) { signedIn = false; throw new ChatServiceRequestException("The sign-in has expired.", "not_authenticated"); }
+        using var turn = _turn = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cancellationToken = turn.Token;
         ToolCallDto[] calls = [new() { CallId = "1", Name = "ad_replication_summary", ArgumentsJson = "{}" }, new() { CallId = "2", Name = "eventlog_live_query", ArgumentsJson = "{}" }];
         async Task Say(ChatServiceMessage message, int wait) { if (onUpdate is null) return; await onUpdate(ChatTurnUpdate.FromMessage(message)!, cancellationToken); await Task.Delay(wait, cancellationToken); }
         foreach (var call in calls) {
@@ -67,6 +70,7 @@ internal sealed class SampleChat(bool signedIn = true, string? code = null, bool
             await Say(Status(ChatStatusCodes.ToolCompleted), 200);
         }
         foreach (var part in Text.Chunk(24)) await Say(new ChatDeltaMessage { Kind = ChatServiceMessageKind.Event, RequestId = request.RequestId, ThreadId = "sample", Text = new(part) }, 30);
+        _turn = null;
         return new(Result(request.RequestId, calls), null);
     }
 

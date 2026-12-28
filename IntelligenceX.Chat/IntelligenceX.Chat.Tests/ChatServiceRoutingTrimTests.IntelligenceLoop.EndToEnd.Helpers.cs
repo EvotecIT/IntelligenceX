@@ -14,6 +14,7 @@ using IntelligenceX.Chat.Service;
 using IntelligenceX.Json;
 using IntelligenceX.OpenAI;
 using IntelligenceX.Tools;
+using IntelligenceX.Tools.Common;
 using Xunit;
 
 namespace IntelligenceX.Chat.Tests;
@@ -242,10 +243,12 @@ public sealed partial class ChatServiceRoutingTrimTests {
     private sealed class RoundTripStubTool : ITool {
         private readonly Func<JsonObject?, CancellationToken, Task<string>> _invoke;
 
-        public RoundTripStubTool(string name, Func<JsonObject?, CancellationToken, Task<string>> invoke) {
+        public RoundTripStubTool(string name, Func<JsonObject?, CancellationToken, Task<string>> invoke, bool changes = false) {
             Definition = new ToolDefinition(
                 name,
                 description: "roundtrip stub",
+                parameters: changes ? ToolSchema.Object().WithWriteGovernanceDefaults() : null,
+                writeGovernance: changes ? new ToolWriteGovernanceContract { IsWriteCapable = true } : null,
                 routing: BuildRoutingContract(name));
             _invoke = invoke ?? throw new ArgumentNullException(nameof(invoke));
         }

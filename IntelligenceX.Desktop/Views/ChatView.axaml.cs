@@ -16,7 +16,8 @@ internal sealed partial class ChatView : UserControl {
     private ChatDesk? _chat;
     private Conversation? _shown;
     private bool _atEnd = true;
-    private double? _toEnd;
+    /// <summary>The turn someone reads near and how far below its top, while earlier turns come in above it.</summary>
+    private (Control Turn, double Below)? _reading;
 
     /// <summary>Opens a link from an answer.</summary>
     public ICommand Links { get; }
@@ -56,7 +57,7 @@ internal sealed partial class ChatView : UserControl {
         Cards.Margin = _chat.IsOpen ? new(40, 0, 40, 12) : new(40, 0, 40, 24);
         if (_shown == _chat.Current) return;
         _shown = _chat.Current;
-        (_atEnd, _toEnd) = (true, null);
+        (_atEnd, _reading) = (true, null);
         Latest.IsVisible = false;
         Dispatcher.UIThread.Post(() => { Scroll.ScrollToEnd(); Question.Focus(); }, DispatcherPriority.Loaded);
     }
@@ -66,28 +67,31 @@ internal sealed partial class ChatView : UserControl {
         if (change.ExtentDelta.Y != 0) {
             if (_atEnd) Scroll.ScrollToEnd();
             // What came in above pushes the text down, so the place someone reads at moves along with it.
-            else if (_toEnd is { } distance) Scroll.Offset = Scroll.Offset.WithY(Scroll.Extent.Height - distance);
+            else if (_reading is { } place && TopOf(place.Turn) is { } top) Scroll.Offset = Scroll.Offset.WithY(top + place.Below);
         } else if (change.OffsetDelta.Y != 0) {
             _atEnd = Scroll.Offset.Y >= Scroll.ScrollBarMaximum.Y - 24;
-            if (!_atEnd && _toEnd is null && change.OffsetDelta.Y < 0 && Scroll.Offset.Y < 300) ShowEarlier();
+            if (!_atEnd && _reading is null && change.OffsetDelta.Y < 0 && Scroll.Offset.Y < 300) ShowEarlier();
         }
         Latest.IsVisible = !_atEnd && _chat is { IsOpen: true };
     }
 
     private void ShowEarlier() {
-        if (_chat?.Current is not { HasEarlier: true } chat || _toEnd is not null) return;
+        if (_chat?.Current is not { HasEarlier: true } chat || _reading is not null || Turns.ContainerFromIndex(0) is not { } first || TopOf(first) is not { } top) return;
         _atEnd = false;
-        _toEnd = Scroll.Extent.Height - Scroll.Offset.Y;
+        _reading = (first, Scroll.Offset.Y - top);
         // Answers get their full height a moment after they are added.
-        DispatcherTimer.RunOnce(() => _toEnd = null, TimeSpan.FromMilliseconds(400));
+        DispatcherTimer.RunOnce(() => _reading = null, TimeSpan.FromMilliseconds(400));
         chat.ShowEarlier();
     }
+
+    /// <summary>Where a turn begins in the whole text. Text that arrives below it doesn't change that.</summary>
+    private double? TopOf(Control turn) => Scroll.Content is Visual text ? turn.TranslatePoint(default, text)?.Y : null;
 
     private void OnEarlier(object? sender, RoutedEventArgs e) => ShowEarlier();
 
     /// <summary>Goes to the end, and lets go of the earlier turns that were brought in.</summary>
     private void ToLatest() {
-        (_atEnd, _toEnd) = (true, null);
+        (_atEnd, _reading) = (true, null);
         _chat?.Current?.ShowLatest();
         Latest.IsVisible = false;
         Dispatcher.UIThread.Post(Scroll.ScrollToEnd, DispatcherPriority.Loaded);
@@ -135,7 +139,11 @@ internal sealed partial class ChatView : UserControl {
 
     private void OnEditCancel(object? sender, RoutedEventArgs e) => TurnOf(sender)?.Edit(false);
     private void OnEditSend(object? sender, RoutedEventArgs e) { if (TurnOf(sender) is { } turn) Resend(turn, turn.Rewrite); }
-    private void OnRetry(object? sender, RoutedEventArgs e) { if (TurnOf(sender) is { } turn) Resend(turn, turn.Question); }
+    /// <summary>A provider that wasn't asked this before gets it only from the open question, where the button names it.</summary>
+    private void OnRetry(object? sender, RoutedEventArgs e) {
+        if (TurnOf(sender) is not { } turn) return;
+        if (_chat?.Knows(turn) == true) Resend(turn, turn.Question); else OnEdit(sender, e);
+    }
 
     // The box takes Enter for a new line before a normal handler sees it.
     private void OnEditLoaded(object? sender, RoutedEventArgs e) {

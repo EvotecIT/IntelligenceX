@@ -26,10 +26,22 @@ internal sealed record ChangeTool(string Name, string Label);
 /// <paramref name="Tools"/> are the only tools that agreeing turns on for that.
 /// </summary>
 internal sealed record ChatAction(string Title, string Request, string Reply, bool Changes, ChangeTool[]? Tools = null) {
-    /// <summary>A change that doesn't say which tool makes it can't be agreed to.</summary>
-    [JsonIgnore] public bool CanRun => !Changes || Tools is { Length: > 0 };
+    /// <summary>Those of <see cref="Tools"/> that are there now. All of them until that was checked.</summary>
+    [JsonIgnore] public ChangeTool[]? Usable { get => field ?? Tools; private init; }
+    /// <summary>A change that doesn't say which tool makes it, or whose tools are gone, can't be agreed to.</summary>
+    [JsonIgnore] public bool CanRun => !Changes || Usable is { Length: > 0 };
+
+    /// <summary>The same action for the tools there are now. Null means they aren't known.</summary>
+    public ChatAction With(string[]? tools) {
+        if (tools is null || Tools is not { Length: > 0 }) return this;
+        var usable = Tools.Where(tool => tools.Contains(tool.Name, StringComparer.OrdinalIgnoreCase)).ToArray();
+        return usable.SequenceEqual(Usable!) ? this : this with { Usable = usable };
+    }
+
+    private static string Names(ChangeTool[] tools) => string.Join(", ", tools.Select(tool => tool.Label == tool.Name ? tool.Name : tool.Label + " (" + tool.Name + ")"));
     [JsonIgnore] public string Effect => !Changes ? "" : CanRun
-        ? "This changes something. For this answer only, it can use " + string.Join(", ", Tools!.Select(tool => tool.Label == tool.Name ? tool.Name : tool.Label + " (" + tool.Name + ")")) + "."
+        ? "This changes something. For this answer only, it can use " + Names(Usable!) + "."
+        : Tools is { Length: > 0 } ? "This would change something with " + Names(Tools) + ", which isn't available now, so it can't run."
         : "This would change something, but it doesn't say which tool it needs, so it can't run. Ask again and have it name the tool.";
 }
 
@@ -156,6 +168,10 @@ internal sealed class ChatTurn(string question, string? source = null, bool appr
     /// <summary>The service lost its side of the conversation, so the same question is asked once more.</summary>
     public void Restart() { _text.Reset(); Answer = ""; Steps.Clear(); Notify(); }
 
+    public void CheckActions(string[] tools) {
+        for (var index = 0; index < Actions.Count; index++) if (Actions[index].With(tools) is var now && !ReferenceEquals(now, Actions[index])) Actions[index] = now;
+    }
+
     public void ClearActions() { Actions.Clear(); Notify(); }
 
     /// <summary>What the person picked was never sent, so it is offered here again.</summary>
@@ -184,6 +200,7 @@ internal sealed class Conversation : Bindable {
     public const int Step = 12;
     private bool _named;
     private string _hit = "";
+    private (SavedTurn[] Turns, string? ThreadId)? _stored;
 
     public Conversation() {
         Turns.CollectionChanged += (_, change) => {
@@ -288,6 +305,12 @@ internal sealed class Conversation : Bindable {
     public void Refresh() => Notify();
 
     public SavedChat Save() => new(Id, Title, ThreadId, AtUtc, Turns.Select(turn => turn.Save()).ToArray(), IsPinned, _named, HasWaiting ? Waiting.Select(item => item.Text).ToArray() : null);
+
+    /// <summary>While a question is asked again, the turns as they were go to the file. Only a new answer replaces them there.</summary>
+    public void KeepStored(bool keep = true) => _stored = keep ? (Turns.Select(turn => turn.Save()).ToArray(), ThreadId) : null;
+
+    /// <summary>What the file gets: this chat, with the turns that are kept when there are any.</summary>
+    public SavedChat ToStore() => _stored is { } kept ? Save() with { Turns = kept.Turns, ThreadId = kept.ThreadId } : Save();
 
     public static Conversation From(SavedChat saved) {
         var chat = new Conversation { Id = saved.Id, Title = saved.Title, ThreadId = saved.ThreadId, AtUtc = saved.AtUtc, IsPinned = saved.Pinned, _named = saved.Named };

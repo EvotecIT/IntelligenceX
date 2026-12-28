@@ -84,7 +84,7 @@ internal static class Snapshots {
     }
 
     private static SavedChat Long(string title, int turns) => new(Guid.NewGuid().ToString("N"), title, null, DateTimeOffset.UtcNow, Enumerable.Range(1, turns).Select(number =>
-        new SavedTurn(number == 1 ? title : "What about server " + number + "?", "`SRV" + number.ToString("00") + "` is up to date and doesn't need a restart.", AnswerState.Done, null, [], [], 3, nameof(ChatProvider.ChatGpt))).ToArray());
+        new SavedTurn(number == 1 ? title : "What about server " + number + "?", "`SRV" + number.ToString("00") + "` is up to date and doesn't need a restart.", AnswerState.Done, null, [], [], 3, new ChatChoice(ChatProvider.ChatGpt, Account: "one").Source)).ToArray());
 
     private static DeskViewModel Desk(string day, DeskSettings settings, ChatDesk? chat = null) {
         var now = DateTimeOffset.UtcNow;

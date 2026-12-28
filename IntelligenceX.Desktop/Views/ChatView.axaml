@@ -20,22 +20,22 @@
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="chat:ChatTurn">
             <StackPanel Classes="turn" Background="Transparent" Spacing="14">
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding !IsEditing}">
-                <StackPanel Classes="tools" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" MinWidth="60">
+              <DockPanel HorizontalSpacing="6" HorizontalAlignment="Right" IsVisible="{Binding !IsEditing}">
+                <StackPanel DockPanel.Dock="Left" Classes="tools" Orientation="Horizontal" VerticalAlignment="Center" MinWidth="60">
                   <Button Classes="quiet round tool copy" Click="OnCopyQuestion" AutomationProperties.Name="Copy question" ToolTip.Tip="Copy"><Panel><dfx:IconView Classes="before" Kind="copy" Size="15" /><dfx:IconView Classes="after" Kind="check" Size="15" /></Panel></Button>
                   <Button Classes="quiet round tool" Click="OnEdit" IsVisible="{Binding CanEdit}" IsEnabled="{Binding #Page.((chat:ChatDesk)DataContext).CanResend}" AutomationProperties.Name="Edit question" ToolTip.Tip="Edit and ask again"><dfx:IconView Kind="edit" Size="15" /></Button>
                 </StackPanel>
-                <Border Grid.Column="1" Background="{DynamicResource Dfx.AccentSubtle}" CornerRadius="16,16,4,16" Padding="16,10" MaxWidth="680">
+                <Border Background="{DynamicResource Dfx.AccentSubtle}" CornerRadius="16,16,4,16" Padding="16,10" MaxWidth="680">
                   <SelectableTextBlock Text="{Binding Question}" TextWrapping="Wrap" LineHeight="20" />
                 </Border>
-              </Grid>
+              </DockPanel>
               <Border Classes="card" Padding="4,4,12,12" CornerRadius="16" Margin="80,0,0,0" IsVisible="{Binding IsEditing}">
                 <StackPanel>
                   <TextBox Classes="question" Text="{Binding Rewrite}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="240" Loaded="OnEditLoaded" AutomationProperties.Name="Edited question" />
                   <TextBlock Classes="caption" Text="The answers from here on are replaced." TextWrapping="Wrap" Margin="16,4,0,8" />
                   <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
                     <Button Content="Cancel" Click="OnEditCancel" />
-                    <Button Classes="primary" Content="Ask again" Click="OnEditSend" IsEnabled="{Binding #Page.((chat:ChatDesk)DataContext).CanResend}" />
+                    <Button Classes="primary" Content="{Binding #Page.((chat:ChatDesk)DataContext).AskAgain}" Click="OnEditSend" IsEnabled="{Binding #Page.((chat:ChatDesk)DataContext).CanResend}" />
                   </StackPanel>
                 </StackPanel>
               </Border>

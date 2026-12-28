@@ -31,7 +31,7 @@ IX then asks the model one short question, so you know it works before you start
 
 A server's key is encrypted for your Windows account and only goes to the address you typed it for. **Forget the key** removes it.
 
-With more than one ChatGPT account, the provider list shows each of them, and **Add ChatGPT account** signs in with another. An account or provider doesn't get the messages you sent to a different one. A model on this PC gets the whole chat.
+With more than one ChatGPT account, the provider list shows each of them, and **Add ChatGPT account** signs in with another. An account or provider doesn't get the messages you sent to a different one, and a ChatGPT account doesn't get older chats that don't say which account they belong to. A model on this PC gets the whole chat.
 
 Models that can think for longer or shorter show that choice under the model list.
 

@@ -172,6 +172,21 @@ public sealed class OpenAICompatibleHttpTransportTests {
     }
 
     [Fact]
+    public async Task ListModelsAsync_LmStudioCatalog_StaysUnderTheConfiguredPath() {
+        const string models = """{ "data": [ { "id": "local", "object": "model" } ], "object": "list" }""";
+        var handler = new StubHandler().RespondJson(HttpStatusCode.OK, models).RespondJson(HttpStatusCode.OK, models);
+        using var http = new HttpClient(handler);
+        using var transport = new OpenAICompatibleHttpTransport(new OpenAICompatibleHttpOptions {
+            BaseUrl = "https://lmstudio.example.com/tenant-a/v1",
+            Streaming = false
+        }, http);
+
+        await transport.ListModelsAsync(CancellationToken.None);
+
+        Assert.Equal(["/tenant-a/v1/models", "/tenant-a/api/v0/models"], handler.RequestUris.Select(static uri => uri.AbsolutePath));
+    }
+
+    [Fact]
     public async Task ListModelsAsync_NonLmStudioBaseUrl_DoesNotProbeLmStudioCatalog() {
         var handler = new StubHandler()
             .RespondJson(HttpStatusCode.OK, """

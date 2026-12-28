@@ -20,7 +20,10 @@ internal static class ChatExport {
     public static string FileName(string title) {
         var name = string.Concat(title.Select(letter => char.IsControl(letter) || "<>:\"/\\|?*".Contains(letter) ? ' ' : letter)).Trim(' ', '.', '…');
         name = string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries));
-        return name.Length > 0 ? name : "Chat";
+        // Windows takes these for a device, whatever follows the first dot.
+        var stem = name.Split('.')[0].TrimEnd();
+        var device = stem.ToUpperInvariant() is "CON" or "PRN" or "AUX" or "NUL" || stem.Length == 4 && stem[..3].ToUpperInvariant() is "COM" or "LPT" && "123456789¹²³".Contains(stem[3]);
+        return name.Length == 0 ? "Chat" : device ? "Chat " + name : name;
     }
 
     public static string Markdown(SavedChat chat) {
@@ -51,17 +54,38 @@ internal static class ChatExport {
 
     /// <summary>Moves the answer's headings under the question's. Lines inside a code block stay as they are.</summary>
     private static string Lower(string markdown) {
-        var lines = markdown.ReplaceLineEndings("\n").Split('\n');
+        var lines = new List<string>();
         var fence = "";
-        for (var index = 0; index < lines.Length; index++) {
-            var line = lines[index].TrimStart(' ');
-            if (lines[index].Length - line.Length > 3) continue;
+        // Where the paragraph begins that a line of "=" or "-" would turn into a heading, or -1.
+        var start = -1;
+        var inBlock = false;
+        foreach (var full in markdown.ReplaceLineEndings("\n").Split('\n')) {
+            lines.Add(full);
+            var line = full.TrimStart(' ');
+            var indent = full[..(full.Length - line.Length)];
+            if (line.Trim().Length == 0) { (start, inBlock) = (-1, false); continue; }
+            if (indent.Length > 3) continue;
             var marks = line.Length > 0 && line[0] is '`' or '~' ? line[..(line.Length - line.TrimStart(line[0]).Length)] : "";
             if (fence.Length > 0) { if (marks.StartsWith(fence, StringComparison.Ordinal) && line.Trim().Length == marks.Length) fence = ""; continue; }
-            if (marks.Length >= 3) { fence = marks; continue; }
+            if (marks.Length >= 3) { (fence, start, inBlock) = (marks, -1, false); continue; }
+            if (start >= 0 && line.TrimEnd() is var under && (under.Trim('=').Length == 0 || under.Trim('-').Length == 0)) {
+                var heading = lines[start][..(lines[start].Length - lines[start].TrimStart(' ').Length)] + (under[0] == '=' ? "### " : "#### ") + string.Join(' ', lines.Skip(start).Take(lines.Count - 1 - start).Select(part => part.Trim()));
+                lines.RemoveRange(start, lines.Count - start);
+                lines.Add(heading);
+                start = -1;
+                continue;
+            }
             var level = line.Length - line.TrimStart('#').Length;
-            if (level is > 0 and <= 6 && (line.Length == level || line[level] is ' ' or '\t')) lines[index] = new string('#', Math.Min(6, level + 2)) + line[level..];
+            if (level is > 0 and <= 6 && (line.Length == level || line[level] is ' ' or '\t')) { lines[^1] = indent + new string('#', Math.Min(6, level + 2)) + line[level..]; (start, inBlock) = (-1, false); }
+            // A line right under a list item, a quote or a table row still belongs to that.
+            else if (start < 0 && !inBlock) { if (StartsBlock(line)) inBlock = true; else start = lines.Count - 1; }
         }
         return string.Join('\n', lines);
+    }
+
+    private static bool StartsBlock(string line) {
+        var digits = line.Length - line.TrimStart("0123456789".ToCharArray()).Length;
+        var mark = digits is > 0 and < 10 && digits < line.Length && line[digits] is '.' or ')' ? digits + 1 : line[0] is '-' or '*' or '+' ? 1 : 0;
+        return line[0] is '>' or '|' or '<' || mark > 0 && (line.Length == mark || line[mark] is ' ' or '\t');
     }
 }

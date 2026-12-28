@@ -42,19 +42,31 @@ public sealed class ChatExportTests : IDisposable {
     }
 
     [Fact]
-    public async Task A_file_that_is_there_stays_when_saving_fails() {
+    public async Task What_is_there_stays_when_saving_fails() {
+        // A folder with that name can't be replaced by a file on any system.
         var path = Path.Combine(_folder, "chat.md");
-        await File.WriteAllTextAsync(path, "old");
-        File.SetAttributes(path, FileAttributes.ReadOnly);
-        try {
-            if (OperatingSystem.IsWindows()) await Assert.ThrowsAnyAsync<Exception>(() => ChatExport.SaveAsync(Chat(Turn("Q", "A")), path));
-            Assert.Single(Directory.GetFiles(_folder));
-        } finally { File.SetAttributes(path, FileAttributes.Normal); }
-        if (OperatingSystem.IsWindows()) Assert.Equal("old", await File.ReadAllTextAsync(path));
+        Directory.CreateDirectory(path);
+        await File.WriteAllTextAsync(Path.Combine(path, "old.txt"), "old");
+        await Assert.ThrowsAnyAsync<Exception>(() => ChatExport.SaveAsync(Chat(Turn("Q", "A")), path));
+        Assert.Equal("old", await File.ReadAllTextAsync(Path.Combine(path, "old.txt")));
+        Assert.Empty(Directory.GetFiles(_folder));
     }
+
+    [Theory]
+    [InlineData("Status\n======\n\nText", "### Status\n\nText")]
+    [InlineData("Two\nlines\n---", "#### Two lines")]
+    [InlineData("1. Item\n\n   ### Nested\n\n   More\n   ===", "1. Item\n\n   ##### Nested\n\n   ### More")]
+    // A line across the page, and one after a list, isn't a heading.
+    [InlineData("Text\n\n---\n\n- Item\n---", "Text\n\n---\n\n- Item\n---")]
+    [InlineData("```\nStatus\n======\n```\n\n    Code\n    ====", "```\nStatus\n======\n```\n\n    Code\n    ====")]
+    public void Every_kind_of_heading_goes_under_the_question(string answer, string expected) =>
+        Assert.EndsWith("*Tools: Event log query*\n\n" + expected + "\n", ChatExport.Markdown(Chat(Turn("Q", answer))));
 
     [Theory]
     [InlineData("Is DC04: up/down?", "Is DC04 up down")]
     [InlineData("???", "Chat")]
+    [InlineData("con", "Chat con")]
+    [InlineData("LPT1.txt", "Chat LPT1.txt")]
+    [InlineData("Console", "Console")]
     public void A_title_becomes_a_name_every_system_takes(string title, string name) => Assert.Equal(name, ChatExport.FileName(title));
 }

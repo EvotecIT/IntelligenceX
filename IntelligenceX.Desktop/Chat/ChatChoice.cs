@@ -28,12 +28,13 @@ internal sealed record ChatChoice(ChatProvider Provider, string? Server = null, 
 
     private bool IsOnThisPc => IsLocal && Uri.TryCreate(Server, UriKind.Absolute, out var server) && server.IsLoopback;
 
-    /// <summary>Whether an earlier answer may be shown to this provider: it wrote it itself, or it runs on this PC.</summary>
-    public bool MaySee(string? source) => IsOnThisPc || source == Source
-        // Chats from before accounts were told apart only name the provider.
-        || Provider is ChatProvider.ChatGpt && source == nameof(ChatProvider.ChatGpt);
+    /// <summary>
+    /// Whether an earlier answer may be shown to this provider: it wrote it itself, or it runs on this PC. Chats from before accounts
+    /// were told apart don't say which account they belong to, so no account gets those.
+    /// </summary>
+    public bool MaySee(string? source) => IsOnThisPc || source == Source;
 
-    public bool SameServer(string address) => string.Equals(Server?.TrimEnd('/'), address.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+    public bool SameServer(string address) => IsLocal && Source == new ChatChoice(ChatProvider.Local, address).Source;
 
     /// <summary>
     /// What to start the chat service with. The service keeps a key encrypted in a profile of its own. That profile is named after

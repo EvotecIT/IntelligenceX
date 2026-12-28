@@ -123,6 +123,53 @@ public sealed partial class ChatServiceRoutingTrimTests {
         Assert.Equal(2, resultMessage.Tools.Outputs.Count);
     }
 
+    /// <summary>The model learns the name of a tool that waits for an approval, but calling it doesn't run it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunChatOnCurrentThreadAsync_NamesAHeldToolAndNeverRunsIt(bool heldByName) {
+        using var server = new DeterministicCompatibleHttpServer();
+        var session = new ChatServiceSession(new ServiceOptions {
+            OpenAITransport = OpenAITransportKind.CompatibleHttp,
+            OpenAIBaseUrl = server.BaseUrl,
+            OpenAIAllowInsecureHttp = true,
+            OpenAIStreaming = false,
+            Model = "mock-local-model"
+        }, Stream.Null);
+        var ran = 0;
+        var registry = new ToolRegistry { WriteGovernanceMode = ToolWriteGovernanceMode.Yolo };
+        registry.Register(new RoundTripStubTool("mock_round_tool", (_, _) => { ran++; return Task.FromResult("""{"ok":true}"""); }, changes: true));
+        SetSessionRegistry(session, registry);
+
+        var clientOptions = new IntelligenceXClientOptions { TransportKind = OpenAITransportKind.CompatibleHttp, AutoInitialize = false, DefaultModel = "mock-local-model" };
+        clientOptions.CompatibleHttpOptions.BaseUrl = server.BaseUrl;
+        clientOptions.CompatibleHttpOptions.AuthMode = OpenAICompatibleHttpAuthMode.None;
+        clientOptions.CompatibleHttpOptions.Streaming = false;
+        clientOptions.CompatibleHttpOptions.AllowInsecureHttp = true;
+        using var client = await IntelligenceXClient.ConnectAsync(clientOptions);
+        var thread = await client.StartNewThreadAsync("mock-local-model");
+        var request = new ChatRequest {
+            RequestId = "req-held",
+            ThreadId = thread.Id,
+            Text = "Run the diagnostics workflow to completion.",
+            Options = new ChatRequestOptions {
+                WeightedToolRouting = false, MaxToolRounds = 4, ParallelTools = false, PlanExecuteReviewLoop = false, MaxReviewPasses = 0, ModelHeartbeatSeconds = 0,
+                // A model without tools gets no packs, so there is nothing to name to it.
+                DisabledTools = ["mock_round_tool"], DisabledPackIds = heldByName ? null : ["mock"]
+            }
+        };
+        using var capture = new SynchronizedCaptureStream();
+        using var writer = new StreamWriter(capture, Encoding.UTF8, 1024, leaveOpen: true) { AutoFlush = true };
+
+        var run = await InvokeRunChatOnCurrentThreadAsync(session, client, writer, request, thread.Id, CancellationToken.None);
+
+        Assert.Equal(heldByName, server.GetChatRequestBody(0).Contains("mock_round_tool", StringComparison.Ordinal));
+        Assert.Equal(0, ran);
+        var outputs = GetPropertyValue<ChatResultMessage>(run, "Result").Tools!.Outputs;
+        Assert.NotEmpty(outputs);
+        Assert.All(outputs, static output => Assert.Equal("tool_not_allowed", output.ErrorCode));
+    }
+
     [Fact]
     public async Task RunChatOnCurrentThreadAsync_RecoversFromDroppedModelResponseDuringAutonomousToolLoop() {
         using var server = new DeterministicCompatibleHttpServer(

@@ -162,7 +162,7 @@ internal sealed partial class ChatServiceSession {
 
     private async Task<IReadOnlyList<ToolOutputDto>> ExecuteToolsAsync(StreamWriter writer, string requestId, string threadId, IReadOnlyList<ToolCall> calls,
         bool parallel, bool allowMutatingParallel, IReadOnlyDictionary<string, bool>? mutatingToolHintsByName, int toolTimeoutSeconds,
-        string userRequest, CancellationToken cancellationToken) {
+        string userRequest, CancellationToken cancellationToken, ChatRequestOptions? exposure = null) {
         var hasMutatingCalls = HasMutatingToolCallsWithHints(calls, mutatingToolHintsByName, out var mutatingToolNames);
         if (parallel && calls.Count > 1 && hasMutatingCalls && !allowMutatingParallel) {
             parallel = false;
@@ -186,7 +186,7 @@ internal sealed partial class ChatServiceSession {
         if (!parallel || calls.Count <= 1) {
             var outputs = new List<ToolOutputDto>(calls.Count);
             foreach (var call in calls) {
-                var output = await ExecuteToolWithStatusAsync(writer, requestId, threadId, call, toolTimeoutSeconds, userRequest, cancellationToken)
+                var output = await ExecuteToolWithStatusAsync(writer, requestId, threadId, call, toolTimeoutSeconds, userRequest, cancellationToken, exposure)
                     .ConfigureAwait(false);
                 outputs.Add(output);
             }
@@ -265,7 +265,8 @@ internal sealed partial class ChatServiceSession {
                             calls[index],
                             toolTimeoutSeconds,
                             userRequest,
-                            cancellationToken)
+                            cancellationToken,
+                            exposure)
                         .ConfigureAwait(false);
             }
 
@@ -295,7 +296,7 @@ internal sealed partial class ChatServiceSession {
             try {
                 Interlocked.Increment(ref started);
                 var call = calls[index];
-                output = await ExecuteToolWithStatusAsync(writer, requestId, threadId, call, toolTimeoutSeconds, userRequest, cancellationToken)
+                output = await ExecuteToolWithStatusAsync(writer, requestId, threadId, call, toolTimeoutSeconds, userRequest, cancellationToken, exposure)
                     .ConfigureAwait(false);
             } finally {
                 gate.Release();

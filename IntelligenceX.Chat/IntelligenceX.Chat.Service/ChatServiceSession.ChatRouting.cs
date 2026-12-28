@@ -527,7 +527,7 @@ internal sealed partial class ChatServiceSession {
 
         var options = new ChatOptions {
             Model = resolvedModel,
-            Instructions = BuildTurnInstructionsWithRuntimeIdentity(resolvedModel, fullToolDefs.Length == 0 ? [] : ToolsHeldForApproval(request.Options)),
+            Instructions = BuildTurnInstructionsWithRuntimeIdentity(resolvedModel, ShouldDisableToolsForSelectedModel(client.TransportKind, resolvedModel) ? [] : ToolsHeldForApproval(request.Options)),
             ReasoningEffort = ResolveReasoningEffort(request.Options?.ReasoningEffort, _options.ReasoningEffort),
             ReasoningSummary = ResolveReasoningSummary(request.Options?.ReasoningSummary, _options.ReasoningSummary),
             TextVerbosity = ResolveTextVerbosity(request.Options?.TextVerbosity, _options.TextVerbosity),
@@ -854,7 +854,8 @@ internal sealed partial class ChatServiceSession {
                     mutatingToolHints,
                     toolTimeoutSeconds,
                     routedUserRequest,
-                    turnToken);
+                    turnToken,
+                    request.Options);
                 if (planExecuteReviewLoop) {
                     await RunPhaseProgressLoopAsync(
                             writer,

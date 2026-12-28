@@ -112,11 +112,12 @@ internal sealed class ChatSetup : Bindable {
         return new(choice.Name, text, saved ? "Sign-in saved on this PC" : _looking ? "Looking" : "Not signed in", saved, _chat.Choice?.Provider == provider, "Use " + choice.Name, new Command(() => Pick(choice))) { CanUse = _chat.Choice?.Provider != provider };
     }
 
-    /// <summary>One row, or one for each account once there are several.</summary>
+    /// <summary>One row, or one for each account once there is a choice.</summary>
     private IEnumerable<ProviderRow> ChatGpt(string text) {
         var known = _signedIn.GetValueOrDefault(ChatProvider.ChatGpt) ?? [];
-        if (known.Count < 2) return [Account(ChatProvider.ChatGpt, text)];
         var used = _chat.Choice is { Provider: ChatProvider.ChatGpt } choice ? choice.Account : null;
+        // One account is left, but chat still asks for another that is gone, so the one that is left can be picked.
+        if (known.Count == 0 || known.Count == 1 && (used is null || used == known[0].Id)) return [Account(ChatProvider.ChatGpt, text)];
         return known.Select(account => {
             var current = used is not null && account.Id == used;
             var plan = account.Plan.Length > 0 ? ChatWords.Effort(account.Plan) + " plan" : "Sign-in saved on this PC";

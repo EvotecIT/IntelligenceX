@@ -170,7 +170,7 @@ internal sealed partial class ChatServiceSession {
     }
 
     private async Task<ToolOutputDto> ExecuteToolWithStatusAsync(StreamWriter writer, string requestId, string threadId, ToolCall call,
-        int toolTimeoutSeconds, string userRequest, CancellationToken cancellationToken) {
+        int toolTimeoutSeconds, string userRequest, CancellationToken cancellationToken, ChatRequestOptions? exposure = null) {
         await TryWriteStatusAsync(
                 writer,
                 requestId,
@@ -193,7 +193,8 @@ internal sealed partial class ChatServiceSession {
                 status: status,
                 toolName: statusCall.Name,
                 toolCallId: statusCall.CallId,
-                message: message));
+                message: message),
+            exposure);
         var cancellationTask = Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
         var canceledByTurn = false;
         while (!executeTask.IsCompleted) {
@@ -320,10 +321,18 @@ internal sealed partial class ChatServiceSession {
     }
 
     private async Task<ToolOutputDto> ExecuteToolAsync(string threadId, string userRequest, ToolCall call, int toolTimeoutSeconds,
-        CancellationToken cancellationToken, ToolExecutionStatusWriter? statusWriter = null) {
+        CancellationToken cancellationToken, ToolExecutionStatusWriter? statusWriter = null, ChatRequestOptions? exposure = null) {
         var (tool, toolDefinition, toolResolutionFailure) = await ResolveToolForExecutionAsync(call, cancellationToken, statusWriter).ConfigureAwait(false);
         if (toolResolutionFailure is not null) {
             return toolResolutionFailure;
+        }
+
+        if (!IsToolExposed(toolDefinition ?? tool.Definition, exposure)) {
+            return BuildToolOutputDto(call.CallId, ToolOutputEnvelope.Error(
+                errorCode: "tool_not_allowed",
+                error: $"Tool '{call.Name}' is turned off for this request.",
+                hints: new[] { "Propose an action that names this tool and wait for the user to confirm it." },
+                isTransient: false));
         }
 
         if (TryBuildDomainIntentHostScopeGuardrailOutput(threadId, userRequest, call, out var guardrailOutput)) {
@@ -595,6 +604,14 @@ internal sealed partial class ChatServiceSession {
 
         return TryResolveRegisteredTool(toolName, out tool, out definition);
     }
+
+    /// <summary>
+    /// Whether this request lets the tool run. Leaving a tool out of the model's list doesn't stop a model from calling it by name.
+    /// </summary>
+    private bool IsToolExposed(ToolDefinition definition, ChatRequestOptions? exposure) =>
+        exposure is null
+        || exposure.DisabledTools?.Contains(definition.CanonicalName, StringComparer.OrdinalIgnoreCase) != true
+        && ApplyToolExposureOverrides([definition], exposure.EnabledTools, exposure.DisabledTools, exposure.EnabledPackIds, exposure.DisabledPackIds, _toolOrchestrationCatalog).Count > 0;
 
     private ToolOutputDto BuildToolNotRegisteredOutput(string callId, string? toolName, bool activationAttempted) {
         var hints = new List<string> { "Call list_tools to list available tools." };

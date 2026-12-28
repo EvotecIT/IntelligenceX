@@ -15,7 +15,7 @@ internal sealed partial class ChatDesk {
     /// <summary>Changes only what moved, so the list keeps its place on screen.</summary>
     private void Arrange() {
         var words = _search.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var target = Chats.Where(chat => chat.Matches(words)).OrderByDescending(chat => chat.IsPinned).ToArray();
+        var target = Chats.Where(chat => chat.Matches(words)).OrderByDescending(chat => chat.IsPinned).ThenByDescending(chat => chat.AtUtc).ToArray();
         var wanted = target.ToHashSet();
         for (var index = Found.Count - 1; index >= 0; index--) if (!wanted.Contains(Found[index])) Found.RemoveAt(index);
         for (var index = 0; index < target.Length; index++) {
