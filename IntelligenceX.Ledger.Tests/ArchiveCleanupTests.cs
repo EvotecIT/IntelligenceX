@@ -420,14 +420,14 @@ public sealed class ArchiveCleanupTests : IDisposable {
 
         var tracked = Path.Combine(worktree, ".gitignore");
         var originalTrackedBytes = File.ReadAllBytes(tracked);
-        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--assume-unchanged", ".gitignore"], token));
+        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--assume-unchanged", ".gitignore"], token, LedgerTestLimits.Hang));
         File.AppendAllText(tracked, "# uncommitted\n");
         store.RequestWorktreeDeletion(id, job.RequestId);
         await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
         brief = JsonSerializer.SerializeToElement(store.Brief(id), LedgerJson.Options);
         Assert.Equal("held:checkout-has-hidden-index-paths", brief.GetProperty("cleanup").GetString());
         Assert.Contains("# uncommitted", File.ReadAllText(tracked));
-        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--no-assume-unchanged", ".gitignore"], token));
+        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--no-assume-unchanged", ".gitignore"], token, LedgerTestLimits.Hang));
         File.WriteAllBytes(tracked, originalTrackedBytes);
 
         Assert.Equal("queued", store.RequestWorktreeDeletion(id, job.RequestId).WorktreeCleanup);

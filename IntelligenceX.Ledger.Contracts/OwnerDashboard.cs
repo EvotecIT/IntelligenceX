@@ -52,13 +52,14 @@ public sealed partial class LedgerReadClient {
             LedgerReadJson.Default.OwnerDashboard, token);
 
     /// <summary>Creates a client that delivers a person's responses with their own credential.</summary>
-    public static LedgerReadClient ForOwner(LedgerOwnerSettings settings) => new(settings.Connection());
+    public static LedgerReadClient ForOwner(LedgerOwnerSettings settings) => ForOwner(settings, LedgerTransportLimits.Default);
+    internal static LedgerReadClient ForOwner(LedgerOwnerSettings settings, LedgerTransportLimits limits) => new(settings.Connection(), limits);
 
     /// <summary>Delivers a response to exactly the revision the person saw, on a client from <see cref="ForOwner"/>.
     /// Null means the card changed or was answered meanwhile, so nothing was recorded.</summary>
     public async Task<OwnerCard?> RespondAsync(OwnerReceipt receipt, CancellationToken token = default) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        deadline.CancelAfter(_requestLimit);
         using var content = new ByteArrayContent(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(receipt, LedgerReadJson.Default.OwnerReceipt));
         content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
         using var message = new HttpRequestMessage(HttpMethod.Post, "api/ledger/v1/owner-receipt") { Content = content };

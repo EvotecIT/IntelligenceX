@@ -23,7 +23,7 @@ public sealed class LeaseTests : IDisposable {
         }, async (endpoint, settings, token) => {
             using var client = LedgerReadClient.ForLeases(new() {
                 Endpoint = endpoint, ReadToken = settings.ReadToken, WriteToken = settings.WriteToken
-            });
+            }, LedgerTestLimits.Unhurried);
             var tool = new LeaseTools(client);
 
             var rejected = await tool.Acquire(key, holder, machine, new string('p', 101), cancellationToken: token);

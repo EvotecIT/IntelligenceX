@@ -139,7 +139,7 @@ public sealed class LeaseApprovalTests : IDisposable {
             InitialPolicy = new(1, [new("synthetic-machine", 2, 2, 8, 8192, ["build"])]),
             Principals = [new("editor", "operator", operatorToken, []), new("requester", "client", requesterToken, ["sample"])]
         }, async (endpoint, settings, token) => {
-            using var leases = LedgerReadClient.ForLeases(new() { Endpoint = endpoint, ReadToken = settings.ReadToken, WriteToken = settings.WriteToken });
+            using var leases = LedgerReadClient.ForLeases(new() { Endpoint = endpoint, ReadToken = settings.ReadToken, WriteToken = settings.WriteToken }, LedgerTestLimits.Unhurried);
             var asked = await leases.AcquireLeaseAsync(new("test:synthetic-machine", "worker", "synthetic-machine", "long suite", 10800), token);
             Assert.Equal(("needs-approval", 3600), (asked.State, asked.MaximumTtlSeconds));
 

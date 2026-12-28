@@ -356,7 +356,7 @@ public sealed class CoordinationThreadMessageTests {
                 output.GetStringBuilder().Clear();
                 var input = JsonSerializer.Serialize(new { session_id = session, hook_event_name = name, file_path = file,
                     prompt, transcript_path = path, permission_mode = "default" });
-                return await LedgerInbox.RunAsync(agentConfig, new StringReader(input), output);
+                return await LedgerInbox.RunAsync(agentConfig, new StringReader(input), output, LedgerTestLimits.UnhurriedInbox);
             }
             var tools = new ThreadMessageTools(sender);
             Task<CoordinationThreadMessageStatus> Submit(bool apply) => tools.Send(Send.Id, Send.Project, Send.Machine, "claude",

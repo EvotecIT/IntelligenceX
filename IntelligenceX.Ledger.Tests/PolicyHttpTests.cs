@@ -16,7 +16,7 @@ public sealed class PolicyHttpTests {
             InitialPolicy = new(1, [new("synthetic-machine", 2, 2, 8, 8192, ["build"])]),
             Principals = [new("editor", "operator", operatorToken, []), new("requester", "client", requesterToken, ["sample"])]
         }, async (endpoint, settings, token) => {
-            using var reader = new LedgerReadClient(new() { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new() { Endpoint = endpoint, ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             Assert.Equal(2, Assert.Single((await reader.ReadPolicyAsync(token)).Machines).BuildSlots);
             using var document = JsonDocument.Parse("3");
             var command = new PolicyValueCommand("machines.synthetic-machine.buildSlots", document.RootElement.Clone(), 1);

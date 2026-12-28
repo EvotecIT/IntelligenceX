@@ -88,7 +88,7 @@ public sealed class LocalCoordinationTests {
                 await ledger.ImportAsync(new(JsonSerializer.SerializeToElement(legacy, LedgerJson.Options), null) { Title = "Local probe" }, token);
                 Assert.Equal(legacyId, (await AskAsync(new AskTools(sessions), legacyId, null, images: [image])).Request.Id);
                 Assert.Empty((await sessions.CoordinationStatusAsync("sample", token)).Items);
-                var combined = await new CoordinationTools(sessions, route).Status("sample", token);
+                var combined = await new CoordinationTools(sessions, route) { LocalStatusLimit = LedgerTestLimits.Hang }.Status("sample", token);
                 Assert.Equal("ledger+local", combined.Route);
                 var remaining = Assert.Single(combined.Items);
                 Assert.Equal(pending.Request.Id, remaining.Request.Id);
@@ -383,7 +383,7 @@ public sealed class LocalCoordinationTests {
             await using var local = await LocalCoordination.StartAsync(settings, CancellationToken.None);
             Assert.NotNull(local);
             using var client = LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(Path.Combine(root, LocalCoordination.ClientFileName)));
-            using var hostRole = LedgerReadClient.ForCoordination(new(local.Endpoint, local.HostToken));
+            using var hostRole = LedgerReadClient.ForCoordination(new(local.Endpoint, local.HostToken), LedgerTestLimits.Unhurried);
             var directory = DiscussionKeyStore.DirectoryFor(settings.CoordinationConfig);
             var id = Guid.NewGuid();
             var command = new DiscussionCommand("inbox", "", "codex", id.ToString("D"), DateTimeOffset.UtcNow);

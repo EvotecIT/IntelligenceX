@@ -87,11 +87,11 @@ public sealed class LedgerHttpTests {
             }
             using (var startup = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, StartupProgress.FileName), timeout.Token)))
                 Assert.True(startup.RootElement.GetProperty("ready").GetBoolean());
-            using var reader = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             Assert.Empty((await reader.WhoAsync("bench:synthetic", token: timeout.Token)).Leases);
             using (var denied = await client.PostAsJsonAsync("leases/acquire", new LeaseAcquire("bench:synthetic", "agent", "synthetic-machine", "benchmark", 600), timeout.Token))
                 Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
-            using var leaseClient = LedgerReadClient.ForLeases(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = settings.ReadToken, WriteToken = settings.WriteToken });
+            using var leaseClient = LedgerReadClient.ForLeases(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = settings.ReadToken, WriteToken = settings.WriteToken }, LedgerTestLimits.Unhurried);
             var acquiredLease = await leaseClient.AcquireLeaseAsync(new("bench:synthetic", "agent", "synthetic-machine", "benchmark", 600), timeout.Token);
             Assert.True(acquiredLease.Ok);
             Assert.Equal(acquiredLease.Lease, Assert.Single((await reader.WhoAsync("bench:synthetic", token: timeout.Token)).Leases));

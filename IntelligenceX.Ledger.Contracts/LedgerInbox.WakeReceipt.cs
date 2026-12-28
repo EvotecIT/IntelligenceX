@@ -17,13 +17,13 @@ public static partial class LedgerInbox {
     private static string MessageReceiptTag(string attempt) => "[Ledger message receipt " + attempt + "]";
 
     private static async Task ConfirmWakeTurnAsync(string machine, string coordination, string state, string session, JsonElement hook,
-        CancellationToken token) {
+        LedgerTransportLimits transport, CancellationToken token) {
         if (!Guid.TryParseExact(session, "D", out var id) || TranscriptPath(hook, session) is not { } path) return;
         Task Observe(Func<CoordinationClientSettings?> load, string store) {
             var prefix = Path.Combine(state, "claude-receipts", id.ToString("D") + "-" + store);
-            return Task.WhenAll(ObserveStoreAsync(load, session, id, path, false, prefix + "-wakes.cursor", token),
-                ObserveStoreAsync(load, session, id, path, true, prefix + "-messages.cursor", token),
-                ObserveStoreAsync(load, session, id, path, null, prefix + "-inbox.cursor", token));
+            return Task.WhenAll(ObserveStoreAsync(load, session, id, path, false, prefix + "-wakes.cursor", transport, token),
+                ObserveStoreAsync(load, session, id, path, true, prefix + "-messages.cursor", transport, token),
+                ObserveStoreAsync(load, session, id, path, null, prefix + "-inbox.cursor", transport, token));
         }
         await Task.WhenAll(Observe(() => CoordinationClientSettings.Load(coordination), "shared"),
             Observe(() => LocalHostSettings(coordination, state, machine), "local")).ConfigureAwait(false);
@@ -64,10 +64,10 @@ public static partial class LedgerInbox {
     }
 
     private static async Task ObserveStoreAsync(Func<CoordinationClientSettings?> load, string session, Guid id, string path,
-        bool? messages, string cursorPath, CancellationToken token) {
+        bool? messages, string cursorPath, LedgerTransportLimits transport, CancellationToken token) {
         try {
             if (load() is not { } config) return;
-            using var ledger = LedgerReadClient.ForCoordination(config);
+            using var ledger = LedgerReadClient.ForCoordination(config, transport);
             long? before = null;
             var resume = ReadReceiptCursor(cursorPath);
             var transcriptLength = TranscriptLength(path);

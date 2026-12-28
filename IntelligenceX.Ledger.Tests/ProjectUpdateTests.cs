@@ -301,7 +301,7 @@ public sealed class ProjectUpdateTests {
             Assert.Contains("project-author-conflict", conflict.Message);
             Assert.Contains("rejected", conflict.Message);
             await Assert.ThrowsAnyAsync<HttpRequestException>(() => bob.ProjectFeedAsync("private", token: token));
-            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             await Assert.ThrowsAnyAsync<HttpRequestException>(() => reader.ProjectFeedAsync("org/widget", token: token));
             var answer = JsonSerializer.SerializeToElement(await tools.Question("org/widget", update.Question!, sha, token: token));
             Assert.Equal("reference", answer.GetProperty("state").GetString());

@@ -27,6 +27,7 @@ public sealed partial class LedgerReadClient : IDisposable {
     // Image uploads and downloads move up to 8 MB, so they get their own client with a longer timeout; every other
     // request keeps the short one.
     private readonly HttpClient _transfers;
+    private readonly TimeSpan _requestLimit;
 
     /// <summary>Creates a reader for the explicitly configured local service.</summary>
     public LedgerReadClient(LedgerClientSettings settings) : this(settings, LedgerTransportLimits.Default) { }
@@ -35,6 +36,7 @@ public sealed partial class LedgerReadClient : IDisposable {
         settings.Validate();
         _endpoint = settings.Endpoint;
         _fallback = settings.Fallback;
+        _requestLimit = limits.Request;
         _client = Create(settings, limits.Request, pooled: true, limits: limits);
         _commands = Create(settings, limits.Request, pooled: false, limits: limits);
         _transfers = Create(settings, TimeSpan.FromMinutes(2), pooled: false, limits: limits);
@@ -126,7 +128,7 @@ public sealed partial class LedgerReadClient : IDisposable {
     private async Task<T> GetAsync<T>(string route, JsonTypeInfo<T> type, CancellationToken token, bool acceptUnavailable = false,
         int maximumBytes = LedgerJson.MaximumResponseBytes, bool readRejection = false) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        deadline.CancelAfter(_requestLimit);
         try { return await ReadAsync(route, type, deadline.Token, acceptUnavailable, maximumBytes, readRejection).ConfigureAwait(false); }
         catch (OperationCanceledException error) when (!token.IsCancellationRequested && deadline.IsCancellationRequested) {
             throw new TaskCanceledException("Ledger read request timed out.", error, deadline.Token);

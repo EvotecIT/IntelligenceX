@@ -11,7 +11,9 @@ public sealed partial class LedgerReadClient {
 
 
     /// <summary>Enables only the explicit lease mutation methods with separate write credentials.</summary>
-    public static LedgerReadClient ForLeases(LeaseClientSettings settings) => new(settings.ReadSettings()) { _leaseWriteToken = settings.WriteToken };
+    public static LedgerReadClient ForLeases(LeaseClientSettings settings) => ForLeases(settings, LedgerTransportLimits.Default);
+    internal static LedgerReadClient ForLeases(LeaseClientSettings settings, LedgerTransportLimits limits) =>
+        new(settings.ReadSettings(), limits) { _leaseWriteToken = settings.WriteToken };
     public Task<LeaseQuery> WhoAsync(string key, bool prefix = false, CancellationToken token = default) =>
         GetAsync("api/ledger/v1/leases?key=" + Uri.EscapeDataString(key) + "&prefix=" + prefix.ToString().ToLowerInvariant(), LedgerReadJson.Default.LeaseQuery, token);
     public Task<MachineStatus> MachineStatusAsync(string id, CancellationToken token = default) =>
@@ -84,7 +86,7 @@ public sealed partial class LedgerReadClient {
     private async Task<TResult> WriteAsync<T, TResult>(string route, T value, JsonTypeInfo<T> type, JsonTypeInfo<TResult> result, CancellationToken token) {
         if (_leaseWriteToken is null) throw new InvalidOperationException("Lease mutation requires explicit write configuration.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        deadline.CancelAfter(_requestLimit);
         using var request = new HttpRequestMessage(HttpMethod.Post, route);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _leaseWriteToken);
         request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(value, type));

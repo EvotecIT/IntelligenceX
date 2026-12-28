@@ -209,7 +209,7 @@ public sealed class OwnerLifecycleTests : IDisposable {
             foreach (var key in new[] { owner, settings.ReadToken, settings.WriteToken })
                 Assert.Equal(HttpStatusCode.Unauthorized, await Post(key, "TOPICS/", Question));
             Assert.Equal(HttpStatusCode.OK, await Post(topic, "topics", Question));
-            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             var first = await reader.OwnerDashboardAsync(token: token);
             Assert.Contains("work-catalog-not-configured", first.Coverage);
             var card = Assert.Single(first.Attention);
@@ -219,7 +219,7 @@ public sealed class OwnerLifecycleTests : IDisposable {
             foreach (var key in new[] { topic, settings.ReadToken, settings.WriteToken })
                 Assert.Equal(HttpStatusCode.Unauthorized, await Post(key, "owner-receipt", receipt));
             Assert.Equal(HttpStatusCode.Conflict, await Post(owner, "owner-receipt", receipt with { Revision = "old" }));
-            using var person = LedgerReadClient.ForOwner(new() { Endpoint = endpoint, OwnerToken = owner });
+            using var person = LedgerReadClient.ForOwner(new() { Endpoint = endpoint, OwnerToken = owner }, LedgerTestLimits.Unhurried);
             Assert.Null(await person.RespondAsync(receipt with { Revision = "old" }, token));
             Assert.Equal("displayed", (await person.RespondAsync(receipt, token))?.Receipt);
             Assert.Equal("displayed", Assert.Single((await reader.OwnerDashboardAsync(token: token)).Attention).Receipt);

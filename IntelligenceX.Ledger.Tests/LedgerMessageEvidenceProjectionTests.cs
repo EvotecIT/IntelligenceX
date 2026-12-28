@@ -93,7 +93,7 @@ public sealed class LedgerMessageEvidenceProjectionTests {
             using (var ingested = await client.PostAsJsonAsync("events", events, LedgerJson.Options, timeout.Token))
                 Assert.Equal(HttpStatusCode.OK, ingested.StatusCode);
             client.DefaultRequestHeaders.Authorization = new("Bearer", settings.ReadToken);
-            using var reader = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new() { Endpoint = $"http://127.0.0.1:{port}/", ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             foreach (var receipt in receipts.Where(e => e.Session is not null)) {
                 var item = await reader.ItemAsync(receipt.ItemId, timeout.Token);
                 Assert.Equal("delivery", item.Kind);

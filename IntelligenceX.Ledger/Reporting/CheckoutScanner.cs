@@ -51,7 +51,7 @@ internal static partial class CheckoutScanner {
     }
 
     internal static async Task<CheckoutCensus> ScanAsync(string[] roots, DateTimeOffset now, CancellationToken token,
-        bool incomplete = false) {
+        bool incomplete = false, TimeSpan? gitTimeout = null) {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
         budget.CancelAfter(Budget);
         var checkouts = new List<CheckoutObservation>();
@@ -69,7 +69,7 @@ internal static partial class CheckoutScanner {
             if (budget.IsCancellationRequested || checkouts.Count >= MaximumCheckouts) { truncated = true; break; }
             if (!MacVolumeScan.Allowed(repository)) { truncated = true; continue; }
             try {
-                var (rows, complete) = await RepositoryAsync(repository, budget.Token);
+                var (rows, complete) = await RepositoryAsync(repository, gitTimeout ?? GitTimeout, budget.Token);
                 checkouts.AddRange(rows);
                 truncated |= !complete;
             } catch (ReporterWorkspaceCache.ScanTimeoutException) { truncated = true; }
@@ -107,32 +107,33 @@ internal static partial class CheckoutScanner {
     }
 
     /// <summary>The repository's checkouts, and whether every Git read needed to decide its membership succeeded.</summary>
-    private static async Task<(CheckoutObservation[] Rows, bool Complete)> RepositoryAsync(string main, CancellationToken token) {
-        var remotes = await GitAsync(main, ["remote"], token);
+    private static async Task<(CheckoutObservation[] Rows, bool Complete)> RepositoryAsync(string main, TimeSpan gitTimeout,
+        CancellationToken token) {
+        var remotes = await GitAsync(main, ["remote"], gitTimeout, token);
         if (remotes is null) return ([], false);
         // No origin is a fact, not a failure: such repositories are not listed.
         if (!remotes.Split('\n', StringSplitOptions.TrimEntries).Contains("origin", StringComparer.Ordinal)) return ([], true);
-        var url = await GitAsync(main, ["remote", "get-url", "origin"], token);
+        var url = await GitAsync(main, ["remote", "get-url", "origin"], gitTimeout, token);
         if (url is null) return ([], false);
         if (RepoFromRemote(url.Trim()) is not { } repo) return ([], true);
-        var list = await GitAsync(main, ["worktree", "list", "--porcelain"], token);
+        var list = await GitAsync(main, ["worktree", "list", "--porcelain"], gitTimeout, token);
         // Without the worktree list the scan cannot say which worktrees exist, so it is incomplete.
         if (list is null) return ([new(repo, main, "git-unavailable", true)], false);
         var log = await GitAsync(main, ["log", "--branches", "--not", "--remotes", "--simplify-by-decoration",
-            "--decorate-refs=refs/heads/", "--format=%D", "-n", "200"], token);
-        var stash = await GitAsync(main, ["stash", "list", "--format=%gd"], token);
+            "--decorate-refs=refs/heads/", "--format=%D", "-n", "200"], gitTimeout, token);
+        var stash = await GitAsync(main, ["stash", "list", "--format=%gd"], gitTimeout, token);
         var unpushed = log is null ? null : Unpushed(log);
         var stashes = stash?.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
-        var defaultHead = (await GitAsync(main, ["rev-parse", "--verify", "refs/remotes/origin/HEAD^{commit}"], token))?.Trim();
+        var defaultHead = (await GitAsync(main, ["rev-parse", "--verify", "refs/remotes/origin/HEAD^{commit}"], gitTimeout, token))?.Trim();
         var hasRemoteRefs = defaultHead is not null ||
-            !string.IsNullOrWhiteSpace(await GitAsync(main, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/"], token));
+            !string.IsNullOrWhiteSpace(await GitAsync(main, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/"], gitTimeout, token));
         var result = new List<CheckoutObservation>();
         foreach (var (entry, index) in Worktrees(list).Select((entry, index) => (entry, index))) {
             var primary = index == 0;
             if (MacVolumeScan.IsDirectory(entry.Path) is not { } exists) return (result.ToArray(), false);
             var observation = entry.Prunable || !exists
                 ? new CheckoutObservation(repo, entry.Path, "missing", primary, entry.Branch, entry.Commit)
-                : await CheckoutAsync(repo, entry.Path, primary, entry.Branch, entry.Commit, defaultHead, hasRemoteRefs, token);
+                : await CheckoutAsync(repo, entry.Path, primary, entry.Branch, entry.Commit, defaultHead, hasRemoteRefs, gitTimeout, token);
             if (primary) observation = RepositoryFacts(observation, unpushed, stashes);
             result.Add(observation);
         }
@@ -148,8 +149,8 @@ internal static partial class CheckoutScanner {
     };
 
     private static async Task<CheckoutObservation> CheckoutAsync(string repo, string path, bool primary, string? branch, string? commit,
-        string? defaultHead, bool hasRemoteRefs, CancellationToken token) {
-        var status = await GitAsync(path, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], token);
+        string? defaultHead, bool hasRemoteRefs, TimeSpan gitTimeout, CancellationToken token) {
+        var status = await GitAsync(path, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], gitTimeout, token);
         if (status is null) return new(repo, path, "git-unavailable", primary, branch, commit);
         string? upstream = null;
         int? ahead = null, behind = null;
@@ -173,20 +174,20 @@ internal static partial class CheckoutScanner {
         var state = "observed";
         // Status counts files whose only change is line endings. Ask diff, which can ignore them, before reporting any.
         if (tracked > 0 && !unborn) {
-            var names = await GitAsync(path, ["diff", "--no-ext-diff", "--name-only", "--ignore-cr-at-eol", "HEAD", "--"], token);
+            var names = await GitAsync(path, ["diff", "--no-ext-diff", "--name-only", "--ignore-cr-at-eol", "HEAD", "--"], gitTimeout, token);
             if (names is null) { changed = tracked; state = "partial"; }
             else changed = names.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
         }
         int? unpushed = null;
         if (commit is not null && hasRemoteRefs) {
-            var count = await GitAsync(path, ["rev-list", "--count", commit, "--not", "--remotes"], token);
+            var count = await GitAsync(path, ["rev-list", "--count", commit, "--not", "--remotes"], gitTimeout, token);
             if (int.TryParse(count?.Trim(), out var value) && value >= 0) unpushed = value;
         }
         bool? inDefault = null;
         if (commit is not null && defaultHead is not null) {
             if (commit == defaultHead) inDefault = true;
             else {
-                var unique = await GitAsync(path, ["rev-list", "--count", defaultHead + ".." + commit], token);
+                var unique = await GitAsync(path, ["rev-list", "--count", defaultHead + ".." + commit], gitTimeout, token);
                 if (int.TryParse(unique?.Trim(), out var count)) inDefault = count == 0;
             }
         }
@@ -235,8 +236,8 @@ internal static partial class CheckoutScanner {
         return RepositoryOverlapEvaluator.NormalizeRepo(host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ? parts[0] + "/" + parts[1] : host + "/" + repo);
     }
 
-    private static Task<string?> GitAsync(string directory, string[] arguments, CancellationToken token) =>
-        ReporterWorkspaceCache.ScanGitAsync(directory, arguments, token, GitTimeout);
+    private static Task<string?> GitAsync(string directory, string[] arguments, TimeSpan timeout, CancellationToken token) =>
+        ReporterWorkspaceCache.ScanGitAsync(directory, arguments, token, timeout);
 
 
     private static StringComparer PathComparer => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()

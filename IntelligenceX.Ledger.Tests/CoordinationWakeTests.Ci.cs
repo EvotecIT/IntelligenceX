@@ -265,7 +265,7 @@ public sealed partial class CoordinationWakeTests {
                 using var output = new StringWriter();
                 var input = JsonSerializer.Serialize(new { session_id = session, hook_event_name = name, prompt,
                     file_path = LedgerInbox.WakeSignalPath(directory, session) });
-                Assert.Equal(exit, await LedgerInbox.RunAsync(config, new StringReader(input), output));
+                Assert.Equal(exit, await LedgerInbox.RunAsync(config, new StringReader(input), output, LedgerTestLimits.UnhurriedInbox));
                 return output.ToString();
             }
             await Hook("SessionStart", 0);

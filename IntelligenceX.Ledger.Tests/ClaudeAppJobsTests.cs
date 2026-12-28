@@ -22,7 +22,7 @@ public sealed class ClaudeAppJobsTests : IDisposable {
         using var output = new StringWriter();
         var exit = await LedgerInbox.RunAsync(_config, new StringReader(JsonSerializer.Serialize(new {
             session_id = session, hook_event_name = name, prompt, permission_mode = mode, file_path = LedgerInbox.WakeSignalPath(_state, session)
-        })), output);
+        })), output, LedgerTestLimits.UnhurriedInbox);
         return (exit, output.ToString());
     }
 

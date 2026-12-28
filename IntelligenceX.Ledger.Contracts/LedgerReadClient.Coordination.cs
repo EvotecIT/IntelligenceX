@@ -111,7 +111,7 @@ public sealed partial class LedgerReadClient {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(value, inputType);
         if (bytes.Length > maximumBytes) throw new InvalidDataException("Coordination command exceeds its bound.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        deadline.CancelAfter(_requestLimit);
         using var content = new ByteArrayContent(bytes);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var message = new HttpRequestMessage(HttpMethod.Post, "api/coordination/v1/" + route) { Content = content };

@@ -23,7 +23,7 @@ public sealed class CoordinationHttpTests {
             InitialPolicy = new(1, [new("machine", 1, 1, 4, 4096, ["test"])]),
             Principals = [new("host", "host", tokenValue, ["sample"], "machine"), new("guest", "client", clientValue, ["sample"])]
         }, async (endpoint, settings, token) => {
-            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             using var host = Client(endpoint, tokenValue);
             using var guest = Client(endpoint, clientValue);
             Assert.Null(Assert.Single((await reader.ModelUsageAsync(7, token)).Machines).Usage);
@@ -53,7 +53,7 @@ public sealed class CoordinationHttpTests {
             Principals = [new("host", "host", hostToken, ["sample"], machine),
                 new("sessions", "client", clientToken, ["sample"], "source")]
         }, async (endpoint, settings, token) => {
-            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             using var host = Client(endpoint, hostToken);
             using var sender = Client(endpoint, clientToken);
             await host.HostAsync(new(machine, "boot", DateTimeOffset.UtcNow, ["test"], CreatableProviders: ["codex"]) {
@@ -100,7 +100,7 @@ public sealed class CoordinationHttpTests {
             InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["test"])]),
             Principals = [new("host", "host", hostToken, ["sample"], machine)]
         }, async (endpoint, settings, token) => {
-            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             using var host = Client(endpoint, hostToken);
             var now = DateTimeOffset.UtcNow;
             var summary = new ScratchSummary(now, 2, 1, 1, 0, 1, 4096, 0);
@@ -125,7 +125,7 @@ public sealed class CoordinationHttpTests {
             InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["test"])]),
             Principals = [new("host", "host", hostToken, ["sample"], machine)]
         }, async (endpoint, settings, token) => {
-            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             using var host = Client(endpoint, hostToken);
             var prior = await reader.MachineStatusAsync(machine, token);
             Assert.Equal("not-configured", prior.Reporter);
@@ -387,7 +387,7 @@ public sealed class CoordinationHttpTests {
             Principals = [new("requester", "client", clientToken, ["sample"])]
         }, async (endpoint, settings, token) => {
             using var client = Client(endpoint, clientToken);
-            using var reader = new LedgerReadClient(new() { Endpoint = endpoint, ReadToken = settings.ReadToken });
+            using var reader = new LedgerReadClient(new() { Endpoint = endpoint, ReadToken = settings.ReadToken }, LedgerTestLimits.Unhurried);
             var coordination = new CoordinationTools(client);
             var ask = new AskTools(client);
             var ledger = new LedgerTools(reader);
@@ -812,13 +812,18 @@ public sealed class CoordinationHttpTests {
             Assert.Equal(upload.Content, artifact.Content);
             Assert.Equal(artifact, await helper.PublishResultAsync("help", upload, token));
             await Conflict(helperToken, "requests/help/result/content", upload with { Content = new string('x', 8193) }, "invalid-result-content");
-            proof = proof with { ResultRef = artifact.ResultRef, ObservedAtUtc = DateTimeOffset.UtcNow };
-            await Conflict(sourceToken, "requests/help/reconcile", proof, "reconciliation-grant-conflict");
-            await Conflict(helperToken, "requests/help/reconcile", proof with { Generation = work.Generation + 1 }, "reconciliation-grant-conflict");
-            await Conflict(helperToken, "requests/help/reconcile", proof with { CurrentBootId = "stale-boot" }, "reconciliation-host-conflict");
-            await Conflict(helperToken, "requests/help/reconcile", proof with { Binding = binding with { SessionId = "foreign-session" } }, "reconciliation-worker-conflict");
-            await Conflict(helperToken, "requests/help/reconcile", proof with { Binding = binding with { WorkspaceId = "foreign-workspace" } }, "reconciliation-worker-conflict");
-            await Conflict(helperToken, "requests/help/reconcile", proof with {
+            proof = proof with { ResultRef = artifact.ResultRef };
+            // Reconciling needs a host and a proof from the last few seconds, and all these checks together can take longer.
+            async Task<CoordinationReconciliation> Current() {
+                await helper.HostAsync(new("helper-host", currentBoot, DateTimeOffset.UtcNow, ["platform-help", "review"]), token);
+                return proof with { ObservedAtUtc = DateTimeOffset.UtcNow };
+            }
+            await Conflict(sourceToken, "requests/help/reconcile", await Current(), "reconciliation-grant-conflict");
+            await Conflict(helperToken, "requests/help/reconcile", await Current() with { Generation = work.Generation + 1 }, "reconciliation-grant-conflict");
+            await Conflict(helperToken, "requests/help/reconcile", await Current() with { CurrentBootId = "stale-boot" }, "reconciliation-host-conflict");
+            await Conflict(helperToken, "requests/help/reconcile", await Current() with { Binding = binding with { SessionId = "foreign-session" } }, "reconciliation-worker-conflict");
+            await Conflict(helperToken, "requests/help/reconcile", await Current() with { Binding = binding with { WorkspaceId = "foreign-workspace" } }, "reconciliation-worker-conflict");
+            await Conflict(helperToken, "requests/help/reconcile", await Current() with {
                 Binding = binding with { Candidate = binding.Candidate with { Commit = new string('b', 40) } }
             }, "reconciliation-binding-conflict");
             var rejected = await requester.RequestAsync("help", token);
@@ -827,10 +832,7 @@ public sealed class CoordinationHttpTests {
             Assert.Null(rejected.Result);
             Assert.Null(rejected.Retirement);
 
-            // Reconciling needs a live host, and the checks above can outlast the short grant window.
-            await helper.HostAsync(new("helper-host", currentBoot, DateTimeOffset.UtcNow, ["platform-help", "review"]), token);
-            proof = proof with { ObservedAtUtc = DateTimeOffset.UtcNow };
-            Assert.Equal("failed", (await helper.ReconcileAsync(proof, token)).State);
+            Assert.Equal("failed", (await helper.ReconcileAsync(await Current(), token)).State);
             var recovered = await requester.RequestAsync("help", token);
             Assert.Equal(binding, recovered.Attempt);
             Assert.Equal(binding, recovered.Retirement!.Binding);
