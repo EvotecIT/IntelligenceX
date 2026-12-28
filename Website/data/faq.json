@@ -41,7 +41,7 @@
         {
           "id": "platforms",
           "question": "What platforms are supported?",
-          "answer": "Windows, macOS, and Linux. The CLI and library target .NET 8+ and .NET 10+, the PowerShell module supports netstandard2.0, net472, and net8.0. The reviewer runs on any GitHub Actions runner."
+          "answer": "Windows, macOS, and Linux. The CLI and library target .NET 10+, the PowerShell module supports netstandard2.0, net472, and net10.0. The reviewer runs on any GitHub Actions runner."
         },
         {
           "id": "customize",

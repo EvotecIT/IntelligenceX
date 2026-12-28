@@ -286,7 +286,6 @@ dotnet build IntelligenceX.CI.slnf -c Release
 dotnet test IntelligenceX.CI.slnf -c Release
 
 # CI also runs the executable test harness:
-dotnet ./IntelligenceX.Tests/bin/Release/net8.0/IntelligenceX.Tests.dll
 dotnet ./IntelligenceX.Tests/bin/Release/net10.0/IntelligenceX.Tests.dll
 ```
 
@@ -295,7 +294,7 @@ dotnet ./IntelligenceX.Tests/bin/Release/net10.0/IntelligenceX.Tests.dll
 Publish CLI (self-contained portable style):
 
 ```powershell
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Cli -Runtimes win-x64 -Frameworks net8.0 -Styles PortableCompat
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Cli -Runtimes win-x64 -Frameworks net10.0 -Styles PortableCompat
 ```
 
 ## License

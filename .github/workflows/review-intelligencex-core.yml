@@ -638,7 +638,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
       - name: Create GitHub App token
         id: app_token
         if: ${{ env.INTELLIGENCEX_APP_ID != '' && env.INTELLIGENCEX_APP_KEY != '' }}
@@ -743,7 +743,7 @@ jobs:
           log_path="artifacts/reviewer-run-source.log"
           : > "$log_path"
           set +e
-          dotnet build IntelligenceX.Reviewer/IntelligenceX.Reviewer.csproj -c Release -f net8.0 2>&1 | tee "$log_path"
+          dotnet build IntelligenceX.Reviewer/IntelligenceX.Reviewer.csproj -c Release -f net10.0 2>&1 | tee "$log_path"
           exit_code=${PIPESTATUS[0]}
           echo "exit_code=$exit_code" >> "$GITHUB_OUTPUT"
           if [ "$exit_code" -ne 0 ]; then
@@ -790,7 +790,7 @@ jobs:
             exit 0
           fi
           set +e
-          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net8.0 -p:EnableWindowsTargeting=true -- analyze run --workspace . --config "$IX_REVIEW_CONFIG_PATH"
+          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net10.0 -p:EnableWindowsTargeting=true -- analyze run --workspace . --config "$IX_REVIEW_CONFIG_PATH"
           exit_code=$?
           echo "exit_code=$exit_code" >> "$GITHUB_OUTPUT"
           if [ "$exit_code" -ne 0 ]; then
@@ -810,9 +810,9 @@ jobs:
             exit 0
           fi
           if [ -s artifacts/changed-files.txt ]; then
-            dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net8.0 -p:EnableWindowsTargeting=true -- analyze gate --workspace . --config "$IX_REVIEW_CONFIG_PATH" --changed-files artifacts/changed-files.txt
+            dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net10.0 -p:EnableWindowsTargeting=true -- analyze gate --workspace . --config "$IX_REVIEW_CONFIG_PATH" --changed-files artifacts/changed-files.txt
           else
-            dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net8.0 -p:EnableWindowsTargeting=true -- analyze gate --workspace . --config "$IX_REVIEW_CONFIG_PATH"
+            dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net10.0 -p:EnableWindowsTargeting=true -- analyze gate --workspace . --config "$IX_REVIEW_CONFIG_PATH"
           fi
       - name: Run IntelligenceX.Reviewer (source)
         if: ${{ inputs.reviewer_source == 'source' && steps.reviewer_build.outputs.exit_code == '0' }}
@@ -829,7 +829,7 @@ jobs:
           log_path="artifacts/reviewer-run-source.log"
           : > "$log_path"
           set +e
-          dotnet run --project IntelligenceX.Reviewer/IntelligenceX.Reviewer.csproj -c Release -f net8.0 2>&1 | tee "$log_path"
+          dotnet run --project IntelligenceX.Reviewer/IntelligenceX.Reviewer.csproj -c Release -f net10.0 2>&1 | tee "$log_path"
           exit_code=${PIPESTATUS[0]}
           echo "exit_code=$exit_code" >> "$GITHUB_OUTPUT"
           if [ "$exit_code" -ne 0 ]; then
@@ -841,6 +841,8 @@ jobs:
         id: reviewer_run_release_unix
         continue-on-error: true
         env:
+          # Lets a published reviewer built for an older .NET run on the installed one.
+          DOTNET_ROLL_FORWARD: Major
           INTELLIGENCEX_GITHUB_TOKEN: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
           INTELLIGENCEX_AUTH_B64: ${{ secrets.INTELLIGENCEX_AUTH_B64 }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -870,6 +872,8 @@ jobs:
         id: reviewer_run_release_windows
         continue-on-error: true
         env:
+          # Lets a published reviewer built for an older .NET run on the installed one.
+          DOTNET_ROLL_FORWARD: Major
           INTELLIGENCEX_GITHUB_TOKEN: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
           INTELLIGENCEX_AUTH_B64: ${{ secrets.INTELLIGENCEX_AUTH_B64 }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -911,7 +915,7 @@ jobs:
             echo "Fail-open reviewer summary skipped: IntelligenceX.Cli source project is not available in this checkout."
             exit 0
           fi
-          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net8.0 -- ci review-fail-open-summary \
+          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net10.0 -- ci review-fail-open-summary \
             --reviewer-source "${{ inputs.reviewer_source }}" \
             --repo "${{ inputs.repo }}" \
             --pr-number "${{ inputs.pr_number }}" \
@@ -927,7 +931,7 @@ jobs:
             echo "Reviewer Actions summary skipped: IntelligenceX.Cli source project is not available in this checkout."
             exit 0
           fi
-          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net8.0 -- ci reviewer-run-summary \
+          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net10.0 -- ci reviewer-run-summary \
             --source-build-outcome "${{ steps.reviewer_build.outcome }}" \
             --source-build-exit "${{ steps.reviewer_build.outputs.exit_code }}" \
             --analysis-pre-run-outcome "${{ steps.analysis_pre_run.outcome }}" \
@@ -973,7 +977,7 @@ jobs:
             evaluate_log "Release reviewer (windows)" "${{ steps.reviewer_run_release_windows.outputs.exit_code }}" artifacts/reviewer-run-release-windows.log
             exit "$gate_failed"
           fi
-          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net8.0 -- ci reviewer-failure-gate \
+          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj -c Release -f net10.0 -- ci reviewer-failure-gate \
             --source-reviewer-exit "${{ steps.reviewer_run_source.outputs.exit_code }}" \
             --source-log artifacts/reviewer-run-source.log \
             --release-unix-exit "${{ steps.reviewer_run_release_unix.outputs.exit_code }}" \

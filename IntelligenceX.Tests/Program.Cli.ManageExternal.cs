@@ -53,8 +53,7 @@ internal static partial class Program {
     private static string ResolveCliDllPathForTests() {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
         var candidates = new[] {
-            Path.Combine(root, "IntelligenceX.Cli", "bin", "Release", "net10.0", "IntelligenceX.Cli.dll"),
-            Path.Combine(root, "IntelligenceX.Cli", "bin", "Release", "net8.0", "IntelligenceX.Cli.dll")
+            Path.Combine(root, "IntelligenceX.Cli", "bin", "Release", "net10.0", "IntelligenceX.Cli.dll")
         };
         foreach (var candidate in candidates) {
             if (File.Exists(candidate)) {

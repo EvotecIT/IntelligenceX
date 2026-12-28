@@ -26,7 +26,7 @@ public sealed partial class FileAuthBundleStore : IRemovableAuthBundleStore {
         _path = Path.GetFullPath(path ?? AuthPaths.ResolveAuthPath());
         _encryptionKey = ParseKey(encryptionKeyBase64 ?? Environment.GetEnvironmentVariable("INTELLIGENCEX_AUTH_KEY"));
         if (_encryptionKey is not null && !SupportsEncryption()) {
-            throw new PlatformNotSupportedException("Encrypted auth store requires .NET 8 or later.");
+            throw new PlatformNotSupportedException("Encrypted auth store requires .NET 10 or later.");
         }
     }
 
@@ -143,7 +143,7 @@ public sealed partial class FileAuthBundleStore : IRemovableAuthBundleStore {
                 throw new InvalidOperationException("Auth store is encrypted but INTELLIGENCEX_AUTH_KEY is not set.");
             }
             if (!SupportsEncryption()) {
-                throw new PlatformNotSupportedException("Encrypted auth store requires .NET 8 or later.");
+                throw new PlatformNotSupportedException("Encrypted auth store requires .NET 10 or later.");
             }
             content = Decrypt(content, _encryptionKey);
         }
@@ -249,7 +249,7 @@ public sealed partial class FileAuthBundleStore : IRemovableAuthBundleStore {
         };
         return wrapper.ToJson();
 #else
-        throw new PlatformNotSupportedException("Encrypted auth store requires .NET 8 or later.");
+        throw new PlatformNotSupportedException("Encrypted auth store requires .NET 10 or later.");
 #endif
     }
 
@@ -267,7 +267,7 @@ public sealed partial class FileAuthBundleStore : IRemovableAuthBundleStore {
         aes.Decrypt(nonce, cipher, tag, plain);
         return Encoding.UTF8.GetString(plain);
 #else
-        throw new PlatformNotSupportedException("Encrypted auth store requires .NET 8 or later.");
+        throw new PlatformNotSupportedException("Encrypted auth store requires .NET 10 or later.");
 #endif
     }
 

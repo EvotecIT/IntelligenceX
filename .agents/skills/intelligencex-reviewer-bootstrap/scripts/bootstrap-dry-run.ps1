@@ -78,7 +78,7 @@ $workflowYaml = Join-Path $runDir "workflow.generated.yml"
 
 $cmd = [System.Collections.Generic.List[string]]::new()
 $cmd.AddRange([string[]]@(
-    "run", "--project", "IntelligenceX.Cli/IntelligenceX.Cli.csproj", "--framework", "net8.0", "--",
+    "run", "--project", "IntelligenceX.Cli/IntelligenceX.Cli.csproj", "--framework", "net10.0", "--",
     "setup",
     "--repo", $Repo,
     "--github-token", $Token,

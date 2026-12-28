@@ -109,7 +109,7 @@ if ([string]::IsNullOrWhiteSpace($language)) {
 }
 $framework = $env:FRAMEWORK
 if ([string]::IsNullOrWhiteSpace($framework)) {
-    $framework = "net8.0"
+    $framework = "net10.0"
 }
 $keepWorkDir = ("" + ($env:KEEP_WORKDIR ?? "0")).Trim() -eq "1"
 $workDir = ("" + $env:WORKDIR).Trim()

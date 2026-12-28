@@ -39,14 +39,13 @@ if ([string]::IsNullOrWhiteSpace($repoRoot)) {
 Set-Location -LiteralPath $repoRoot
 
 function Run-Fast {
-    Invoke-Checked @("dotnet", "run", "--project", "IntelligenceX.Cli/IntelligenceX.Cli.csproj", "--framework", "net8.0", "--", "analyze", "validate-catalog", "--workspace", ".")
-    Invoke-Checked @("dotnet", "run", "--project", "IntelligenceX.Cli/IntelligenceX.Cli.csproj", "--framework", "net8.0", "--", "analyze", "run", "--config", ".intelligencex/reviewer.json", "--out", "artifacts", "--framework", "net8.0")
+    Invoke-Checked @("dotnet", "run", "--project", "IntelligenceX.Cli/IntelligenceX.Cli.csproj", "--framework", "net10.0", "--", "analyze", "validate-catalog", "--workspace", ".")
+    Invoke-Checked @("dotnet", "run", "--project", "IntelligenceX.Cli/IntelligenceX.Cli.csproj", "--framework", "net10.0", "--", "analyze", "run", "--config", ".intelligencex/reviewer.json", "--out", "artifacts", "--framework", "net10.0")
 }
 
 if ($Mode -eq "full") {
     Invoke-Checked @("dotnet", "build", "IntelligenceX.sln", "-c", "Release")
     Invoke-Checked @("dotnet", "test", "IntelligenceX.sln", "-c", "Release", "--no-build", "-v", "minimal")
-    Invoke-Checked @("dotnet", "./IntelligenceX.Tests/bin/Release/net8.0/IntelligenceX.Tests.dll")
     Invoke-Checked @("dotnet", "./IntelligenceX.Tests/bin/Release/net10.0/IntelligenceX.Tests.dll")
 }
 

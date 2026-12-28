@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Breaking:** .NET 8 and PowerShell 7.4 are no longer supported. Use .NET 10 and PowerShell 7.6 or later. .NET Standard 2.0 and .NET Framework 4.7.2 targets stay.
 - Skip unsupported WSL SQLite metadata reads on Windows and preserve healthy roots with per-source diagnostics.
 - Link local work snapshots through validated provider PR associations when the recorded checkout branch differs from the PR head, without inferring links from message text.
 - Separate unresolved questions from execution state, keep asynchronous input acknowledgements from clearing questions, and treat normal Claude turn completion as idle. Expose controlled failure causes, observation freshness and session attention identity without retaining messages or answers.

@@ -92,12 +92,12 @@ $sdkSymbols = Get-PackageManifest -PackagePath $sdkSymbolsPath
 $storageSymbols = Get-PackageManifest -PackagePath $storageSymbolsPath
 $ledgerSymbols = Get-PackageManifest -PackagePath $ledgerSymbolsPath
 
-foreach ($framework in 'netstandard2.0', 'net472', 'net8.0', 'net10.0') {
+foreach ($framework in 'netstandard2.0', 'net472', 'net10.0') {
     Assert-PackageEntry -Manifest $sdk[0] -Entry "lib/$framework/IntelligenceX.dll"
     Assert-PackageEntry -Manifest $sdk[0] -Entry "lib/$framework/IntelligenceX.xml"
     Assert-PackageEntry -Manifest $sdkSymbols -Entry "lib/$framework/IntelligenceX.pdb"
 }
-foreach ($framework in 'net8.0', 'net10.0') {
+foreach ($framework in 'net10.0') {
     Assert-PackageEntry -Manifest $storage[0] -Entry "lib/$framework/IntelligenceX.Storage.SQLite.dll"
     Assert-PackageEntry -Manifest $storage[0] -Entry "lib/$framework/IntelligenceX.Storage.SQLite.xml"
     Assert-PackageEntry -Manifest $storageSymbols -Entry "lib/$framework/IntelligenceX.Storage.SQLite.pdb"
@@ -107,9 +107,9 @@ foreach ($framework in 'net8.0', 'net10.0') {
 Assert-PackageEntry -Manifest $ledger[0] -Entry 'README.md'
 Assert-PackageEntry -Manifest $ledger[0] -Entry 'icon.png'
 Assert-PackageMissingEntry -Manifest $ledger[0] -Entry 'lib/net472/IntelligenceX.Ledger.Contracts.dll'
-if ((@($ledger[0].DependencyFrameworks | Sort-Object -Unique) -join ',') -ne 'net10.0,net8.0' -or
+if ((@($ledger[0].DependencyFrameworks | Sort-Object -Unique) -join ',') -ne 'net10.0' -or
     @($ledger[0].Dependencies | Where-Object id).Count -ne 0) {
-    throw 'Ledger contracts must retain its two modern targets and platform-only dependency graph.'
+    throw 'Ledger contracts must keep its net10.0 target and platform-only dependency graph.'
 }
 Assert-PackageMissingEntry -Manifest $storage[0] -Entry 'lib/net472/IntelligenceX.Storage.SQLite.dll'
 Assert-PackageMissingEntry -Manifest $storage[0] -Entry 'ref/net472/IntelligenceX.Storage.SQLite.dll'
@@ -134,11 +134,11 @@ foreach ($requiredDependency in 'DBAClientX.SQLite', 'IntelligenceX') {
     }
 }
 $storageFrameworks = @($storage[0].DependencyFrameworks | Sort-Object -Unique)
-if (($storageFrameworks -join ',') -ne 'net10.0,net8.0') {
+if (($storageFrameworks -join ',') -ne 'net10.0') {
     throw "The storage package targets an unexpected framework set: $($storageFrameworks -join ', ')."
 }
 $dbaDependency = @($storage[0].Dependencies | Where-Object id -EQ 'DBAClientX.SQLite')
-if ($dbaDependency.Count -ne 2) {
+if ($dbaDependency.Count -ne $storageFrameworks.Count) {
     throw "Expected one DBAClientX.SQLite dependency in each supported storage framework group."
 }
 foreach ($dependency in $dbaDependency) {
@@ -199,7 +199,7 @@ try {
         }
     }
 
-    $smokeFrameworks = @('net8.0', 'net10.0')
+    $smokeFrameworks = @('net10.0')
     if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
         $smokeFrameworks += 'net472'
     }

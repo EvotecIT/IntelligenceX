@@ -77,8 +77,7 @@ function Resolve-PowerForgeCliInvocation {
         )
 
         $dllCandidates = @(
-            (Join-Path $RootPath 'PowerForge.Cli\bin\Release\net10.0\PowerForge.Cli.dll'),
-            (Join-Path $RootPath 'PowerForge.Cli\bin\Release\net8.0\PowerForge.Cli.dll')
+            (Join-Path $RootPath 'PowerForge.Cli\bin\Release\net10.0\PowerForge.Cli.dll')
         )
 
         foreach ($candidate in $dllCandidates) {
@@ -93,8 +92,7 @@ function Resolve-PowerForgeCliInvocation {
         }
 
         $exeCandidates = @(
-            (Join-Path $RootPath 'PowerForge.Cli\bin\Release\net10.0\PowerForge.Cli.exe'),
-            (Join-Path $RootPath 'PowerForge.Cli\bin\Release\net8.0\PowerForge.Cli.exe')
+            (Join-Path $RootPath 'PowerForge.Cli\bin\Release\net10.0\PowerForge.Cli.exe')
         )
 
         foreach ($candidate in $exeCandidates) {

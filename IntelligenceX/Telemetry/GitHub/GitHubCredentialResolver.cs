@@ -73,7 +73,7 @@ public sealed class GitHubCredentialResolution {
     public System.Net.Http.HttpMessageHandler WrapHandler(System.Net.Http.HttpMessageHandler inner) =>
         App is null ? inner : new GitHubAppAuthHandler(App, inner, AppFallbackToken);
 #else
-    /// <summary>Returns <paramref name="inner"/>; App sign-in needs .NET 8 or newer.</summary>
+    /// <summary>Returns <paramref name="inner"/>; App sign-in needs .NET 10 or newer.</summary>
     public System.Net.Http.HttpMessageHandler WrapHandler(System.Net.Http.HttpMessageHandler inner) => inner;
 #endif
 

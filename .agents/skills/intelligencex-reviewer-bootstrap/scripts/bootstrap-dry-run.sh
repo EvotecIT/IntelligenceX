@@ -104,7 +104,7 @@ RAW_LOG="$RUN_DIR/setup-dry-run.txt"
 REVIEWER_JSON="$RUN_DIR/reviewer.generated.json"
 WORKFLOW_YAML="$RUN_DIR/workflow.generated.yml"
 
-CMD=(dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 --
+CMD=(dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 --
   setup
   --repo "$REPO"
   --github-token "$TOKEN"

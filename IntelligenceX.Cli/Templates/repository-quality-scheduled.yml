@@ -16,7 +16,7 @@ on:
       framework:
         description: "Target framework for C# analysis"
         required: false
-        default: "net8.0"
+        default: "net10.0"
       strict:
         description: "Fail when an analyzer runner/tool fails (true|false)"
         required: false
@@ -44,13 +44,13 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
 
       - name: Run repository quality posture
         shell: bash
         run: |
           set -euo pipefail
-          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- \
+          dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- \
             ci repository-quality \
             --workspace . \
             --out artifacts

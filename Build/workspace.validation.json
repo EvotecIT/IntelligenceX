@@ -58,7 +58,6 @@
         "harness"
       ],
       "Frameworks": [
-        "net8.0",
         "net10.0"
       ],
       "RequiredPath": "IntelligenceX.Tests/bin/{configuration}/{framework}/IntelligenceX.Tests.dll",

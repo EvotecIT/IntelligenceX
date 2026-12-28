@@ -63,7 +63,7 @@ intelligencex auth sync-codex
 ## Notes
 
 - Auth store path: `~/.intelligencex/auth.json` (override with `INTELLIGENCEX_AUTH_PATH`)
-- Encryption key: `INTELLIGENCEX_AUTH_KEY` (base64, 32 bytes, .NET 8+)
+- Encryption key: `INTELLIGENCEX_AUTH_KEY` (base64, 32 bytes, .NET 10+)
 - `auth login` uses OAuth PKCE and a loopback redirect by default.
 - GitHub token can come from `--github-token`, `INTELLIGENCEX_GITHUB_TOKEN`, `GITHUB_TOKEN`, or `GH_TOKEN`.
 - Repo/org can be inferred from `GITHUB_REPOSITORY`, `INTELLIGENCEX_GITHUB_REPO`, or git remotes.

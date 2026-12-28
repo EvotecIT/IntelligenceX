@@ -34,7 +34,7 @@ internal static class CiRepositoryQualityCommand {
             options.ConfigPath ?? GetWorkflowInput(workflowInputs, "config_path") ?? ".intelligencex/reviewer.json");
         var baselinePath = ResolvePath(workspace,
             options.BaselinePath ?? GetWorkflowInput(workflowInputs, "baseline_path") ?? ".intelligencex/analysis-baseline.json");
-        var framework = options.Framework ?? GetWorkflowInput(workflowInputs, "framework") ?? "net8.0";
+        var framework = options.Framework ?? GetWorkflowInput(workflowInputs, "framework") ?? "net10.0";
         var strict = options.Strict ?? GetWorkflowBool(workflowInputs, "strict") ?? false;
         var gateNewOnly = options.GateNewOnly ?? GetWorkflowBool(workflowInputs, "gate_new_only") ?? true;
 

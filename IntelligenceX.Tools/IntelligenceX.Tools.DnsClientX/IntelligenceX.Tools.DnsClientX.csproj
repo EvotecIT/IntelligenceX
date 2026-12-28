@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>net10.0</TargetFrameworks>
     <AssemblyName>IntelligenceX.Tools.DnsClientX</AssemblyName>
     <PackageId>IntelligenceX.Tools.DnsClientX</PackageId>
     <Authors>Przemyslaw Klys</Authors>

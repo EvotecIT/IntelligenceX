@@ -42,7 +42,7 @@ Use these as the main entrypoints:
   - owns matching `0.1.x` versions and dependency order for `IntelligenceX` and `IntelligenceX.Storage.SQLite`
 - `Test-Packages.ps1`
   - validates the actual `.nupkg` payload, portable symbols, framework assemblies, XML documentation, icon, README files, and package dependency boundary
-  - restores and runs `IntelligenceX.PackageSmoke` from the local package directory to prove a clean consumer can use the core SDK on .NET Framework 4.7.2, .NET 8, and .NET 10, plus SQLite on both supported modern package surfaces
+  - restores and runs `IntelligenceX.PackageSmoke` from the local package directory to prove a clean consumer can use the core SDK on .NET Framework 4.7.2, and .NET 10, plus SQLite on both supported modern package surfaces
 - `release.reviewer.json`
   - reviewer-only PowerForge release config used by `release-reviewer.yml`
   - publishes stable multi-RID reviewer assets to the `reviewer-latest` release tag when `-PublishToolGitHub` is used

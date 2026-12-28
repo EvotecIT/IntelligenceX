@@ -69,7 +69,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
 
       - name: Restore pr-watch state cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -80,13 +80,13 @@ jobs:
             ${{ env.PR_WATCH_STATE_CACHE_PREFIX }}-
 
       - name: Build CLI once
-        run: dotnet build IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -c Release /m:1
+        run: dotnet build IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -c Release /m:1
 
       - name: Run observe-mode PR watch monitor engine
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          dotnet ./IntelligenceX.Cli/bin/Release/net8.0/IntelligenceX.Cli.dll
+          dotnet ./IntelligenceX.Cli/bin/Release/net10.0/IntelligenceX.Cli.dll
           todo pr-watch-monitor
           --repo "${{ github.repository }}"
           --pr "${{ github.event.inputs.pr }}"
