@@ -133,7 +133,7 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
             !MatchesWorkspace(session.WorkingDirectory) || !MatchesWorkspace(archive.WorkingDirectory)) return Hold("chat-binding-unconfirmed", archivedAt);
 
         string[] targets = registration.Worktree is { } worktree ? [worktree, .. registration.Scratch] : registration.Scratch;
-        var paths = targets.Select(path => new ArchiveCleanupPath(path, PathState(path))).ToArray();
+        var paths = targets.Select(path => new ArchiveCleanupPath(path, MacVolumeScan.Allowed(path) ? PathState(path) : "unavailable")).ToArray();
         return new(paths.All(path => path.State == "absent") ? "verified-absent" : "retained",
             now, archivedAt, paths);
     }
@@ -203,6 +203,7 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
         } catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) {
             return "absent";
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            if (e is IOException io) MacVolumeScan.Record(fullPath, io);
             return "unavailable";
         }
     }

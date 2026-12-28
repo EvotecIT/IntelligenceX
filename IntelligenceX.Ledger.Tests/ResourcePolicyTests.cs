@@ -1,5 +1,6 @@
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Storage;
+using IntelligenceX.Ledger.Reporting;
 using DBAClientX;
 using System.Text.Json;
 using Xunit;
@@ -11,6 +12,50 @@ public sealed class ResourcePolicyTests : IDisposable {
     private readonly string _root = LedgerTestPaths.NewDirectory("resource-policy");
     private string Database => Path.Combine(_root, "ledger.sqlite");
     private static CoordinationPolicy Policy => new(1, [new("synthetic", 4, 2, 8, 8192, ["build"])]);
+
+    [Theory]
+    [InlineData("/usr/local/bin/dotnet /tmp/Tools.Benchmarks.dll --filter '*'", true)]
+    [InlineData("dotnet run -c Release --project benchmarks/Examples.Benchmarks.csproj", true)]
+    [InlineData("/tmp/Example.Benchmarks --job short", true)]
+    [InlineData("dotnet /tmp/random.dll --anonymousPipes 2 3 --benchmarkName Example.Method", true)]
+    [InlineData("pwsh -NoProfile -File ./Invoke-ExampleBenchmark.ps1", true)]
+    [InlineData("cargo bench", true)]
+    [InlineData("go test -bench=. ./...", true)]
+    [InlineData("ssh runner dotnet Example.Benchmarks.dll", false)]
+    [InlineData("ssh runner dotnet random.dll --anonymousPipes 2 3 --benchmarkName Test", false)]
+    [InlineData("dotnet run -- --project Foo.Benchmarks.csproj", false)]
+    [InlineData("pwsh -Command echo -File Invoke-Benchmark.ps1", false)]
+    [InlineData("git log -- benchmarks", false)]
+    [InlineData("dotnet build Tools.Benchmarks.csproj", false)]
+    [InlineData("/usr/bin/vim /tmp/Example.Benchmarks.dll", false)]
+    public void BenchmarkDetectionChecksTheRunningProgram(string command, bool expected) =>
+        Assert.Equal(expected, BenchmarkActivity.IsBenchmark(command));
+
+    [Fact]
+    public async Task UnbookedBenchmarkBlocksHeavyWorkWithoutCreatingLeasesAndExpires() {
+        using var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy));
+        await store.InitializeAsync();
+        var report = new ReporterHealth("synthetic", "reporter", "v1", Now, ["benchmark-running", "drive-not-responding"]) {
+            Probe = new("available") { CpuUse = .1, SampledAtUtc = Now }
+        };
+        await store.UpdateReporterHealthAsync(report);
+        var status = await store.MachineStatusAsync("synthetic", "healthy", Now);
+        Assert.Equal("no", status.Resources!.CanStartHeavy);
+        Assert.True(status.Resources.BenchmarkRunning);
+        Assert.Equal("benchmark-active", status.Resources.Reason);
+        Assert.True(status.DriveNotResponding);
+        Assert.Empty(status.Leases);
+        Assert.Equal("queued", (await store.AcquireLeaseAsync(new("test:synthetic", "tester", "synthetic", "tests", 600), Now)).State);
+        Assert.True((await store.AcquireLeaseAsync(new("branch:example/repo:feature", "editor", "synthetic", "edit", 600), Now)).Ok);
+        var stale = await store.MachineStatusAsync("synthetic", "healthy", Now.AddMinutes(3));
+        Assert.Null(stale.Resources!.BenchmarkRunning);
+        Assert.False(stale.DriveNotResponding);
+        await store.UpdateReporterHealthAsync(report with { ObservedAtUtc = Now.AddMinutes(1), Coverage = ["benchmark-idle"] });
+        var idle = await store.MachineStatusAsync("synthetic", "healthy", Now.AddMinutes(1));
+        Assert.False(idle.Resources!.BenchmarkRunning);
+        Assert.Equal("yes", idle.Resources.CanStartHeavy);
+        Assert.False(idle.DriveNotResponding);
+    }
 
     [Fact]
     public async Task CountedQueueSurvivesRestartPromotesInOrderAndCancelsByExactId() {

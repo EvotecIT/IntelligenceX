@@ -192,6 +192,7 @@ internal sealed partial class AgentService {
     /// <summary>Set once the service acknowledged that it renews listed grants; until then heartbeats omit the list.</summary>
     private volatile bool _renewsActiveGrants;
     private bool _acceptsScratch;
+    private bool _acceptsDriveStatus;
     private bool _acceptsObservations;
     private bool _acceptsProviderBlocks;
 
@@ -209,7 +210,8 @@ internal sealed partial class AgentService {
         _ledger = ledger ?? LedgerReadClient.ForCoordination(CoordinationClientSettings.Load(settings.CoordinationConfig));
         _codex = new(settings.CodexExecutable, settings.CodexControlSocket);
         Directory.CreateDirectory(settings.StateDirectory);
-        Directory.CreateDirectory(settings.WorkspaceRoot);
+        if (IntelligenceX.Telemetry.Agents.MacVolumeScan.Allowed(settings.WorkspaceRoot))
+            Directory.CreateDirectory(settings.WorkspaceRoot);
         _codexRefresh = codexRefresh ?? new(settings.StateDirectory, _publishSignIn);
         _claudeHelper = new(settings.ClaudeExecutable, settings.ClaudeHelperPermissionMode);
         _claudeApp = new(settings.HookState);
@@ -332,10 +334,12 @@ internal sealed partial class AgentService {
             var ack = await _ledger.HostAsync(new CoordinationHost(_machineId, _bootId, DateTimeOffset.UtcNow, capabilities.Distinct(StringComparer.Ordinal).Take(64).ToArray(),
                 CreatableProviders: creatable) {
                     ProviderBlocks = _acceptsProviderBlocks && blocks.Count > 0 ? blocks : null,
+                    DriveNotResponding = _acceptsDriveStatus && IntelligenceX.Telemetry.Agents.MacVolumeScan.NotResponding,
                     ClaudeApp = _acceptsObservations ? ClaudeAppJobs.Route(_settings.HookState, DateTimeOffset.UtcNow) : null,
                     Scratch = _acceptsScratch ? _settings.Scratch.Latest?.Summary : null, ActiveGrants = _renewsActiveGrants ? ActiveGrants() : null },
                 stop, FleetProfile.BuildId).ConfigureAwait(false);
             _acceptsScratch = ack.AcceptsScratch;
+            _acceptsDriveStatus = ack.AcceptsDriveStatus;
             _acceptsObservations = ack.AcceptsObservations;
             _acceptsProviderBlocks = ack.AcceptsProviderBlocks;
             _renewsActiveGrants = ack.RenewsActiveGrants;
@@ -346,7 +350,7 @@ internal sealed partial class AgentService {
             CoordinationCommandRejectedException or JsonException && !stop.IsCancellationRequested) {
             // A transport outage says nothing about feature support. Renegotiate if the writer rejects the payload.
             if (error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.UnprocessableEntity })
-                _acceptsScratch = _acceptsObservations = _acceptsProviderBlocks = false;
+                _acceptsScratch = _acceptsObservations = _acceptsProviderBlocks = _acceptsDriveStatus = false;
             Log("heartbeat-unavailable", error.GetType().Name + ": " + error.Message);
             // The Ledger answered and refused this host (not enrolled, removed, or its token revoked): the bootstrap policy
             // must not keep serving it, so the store waits for a policy the Ledger gives.

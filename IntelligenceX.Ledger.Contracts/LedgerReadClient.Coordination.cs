@@ -161,6 +161,7 @@ public sealed record CoordinationAcknowledgement(bool Acknowledged, int? GrantSe
     /// <summary>Send scratch totals only after the writer advertises support for the heartbeat field.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AcceptsScratch { get; init; }
+    public bool AcceptsDriveStatus { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AcceptsObservations { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

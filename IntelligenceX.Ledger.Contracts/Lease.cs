@@ -38,6 +38,8 @@ public sealed record LeaseReply(bool Ok, string State, Lease? Lease = null) {
 }
 public sealed record LeaseQuery(string Query, Lease[] Leases, int Total);
 public sealed record MachineStatus(string Machine, string Reporter, int LiveSessions, int LimitedSessions, Lease[] Leases, int TotalLeases) {
+    /// <summary>A fresh agent or reporter observed an unresponsive volume. No mount paths leave the host.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool DriveNotResponding { get; init; }
     /// <summary>Optional machine-fact source availability, independent of leases and session observations.</summary>
     public ProbeAvailability Probe { get; init; } = new("unavailable", "not-configured");
     /// <summary>The coordination host heartbeat, independently of the session reporter.</summary>
@@ -55,6 +57,7 @@ public sealed record MachineAgentStatus(string State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ObservedAtUtc = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? CreatableProviders = null) {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ScratchSummary? Scratch { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool DriveNotResponding { get; init; }
     /// <summary>Total advertised routes, including any omitted by the response budget.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? CreatableProviderCount { get; init; }
     /// <summary>Some advertised provider names were omitted from this response.</summary>
@@ -68,6 +71,8 @@ public sealed record MachineResourceStatus(int BuildSlots, int TestSlots, int Bu
     string CanStartHeavy, string Reason, bool SustainedHighCpu) {
     public int AgentSlots { get; init; }
     public int LiveAgents { get; init; }
+    /// <summary>Fresh process evidence, independent of reservations. Null means no current observation.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? BenchmarkRunning { get; init; }
     /// <summary>Whether this machine has reported a usable load sample, even before a restart.</summary>
     [JsonIgnore] public bool HasLoadHistory { get; init; }
 }

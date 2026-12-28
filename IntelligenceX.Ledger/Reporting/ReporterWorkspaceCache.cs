@@ -54,7 +54,8 @@ internal sealed class ReporterWorkspaceCache {
     }
 
     private static async Task<Workspace> ReadAsync(string path, DateTimeOffset now, CancellationToken token) {
-        if (!Directory.Exists(path)) return new(now, null, null, null, false, null, "workspace-missing");
+        if (MacVolumeScan.IsDirectory(path) is not { } exists) return new(now, null, null, null, false, null, "git-unavailable");
+        if (!exists) return new(now, null, null, null, false, null, "workspace-missing");
         var root = (await GitAsync(path, ["rev-parse", "--show-toplevel"], token))?.Trim();
         if (string.IsNullOrEmpty(root)) return new(now, null, null, null, false, null, "git-unavailable");
         var head = (await GitAsync(root, ["rev-parse", "HEAD"], token))?.Trim();

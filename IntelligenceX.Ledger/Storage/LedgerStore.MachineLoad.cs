@@ -48,7 +48,7 @@ public sealed partial class LedgerStore {
             session.CreatedAtUtc <= now.AddDays(-policy.Session.FreshAfterDays)) ? "fresh-session-recommended" : null;
 
     private static async Task<MachineResourceStatus> MachineResourcesAsync(SQLiteAsyncSession db, string machine,
-        ProbeAvailability probe, CoordinationPolicy policy, DateTimeOffset now, CancellationToken token) {
+        ProbeAvailability probe, CoordinationPolicy policy, DateTimeOffset now, CancellationToken token, ReporterHealth? observation) {
         var capacity = policy.Machines.FirstOrDefault(value => value.Id == machine);
         var agents = Convert.ToInt32(await db.ExecuteScalarAsync("""
             SELECT COUNT(*) FROM session_status s JOIN items i ON i.id=s.item
@@ -67,20 +67,30 @@ public sealed partial class LedgerStore {
         var fresh = sampleFresh && window is not null && SameLoadThresholds(window, policy) &&
             now - window.Observed <= TimeSpan.FromMinutes(policy.Load.SampleFreshMinutes);
         var sustained = fresh && now - window!.AlertSince >= TimeSpan.FromMinutes(policy.Load.AlertMinutes);
+        bool? running = null;
+        if (RecentActivity(observation, now)) {
+            if (observation!.Coverage.Contains("benchmark-running")) running = true;
+            else if (observation.Coverage.Contains("benchmark-idle")) running = false;
+        }
         var reason = capacity is null ? "machine-capacity-unconfigured" : !capacity.Enabled ? "machine-disabled" :
             (capacity.BuildSlots > 0 || capacity.TestSlots > 0) &&
             builds >= capacity.BuildSlots && tests >= (capacity.TestSlots ?? capacity.BuildSlots) ? "slots-full" :
-            rows.Any(row => row.State == "active" && KeyClass(row.Lease.Key) == "bench") && builds + tests >= policy.Bench.HeavySlotsWhileActive ? "benchmark-active" :
+            (running == true || rows.Any(row => row.State == "active" && KeyClass(row.Lease.Key) == "bench")) &&
+                builds + tests >= policy.Bench.HeavySlotsWhileActive ? "benchmark-active" :
             sampleFresh && probe.MemoryPressure is { } pressure && policy.Load.HeavyMemoryPressure.Contains(pressure, StringComparer.OrdinalIgnoreCase) ? "memory-pressure" :
             fresh && now - window!.HeavySince >= TimeSpan.FromMinutes(policy.Load.HeavySustainedMinutes) ? "sustained-cpu" :
             // A machine too busy to answer its own probe must not look free.
             sampleFresh && probe.CpuUse is not null ? "capacity-available" : "load-unknown";
         return new(capacity?.BuildSlots ?? 0, capacity?.TestSlots ?? capacity?.BuildSlots ?? 0, builds, tests, queued,
             reason switch { "capacity-available" => "yes", "load-unknown" => "unknown", _ => "no" }, reason, sustained) {
-            AgentSlots = capacity?.AgentSlots ?? 0, LiveAgents = agents,
+            AgentSlots = capacity?.AgentSlots ?? 0, LiveAgents = agents, BenchmarkRunning = running,
             HasLoadHistory = window is not null || await db.ExecuteScalarAsync(
                 "SELECT 1 FROM machine_memory_observed WHERE machine=@machine",
                 new Dictionary<string, object?> { ["machine"] = machine }, token) is not (null or DBNull)
         };
     }
+
+    private static bool RecentActivity(ReporterHealth? observation, DateTimeOffset now) =>
+        observation?.Coverage != null && observation.ObservedAtUtc <= now.AddSeconds(10) &&
+        now - observation.ObservedAtUtc <= TimeSpan.FromMinutes(2);
 }

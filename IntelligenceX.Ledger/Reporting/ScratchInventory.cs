@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
+using IntelligenceX.Telemetry.Agents;
 
 namespace IntelligenceX.Ledger.Reporting;
 
@@ -104,10 +105,16 @@ internal sealed partial class ScratchCleanupStore {
                     var ticket = TicketView(Read(id));
                     if (ticket.State == "deleted") continue;
                     if (ticket.State is "allocated" or "cancelled") {
+                        if (!MacVolumeScan.Allowed(ticket.Path)) {
+                            incomplete++;
+                            items.Add(ticket with { MeasurementIssue = "drive-not-responding" });
+                            continue;
+                        }
                         try {
                             var (bytes, last) = Measure(ticket, ref remaining, token);
                             ticket = ticket with { Bytes = bytes, LastWriteUtc = last, Review = ticket.State == "allocated" && now - last >= ReviewAge };
                         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or OverflowException) {
+                            if (e is IOException io) MacVolumeScan.Record(ticket.Path, io);
                             incomplete++;
                             var reason = e switch {
                                 InvalidDataException { Message: "git-checkout-present" or "linked-content" or
@@ -139,6 +146,8 @@ internal sealed partial class ScratchCleanupStore {
         var pending = new Stack<(string Path, int Depth)>();
         pending.Push((ticket.Path, 0));
         while (pending.TryPop(out var dir)) {
+            token.ThrowIfCancellationRequested();
+            if (!MacVolumeScan.Allowed(dir.Path)) throw new IOException("drive-not-responding");
             CheckDirectory(dir.Path);
             var folder = new DirectoryInfo(dir.Path);
             if (folder.LastWriteTimeUtc > last) last = folder.LastWriteTimeUtc;

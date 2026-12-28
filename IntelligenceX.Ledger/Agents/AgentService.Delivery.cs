@@ -443,6 +443,7 @@ internal sealed partial class AgentService {
                 await Step("resume", "archive-confirmed-" + key, waitingOn: wait).ConfigureAwait(false);
             await Step("archived", (claude ? "claude-session-kept-" : "codex-archived-") + key).ConfigureAwait(false);
         }
+        if (!IntelligenceX.Telemetry.Agents.MacVolumeScan.Allowed(workspace)) return;
         const string review = "workspace-content-review";
         var marker = Path.Combine(workspace, WorkspaceMarker);
         var content = Directory.Exists(workspace) &&

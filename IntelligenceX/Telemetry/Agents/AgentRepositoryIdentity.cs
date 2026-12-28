@@ -38,9 +38,17 @@ internal static class AgentRepositoryIdentity {
         if (string.IsNullOrEmpty(session.WorkingDirectory) || (session.Repository is not null && session.Branch is not null)) return session;
         try {
             var directory = new DirectoryInfo(session.WorkingDirectory);
+#if NET8_0_OR_GREATER
+            if (!MacVolumeScan.Allowed(directory.FullName)) return session;
+#endif
             while (directory is not null) {
                 var marker = Path.Combine(directory.FullName, ".git");
+#if NET8_0_OR_GREATER
+                if (MacVolumeScan.IsDirectory(marker) is not { } present) return session;
+                var gitDirectory = present ? marker : null;
+#else
                 var gitDirectory = Directory.Exists(marker) ? marker : null;
+#endif
                 if (gitDirectory is null && File.Exists(marker)) {
                     var value = ReadSmallFile(marker)?.Trim();
                     if (value?.StartsWith("gitdir: ", StringComparison.Ordinal) == true) {

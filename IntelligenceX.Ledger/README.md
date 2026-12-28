@@ -71,6 +71,40 @@ ix ledger github_budget --config /absolute/path/client.json
 
 The write configuration contains `endpoint`, `readToken`, `writeToken` and optional `certificateSha256`. Protect it locally. Read configuration continues to contain only read credentials. MCP `--config` exposes `who`, `machine_status` and `budget_status` alongside the existing read tools. Explicit `--lease-config` adds `lease_acquire`, `lease_renew` and `lease_release` using separate write credentials.
 
+### Book a build or test from Claude
+
+Run `claude mcp get ix_ledger` and check the arguments and registration scope. Both
+`--config` and `--context-config` omit reservations. For an authorized lease operator,
+register the server with a private lease settings file. This mode also enables
+`session_takeover`. Keep the credentials out of the command line and version control.
+
+```text
+claude mcp add ix_ledger --scope user -- dotnet /absolute/path/IntelligenceX.Ledger.Mcp.dll --lease-config /absolute/path/lease-client.json
+```
+
+For an existing registration, save its original command and settings before replacing
+it in the same scope. Reconnect the server and verify the three lease tools appear.
+Use `build:<machine>` or `test:<machine>` with the target machine as the `machine`
+argument, including when starting work over SSH. Wait for `acquired` and release
+that exact key and lease ID when finished.
+
+### Inspect machine load and drive health
+
+On macOS and Linux the reporter checks the local process list once per minute,
+including processes launched over SSH. It recognizes benchmark executables, common
+.NET benchmark projects, BenchmarkDotNet workers and selected script runners. Only
+the activity flag leaves the machine. A recent observation sets
+`resources.benchmarkRunning` in `machine_status` and counts toward the benchmark
+policy without creating a reservation. The default policy reports
+`canStartHeavy=no` with `benchmark-active`. Observations expire after two minutes.
+Use a benchmark lease for reliable exclusion, especially for custom launchers.
+
+On macOS, a failed external volume check pauses background scans of that volume.
+The first retries wait at least 5 and 15 seconds. Subsequent waits start at one
+minute and double up to 15 minutes. A check still waiting on the OS keeps its
+slot. `machine_status` reports `driveNotResponding=true` during the hold. A successful
+check reopens scanning. An incomplete scan preserves prior checkout evidence.
+
 The corresponding HTTP routes are `GET /leases?key=...&prefix=false`, `POST /leases/acquire`, `POST /leases/renew`, `POST /leases/release`, `GET /machine-status/{id}` and `GET /budget-status` under `/api/ledger/v1`. Mutation payloads use the same field names as the CLI arguments, with `ttlSeconds` for TTL. Read calls require the read token and mutations require the write token. Responses are compact JSON with total counts when rows are omitted to stay within 1 KB.
 
 Machine status includes reporter health, live-session and observed usage-limit counts. Budget status groups observed limits across machines and mapped accounts. Missing account mapping keeps the evidence session-scoped. Remaining credits and reset times remain unknown.
