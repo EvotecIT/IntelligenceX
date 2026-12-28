@@ -7,12 +7,12 @@ using IntelligenceX.Desktop.Sources;
 namespace IntelligenceX.Desktop;
 
 /// <summary>
-/// Starts the app. <c>--open</c> also opens the window, <c>--data</c> keeps settings and cache in another folder,
+/// Starts the app and opens its window. <c>--background</c> starts it in the tray only, <c>--data</c> keeps settings and cache in another folder,
 /// <c>--sample</c> shows a made-up day, <c>--theme</c> forces light or dark and <c>--render</c> draws every surface with
 /// the made-up days to PNG files and exits. A second start leaves the first in charge.
 /// </summary>
 internal static partial class Program {
-    private const string Usage = "IntelligenceX.Desktop [--open] [--data <folder>] [--sample typical|quiet|busy|one-pc] [--theme light|dark] [--render <folder>]";
+    private const string Usage = "IntelligenceX.Desktop [--background] [--data <folder>] [--sample typical|quiet|busy|one-pc] [--theme light|dark] [--render <folder>]";
 
     [STAThread]
     public static int Main(string[] args) {
@@ -42,7 +42,7 @@ internal static partial class Program {
         for (var index = 0; index < args.Length; index++) {
             var value = index + 1 < args.Length ? args[index + 1] : null;
             switch (args[index], value) {
-                case ("--open", _): options = options with { Open = true }; continue;
+                case ("--background", _): options = options with { Background = true }; continue;
                 case ("--data", { } folder): options = options with { Paths = new(Path.GetFullPath(folder)) }; break;
                 case ("--render", { } folder): options = options with { RenderTo = Path.GetFullPath(folder) }; break;
                 case ("--sample", { } day) when SampleSource.Days.Contains(day): options = options with { Sample = day }; break;

@@ -10,7 +10,7 @@ Your credentials, your GitHub App, your control.
 ## Platform Areas 🧭
 
 - GitHub Actions Reviewer
-- IX Chat (Windows desktop tray app)
+- IX Desktop (chat, agents and limits)
 - IX Tools (tool packs for chat and integrations)
 - CLI tools (setup/auth/ops workflows)
 - .NET library
@@ -38,7 +38,7 @@ Picture 2:
 
 ### IX Chat 💬
 
-Windows tray chat app with provider/runtime selection and tool-calling support for diagnostics and investigation workflows.
+Desktop app for chat with your choice of provider and tools for diagnostics and investigation, with agents and limits at a glance.
 
 > [!WARNING]
 > **IX Chat is experimental.**

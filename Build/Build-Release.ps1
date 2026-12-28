@@ -11,7 +11,7 @@
     [string] $Frontend = 'app',
 
     [string] $Framework = 'net10.0-windows',
-    [string] $AppFramework = 'net10.0-windows10.0.26100.0',
+    [string] $AppFramework = 'net10.0',
     [string] $ReleaseId,
     [string] $OutDir,
     [switch] $ClearOut,
@@ -40,7 +40,7 @@
     [string] $SignOnFailure,
     [int] $SignTimeoutSeconds,
     [string] $SignTimestampUrl = 'http://timestamp.digicert.com',
-    [string] $SignDescription = 'IntelligenceX Chat',
+    [string] $SignDescription = 'IntelligenceX',
     [string] $SignUrl,
     [string] $SignCsp,
     [string] $SignKeyContainer,
@@ -100,7 +100,7 @@ if (-not $SkipInstaller) {
 
 $parameters = @{
     Configuration = $Configuration
-    Targets = @('IntelligenceX.Chat.App')
+    Targets = @('IntelligenceX.Desktop')
     Runtimes = @($Runtime)
     Frameworks = @($AppFramework)
     Styles = @('PortableCompat')

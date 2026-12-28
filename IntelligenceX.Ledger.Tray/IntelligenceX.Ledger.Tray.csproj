@@ -13,7 +13,7 @@
     <RootNamespace>IntelligenceX.Ledger.Tray</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest Condition="'$(OS)' == 'Windows_NT'">app.manifest</ApplicationManifest>
-    <ApplicationIcon>..\IntelligenceX.Tray\Resources\tray-icon.ico</ApplicationIcon>
+    <ApplicationIcon>..\IntelligenceX.Desktop\Assets\intelligencex.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />

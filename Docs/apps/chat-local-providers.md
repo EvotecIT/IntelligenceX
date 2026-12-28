@@ -5,7 +5,7 @@ description: Configure IX Chat runtime modes for ChatGPT, Copilot, LM Studio, Az
 
 # Chat Runtime Modes (ChatGPT, Copilot, LM Studio, Azure, Other Providers)
 
-IX Chat supports three runtime transports in the desktop app:
+The chat service supports three runtime transports:
 
 | Runtime Mode | Transport | Auth | Typical Use |
 |---|---|---|---|
@@ -27,55 +27,9 @@ The first start asks what should write the answers:
 - **GitHub Copilot** shows a short code to type on GitHub's page. It needs a GitHub account with a Copilot plan.
 - **On this PC** lists LM Studio and Ollama when their servers run, and takes the address of any other server that speaks the OpenAI protocol without a key.
 
-IX then asks the model one short question, so you know it works before you start. Change the provider later in **Settings**, or pick another model beside the question box.
+IX then asks the model one short question, so you know it works before you start. Change the provider later in **Settings**, or pick another model beside the question box. Servers that need a key work in the console host and the service, not in IX Desktop yet.
 
 Local models are often loaded with a context of 8,192 tokens or less. IX then sends shorter instructions and only the few tools that fit the question. Long chats and large results still need more room, so load the model with a larger context when your hardware allows it.
-
-## Chat App (Runtime Selection)
-
-For the WinUI desktop app (`Build/Run-ChatApp.ps1`):
-
-1. Open **Options -> Runtime**.
-2. Use one of the primary actions:
-   - **Use ChatGPT Runtime** (`native`)
-   - **Use LM Studio Runtime** (`compatible-http` + LM Studio base URL)
-   - **Use Copilot Subscription** (`copilot-native`)
-3. Runtime actions apply immediately in-process and show an in-progress state; runtime switches do not auto-restart the sidecar.
-4. Click **Refresh Models** after switching runtime or changing endpoint details when you want a forced re-probe.
-5. Use **Show Advanced Runtime** when you need explicit transport/base URL/API key/manual model overrides.
-
-Advanced presets:
-- **Use LM Studio Runtime**: `http://127.0.0.1:1234/v1`
-- **Use Ollama Runtime**: `http://127.0.0.1:11434`
-- **Use Copilot Endpoint (API key)**: `https://api.githubcopilot.com/v1` (compatible-http path, API key required)
-
-Notes:
-- `Refresh Models` applies pending runtime field changes first, then refreshes discovery.
-- For `compatible-http` and `copilot-native`, the app auto-selects the first discovered model only when no model is set. Explicit/manual model IDs are preserved.
-- If you choose `Manual model input` in **Discovered models**, type the exact model id in the **Model** field and click **Apply Runtime**.
-- Leaving API key empty keeps the currently saved compatible-http key unchanged.
-- Use **Clear Saved API Key** to remove the saved compatible-http key from the active profile.
-- Compatible HTTP auth modes: `Bearer` (API key), `Basic` (username/password), or `None`.
-- Anthropic/Gemini entries are bridge presets (experimental): IX Chat targets your configured compatible endpoint and does not do native subscription login itself.
-- ChatGPT sign-in and account switching are native-runtime controls. In the Chat app, the menu hides sign-in actions in non-native modes (`compatible-http`/`copilot-native`) and chat is not gated on ChatGPT login state.
-- The panel shows active runtime/model status so you can confirm what is currently used.
-- While a runtime switch is running, runtime buttons are temporarily disabled to avoid duplicate apply requests.
-
-Reasoning controls:
-- `native` and most `compatible-http` presets expose reasoning controls (`minimal|low|medium|high|xhigh|max|ultra|persistent`) as provider hints.
-- `copilot-native` passes reasoning controls to the selected model; support depends on that model and its advertised inference protocol.
-- Experimental Anthropic/Gemini bridge presets currently use provider-default reasoning.
-
-## Model Discovery and Runtime Detection
-
-- Auto Detect probes localhost endpoints for LM Studio (`127.0.0.1:1234`) and Ollama (`127.0.0.1:11434`).
-- If localhost is not available, IX Chat also probes your currently configured `compatible-http` base URL.
-- This helps external endpoints (for example remote LM Studio or Azure/OpenAI-compatible gateways) reflect real availability.
-- For LM Studio endpoints, IX Chat also reads LM Studio catalog metadata (state, quantization, architecture, context lengths, capabilities) when available and surfaces it in the runtime model picker/state note.
-
-Troubleshooting:
-- `Couldn't connect to local runtime after startup: Timed out waiting for service pipe.` indicates the selected runtime transport did not become reachable in time.
-- For LM Studio, verify Local Server is running and `http://127.0.0.1:1234/v1/models` returns data before retrying.
 
 ## Security Model
 
@@ -90,7 +44,7 @@ The simplest way to dogfood locally from this repo is the REPL host (`Intelligen
 Ollama example:
 
 ```powershell
-pwsh ./Build/Run-Chat.ps1 `
+pwsh ./Build/Chat/Run-Chat.ps1 `
   -AllowRoot C:\Support\GitHub `
   -OpenAITransport compatible-http `
   -OpenAIBaseUrl http://127.0.0.1:11434 `
@@ -101,7 +55,7 @@ pwsh ./Build/Run-Chat.ps1 `
 LM Studio example:
 
 ```powershell
-pwsh ./Build/Run-Chat.ps1 `
+pwsh ./Build/Chat/Run-Chat.ps1 `
   -AllowRoot C:\Support\GitHub `
   -OpenAITransport compatible-http `
   -OpenAIBaseUrl http://127.0.0.1:1234/v1 `
@@ -116,7 +70,7 @@ Notes:
 Copilot subscription example:
 
 ```powershell
-pwsh ./Build/Run-Chat.ps1 `
+pwsh ./Build/Chat/Run-Chat.ps1 `
   -AllowRoot C:\Support\GitHub `
   -OpenAITransport copilot-native `
   -Model gpt-5.3-codex

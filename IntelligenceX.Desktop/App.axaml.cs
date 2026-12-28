@@ -19,7 +19,7 @@ using IntelligenceX.Desktop.Views;
 namespace IntelligenceX.Desktop;
 
 /// <summary>What the command line asked for.</summary>
-internal sealed record StartOptions(DeskPaths Paths, string? Sample = null, ThemeVariant? Theme = null, bool Open = false, string? RenderTo = null);
+internal sealed record StartOptions(DeskPaths Paths, string? Sample = null, ThemeVariant? Theme = null, bool Background = false, string? RenderTo = null);
 
 /// <summary>Holds the one view model and the surfaces that show it: the notch, the tray icon and the window.</summary>
 internal sealed partial class App : Application {
@@ -63,7 +63,7 @@ internal sealed partial class App : Application {
         // Ages ("6 min ago") move even when nothing else does.
         _clock = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => _hub?.Refresh());
         _clock.Start();
-        if (Options.Open) ShowWindow();
+        if (!Options.Background) ShowWindow();
     }
 
     private IReadOnlyList<IDeskSource> Sources() => Options.Sample is { } day && Reports

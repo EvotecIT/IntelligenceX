@@ -11,7 +11,7 @@
     [string] $Frontend = 'app',
 
     [string] $Framework = 'net10.0-windows',
-    [string] $AppFramework = 'net10.0-windows10.0.26100.0',
+    [string] $AppFramework = 'net10.0',
     [string] $Runtime = 'win-x64',
     [string] $PrimaryExecutable,
     [switch] $IncludeService,
@@ -34,8 +34,19 @@ function New-PortableLauncherScripts {
         [Parameter(Mandatory)]
         [string] $BundleRootPath,
         [Parameter(Mandatory)]
-        [string] $PrimaryExecutableName
+        [string] $PrimaryExecutableName,
+        [Parameter(Mandatory)]
+        [string] $FrontendValue
     )
+
+    # IX Desktop only needs its executable. The console host takes the folders the tools may read.
+    if ($FrontendValue -eq 'app') {
+        $startCmd = "@echo off`r`nstart `"`" `"%~dp0$PrimaryExecutableName`" %*"
+        Set-Content -Path (Join-Path $BundleRootPath 'run-intelligencex.cmd') -Value $startCmd -Encoding ASCII
+        $startPs1 = "& (Join-Path `$PSScriptRoot '$PrimaryExecutableName') @args"
+        Set-Content -Path (Join-Path $BundleRootPath 'run-intelligencex.ps1') -Value $startPs1 -Encoding UTF8
+        return
+    }
 
     $launcherPs1 = @'
 param(
@@ -112,8 +123,12 @@ function New-PortableReadme {
         '- `service\` (optional advanced service payload, only when packaged with `-IncludeService`)'
     }
 
+    $isApp = $FrontendValue -eq 'app'
+    $title = if ($isApp) { '# IntelligenceX portable' } else { '# IntelligenceX Chat host portable' }
+    $launcher = if ($isApp) { 'run-intelligencex' } else { 'run-chat' }
+    $direct = if ($isApp) { ".\$PrimaryExecutableName" } else { ".\$PrimaryExecutableName --allow-root ." }
     $lines = @(
-        '# IntelligenceX Chat Portable Bundle',
+        $title,
         '',
         'This bundle is ready to run without installing separate host/service apps.',
         '',
@@ -121,22 +136,22 @@ function New-PortableReadme {
         '',
         'PowerShell:',
         '```powershell',
-        '.\run-chat.ps1',
+        ".\$launcher.ps1",
         '```',
         '',
         'CMD:',
         '```cmd',
-        '.\run-chat.cmd',
+        ".\$launcher.cmd",
         '```',
         '',
         'Direct executable:',
         '```powershell',
-        ".\$PrimaryExecutableName --allow-root .",
+        $direct,
         '```',
         '',
         '## Bundle layout',
         '',
-        "- `$PrimaryExecutableName` (primary app)",
+        "- ``$PrimaryExecutableName`` (primary app)",
         '- `plugins\` (folder-based plugin packs)',
         $serviceLine,
         '',
@@ -239,7 +254,7 @@ try {
     }
 
     if ($IncludePortableHelpers) {
-        New-PortableLauncherScripts -BundleRootPath $bundleRootFull -PrimaryExecutableName $PrimaryExecutable
+        New-PortableLauncherScripts -BundleRootPath $bundleRootFull -PrimaryExecutableName $PrimaryExecutable -FrontendValue $frontendNormalized
         New-PortableReadme -BundleRootPath $bundleRootFull -FrontendValue $frontendNormalized -PrimaryExecutableName $PrimaryExecutable -RuntimeValue $Runtime -FrameworkValue $Framework -PluginModeValue $PluginMode -ServiceIncluded ([bool]$IncludeService)
     }
 
@@ -251,15 +266,15 @@ try {
             '--config',
             (Join-Path $script:RepoRoot 'Build\powerforge.dotnetpublish.json'),
             '--bundle',
-            'IntelligenceX.Chat.Portable',
+            'IntelligenceX.Desktop.Portable',
             '--bundle-root',
             $bundleRootFull,
             '--target',
-            ($(if ($frontendNormalized -eq 'app') { 'IntelligenceX.Chat.App' } else { 'IntelligenceX.Chat.Host' })),
+            ($(if ($frontendNormalized -eq 'app') { 'IntelligenceX.Desktop' } else { 'IntelligenceX.Chat.Host' })),
             '--rid',
             $Runtime,
             '--framework',
-            $Framework,
+            ($(if ($frontendNormalized -eq 'app') { $AppFramework } else { $Framework })),
             '--style',
             'PortableCompat',
             '--configuration',

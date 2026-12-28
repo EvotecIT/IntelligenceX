@@ -38,12 +38,12 @@ Set up structured AI reviews for pull requests while keeping identity, secrets, 
 
 ## IX Chat
 
-Run IntelligenceX locally as a Windows tray app with selectable runtimes, persistent threads, and tool calling.
+Run IntelligenceX locally with IX Desktop: chat with your choice of provider, saved chats and tools.
 
 - [IX Chat Overview](/docs/chat/overview/)
 - [IX Chat Quickstart](/docs/chat/quickstart/)
 - [IX Chat Architecture](/docs/chat/architecture/)
-- [Windows Tray Chat App](/docs/apps/windows-tray-chat/)
+- [IX Desktop](/docs/apps/windows-tray-chat/)
 - [Chat: Local Providers](/docs/apps/chat-local-providers/)
 
 ## Tool Packs and Developer Interfaces

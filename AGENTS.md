@@ -1,7 +1,7 @@
 # IntelligenceX
 
 AI platform built on your own credentials and GitHub App: a GitHub Actions
-code reviewer with static-analysis packs, the IX Chat desktop app and tray,
+code reviewer with static-analysis packs, the IX Desktop app,
 tool packs, a CLI, a .NET library, a PowerShell module and a Swift package.
 
 ## Layout
@@ -11,12 +11,12 @@ tool packs, a CLI, a .NET library, a PowerShell module and a Swift package.
 - `IntelligenceX.Reviewer/`: the GitHub Actions reviewer. `.intelligencex/reviewer.json`
   is this repo's own reviewer config; `Schemas/reviewer.schema.json` is the schema.
 - `IntelligenceX.Cli/`: `intelligencex` CLI (setup, auth, `analyze`, `todo`, ops).
-- `IntelligenceX.Chat/`: chat host, service, WinUI app and profiles. See
+- `IntelligenceX.Chat/`: chat host, service, client and profiles. See
   `IntelligenceX.Chat/AGENTS.md` for its layering and routing rules.
 - `IntelligenceX.Tools/`: tool packs. See `IntelligenceX.Tools/AGENTS.md`.
-- `IntelligenceX.Engines/`, `IntelligenceX.Storage.SQLite/`, `IntelligenceX.Ledger*/`,
-  `IntelligenceX.Tray/`: engines, SQLite storage, ledger and its MCP server, tray app.
-- `IntelligenceX.Desktop/`: IX Desktop (Avalonia), which replaces the Chat app and the trays.
+- `IntelligenceX.Engines/`, `IntelligenceX.Storage.SQLite/`, `IntelligenceX.Ledger*/`:
+  engines, SQLite storage, ledger with its MCP server and tray.
+- `IntelligenceX.Desktop/`: IX Desktop (Avalonia), the desktop app.
   `UseCases.cs` lists what it can be used for; each use brings its own pages, tool packs and
   first questions. Chat runs `IntelligenceX.Chat.Service` through `IntelligenceX.Chat.Client`.
   `--sample typical` shows made-up data, `--render <folder>` draws every surface to PNG.
@@ -35,12 +35,12 @@ dotnet build IntelligenceX.CI.slnf -c Release        # what CI builds (cross-pla
 dotnet test IntelligenceX.CI.slnf -c Release --no-build
 dotnet ./IntelligenceX.Tests/bin/Release/net8.0/IntelligenceX.Tests.dll    # custom harness, CI runs it
 dotnet ./IntelligenceX.Tests/bin/Release/net10.0/IntelligenceX.Tests.dll
-dotnet build IntelligenceX.sln -c Release            # everything, including Chat, Tools and Tray (Windows)
+dotnet build IntelligenceX.sln -c Release            # everything, including Chat and Tools (Windows)
 dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net8.0 -- analyze validate-catalog --workspace .
 ./Build/Build-Project.ps1 -Plan $true                # NuGet packages (project.build.json)
 pwsh ./Build/Test-Packages.ps1 -PackageDirectory <dir>   # validate built .nupkg files
-pwsh ./Build/Build-Product.ps1 -Plan                 # app, tray, installer and tool release graph
-./Build/Run-Project.ps1 -ListTargets                 # run Chat.Host, Chat.App, Chat.Service, Tray or Cli
+pwsh ./Build/Build-Product.ps1 -Plan                 # app, installer and tool release graph
+./Build/Run-Project.ps1 -ListTargets                 # run Desktop, Chat.Host, Chat.Service or Cli
 ./Module/Build/Build-Module.ps1                      # PowerShell module
 ```
 
@@ -49,7 +49,7 @@ pwsh ./Build/Build-Product.ps1 -Plan                 # app, tray, installer and 
   `IntelligenceX.Chat/*.Tests`, `IntelligenceX.Tools/*.Tests`.
 - Targets: core library `netstandard2.0`, `net472`, `net8.0`, `net10.0`
   (`net472`/`netstandard2.0` on Windows only). CLI, Reviewer and most tool packs
-  `net8.0`/`net10.0` (Windows packs use `-windows`). Chat, Tray and Ledger
+  `net8.0`/`net10.0` (Windows packs use `-windows`). Chat, Desktop and Ledger
   `net10.0` / `net10.0-windows`.
 - Warnings are errors (`Directory.Build.props`).
 - Publishing (`-PublishNuget`, `-PublishGitHub`, `-Publish*` on the product

@@ -4,8 +4,8 @@
 
 The app should be split into two layers:
 
-- **UI (tray app)**
-  - WinUI 3 shell, chat UX, settings, notification/tray
+- **UI (`IntelligenceX.Desktop`)**
+  - chat, settings, tray icon and notch
   - renders assistant output (markdown, tables, code blocks)
   - renders tool call traces (collapsible)
 

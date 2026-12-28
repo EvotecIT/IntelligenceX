@@ -7,7 +7,7 @@ Use these as the main entrypoints:
   - invokes `Invoke-ProjectBuild` with `project.build.json`
   - builds and publishes `IntelligenceX` before `IntelligenceX.Storage.SQLite`
 - `Build-Product.ps1`
-  - app, tray, installer, tool, and coordinated product-release path
+  - app, installer, tool, and coordinated product-release path
   - thin wrapper over `powerforge release`
   - workspace preflight is now declared in `release.json` + `workspace.validation.json`, not hard-coded in the script
 - `Build-Release.ps1`
@@ -34,7 +34,7 @@ Use these as the main entrypoints:
 - `powerforge.plugins.json`
   - declarative plugin catalog used by `Internal\Export-PluginFolders.ps1` and `Advanced\Publish-Plugins.ps1`
 - `release.json`
-  - now declares the release-facing `UploadReady` layout, unified repo GitHub release publishing, and default Winget manifest generation for Tray + Chat
+  - now declares the release-facing `UploadReady` layout, unified repo GitHub release publishing, and default Winget manifest generation for IX Desktop
 - `release.packages.json`
   - retained release-graph package configuration for explicit/custom release orchestration
 - `project.build.json`
@@ -47,7 +47,7 @@ Use these as the main entrypoints:
   - reviewer-only PowerForge release config used by `release-reviewer.yml`
   - publishes stable multi-RID reviewer assets to the `reviewer-latest` release tag when `-PublishToolGitHub` is used
 - `Run-Project.ps1`
-  - unified local runtime entrypoint for `Chat.Host`, `Chat.App`, `Chat.Service`, `Tray`, and `Cli`
+  - unified local runtime entrypoint for `Desktop`, `Chat.Host`, `Chat.Service`, and `Cli`
   - prints the resolved PowerForge command so it is easier to see what will actually run
 - `run.profiles.json`
   - declarative local run targets used by `Run-Project.ps1`
@@ -75,14 +75,13 @@ pwsh ./Build/Test-Packages.ps1 -PackageDirectory ./Artifacts/ProjectBuild/packag
 pwsh ./Build/Build-Product.ps1 -Plan
 powerforge workspace validate --config ./Build/workspace.validation.json --list
 powerforge workspace validate --config ./Build/workspace.validation.json --profile oss --enable-feature chat
-pwsh ./Build/Build-Product.ps1 -SkipWorkspaceBuild -ToolsOnly -Targets IntelligenceX.Tray
-pwsh ./Build/Build-Product.ps1 -Configuration Debug -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat -IncludeSymbols
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat -SignInstaller
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat -SignInstaller -SignThumbprint <thumbprint>
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat -SignInstaller -SignSubjectName "Evotec Code Signing" -SignOnFailure Warn
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat -ToolOutputs Portable,Installer
+pwsh ./Build/Build-Product.ps1 -Configuration Debug -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat -IncludeSymbols
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat -SignInstaller
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat -SignInstaller -SignThumbprint <thumbprint>
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat -SignInstaller -SignSubjectName "Evotec Code Signing" -SignOnFailure Warn
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat -ToolOutputs Portable,Installer
 pwsh ./Build/Build-Product.ps1 -StageRoot ./Artifacts/Releases/demo -SkipChecksums
 pwsh ./Build/Advanced/Build-Reviewer.ps1
 pwsh ./Build/Advanced/Build-Reviewer.ps1 -PublishGitHub
@@ -90,26 +89,10 @@ pwsh ./Build/Build-Release.ps1 -Runtime win-x64 -Configuration Release
 pwsh ./Build/Build-Release.ps1 -Runtime win-x64 -Configuration Release -OutDir ./Artifacts/UploadReady/manual-smoke
 pwsh ./Build/Build-Release.ps1 -Runtime win-x64 -Configuration Release -SignInstaller -Publish
 pwsh ./Build/Run-Project.ps1 -ListTargets
-pwsh ./Build/Run-Project.ps1 -Target Chat.App
+pwsh ./Build/Run-Project.ps1 -Target Desktop
 pwsh ./Build/Run-Project.ps1 -Target Chat.Host -AllowRoot C:\Support\GitHub
-pwsh ./Build/Run-Project.ps1 -Target Tray
 pwsh ./Build/Run-Project.ps1 -Target Cli -ExtraArgs setup,wizard
 ```
-
-Tray Store package:
-
-```powershell
-pwsh ./Build/Store/Prepare-TrayStoreSubmission.ps1 -SubmissionMode None
-pwsh ./Build/Store/Prepare-TrayStoreSubmission.ps1 -SkipBuild -SubmissionMode Plan
-```
-
-Notes:
-- the packaging project is `Installer/IntelligenceX.Tray.Store/IntelligenceX.Tray.Store.wapproj`
-- `Build\powerforge.dotnetpublish.json` enables typed App Installer generation for tray MSIX outputs, including prompt/background update settings
-- Store submission selects `*.msixupload` artifacts from `Artifacts/DotNetPublish/manifest.json`, which requires PSPublishModule/PowerForge `3.0.22` or newer
-- the checked-in Store manifest identity/publisher is placeholder metadata for local packaging validation and must be replaced with the real Partner Center identity before production submission
-- copy `Build/store.submit.tray.example.json` to ignored `Build/store.submit.tray.local.json`, then fill in the real `SellerId`, `TenantId`, `ClientId`, secret environment variable, and Partner Center `ApplicationId`
-- the detailed Store playbook lives in `InternalDocs/build/tray-store-publishing.md`
 
 `TestimoXRoot` is now resolved centrally for normal builds:
 - `Directory.Build.props` picks up `TESTIMOX_ROOT` when set.
@@ -165,5 +148,3 @@ The checked-in `release.json` packages the dependency-light `IntelligenceX` SDK 
 `Build-Project.ps1` is intentionally limited to public NuGet packages. It uses `Build\project.build.json`, keeping package publication independent from private workspace validation, desktop-app Winget assets, and installer tooling. Use `Build-Product.ps1` only when you intentionally need the wider app/tool release graph.
 User-supplied `-StageRoot`, `-OutputRoot`, `-ManifestJsonPath`, and `-ChecksumsPath` values are resolved from the repo root now, so `.\Artifacts\...` behaves the way it looks from the shell prompt.
 Set `POWERFORGE_CLI_PATH` when you want the wrappers to use a specific built CLI or script explicitly instead of auto-resolving a sibling PSPublishModule checkout.
-
-The old standalone publish wrappers for CLI/chat/tray were removed because `Build-Product.ps1` now covers those targets through PowerForge.

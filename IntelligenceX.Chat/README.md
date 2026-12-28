@@ -1,20 +1,14 @@
 # IntelligenceX.Chat
 
-Native Windows chat application for IntelligenceX.
-
-App name: **IntelligenceX Chat**.
-
-The app provides a native WinUI 3 chat surface for local tools such as files, Event Log, and Active Directory. It keeps execution policy visible and renders structured output such as tables, images, code, and ChartForgeX visuals.
-
-Status: the native WinUI 3 shell is the default application path. The legacy WebView shell remains available through `IXCHAT_LEGACY_WEBVIEW=1` while remaining settings and compatibility work moves to native controls.
+The chat service, console host and client behind IntelligenceX chat. IX Desktop (`IntelligenceX.Desktop/`) is the app that shows it.
 
 ## Runtime Entry Points
 
 Use scripts from repo root `Build\` as the canonical entrypoint surface:
 
-- `Build\Run-Project.ps1` - Unified runtime entrypoint (`Chat.Host`, `Chat.App`, `Chat.Service`, `Tray`, `Cli`)
+- `Build\Run-Project.ps1` - Unified runtime entrypoint (`Desktop`, `Chat.Host`, `Chat.Service`, `Cli`)
 - `Build\Chat\Run-Chat.ps1` - Console host (recommended default runtime)
-- `Build\Chat\Run-ChatApp.ps1` - WinUI app (desktop UI)
+- `Build\Chat\Run-Desktop.ps1` - IX Desktop with the service and tool packs
 - `Build\Run-Project.ps1 -Target Chat.Service` - Service-only mode (advanced/debug)
 
 ### Run
@@ -23,10 +17,9 @@ Unified entrypoint:
 
 ```powershell
 pwsh .\Build\Run-Project.ps1 -ListTargets
-pwsh .\Build\Run-Project.ps1 -Target Chat.App
+pwsh .\Build\Run-Project.ps1 -Target Desktop
 pwsh .\Build\Run-Project.ps1 -Target Chat.Host -AllowRoot C:\Support\GitHub
 pwsh .\Build\Run-Project.ps1 -Target Chat.Service -AllowRoot C:\Support\GitHub
-pwsh .\Build\Run-Project.ps1 -Target Tray
 pwsh .\Build\Run-Project.ps1 -Target Cli -ExtraArgs setup,wizard
 ```
 
@@ -36,10 +29,10 @@ Console host (recommended):
 pwsh .\Build\Chat\Run-Chat.ps1 -AllowRoot C:\Support\GitHub
 ```
 
-WinUI app:
+IX Desktop:
 
 ```powershell
-pwsh .\Build\Chat\Run-ChatApp.ps1 -Configuration Release
+pwsh .\Build\Chat\Run-Desktop.ps1
 ```
 
 Local repeatable scenario run (non-interactive, same real host/tools runtime):
@@ -280,61 +273,6 @@ pwsh .\Build\Chat\Get-ChatScenarioCoverage.ps1 `
   -OutFile .\artifacts\chat-scenarios\coverage.md
 ```
 
-Startup profiling (phase timing from `StartupLog`):
-
-```powershell
-pwsh .\scripts\profile-chat-startup.ps1 -Runs 5 -OutFile .\artifacts\chat-startup-profile.json
-```
-
-```bash
-./scripts/profile-chat-startup.sh -Runs 5 -OutFile ./artifacts/chat-startup-profile.json
-```
-
-Startup profiling matrix (native + simulated hardware tiers):
-
-```powershell
-pwsh .\scripts\profile-chat-startup-matrix.ps1 -Runs 4 -OutFile .\artifacts\chat-startup-profile-matrix\matrix-report.json
-```
-
-```bash
-./scripts/profile-chat-startup-matrix.sh -Runs 4 -OutFile ./artifacts/chat-startup-profile-matrix/matrix-report.json
-```
-
-Add `-PostStartupGraceSeconds 2` if you want to include deferred post-startup warmup phases in the report.
-Add `-ArchiveLogsDirectory .\artifacts\chat-startup-logs` to retain each run's raw startup log for hotspot/outlier investigation.
-Add `-SimulateSlowHardware -SimulatedSlowHardwareMaxLogicalCores 2 -SimulatedSlowHardwarePriorityClass BelowNormal` to emulate lower-end startup conditions on faster machines.
-The report includes startup WebView metrics (`startup_webview_budget_ms`, `startup_webview_ms`, `ensure_webview_ms`, `webview_env_prewarm_ms`) plus budget/defer markers to track fail-open behavior.
-The report also includes startup connect-attempt diagnostics (`startup_connect_attempts`, outlier/guardrail/timeout counters, and summary aggregates) so slow-start spikes can be analyzed without manual log parsing.
-The matrix report includes per-tier deltas versus native baseline so regressions can be compared consistently across high-end and lower-end hardware profiles.
-The JSON report now includes `schema_version` (`chat-startup-profile-v2`) and a `simulation` block. Consumers should use `schema_version` for branching and ignore unknown additive fields for forward compatibility.
-Adaptive startup WebView budget cache is persisted at `%LOCALAPPDATA%\IntelligenceX.Chat\startup-webview-budget-cache-v1.json` (best-effort, stability/cooldown aware so slower hardware stays conservative).
-
-Markdown renderer dependency resolution is automatic:
-- Dev: if sibling local source exists (`..\OfficeIMO`), Chat builds against that local project.
-- Fallback: if local source is not present (CI/clean OSS checkout), Chat uses the NuGet package.
-
-`Build\Chat\Run-ChatApp.ps1` launches only the app. The local runtime service is auto-started and auto-restarted by the app.
-
-### WinUI Local Model Quick Setup
-
-Inside the app:
-
-1. Open **Options -> Runtime**.
-2. Click one of the runtime actions:
-   - **Use ChatGPT Runtime**
-   - **Use LM Studio Runtime**
-   - **Use Copilot Subscription**
-3. Wait for model discovery to populate and choose a discovered model if needed.
-4. Use **Show Advanced Runtime** only when you need custom transport/base URL/API key/manual model options (LM Studio/Ollama/Azure/other compatible endpoints).
-5. If you see **Applying Runtime...**, wait for runtime apply + model refresh to complete before clicking runtime buttons again (runtime switching is live apply/reconnect, no auto-restart).
-6. Use **Refresh Models** to force model re-discovery after runtime changes.
-
-Troubleshooting:
-- `Couldn't connect to local runtime after startup: Timed out waiting for service pipe.` usually means the selected runtime endpoint is not reachable yet.
-- For LM Studio, ensure Local Server is enabled and reachable at `http://127.0.0.1:1234/v1` (or set your custom endpoint in **Advanced Runtime**).
-
-Reference: `Docs/apps/chat-local-providers.md`
-
 Service-only mode (advanced):
 
 ```powershell
@@ -347,27 +285,19 @@ ChatGPT login is cached under `%USERPROFILE%\\.intelligencex\\auth.json` by defa
 
 ## Runtime State And Storage
 
-By default, Host + Service + WinUI app share auth and use separate local state stores:
+By default, the host, the service and IX Desktop share auth and use separate local state stores:
 
 - Auth token cache (shared): `%USERPROFILE%\\.intelligencex\\auth.json`
   - Override: `INTELLIGENCEX_AUTH_PATH`
   - Account switching in Chat no longer deletes this store; it clears only runtime account pinning so existing accounts stay reusable without full reauth.
-- WinUI app state (profiles, chats, UI options): `%LOCALAPPDATA%\\IntelligenceX.Chat\\app-state.db`
-  - Native account slot count defaults to `3`; override with `IXCHAT_NATIVE_ACCOUNT_SLOTS` (range `1..32`) when you want more per-profile slots.
+- IX Desktop settings and chats: `%LOCALAPPDATA%\\IntelligenceX\\Desktop`
 - Service profile state (service CLI profiles): `%LOCALAPPDATA%\\IntelligenceX.Chat\\state.db`
 - Runtime staging (temporary service runtime copy): `%TEMP%\\IntelligenceX.Chat\\service-runtime\\<guid>`
 - IPC channel: named pipe `intelligencex.chat`
 
-Status-chip behavior is connection/auth based:
-
-- `Starting...`: app is bringing up or reconnecting local runtime
-- `Runtime unavailable`: local runtime failed to start or connect
-- `Sign in to continue`: local runtime is reachable, auth cache is missing/invalid
-- `Ready`: local runtime is reachable and authenticated
-
 ### Compatibility Wrappers
 
-`IntelligenceX.Chat\run-host.ps1`, `IntelligenceX.Chat\run-app.ps1`, and `IntelligenceX.Chat\run-service.ps1` remain available and now delegate to `Build\` scripts.
+`IntelligenceX.Chat\run-host.ps1` and `IntelligenceX.Chat\run-service.ps1` remain available and now delegate to `Build\` scripts.
 
 ## Chat Service
 
@@ -384,36 +314,9 @@ dotnet run --project .\\IntelligenceX.Chat.Service --framework net10.0-windows -
 
 Protocol notes: `Docs/service-protocol.md`
 
-## Repository Map
-
-This repo is the UI app. It intentionally stays separate from tool packs and provider implementations.
-
-- `EvotecIT/IntelligenceX` (core)
-  - provider clients (`IntelligenceX.OpenAI.*`, `IntelligenceX.Copilot.*`)
-  - tool contract (`IntelligenceX.Tools` namespace: `ITool`, `ToolRegistry`, schema types)
-- `EvotecIT/IntelligenceX.Tools` (tool packs)
-  - optional tool implementations + dependencies (Mailozaurr, etc.)
-- `EvotecIT/IntelligenceX.Chat` (this repo)
-  - native Windows chat app and UX
-  - loads tool packs optionally
-
 ## Architecture
 
-Split UI from execution:
-- UI process: native WinUI 3 app (Windows App SDK), conversation shell, OfficeIMO Markdown projection, ChartForgeX artifact hosting, and app settings.
-- Host process: local “agent host” that:
-  - runs the provider client
-  - owns the tool registry
-  - executes tools and returns structured results
-
-Reason: makes tool execution reusable outside the UI and keeps the UI thin.
-
-## Tech Stack
-
-- WinUI 3 (Windows App SDK)
-- OfficeIMO for Markdown projection and Office document export
-- ChartForgeX for reusable table and visual artifacts
-- WebView2 only in the explicitly selected legacy compatibility shell
+The UI is split from execution: IX Desktop shows the chat, and the service runs the provider client and the tools and returns structured results. That keeps tool execution reusable outside the UI.
 
 ## Docs
 

@@ -36,10 +36,9 @@ Useful release-time overrides on the unified path:
 | Target | Recommended style | Why |
 | --- | --- | --- |
 | `IntelligenceX.Cli` | `FrameworkDependent` for dev, `PortableCompat` for distribution | cross-platform CLI |
-| `IntelligenceX.Tray` | `PortableCompat` | easiest end-user setup |
 | `IntelligenceX.Chat.Host` | `FrameworkDependent` for internal use, `PortableCompat` when shipping | host-only chat runtime |
 | `IntelligenceX.Chat.Service` | `PortableCompat` | sidecar/runtime payload |
-| `IntelligenceX.Chat.App` | `PortableCompat` | drives portable bundle + MSI flow |
+| `IntelligenceX.Desktop` | `PortableCompat` | drives portable bundle + MSI flow |
 
 ## Full Release Path
 

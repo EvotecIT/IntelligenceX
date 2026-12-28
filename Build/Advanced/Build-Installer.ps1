@@ -1,4 +1,4 @@
-# Build IntelligenceX Chat MSI installer.
+# Build IntelligenceX MSI installer.
 
 [CmdletBinding()] param(
     [ValidateSet('win-x64','win-arm64')]
@@ -11,7 +11,7 @@
     [string] $Frontend = 'app',
 
     [string] $Framework = 'net10.0-windows',
-    [string] $AppFramework = 'net10.0-windows10.0.26100.0',
+    [string] $AppFramework = 'net10.0',
     [string] $PayloadDir,
     [string] $PortableOutDir,
     [string] $BundleName,
@@ -19,7 +19,7 @@
     [switch] $IncludeSymbols,
     [string] $TestimoXRoot,
 
-    [string] $ProductName = 'IntelligenceX Chat',
+    [string] $ProductName = 'IntelligenceX',
     [string] $Manufacturer = 'Evotec',
     [string] $ProductVersion,
     [string] $UpgradeCode = '{a2b787a5-f539-4763-add6-2baa2c2518c7}',
@@ -30,7 +30,7 @@
     [string] $SignThumbprint,
     [string] $SignSubjectName,
     [string] $SignTimestampUrl = 'http://timestamp.digicert.com',
-    [string] $SignDescription = 'IntelligenceX Chat',
+    [string] $SignDescription = 'IntelligenceX',
     [string] $SignUrl,
     [string] $SignCsp,
     [string] $SignKeyContainer,
@@ -81,7 +81,7 @@ if ($IncludeService) {
 }
 
 $stageRoot = if ([string]::IsNullOrWhiteSpace($OutDir)) {
-    Join-Path $script:RepoRoot ("Artifacts\Installer\IntelligenceX.Chat\{0}\PowerForgeStage" -f $Runtime)
+    Join-Path $script:RepoRoot ("Artifacts\Installer\IntelligenceX.Desktop\{0}\PowerForgeStage" -f $Runtime)
 } else {
     Join-Path ([System.IO.Path]::GetFullPath($OutDir)) '_powerforge-stage'
 }
@@ -93,7 +93,7 @@ New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
 
 $parameters = @{
     Configuration = $Configuration
-    Targets = @('IntelligenceX.Chat.App')
+    Targets = @('IntelligenceX.Desktop')
     Runtimes = @($Runtime)
     Frameworks = @($AppFramework)
     Styles = @('PortableCompat')
@@ -108,7 +108,7 @@ if ($IncludeSymbols) {
 }
 
 $installerProperties = [System.Collections.Generic.List[string]]::new()
-if ($ProductName -ne 'IntelligenceX Chat') {
+if ($ProductName -ne 'IntelligenceX') {
     $installerProperties.Add("ProductName=$ProductName")
 }
 if ($Manufacturer -ne 'Evotec') {
@@ -165,7 +165,7 @@ Write-Step "Stage root: $stageRoot"
 Invoke-ScriptFile -ScriptPath $buildProductScript -Parameters $parameters -FailureContext 'Unified installer build failed.' -FailureHint 'Use the legacy path only for custom payload, bundle-layout, or host-mode flows.'
 
 $resolvedOutDir = if ([string]::IsNullOrWhiteSpace($OutDir)) {
-    Join-Path $script:RepoRoot ("Artifacts\Installer\IntelligenceX.Chat\{0}\Output" -f $Runtime)
+    Join-Path $script:RepoRoot ("Artifacts\Installer\IntelligenceX.Desktop\{0}\Output" -f $Runtime)
 } else {
     [System.IO.Path]::GetFullPath($OutDir)
 }

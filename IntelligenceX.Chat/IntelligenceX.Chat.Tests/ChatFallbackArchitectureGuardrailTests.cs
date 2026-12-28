@@ -215,7 +215,7 @@ public sealed class ChatFallbackArchitectureGuardrailTests {
     public void ChatRuntimeSurface_ShouldNotHardcodePackIdsInAppOrService() {
         var repoRoot = FindRepoRoot();
         var roots = new[] {
-            Path.Combine(repoRoot, "IntelligenceX.Chat", "IntelligenceX.Chat.App"),
+            Path.Combine(repoRoot, "IntelligenceX.Chat", "IntelligenceX.Chat.Client"),
             Path.Combine(repoRoot, "IntelligenceX.Chat", "IntelligenceX.Chat.Service")
         };
         var disallowedPackTokens = new[] {

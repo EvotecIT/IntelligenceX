@@ -117,4 +117,4 @@ For heavy or domain-specific logic:
 2. The assistant decides whether to visualize:
    - Show a table (use `render.kind="table"`).
    - Emit Mermaid in assistant markdown (or tool `summary_markdown`) when the user requests a diagram.
-3. The WinUI renderer (`OfficeIMO.MarkdownRenderer`) renders markdown, including Mermaid fenced blocks.
+3. The app renders the markdown.

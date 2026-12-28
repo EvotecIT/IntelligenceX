@@ -1,6 +1,6 @@
 param(
     [string] $ConfigPath = "$PSScriptRoot\run.profiles.json",
-    [ValidateSet('Chat.Host', 'Chat.App', 'Chat.Service', 'Desktop', 'Tray', 'Cli')]
+    [ValidateSet('Chat.Host', 'Chat.Service', 'Desktop', 'Cli')]
     [string] $Target,
     [switch] $ListTargets,
     [ValidateSet('Debug', 'Release')]

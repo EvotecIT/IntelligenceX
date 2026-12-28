@@ -33,14 +33,9 @@ Examples:
   - `IntelligenceX.Tools.ADPlayground`
   - `IntelligenceX.Tools.EventLog` (EventViewerX)
 
-## IntelligenceX.Chat (Windows app)
+## IntelligenceX.Chat and IX Desktop
 
-Repo: `EvotecIT/IntelligenceX.Chat`
-
-Responsibilities:
-- Windows tray chat UI (WinUI 3). App name: **IntelligenceX Chat**.
-- Rich output rendering (tables, markdown, code blocks)
-- Settings UX for provider selection and tool-pack enablement
+`IntelligenceX.Chat/` holds the chat service, console host and client. `IntelligenceX.Desktop/` is the app: it shows chats and settings and leaves tools and providers to the service.
 
 Non-goals:
 - Tool implementations (stay in `IntelligenceX.Tools`)

@@ -70,7 +70,7 @@ function Resolve-PrimaryExecutableName {
     param([Parameter(Mandatory)][string] $FrontendName)
 
     if ($FrontendName -eq 'app') {
-        return 'IntelligenceX.Chat.App.exe'
+        return 'IntelligenceX.Desktop.exe'
     }
 
     return 'IntelligenceX.Chat.Host.exe'

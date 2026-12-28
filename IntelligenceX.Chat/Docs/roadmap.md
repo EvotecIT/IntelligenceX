@@ -96,21 +96,18 @@ Suggested tool ids:
 - [ ] `office_word_write` (dangerous)
 - [ ] `office_powerpoint_write` (dangerous)
 
-## Milestone G: Native WinUI 3 App
-Definition of done: you can install the native app, manage scoped conversations, chat, inspect tool activity, work with artifacts, and export results.
+## Milestone G: IX Desktop
+Definition of done: you can install the app, chat, follow the tool steps, sort and export results, and find old chats again.
 
-- [x] Native WinUI 3 shell as the default app path, with the legacy WebView shell behind `IXCHAT_LEGACY_WEBVIEW=1`
-- [x] Shared service lifecycle, authentication, readiness, and cancellation
-- [x] Native chat timeline with streaming deltas and persisted conversations
-- [x] Native tool/result status and structured artifact cards
-- [x] Native table preview/workspace with search, filter, sort, selection, copy, and export routing
-- [x] Session profiles (allowed roots, packs enabled, provider/model/runtime defaults)
-- [ ] Native model and reasoning controls backed by the live runtime catalog
-- [ ] Native Runtime, Tools, Export, Evidence, and Advanced settings/inspector pages
-- [ ] Project/workspace management with grouped conversations and explicit allowed roots
-- [ ] Conversation rename, archive, and pin actions
-- [ ] Artifact command parity: collapse, expand, pop out, copy, save, and supported exports
-- [ ] Logs and diagnostics panel (copyable)
+- [x] Sign-in to ChatGPT and GitHub Copilot, and models on this PC
+- [x] Streaming answers, saved chats and tool steps
+- [x] Approval before a tool changes something
+- [ ] Tables with sorting, filtering, copy and CSV or Excel export
+- [ ] Copy an answer and export a chat
+- [ ] Search, rename and pin chats
+- [ ] Reasoning effort, servers that need a key, and account switching
+- [ ] Diagrams, charts and images in answers
+- [ ] Tool pack settings and logs
 
 ## Milestone H: Extensibility (Plugins, Meta-Tools, Policies)
 - [ ] Tool pack discovery + versioning (explicit enable/disable)
