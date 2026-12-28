@@ -192,7 +192,7 @@ public sealed class ProbeReaderTests : IDisposable {
     [InlineData("timeout")]
     public async Task OptionalFailuresReturnBoundedUnavailableEvidence(string failure) {
         await SaveAllowedAsync();
-        var stalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stalled = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var handler = new Handler((_, _) => {
             if (failure == "connect") throw new HttpRequestException("Synthetic unavailable Probe.");
             var response = failure switch {
@@ -204,7 +204,7 @@ public sealed class ProbeReaderTests : IDisposable {
                     Content = new StreamContent(new UnknownLengthStream(new byte[128 * 1024 + 1]))
                 },
                 "timeout" => new HttpResponseMessage(HttpStatusCode.OK) {
-                    Content = new StreamContent(new StalledStream(() => stalled.TrySetResult()))
+                    Content = new StreamContent(new StalledStream(token => stalled.TrySetResult(token)))
                 },
                 _ => throw new InvalidOperationException("Unknown fixture.")
             };
@@ -214,12 +214,13 @@ public sealed class ProbeReaderTests : IDisposable {
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
         var pending = Reader(client, clock).ReadAsync();
         if (failure == "timeout") {
-            await stalled.Task;
+            var read = await stalled.Task.WaitAsync(LedgerTestLimits.Hang);
             clock.Advance(TimeSpan.FromMilliseconds(1999));
-            Assert.False(pending.IsCompleted);
+            Assert.False(read.IsCancellationRequested);
             clock.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.True(read.IsCancellationRequested);
         }
-        var result = await pending;
+        var result = await pending.WaitAsync(LedgerTestLimits.Hang);
         Assert.Equal("unavailable", result.State);
         Assert.Equal(failure switch {
             "connect" => "transport-unavailable", "http" => "http-503", "json" or "schema" => "invalid-response",
@@ -234,7 +235,7 @@ public sealed class ProbeReaderTests : IDisposable {
     public async Task DiscoveryAndPairingShareOneReadDeadline() {
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
         var discoveryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var pairingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pairingStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishDiscovery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var handler = new Handler(async (request, token) => {
             if (request.RequestUri!.AbsolutePath == "/v1/info") {
@@ -243,21 +244,22 @@ public sealed class ProbeReaderTests : IDisposable {
                 return Reply("{\"version\":1}");
             }
             Assert.Equal("/v1/pair", request.RequestUri.AbsolutePath);
-            pairingStarted.SetResult();
+            pairingStarted.SetResult(token);
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
             return Reply("{\"id\":\"synthetic-ticket\"}");
         });
         using var client = new HttpClient(handler);
         var reader = new ProbeReader(client, _directory, "synthetic-reader", timeProvider: clock);
         var pending = reader.ReadAsync();
-        await discoveryStarted.Task;
+        await discoveryStarted.Task.WaitAsync(LedgerTestLimits.Hang);
         clock.Advance(TimeSpan.FromMilliseconds(1100));
         finishDiscovery.SetResult();
-        await pairingStarted.Task;
+        var pairing = await pairingStarted.Task.WaitAsync(LedgerTestLimits.Hang);
         clock.Advance(TimeSpan.FromMilliseconds(899));
-        Assert.False(pending.IsCompleted);
+        Assert.False(pairing.IsCancellationRequested);
         clock.Advance(TimeSpan.FromMilliseconds(1));
-        var result = await pending;
+        Assert.True(pairing.IsCancellationRequested);
+        var result = await pending.WaitAsync(LedgerTestLimits.Hang);
         Assert.Equal("unavailable", result.State);
         Assert.Equal("timeout", result.Reason);
     }
@@ -375,14 +377,14 @@ public sealed class ProbeReaderTests : IDisposable {
         public override bool CanSeek => false;
     }
 
-    private sealed class StalledStream(Action reading) : Stream {
+    private sealed class StalledStream(Action<CancellationToken> reading) : Stream {
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
-            reading();
+            reading(cancellationToken);
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return 0;
         }

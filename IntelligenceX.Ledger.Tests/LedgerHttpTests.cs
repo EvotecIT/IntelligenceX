@@ -239,11 +239,13 @@ public sealed class LedgerHttpTests {
         }
     }
 
-    /// <summary>The service answers with the previous view when a refresh is slow, and says so. Reads until the refresh lands.</summary>
+    /// <summary>The service answers with the previous view when a refresh is slow, and says so. Reads until a view was
+    /// built after this call, even when a next refresh is already running.</summary>
     internal static async Task<LedgerWorkView> FreshWorkAsync(LedgerReadClient reader, CancellationToken token) {
+        var started = DateTimeOffset.UtcNow;
         while (true) {
             var view = await reader.WorkAsync(token);
-            if (!view.Coverage.Contains("work-view-cache:previous-view-while-refreshing")) return view;
+            if (view.AsOfUtc >= started || !view.Coverage.Contains("work-view-cache:previous-view-while-refreshing")) return view;
             await Task.Delay(50, token);
         }
     }

@@ -110,17 +110,19 @@ public sealed class CoordinationInboxFeedTests {
             Assert.NotEmpty(trigger.ToString());
             Assert.Null(Assert.Single((await host.WakesAsync(sessionId: wakeSession)).Items).Delivery);
 
-            // A store that doesn't answer leaves a note for the agent; one that has nothing doesn't.
+            // A store that doesn't answer leaves a note for the agent; one that has nothing doesn't. Only the limits can end
+            // these two runs, so they are short.
+            var impatient = LedgerTestLimits.UnhurriedInbox with { Stores = TimeSpan.FromSeconds(1), Wakes = TimeSpan.FromSeconds(1) };
             var missed = LedgerInbox.MissedPickupPath(settings.StateDirectory, desired)!;
             Directory.CreateDirectory(Path.GetDirectoryName(missed)!);
             File.WriteAllText(LedgerInbox.WakeSignalPath(settings.StateDirectory, desired)!, "");
-            await LedgerInbox.RunAsync(config, new StringReader(payload), repeated, LedgerTestLimits.UnhurriedInbox);
+            await LedgerInbox.RunAsync(config, new StringReader(payload), repeated, impatient);
             Assert.True(File.Exists(missed));
             File.Delete(missed);
             // The same goes for the check that decides whether to start a turn at all.
             var probe = JsonSerializer.Serialize(new { session_id = desired, hook_event_name = "FileChanged",
                 file_path = LedgerInbox.WakeSignalPath(settings.StateDirectory, desired) });
-            Assert.Equal(0, await LedgerInbox.RunAsync(config, new StringReader(probe), repeated, LedgerTestLimits.UnhurriedInbox));
+            Assert.Equal(0, await LedgerInbox.RunAsync(config, new StringReader(probe), repeated, impatient));
             Assert.True(File.Exists(missed));
             File.Delete(missed);
             File.WriteAllText(settings.CoordinationConfig, JsonSerializer.Serialize(
