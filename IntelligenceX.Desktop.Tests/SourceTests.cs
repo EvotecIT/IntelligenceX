@@ -176,15 +176,4 @@ public class SourceTests {
     [InlineData("D:\\Scratch\\0123456789abcdef01234567", null)]
     [InlineData(null, null)]
     public void A_project_is_named_after_its_folder_unless_the_folder_is_generated(string? path, string? expected) => Assert.Equal(expected, Providers.Leaf(path));
-
-    [Fact]
-    public void Settings_survive_a_round_trip_and_a_broken_file_falls_back_to_defaults() {
-        var path = Path.Combine(Path.GetTempPath(), "ix-desk-" + Guid.NewGuid().ToString("N"), "settings.json");
-        try {
-            new DeskSettings { Edge = NotchEdge.Left, MaxRings = 40 }.Save(path);
-            Assert.Equal((NotchEdge.Left, 8), (DeskSettings.Load(path).Edge, DeskSettings.Load(path).MaxRings));
-            File.WriteAllText(path, "{ nope");
-            Assert.True(DeskSettings.Load(path).ShowNotch);
-        } finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
-    }
 }

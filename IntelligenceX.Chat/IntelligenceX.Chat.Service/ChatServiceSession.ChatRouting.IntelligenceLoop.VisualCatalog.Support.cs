@@ -166,6 +166,15 @@ internal sealed partial class ChatServiceSession {
         return string.Join("/", ProactiveVisualPromptFenceLanguages);
     }
 
+    /// <summary>How to write this kind so that it can be drawn, or empty when the kind says it all.</summary>
+    private static string DescribeVisualFormat(string preferredVisualType) {
+        return preferredVisualType switch {
+            ChartVisualType => " Write a chart as a fenced block that opens with ```chartforgex chart v1 and has the lines: title \"Name\", labels \"First\" \"Second\", series \"Name\" type bar values 12 30. Give one number per label. Do not write it as JSON.",
+            NetworkVisualType => " Write a network as a Mermaid flowchart in a fenced block that opens with ```mermaid. Do not write it as JSON.",
+            _ => string.Empty
+        };
+    }
+
     private static bool TryResolvePreferredVisualTypeToken(ReadOnlySpan<char> value, out string preferredVisualType) {
         preferredVisualType = string.Empty;
         var normalized = NormalizeCompactToken(value);

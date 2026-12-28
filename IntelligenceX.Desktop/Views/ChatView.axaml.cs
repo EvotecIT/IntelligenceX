@@ -7,6 +7,9 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using DesktopForgeX.Diagrams;
+using DesktopForgeX.Markdown;
+using DesktopForgeX.Shell;
 using IntelligenceX.Desktop.Chat;
 
 namespace IntelligenceX.Desktop.Views;
@@ -22,8 +25,15 @@ internal sealed partial class ChatView : UserControl {
     /// <summary>Opens a link from an answer.</summary>
     public ICommand Links { get; }
 
+    /// <summary>Draws Mermaid and ChartForgeX blocks in the background once they are complete. One that can't be drawn shows its text.</summary>
+    public static readonly Func<MarkdownCode, Control?> Diagrams = code => MarkdownDiagrams.For(code);
+
+    /// <summary>Saves a table from an answer.</summary>
+    public Func<MarkdownTable, IEnumerable<AppCommand?>> Tables { get; }
+
     public ChatView() {
         Links = new LinkCommand(url => _chat?.OpenLink(url));
+        Tables = table => _chat is { } chat ? AnswerTables.Commands(this, chat, table) : [];
         InitializeComponent();
         Question.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
         Scroll.ScrollChanged += OnScrolled;

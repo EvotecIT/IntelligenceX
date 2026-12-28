@@ -1,42 +1,81 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Media;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using DesktopForgeX;
+using DesktopForgeX.Controls;
+using DesktopForgeX.Shell;
 using IntelligenceX.Desktop.Chat;
+// A window has an Icon of its own.
+using Glyph = DesktopForgeX.Icon;
 
 namespace IntelligenceX.Desktop.Views;
 
-/// <summary>One entry in the sidebar. The view is made when the page is first opened.</summary>
-internal sealed class Page(PageInfo info, Geometry icon, Func<Control> create) : INotifyPropertyChanged {
-    private Control? _view;
-    private string _count = "";
+/// <summary>Room for what stands under the pages in the sidebar. It takes what they leave, and its own list scrolls.</summary>
+internal sealed class RailRest : Decorator {
+    /// <summary>How many pages stand above it.</summary>
+    public int Pages { get; set { field = value; InvalidateMeasure(); } }
 
-    public event PropertyChangedEventHandler? PropertyChanged;
-    public PageInfo Info => info;
-    public string Name => info.Name;
-    public Geometry Icon => icon;
-    public Control View => _view ??= create();
-    public string Count {
-        get => _count;
-        set { if (_count == value) return; _count = value; PropertyChanged?.Invoke(this, new(nameof(Count))); }
+    protected override Size MeasureOverride(Size availableSize) {
+        var item = this.TryFindResource("Dfx.NavItemHeight", out var height) && height is double known ? known : 36;
+        // Every page has a gap of 2 under it.
+        var room = Math.Max(0, availableSize.Height - Pages * (item + 2) - 8);
+        var wanted = base.MeasureOverride(availableSize.WithHeight(room));
+        return double.IsFinite(room) ? wanted.WithHeight(room) : wanted;
     }
 }
 
-/// <summary>The app window: a sidebar of pages and the page itself.</summary>
+/// <summary>The chat page with the chat that is open in it, so going back returns to that chat and not only to the page.</summary>
+internal sealed class ChatPlace : Decorator, IKeepsPlace, IHasCommands {
+    private sealed record Shown(Conversation? Chat);
+    private readonly ChatDesk _desk;
+
+    public ChatPlace(ChatDesk desk, Control view) { _desk = desk; Child = view; }
+
+    public IEnumerable<AppCommand?> Commands => (Child as IHasCommands)?.Commands ?? [];
+
+    public object? Place {
+        get => new Shown(_desk.Current);
+        // A chat that was deleted since then leaves the start page.
+        set { if (value is Shown shown) _desk.Open(shown.Chat is { } chat && _desk.Chats.Contains(chat) ? chat : null); }
+    }
+}
+
+/// <summary>The app window: the pages, the chats under them, the command palette and notices.</summary>
 internal sealed partial class MainWindow : Window {
     private readonly DeskViewModel _desk;
-    private Page[] _pages = [];
+    private readonly Func<IEnumerable<AppCommand?>> _commands;
+    private readonly Dictionary<PageInfo, ShellItem> _pages = [];
+    private Conversation? _open;
 
     public MainWindow() : this(new DeskViewModel(new(), (_, _) => Task.FromResult(false), _ => { }), []) { }
 
-    public MainWindow(DeskViewModel desk, IEnumerable<UseCase> uses) {
+    /// <param name="desk">What the pages show.</param>
+    /// <param name="uses">The uses that are on.</param>
+    /// <param name="commands">What the app can do besides what the window can.</param>
+    public MainWindow(DeskViewModel desk, IEnumerable<UseCase> uses, Func<IEnumerable<AppCommand?>>? commands = null) {
         InitializeComponent();
         DataContext = _desk = desk;
+        _commands = commands ?? (() => []);
+        Steps.Shell = Frame;
+        Frame.Palette = new CommandPalette { Find = FindChats };
+        Frame.Commands = Commands;
+        FindKeys.Text = new AppCommand("", () => { }) { Keys = AppCommand.With(Key.K) }.KeysText;
+        Find.Click += (_, _) => Frame.Palette.Open();
+        New.Click += (_, _) => Open(null);
+        ToolTip.SetTip(New, new AppCommand("", () => { }) { Keys = AppCommand.With(Key.N) }.KeysText);
+        // The buttons that close and resize the window are drawn over the end of the bar. A Mac has them on the left.
+        if (!OperatingSystem.IsMacOS()) Top.Margin = new(0, 0, 124, 0);
+
         desk.PropertyChanged += Count;
         Closed += (_, _) => desk.PropertyChanged -= Count;
-        Pages.SelectionChanged += (_, _) => Pick();
-        Chats.OpenRequested += chat => { _desk.Chat?.Open(chat); Body.Content = _pages[0].View; Follow(null, new(null)); };
+        Chats.OpenRequested += Open;
+        Frame.PropertyChanged += (_, change) => { if (change.Property == AppShell.SelectedKeyProperty) Highlight(); };
         if (desk.Chat is { } chats) {
+            // A window that opens again finds the chat that was open; only another one brings its page up.
+            _open = chats.Current;
             chats.PropertyChanged += Follow;
             chats.Setup.Picked += ShowChat;
             Closed += (_, _) => { chats.PropertyChanged -= Follow; chats.Setup.Picked -= ShowChat; };
@@ -44,65 +83,93 @@ internal sealed partial class MainWindow : Window {
         Show(uses);
     }
 
-    /// <summary>The chat page is one page for every chat: "New chat" clears it, and a chat in the list fills it.</summary>
-    private void Pick() {
-        if (_following || Pages.SelectedItem is not Page page) return;
-        if (page == _pages[0]) _desk.Chat?.Open(null);
-        Body.Content = page.View;
-        Follow(null, new(null));
-    }
+    /// <summary>Says that something happened, in the corner of the window.</summary>
+    public NoticeStack Notices => Frame.Notices;
 
-    /// <summary>A provider was picked in Settings: the chat page shows signing in and the check.</summary>
-    private void ShowChat() => Pages.SelectedItem = _pages[0];
+    /// <summary>The commands the palette was used for last.</summary>
+    public IReadOnlyList<string> Recent { get => Frame.Palette!.Recent; set => Frame.Palette!.Recent = value; }
 
-    private bool _following;
-    private Conversation? _open;
-
-    /// <summary>Keeps one entry highlighted: the open chat, or the page.</summary>
-    private void Follow(object? sender, PropertyChangedEventArgs change) {
-        if (_following || !string.IsNullOrEmpty(change.PropertyName) || _pages.Length == 0) return;
-        _following = true;
-        try {
-            var open = _desk.Chat?.Current;
-            // Another chat was opened or started. News about the one that was open leaves the page on screen alone.
-            if (open is not null && sender is not null && open != _open) Body.Content = _pages[0].View;
-            _open = open;
-            var chatting = Body.Content == _pages[0].View;
-            Chats.IsActive = chatting;
-            if (chatting) Pages.SelectedItem = open is null ? _pages[0] : null;
-        } finally { _following = false; }
-    }
+    internal AppShell Shell => Frame;
 
     /// <summary>Opens the page that lists what waits for the person.</summary>
-    public void OpenNeeds() { if (_pages.FirstOrDefault(page => page.Info.CountsNeeds) is { } page) Pages.SelectedItem = page; }
+    public void OpenNeeds() { if (_pages.Keys.FirstOrDefault(page => page.CountsNeeds) is { } page) Frame.SelectedKey = page.Name; }
 
-    public void OpenSettings() => Pages.SelectedItem = _pages[^1];
+    public void OpenSettings() => OpenPage(UseCase.SettingsPage);
 
-    /// <summary>Rebuilds the sidebar for the uses that are on. It opens on chat.</summary>
-    public void Show(IEnumerable<UseCase> uses) {
-        _pages = UseCase.Sidebar(uses).Select(info => new Page(info, Drawing(info.Icon), info.Create ?? (() => Planned(info.Name)))).ToArray();
-        Count(null, new(null));
-        _following = true;
-        Pages.ItemsSource = _pages;
-        Pages.SelectedIndex = 0;
-        _following = false;
-        Body.Content = _pages[0].View;
-        // A chat that is open stays open.
-        Follow(null, new(null));
+    /// <summary>Opens a page by its name. One that belongs to a use that is off stays closed.</summary>
+    public void OpenPage(string name) { if (Frame.Items.Any(item => item.Key == name)) Frame.SelectedKey = name; }
+
+    /// <summary>Whether somebody has this page in front of them.</summary>
+    public bool IsShowing(string page) => IsActive && Frame.SelectedKey == page;
+
+    /// <summary>Opens a chat, or the start page for a new one.</summary>
+    public void Open(Conversation? chat) {
+        if (_desk.Chat is { } chats) {
+            // From one chat to another the page stays the same, so the shell doesn't see that something was left.
+            if (chats.Current != chat && Frame.SelectedKey == UseCase.ChatPage) Frame.RememberPlace();
+            chats.Open(chat);
+        }
+        ShowChat();
+        // On the start page nothing else would change, and the button took the focus.
+        Dispatcher.UIThread.Post(() => this.GetVisualDescendants().OfType<ChatView>().FirstOrDefault()?.Question.Focus(), DispatcherPriority.Loaded);
     }
+
+    private void ShowChat() => Frame.SelectedKey = UseCase.ChatPage;
+
+    /// <summary>Fills the sidebar for the uses that are on. A page that stays is kept as it is.</summary>
+    public void Show(IEnumerable<UseCase> uses) {
+        var pages = UseCase.Sidebar(uses);
+        foreach (var gone in _pages.Keys.Where(known => pages.All(page => page.Name != known.Name)).ToArray()) _pages.Remove(gone);
+        foreach (var page in pages) if (_pages.Keys.All(known => known.Name != page.Name)) _pages[page] = Item(page);
+        Rest.Pages = pages.Count;
+        Frame.Items = [.. pages.Select(page => _pages.First(known => known.Key.Name == page.Name).Value)];
+        if (Frame.Items.All(item => item.Key != Frame.SelectedKey)) ShowChat();
+        Count(null, new(null));
+        Highlight();
+    }
+
+    private ShellItem Item(PageInfo page) => new(page.Name, page.Name, Glyph.Named(page.Icon), () => {
+        var view = page.Create();
+        // Settings scroll under the bar; the other pages start with their own title.
+        if (page.Name != UseCase.SettingsPage) view.Margin = new(0, 20, 0, 0);
+        return page.Name == UseCase.ChatPage && _desk.Chat is { } chats ? new ChatPlace(chats, view) : view;
+    });
 
     private void Count(object? sender, PropertyChangedEventArgs change) {
-        foreach (var page in _pages) if (page.Info.CountsNeeds) page.Count = _desk.HasNeeds ? _desk.NeedCount : "";
+        foreach (var page in _pages.Keys) if (page.CountsNeeds) Frame.SetBadge(page.Name, _desk.HasNeeds ? _desk.NeedCount : null);
     }
 
-    private static Geometry Drawing(string key) => (Geometry)Application.Current!.FindResource(key)!;
+    private void Follow(object? sender, PropertyChangedEventArgs change) {
+        if (!string.IsNullOrEmpty(change.PropertyName)) return;
+        var open = _desk.Chat?.Current;
+        // Another chat was opened or started. News about the one that was open leaves the page on screen alone.
+        var other = open is not null && open != _open;
+        _open = open;
+        if (other) ShowChat();
+        Highlight();
+    }
 
-    /// <summary>A page that is designed but not built. It says so instead of looking broken.</summary>
-    private static StackPanel Planned(string name) => new() {
-        Margin = new(40, 4, 40, 32), Spacing = 4,
-        Children = {
-            new TextBlock { Text = name, Classes = { "headline" } },
-            new TextBlock { Text = "This page isn't built yet.", Classes = { "secondary" }, FontSize = 15 }
-        }
-    };
+    /// <summary>Until a provider is picked the chat page asks for one, and there is no new chat to go to from there.</summary>
+    private bool CanStartChat => Frame.SelectedKey != UseCase.ChatPage || _desk.Chat is { Choice: not null };
+
+    /// <summary>Marks the open chat in the list, while the chat page shows it.</summary>
+    private void Highlight() {
+        New.IsEnabled = CanStartChat;
+        Chats.IsActive = Frame.SelectedKey == UseCase.ChatPage;
+    }
+
+    private IEnumerable<AppCommand?> Commands() => [
+        new AppCommand("New chat", () => Open(null)) { Icon = Glyph.Named("plus"), Keys = AppCommand.With(Key.N), When = () => CanStartChat },
+        new AppCommand("Find a chat", FindChat) { Icon = Glyph.Named("search"), Keys = AppCommand.With(Key.F), When = () => _desk.Chat is { HasChats: true } && !Frame.Palette!.IsOpen },
+        new AppCommand("Open settings", OpenSettings) { Icon = Glyph.Named("settings"), Keys = AppCommand.With(Key.OemComma), Keywords = "preferences options" },
+        .. _commands(),
+        new AppCommand("Close the window", Close) { Icon = Glyph.Named("x"), Keys = AppCommand.With(Key.W) },
+    ];
+
+    /// <summary>The list has its own search, which also looks inside the chats. The narrow sidebar has no list, so the palette helps there.</summary>
+    private void FindChat() { if (Chats.IsEffectivelyVisible) Chats.FocusSearch(); else Frame.Palette!.Open(); }
+
+    private IEnumerable<AppCommand> FindChats(string text) => _desk.Chat is not { } chats ? []
+        : chats.Chats.Where(chat => chat.Title.Contains(text, StringComparison.CurrentCultureIgnoreCase)).Take(20)
+            .Select(chat => new AppCommand(chat.Title, () => Open(chat)) { Icon = Glyph.Named("message"), Kind = "Chat" });
 }

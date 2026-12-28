@@ -1,13 +1,14 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:chat="using:IntelligenceX.Desktop.Chat" xmlns:dfx="https://evotec.xyz/desktopforgex"
              x:Class="IntelligenceX.Desktop.Views.ChatListView" x:DataType="chat:ChatDesk" x:ClassModifier="internal">
-  <StackPanel IsVisible="{Binding HasChats, FallbackValue=False}">
-    <TextBlock Classes="caption" Text="Chats" Margin="12,0,12,6" />
-    <TextBox Name="Search" Text="{Binding Search}" PlaceholderText="Search chats" AutomationProperties.Name="Search chats" FontSize="{DynamicResource Dfx.FontSize.Control}" Margin="4,0,4,6">
+  <!-- The list takes the height that is left and scrolls in it. -->
+  <DockPanel IsVisible="{Binding HasChats, FallbackValue=False}">
+    <TextBlock DockPanel.Dock="Top" Classes="caption" Text="Chats" Margin="12,0,12,6" />
+    <TextBox DockPanel.Dock="Top" Name="Search" Text="{Binding Search}" PlaceholderText="Search chats" AutomationProperties.Name="Search chats" FontSize="{DynamicResource Dfx.FontSize.Control}" Margin="4,0,4,6">
       <TextBox.KeyBindings><KeyBinding Gesture="Escape" Command="{Binding ClearSearch}" /></TextBox.KeyBindings>
     </TextBox>
-    <TextBlock Classes="caption" Text="No chat has these words." IsVisible="{Binding FindsNothing}" TextWrapping="Wrap" Margin="12,4" />
-    <ListBox Name="List" Classes="nav small chats" ItemsSource="{Binding Found}" AutomationProperties.Name="Chats" MaxHeight="320" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+    <TextBlock DockPanel.Dock="Top" Classes="caption" Text="No chat has these words." IsVisible="{Binding FindsNothing}" TextWrapping="Wrap" Margin="12,4" />
+    <ListBox Name="List" Classes="nav rail small chats" ItemsSource="{Binding Found}" AutomationProperties.Name="Chats" VerticalAlignment="Top" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
       <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="chat:Conversation">
@@ -26,5 +27,5 @@
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
-  </StackPanel>
+  </DockPanel>
 </UserControl>

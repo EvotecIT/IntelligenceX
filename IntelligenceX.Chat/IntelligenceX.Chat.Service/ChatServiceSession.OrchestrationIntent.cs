@@ -116,7 +116,9 @@ internal sealed partial class ChatServiceSession {
             return true;
         }
 
-        if (string.Equals(intent.PreferredVisualType, MermaidVisualType, StringComparison.OrdinalIgnoreCase)) {
+        // A network is written as Mermaid, so either answers a request for the other.
+        if (string.Equals(intent.PreferredVisualType, MermaidVisualType, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(intent.PreferredVisualType, NetworkVisualType, StringComparison.OrdinalIgnoreCase)) {
             return string.Equals(draftVisualType, MermaidVisualType, StringComparison.OrdinalIgnoreCase)
                    || string.Equals(draftVisualType, NetworkVisualType, StringComparison.OrdinalIgnoreCase);
         }

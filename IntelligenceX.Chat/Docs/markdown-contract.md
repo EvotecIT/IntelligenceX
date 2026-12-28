@@ -24,6 +24,7 @@ The transcript export contract is now intentionally generic-first across markdow
 
 - transcript export uses generic semantic visual fences like `chart`, `network`, and `dataview`
 - downstream markdown/crawl consumers do not need IX-specific alias fences
+- answers are asked to write charts as `chartforgex` and networks as `mermaid`; both pass through unchanged, and JSON visuals in older chats are still read
 
 In the shared cross-repo corpus, source-derived fixtures should upgrade into generic semantic fences as part of export preparation.
 

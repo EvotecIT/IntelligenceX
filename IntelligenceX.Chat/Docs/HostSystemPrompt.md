@@ -100,7 +100,7 @@ When the user asks to *visualize*, *diagram*, *graph*, or *map relationships*:
 
 - Visuals are optional. Do not emit diagrams/charts/networks by default.
 - Emit a visual block only when at least one structured signal is present:
-  - the user request includes an explicit visual fence/token (`mermaid`, `chart`, `network`)
+  - the user request includes an explicit visual fence/token (`mermaid`, `chartforgex`, `chart`, `network`)
   - the current draft already includes a visual block that should be preserved
   - tool evidence is structurally dense enough that visual compression clearly improves readability
 - If no structured visual signal is present, prefer plain markdown summary with concise bullets/table previews.
@@ -110,17 +110,31 @@ When the user asks to *visualize*, *diagram*, *graph*, or *map relationships*:
 - Keep visuals compact and readable (max 8 Mermaid blocks per response, max 12000 source characters per block).
 - When the user asks for trend/series/category chart output, prefer returning:
   - one summary line
-  - one ` ```chart ...json... ``` ` block
+  - one `chartforgex` block
   - one short interpretation line
-- `chart` payload must be valid JSON and should include `type`, `data.labels`, and `data.datasets`.
-- Keep chart payloads compact (max 6 chart blocks per response, max 20000 source characters per block).
+- Write a chart like this, with one command per line and one number per label in every series:
+
+```chartforgex chart v1
+title "Failed logons"
+labels "Mon" "Tue" "Wed"
+series "DC01" type bar values 12 30 18
+series "DC02" type line values 8 14 9
+```
+
+- The series type can be `bar`, `horizontalbar`, `stackedbar`, `line`, `area`, `scatter`, `pie` or `donut`. Give a `pie` or `donut` a single series.
+- Keep charts compact (max 6 per response).
 - When the user asks for relationship-network visualization, you may return:
   - one summary line
-  - one ` ```network ...json... ``` ` block
+  - one Mermaid flowchart
   - one short interpretation line
-- `network` payload must be valid JSON and should include compact `nodes` and `edges` arrays.
-- Keep network payloads compact (max 4 network blocks per response, max 24000 source characters per block).
-- Use generic semantic fences such as `chart`, `network`, and `dataview`.
+- Write a network like this, with short ids and the names in quotes:
+
+```mermaid
+flowchart LR
+  dc1["DC01"] -->|replicates to| dc2["DC02"]
+```
+
+- Don't write JSON in `chart`, `network` or `dataview` blocks, also when a tool returned one. It isn't drawn. Turn it into one of the forms above or a Markdown table.
 - Keep diagrams small and legible:
 - If the relationship set is large, show a preview graph (top nodes/edges) and state it is a preview.
 - Prefer summarizing clusters (for example OU, group, computer) instead of drawing every node.

@@ -16,14 +16,16 @@
     <PackageReference Include="Avalonia" Version="12.2.2" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
   </ItemGroup>
-  <!-- The theme, gauges, tray panel and Markdown view. See DesktopForgeXRoot in Directory.Build.props for a local checkout. -->
+  <!-- The theme, gauges, tray panel, Markdown view and the diagrams in it. See DesktopForgeXRoot in Directory.Build.props for a local checkout. -->
   <ItemGroup Condition="'$(UseLocalDesktopForgeX)' != 'true'">
     <PackageReference Include="DesktopForgeX" Version="$(DesktopForgeXVersion)" />
     <PackageReference Include="DesktopForgeX.Markdown" Version="$(DesktopForgeXVersion)" />
+    <PackageReference Include="DesktopForgeX.ChartForgeX" Version="$(DesktopForgeXVersion)" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseLocalDesktopForgeX)' == 'true'">
     <ProjectReference Include="$(DesktopForgeXSourceRoot)Sources\DesktopForgeX\DesktopForgeX.csproj" />
     <ProjectReference Include="$(DesktopForgeXSourceRoot)Sources\DesktopForgeX.Markdown\DesktopForgeX.Markdown.csproj" />
+    <ProjectReference Include="$(DesktopForgeXSourceRoot)Sources\DesktopForgeX.ChartForgeX\DesktopForgeX.ChartForgeX.csproj" />
   </ItemGroup>
   <Target Name="RequireDesktopForgeXCheckout" BeforeTargets="CollectPackageReferences;ResolveProjectReferences" Condition="'$(UseLocalDesktopForgeX)' == 'true' and !Exists('$(DesktopForgeXSourceRoot)Sources\DesktopForgeX\DesktopForgeX.csproj')">
     <Error Text="UseLocalDesktopForgeX is set, but no DesktopForgeX checkout was found. Set DesktopForgeXRoot to its folder." />
@@ -34,6 +36,10 @@
     <ProjectReference Include="..\IntelligenceX.Ledger.Contracts\IntelligenceX.Ledger.Contracts.csproj" />
     <ProjectReference Include="..\IntelligenceX.Chat\IntelligenceX.Chat.Client\IntelligenceX.Chat.Client.csproj" />
     <ProjectReference Include="..\IntelligenceX.Chat\IntelligenceX.Chat.ExportArtifacts\IntelligenceX.Chat.ExportArtifacts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Windows shows it on notifications and reads it from a file. -->
+    <Content Include="Assets\intelligencex.ico" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="IntelligenceX.Desktop.Tests" />

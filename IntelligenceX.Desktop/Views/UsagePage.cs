@@ -67,7 +67,7 @@ internal sealed class UsagePage : Bindable {
     public bool HasResets => Resets.Count > 0;
     public string NoLimitsTitle => _settings.ReadProviderLimits ? "No limits yet" : "Limits are off";
     public string NoLimitsText => _settings.ReadProviderLimits ? "The providers are asked every few minutes. One without a sign-in on this PC stays out."
-        : "Turn on “Read limits with my sign-ins” in the menu of the tray icon. IntelligenceX then asks the providers with the sign-ins on this PC.";
+        : "Turn on “Read limits with my sign-ins” in Settings. IntelligenceX then asks the providers with the sign-ins on this PC.";
     private bool HasSlices => _desk.Usage?.Slices.Count > 0;
     public bool HasHistory => HasSlices;
     /// <summary>The first read is still going, so there is nothing to show but how far it is.</summary>

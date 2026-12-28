@@ -1038,7 +1038,7 @@ public sealed partial class ChatServiceRoutingTrimTests {
         Assert.Contains("allow_new_visuals: false", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("request_has_visual_contract: false", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("natural and conversational", text, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("do not introduce new mermaid/chart/network blocks", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("do not introduce new mermaid/chartforgex blocks", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("do not force that label on every line", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("avoid repeating rigid templates", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("signal -> why it matters -> exact next validation/fix action", text, StringComparison.OrdinalIgnoreCase);

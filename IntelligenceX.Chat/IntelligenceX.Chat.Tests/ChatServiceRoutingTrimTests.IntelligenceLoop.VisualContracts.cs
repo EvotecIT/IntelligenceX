@@ -225,6 +225,48 @@ public sealed partial class ChatServiceRoutingTrimTests {
         Assert.Contains("preferred_visual_source: tool_outputs", text, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData("chart", "```chartforgex chart v1")]
+    [InlineData("network", "```mermaid")]
+    public void BuildProactiveFollowUpReviewPrompt_SaysHowToWriteAVisualSoItCanBeDrawn(string kind, string opening) {
+        var request = $"ix:proactive-visualization:v1\nallow_new_visuals: true\npreferred_visual: {kind}";
+
+        var text = ChatServiceSession.BuildProactiveFollowUpReviewPrompt(request, "Current findings...");
+
+        Assert.Contains("preferred_visual: " + kind, text, StringComparison.Ordinal);
+        Assert.Contains("opens with " + opening, text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("chartforgex chart v1\nlabels A\nseries S type bar values 1", "chart")]
+    [InlineData("chart\n{\"data\":{\"labels\":[\"A\"],\"datasets\":[]}}", "chart")]
+    [InlineData("mermaid\nflowchart LR\n  a --> b", "mermaid")]
+    public void BuildProactiveFollowUpReviewPrompt_RecognizesDrawnAndOlderJsonVisuals(string block, string kind) {
+        var text = ChatServiceSession.BuildProactiveFollowUpReviewPrompt(
+            "ix:proactive-visualization:v1\nallow_new_visuals: true",
+            "Findings:\n```" + block + "\n```");
+
+        Assert.Contains("draft_has_visuals: true", text, StringComparison.Ordinal);
+        Assert.Contains("preferred_visual: " + kind, text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("`network`", "mermaid\nflowchart LR\n  a --> b")]
+    [InlineData("`chart`", "chartforgex chart v1\nlabels A\nseries S type bar values 1")]
+    public void ResolveAssistantTextFromRequestedArtifactToolOutputsFallback_AcceptsAVisualWrittenAsAsked(string request, string block) {
+        var draft = "Findings:\n```" + block + "\n```";
+        var outputs = new List<ToolOutputDto?> {
+            new() {
+                CallId = "c1",
+                Output = "{}",
+                SummaryMarkdown = "```" + request.Trim('`') + "\n{\"nodes\":[],\"edges\":[]}\n```",
+                Ok = true
+            }
+        };
+
+        Assert.Equal(draft, ChatServiceSession.ResolveAssistantTextFromRequestedArtifactToolOutputsFallback(request, draft, outputs));
+    }
+
     [Fact]
     public void BuildProactiveFollowUpReviewPrompt_PrefersToolOutputRenderHintsOverPayloadAliasesWhenVisualsAreAllowed() {
         var request = """
@@ -711,7 +753,7 @@ public sealed partial class ChatServiceRoutingTrimTests {
 
         Assert.Contains("allow_new_visuals: false", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("max_new_visuals: 0", text, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("do not introduce new mermaid/chart/network blocks", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("do not introduce new mermaid/chartforgex blocks", text, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

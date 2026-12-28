@@ -7,7 +7,8 @@ namespace IntelligenceX.Chat.Service;
 internal sealed partial class ChatServiceSession {
     private readonly record struct VisualTypeCatalogEntry(
         string CanonicalType,
-        bool SupportsProactiveFenceGuidance,
+        // The block it is written as, or empty when it isn't a fenced block.
+        string WrittenAs,
         string[] PreferredAliases,
         string[] FenceLanguageSignals,
         string[] InlineTokenSignals);
@@ -18,6 +19,7 @@ internal sealed partial class ChatServiceSession {
     private const string ChartVisualType = "chart";
     private const string NetworkVisualType = "network";
     private const string TableVisualType = "table";
+    private const string ChartFenceLanguage = "chartforgex";
     private const int MaxSupportedProactiveVisualBlocks = 3;
     private static readonly string[] NetworkJsonNodeAliases = new[] { "nodes", "vertices", "entities" };
     private static readonly string[] NetworkJsonEdgeAliases = new[] { "edges", "links", "relationships", "connections" };
@@ -29,25 +31,25 @@ internal sealed partial class ChatServiceSession {
     private static readonly VisualTypeCatalogEntry[] VisualTypeCatalog = {
         new(
             CanonicalType: MermaidVisualType,
-            SupportsProactiveFenceGuidance: true,
+            WrittenAs: MermaidVisualType,
             PreferredAliases: new[] { "diagram", "flowchart" },
             FenceLanguageSignals: new[] { MermaidVisualType },
             InlineTokenSignals: new[] { MermaidVisualType, "diagram" }),
         new(
             CanonicalType: ChartVisualType,
-            SupportsProactiveFenceGuidance: true,
-            PreferredAliases: new[] { "plot" },
-            FenceLanguageSignals: new[] { ChartVisualType },
+            WrittenAs: ChartFenceLanguage,
+            PreferredAliases: new[] { "plot", ChartFenceLanguage },
+            FenceLanguageSignals: new[] { ChartFenceLanguage, ChartVisualType },
             InlineTokenSignals: new[] { ChartVisualType, "plot" }),
         new(
             CanonicalType: NetworkVisualType,
-            SupportsProactiveFenceGuidance: true,
+            WrittenAs: MermaidVisualType,
             PreferredAliases: new[] { "graph", "node-link" },
             FenceLanguageSignals: new[] { NetworkVisualType },
             InlineTokenSignals: new[] { NetworkVisualType, "graph" }),
         new(
             CanonicalType: TableVisualType,
-            SupportsProactiveFenceGuidance: false,
+            WrittenAs: string.Empty,
             PreferredAliases: new[] { "markdown-table", "markdown_table", "data-table", "datatable", "grid" },
             FenceLanguageSignals: Array.Empty<string>(),
             InlineTokenSignals: new[] { TableVisualType, "markdown-table", "markdown_table" })
@@ -117,11 +119,11 @@ internal sealed partial class ChatServiceSession {
 
         for (var i = 0; i < VisualTypeCatalog.Length; i++) {
             var entry = VisualTypeCatalog[i];
-            if (!entry.SupportsProactiveFenceGuidance || !seen.Add(entry.CanonicalType)) {
+            if (entry.WrittenAs.Length == 0 || !seen.Add(entry.WrittenAs)) {
                 continue;
             }
 
-            values.Add(entry.CanonicalType);
+            values.Add(entry.WrittenAs);
         }
 
         return values.Count == 0 ? Array.Empty<string>() : values.ToArray();

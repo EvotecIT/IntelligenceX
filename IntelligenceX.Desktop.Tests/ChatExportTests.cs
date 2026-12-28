@@ -42,6 +42,23 @@ public sealed class ChatExportTests : IDisposable {
     }
 
     [Fact]
+    public async Task A_table_becomes_a_workbook_whatever_its_headings_are() {
+        var path = Path.Combine(_folder, "table.xlsx");
+        await File.WriteAllTextAsync(path, "old");
+        await ChatExport.SaveTableAsync("Which servers need a restart, and which don't?", ["Server", "", "Server"], [["DC01", "Łódź", "=1+1"], ["DC02", "", "OK"]], path);
+        using var book = ZipFile.OpenRead(path);
+        string Read(string part) { using var reader = new StreamReader(book.GetEntry(part)!.Open()); return reader.ReadToEnd(); }
+        var text = string.Concat(book.Entries.Where(entry => entry.FullName.EndsWith(".xml", StringComparison.Ordinal)).Select(entry => Read(entry.FullName)));
+        foreach (var value in new[] { "DC01", "DC02", "Łódź", "=1+1" }) Assert.Contains(value, text);
+        // The headings are the ones on screen, not names Excel makes up for its tables.
+        foreach (var renamed in new[] { "Column2", "Server (2)", "Server2" }) Assert.DoesNotContain(renamed, text);
+        // What a model wrote stays text and never runs as a formula.
+        Assert.DoesNotContain("<x:f>", text);
+        Assert.DoesNotContain("<f>", text);
+        Assert.Equal([path], Directory.GetFiles(_folder));
+    }
+
+    [Fact]
     public async Task What_is_there_stays_when_saving_fails() {
         // A folder with that name can't be replaced by a file on any system.
         var path = Path.Combine(_folder, "chat.md");

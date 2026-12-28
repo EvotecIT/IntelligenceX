@@ -13,7 +13,7 @@
       <TextBlock Classes="secondary" Text="What is left of your limits, and what the agents on this PC used." FontSize="15" TextWrapping="Wrap" Margin="0,4,0,0" />
 
       <Border Classes="card" Padding="24,32" Margin="0,28,0,0" IsVisible="{Binding IsOff}">
-        <dfx:EmptyState Icon="chart-bar" Title="Coding agents are switched off" Detail="Usage comes from them. Turn them on under “What you use IX for” in the menu of the tray icon." />
+        <dfx:EmptyState Icon="chart-bar" Title="Coding agents are switched off" Detail="Usage comes from them. Turn them on under “What you use IX for” in Settings." />
       </Border>
 
       <StackPanel Spacing="28" Margin="0,28,0,0" IsVisible="{Binding IsOn}">

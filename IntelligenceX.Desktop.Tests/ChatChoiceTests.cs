@@ -49,15 +49,15 @@ public sealed class ChatChoiceTests {
         Assert.Null(new DeskSettings { ChatProvider = ChatProvider.Local, ChatServer = "http://models.example.com" }.Choice());
         // Settings written before there was a choice only had the server.
         Assert.Equal(new(ChatProvider.Local, "http://127.0.0.1:9"), new DeskSettings { ChatServer = "http://127.0.0.1:9" }.Choice());
-        var file = Path.Combine(Path.GetTempPath(), "ix-settings-" + Guid.NewGuid().ToString("N") + ".json");
+        var file = new DeskPaths(Path.Combine(Path.GetTempPath(), "ix-settings-" + Guid.NewGuid().ToString("N")));
         try {
             var local = new ChatChoice(ChatProvider.Local, "http://127.0.0.1:1234/v1", "one");
-            new DeskSettings().With(local).Save(file);
-            Assert.Equal(local, DeskSettings.Load(file).Choice());
+            new Preferences(file).Keep(settings => settings.With(local));
+            Assert.Equal(local, new Preferences(file).Value.Choice());
             Assert.Equal(("LM Studio", "compatible-http", true, "none"), (local.Name, local.Launch().OpenAITransport, local.Launch().OpenAIAllowInsecureHttp, local.Launch().OpenAIAuthMode));
-            new DeskSettings().With(local).With(new(ChatProvider.Copilot)).Save(file);
-            Assert.Equal(new(ChatProvider.Copilot), DeskSettings.Load(file).Choice());
+            new Preferences(file).Keep(settings => settings.With(new(ChatProvider.Copilot)));
+            Assert.Equal(new(ChatProvider.Copilot), new Preferences(file).Value.Choice());
             Assert.Equal(("copilot-native", null), (new ChatChoice(ChatProvider.Copilot).Launch().OpenAITransport, new ChatChoice(ChatProvider.Copilot).Launch().OpenAIBaseUrl));
-        } finally { File.Delete(file); }
+        } finally { Directory.Delete(file.Directory, recursive: true); }
     }
 }
