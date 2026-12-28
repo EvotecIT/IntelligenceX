@@ -83,6 +83,25 @@ public sealed class MainWindowTests : IDisposable {
     });
 
     [Fact]
+    public Task New_chat_always_leads_to_the_question_box() => On((window, chat, _) => {
+        Dispatcher.UIThread.RunJobs();
+        var button = window.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "New");
+        void Click() {
+            button.Focus();
+            button.RaiseEvent(new(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Question", (window.FocusManager!.GetFocusedElement() as Control)?.Name);
+        }
+        // Already on the start page, and while another provider could be picked.
+        Click();
+        chat.Change.Execute(null);
+        Assert.True(chat.IsPicking);
+        Click();
+        Assert.False(chat.IsPicking);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task The_palette_finds_a_chat_by_its_title() => On((window, chat, _) => {
         Asked(chat, "Is replication healthy?");
         var asked = chat.Current;

@@ -37,37 +37,20 @@
       </Grid>
     </dfx:AppShell.Bar>
     <dfx:AppShell.RailFooter>
-      <views:RailRest x:Name="Rest">
-        <DockPanel Classes="rail-words">
-          <StackPanel DockPanel.Dock="Bottom" IsVisible="{Binding HasProjects}" Margin="12,14,12,0">
-            <TextBlock Classes="caption" Text="Projects" Margin="0,0,0,4" />
-            <ScrollViewer MaxHeight="140" HorizontalScrollBarVisibility="Disabled">
-              <ItemsControl ItemsSource="{Binding Projects}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="views:ProjectRow">
-                    <DockPanel Height="28">
-                      <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding Count}" VerticalAlignment="Center" />
-                      <TextBlock Classes="secondary label cut" Text="{Binding Name}" VerticalAlignment="Center" />
-                    </DockPanel>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
-          </StackPanel>
-          <DockPanel DataContext="{Binding Chat}" x:DataType="chat:ChatDesk" IsVisible="{Binding HasChats, FallbackValue=False}">
-            <TextBlock DockPanel.Dock="Top" Classes="caption" Text="Chats" Margin="12,6,12,6" />
-            <ListBox Name="Chats" Classes="nav rail small" ItemsSource="{Binding Chats}" AutomationProperties.Name="Chats">
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="chat:Conversation">
-                  <DockPanel>
-                    <Ellipse DockPanel.Dock="Right" Classes="dot warn" IsVisible="{Binding Waits}" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip.Tip="Waiting for your answer" />
-                    <dfx:BusyRing DockPanel.Dock="Right" Width="12" Height="12" Thickness="2" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" Margin="8,0,0,0" />
-                    <TextBlock Classes="label cut" Text="{Binding Title}" VerticalAlignment="Center" />
-                  </DockPanel>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-          </DockPanel>
+      <views:RailRest x:Name="Rest" Classes="rail-words">
+        <DockPanel DataContext="{Binding Chat}" x:DataType="chat:ChatDesk" IsVisible="{Binding HasChats, FallbackValue=False}">
+          <TextBlock DockPanel.Dock="Top" Classes="caption" Text="Chats" Margin="12,6,12,6" />
+          <ListBox Name="Chats" Classes="nav rail small" ItemsSource="{Binding Chats}" AutomationProperties.Name="Chats">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="chat:Conversation">
+                <DockPanel>
+                  <Ellipse DockPanel.Dock="Right" Classes="dot warn" IsVisible="{Binding Waits}" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip.Tip="Waiting for your answer" />
+                  <dfx:BusyRing DockPanel.Dock="Right" Width="12" Height="12" Thickness="2" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                  <TextBlock Classes="label cut" Text="{Binding Title}" VerticalAlignment="Center" />
+                </DockPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
         </DockPanel>
       </views:RailRest>
     </dfx:AppShell.RailFooter>

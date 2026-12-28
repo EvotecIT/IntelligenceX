@@ -2,6 +2,8 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using DesktopForgeX;
 using DesktopForgeX.Controls;
 using DesktopForgeX.Shell;
@@ -95,12 +97,14 @@ internal sealed partial class MainWindow : Window {
 
     /// <summary>Opens a chat, or the start page for a new one.</summary>
     public void Open(Conversation? chat) {
-        if (_desk.Chat is { } chats && chats.Current != chat) {
+        if (_desk.Chat is { } chats) {
             // From one chat to another the page stays the same, so the shell doesn't see that something was left.
-            if (Frame.SelectedKey == UseCase.ChatPage) Frame.RememberPlace();
+            if (chats.Current != chat && Frame.SelectedKey == UseCase.ChatPage) Frame.RememberPlace();
             chats.Open(chat);
         }
         ShowChat();
+        // On the start page nothing else would change, and the button took the focus.
+        Dispatcher.UIThread.Post(() => this.GetVisualDescendants().OfType<ChatView>().FirstOrDefault()?.Question.Focus(), DispatcherPriority.Loaded);
     }
 
     private void ShowChat() => Frame.SelectedKey = UseCase.ChatPage;
@@ -138,15 +142,19 @@ internal sealed partial class MainWindow : Window {
         Highlight();
     }
 
+    /// <summary>Until a provider is picked the chat page asks for one, and there is no new chat to go to from there.</summary>
+    private bool CanStartChat => Frame.SelectedKey != UseCase.ChatPage || _desk.Chat is { Choice: not null };
+
     /// <summary>Marks the open chat in the list, while the chat page shows it.</summary>
     private void Highlight() {
+        New.IsEnabled = CanStartChat;
         _following = true;
         try { Chats.SelectedItem = Frame.SelectedKey == UseCase.ChatPage ? _desk.Chat?.Current : null; }
         finally { _following = false; }
     }
 
     private IEnumerable<AppCommand?> Commands() => [
-        new AppCommand("New chat", () => Open(null)) { Icon = Glyph.Named("plus"), Keys = AppCommand.With(Key.N) },
+        new AppCommand("New chat", () => Open(null)) { Icon = Glyph.Named("plus"), Keys = AppCommand.With(Key.N), When = () => CanStartChat },
         new AppCommand("Find a chat", () => Frame.Palette!.Open()) { Icon = Glyph.Named("search"), Keys = AppCommand.With(Key.F), When = () => _desk.Chat is { HasChats: true } && !Frame.Palette!.IsOpen },
         new AppCommand("Open settings", OpenSettings) { Icon = Glyph.Named("settings"), Keys = AppCommand.With(Key.OemComma), Keywords = "preferences options" },
         .. _commands(),
