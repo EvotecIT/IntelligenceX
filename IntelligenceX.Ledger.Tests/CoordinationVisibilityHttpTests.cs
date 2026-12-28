@@ -18,7 +18,7 @@ public sealed class CoordinationVisibilityHttpTests {
     };
 
     private static LedgerReadClient Client(string endpoint, CoordinationPrincipal principal) =>
-        LedgerReadClient.ForCoordination(new(endpoint, principal.Token));
+        LedgerReadClient.ForCoordination(new(endpoint, principal.Token), LedgerTestLimits.Unhurried);
 
     private static CoordinationRequest Build(string id, CoordinationGoal goal, string branch) => new(
         id, goal.Id, "build", "build", "shared-host", null, new(BuildSlots: 1),

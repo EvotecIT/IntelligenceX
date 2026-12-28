@@ -149,7 +149,7 @@ public sealed class LeaseApprovalTests : IDisposable {
                 using var denied = await http.GetAsync("api/coordination/v1/lease-approvals", token);
                 Assert.NotEqual(HttpStatusCode.OK, denied.StatusCode);
             }
-            using var editor = LedgerReadClient.ForCoordination(new(endpoint, operatorToken));
+            using var editor = LedgerReadClient.ForCoordination(new(endpoint, operatorToken), LedgerTestLimits.Unhurried);
             Assert.Equal(asked.Lease!.LeaseId, Assert.Single((await editor.PendingLeaseApprovalsAsync(token)).Pending).Lease.LeaseId);
             var approved = await editor.ApproveLeaseAsync(new(asked.Lease.LeaseId, true, 5400), token);
             Assert.Equal(("acquired", 5400), (approved.State, approved.Lease!.ApprovedTtlSeconds));

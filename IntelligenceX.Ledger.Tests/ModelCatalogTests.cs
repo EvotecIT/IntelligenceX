@@ -254,8 +254,8 @@ public sealed class ModelCatalogTests : IDisposable {
                 new("host", "host", hostToken, ["sample"], "synthetic-machine")
             ]
         }, async (endpoint, settings, token) => {
-            using var sessions = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken));
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var sessions = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken), LedgerTestLimits.Unhurried);
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
             using var reader = new LedgerReadClient(new LedgerClientSettings { Endpoint = endpoint, ReadToken = settings.ReadToken });
             Assert.Empty(Assert.Single((await reader.ModelCatalogAsync(token)).Machines).Providers);
             await Assert.ThrowsAnyAsync<HttpRequestException>(() => sessions.PublishModelCatalogAsync(new(DateTimeOffset.UtcNow, [codex]), token));

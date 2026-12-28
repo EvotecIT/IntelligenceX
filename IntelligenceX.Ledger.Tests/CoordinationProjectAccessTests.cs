@@ -69,8 +69,8 @@ public sealed class CoordinationProjectAccessTests {
                 new("operator", "operator", operatorToken, ["sample"])
             ]
         }, async (endpoint, _, token) => {
-            using var sessions = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken));
-            using var operatorClient = LedgerReadClient.ForCoordination(new(endpoint, operatorToken));
+            using var sessions = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken), LedgerTestLimits.Unhurried);
+            using var operatorClient = LedgerReadClient.ForCoordination(new(endpoint, operatorToken), LedgerTestLimits.Unhurried);
             CoordinationAsk Ask(string id) => new(id, "Check the build.", "NewRepository", "main", Commit, "codex", "requester-thread",
                 "synthetic-machine");
 
@@ -112,9 +112,9 @@ public sealed class CoordinationProjectAccessTests {
                 new("mapped-client", "client", foreignToken, ["MappedForeign", "LegacyWidget", "Shared"], "synthetic-machine")
             ]
         }, async (endpoint, _, token) => {
-            using var sessions = LedgerReadClient.ForCoordination(new(endpoint, clientToken));
-            using var op = LedgerReadClient.ForCoordination(new(endpoint, operatorToken));
-            using var mappedClient = LedgerReadClient.ForCoordination(new(endpoint, foreignToken));
+            using var sessions = LedgerReadClient.ForCoordination(new(endpoint, clientToken), LedgerTestLimits.Unhurried);
+            using var op = LedgerReadClient.ForCoordination(new(endpoint, operatorToken), LedgerTestLimits.Unhurried);
+            using var mappedClient = LedgerReadClient.ForCoordination(new(endpoint, foreignToken), LedgerTestLimits.Unhurried);
             CoordinationAsk Ask(string project) => new("same-intent", "Check the build.", project, "main", Commit, "codex",
                 "requester-thread", "synthetic-machine");
 

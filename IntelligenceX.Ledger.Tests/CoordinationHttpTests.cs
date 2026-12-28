@@ -829,6 +829,7 @@ public sealed class CoordinationHttpTests {
 
             // Reconciling needs a live host, and the checks above can outlast the short grant window.
             await helper.HostAsync(new("helper-host", currentBoot, DateTimeOffset.UtcNow, ["platform-help", "review"]), token);
+            proof = proof with { ObservedAtUtc = DateTimeOffset.UtcNow };
             Assert.Equal("failed", (await helper.ReconcileAsync(proof, token)).State);
             var recovered = await requester.RequestAsync("help", token);
             Assert.Equal(binding, recovered.Attempt);
@@ -900,7 +901,7 @@ public sealed class CoordinationHttpTests {
         });
     }
 
-    private static LedgerReadClient Client(string endpoint, string token) => LedgerReadClient.ForCoordination(new(endpoint, token));
+    private static LedgerReadClient Client(string endpoint, string token) => LedgerReadClient.ForCoordination(new(endpoint, token), LedgerTestLimits.Unhurried);
 
     [Theory]
     [InlineData(false)]

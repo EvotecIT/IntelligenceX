@@ -151,7 +151,7 @@ public sealed class CoordinationInboxFeedTests {
             InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["fixture"])]),
             Principals = [new("host", "host", hostToken, [], machine), new("client", "client", clientToken, [], machine)]
         }, async (endpoint, settings, token) => {
-            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken));
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken), LedgerTestLimits.Unhurried);
             var hostConfig = Path.Combine(settings.DataDirectory, "host.json");
             var agentConfig = Path.Combine(settings.DataDirectory, "agent.json");
             await File.WriteAllTextAsync(hostConfig, JsonSerializer.Serialize(new CoordinationClientSettings(endpoint, hostToken), LedgerJson.Options), token);
@@ -240,7 +240,7 @@ public sealed class CoordinationInboxFeedTests {
             Assert.Equal(0, await Invoke("Stop", transcript: transcript));
             Assert.Equal(delivered.Delivery, (await client.WakeStatusAsync(wakeId, token)).Delivery);
 
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
             var lateReceipt = await host.WakeDeliveryAsync("earlier-wake-1", new("earlier-attempt-1", "queued", "claude-hook-rewake"), token);
             Assert.Equal("claude-turn-" + earlierTurn, lateReceipt.Delivery?.EvidenceRef);
 
@@ -295,7 +295,7 @@ public sealed class CoordinationInboxFeedTests {
             InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["fixture"])]),
             Principals = [new("host", "host", hostToken, ["sample"], machine), new("client", "client", clientToken, ["sample"], machine)]
         }, async (endpoint, settings, token) => {
-            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken));
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken), LedgerTestLimits.Unhurried);
             var hostConfig = Path.Combine(settings.DataDirectory, "host.json");
             var agentConfig = Path.Combine(settings.DataDirectory, "agent.json");
             var transcript = Path.Combine(settings.DataDirectory, session + ".jsonl");
@@ -354,7 +354,7 @@ public sealed class CoordinationInboxFeedTests {
             InitialPolicy = new(1, [new(machine, 1, 1, 4, 4096, ["reservation"])]),
             Principals = [new(machine + "-host", "host", hostToken, ["sample"], machine)]
         }, async (endpoint, settings, token) => {
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
             Assert.DoesNotContain((await host.ResultsAsync(token)).Items, item => item.RequestId == "notice-130");
             Assert.DoesNotContain((await host.QuestionsAsync(token)).Items, item => item.Question.RequestId == "notice-130");
             var result = Assert.Single((await host.ResultsAsync(0, "claude", "desired", token)).Items);

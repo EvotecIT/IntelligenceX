@@ -61,18 +61,18 @@ public sealed class LocalCoordinationTests {
                 Assert.Equal("cancelled", (await requests.Cancel(work.Request.Id, new(0, "no-longer-needed"), apply: true)).State);
                 // With the Ledger answering (here: refusing this token), a follow-up of the local ask still goes to the local
                 // store, which judges it; the Ledger would leave the outcome uncertain.
-                using var refusing = LedgerReadClient.ForCoordination(new(endpoint, new string('x', 32)));
+                using var refusing = LedgerReadClient.ForCoordination(new(endpoint, new string('x', 32)), LedgerTestLimits.Unhurried);
                 var followUp = await Assert.ThrowsAsync<McpException>(() => AskAsync(new AskTools(refusing, route), null, null, continues: work.Request.Id));
                 Assert.Equal("rejected", Outcome(followUp));
                 await Task.Delay(TimeSpan.FromSeconds(1.5), token);
                 var pending = await AskAsync(asks, null, null); // a later command moves the finished request to the local archive
 
-                using var ledger = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+                using var ledger = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
                 // What the agent caches for its local store: this machine only.
                 Assert.Equal(["synthetic-machine"], (await ledger.HostPolicyAsync(token)).Machines.Select(m => m.Id));
                 Assert.Equal(1, await local!.ExportAsync(ledger, token));
                 Assert.Equal(0, await local.ExportAsync(ledger, token));
-                using var sessions = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken));
+                using var sessions = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken), LedgerTestLimits.Unhurried);
                 var imported = await sessions.RequestAsync(work.Request.Id, token);
                 Assert.Equal("cancelled", imported.Work.State);
                 // Its title and image came with it: a retry naming them matches the Ledger's copy, and the image reads there.
@@ -139,7 +139,7 @@ public sealed class LocalCoordinationTests {
                 StateDirectory = Path.Combine(service.DataDirectory, "agent"), WorkspaceRoot = Path.Combine(service.DataDirectory, "work"),
                 Capabilities = ["reservation"], LocalCoordinationPort = FreePort()
             };
-            using var ledger = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var ledger = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
             var ack = await ledger.HostAsync(new("synthetic-machine", "boot", DateTimeOffset.UtcNow, ["reservation"]), token);
             var alias = Assert.Single(ack.RepositoryAliases!);
             Assert.Equal(new("exampleorg/widget", "LegacyWidget"), alias);
@@ -327,8 +327,8 @@ public sealed class LocalCoordinationTests {
                 new("synthetic-machine-host", "host", hostToken, ["sample"], "synthetic-machine"),
                 new("synthetic-machine-sessions", "client", sessionsToken, ["sample"], "synthetic-machine")]
         }, async (endpoint, _, token) => {
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
-            using var client = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken));
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken), LedgerTestLimits.Unhurried);
             var local = Finished("finished-during-outage", "synthetic-machine");
             var accepted = local with { Work = local.Work with { State = "succeeded" } };
             await host.ImportAsync(new(JsonSerializer.SerializeToElement(accepted, LedgerJson.Options), null), token);

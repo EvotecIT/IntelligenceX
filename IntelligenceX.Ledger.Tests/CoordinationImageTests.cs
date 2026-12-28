@@ -150,8 +150,8 @@ public sealed class CoordinationImageTests : IDisposable {
                 new("host", "host", hostToken, ["sample"], "synthetic-machine")
             ]
         }, async (endpoint, _, token) => {
-            using var sessions = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken));
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var sessions = LedgerReadClient.ForCoordination(new(endpoint, sessionsToken), LedgerTestLimits.Unhurried);
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
             // Bigger than the service's 1 MiB limit for other requests.
             var image = await sessions.UploadImageAsync(screenshot, token);
             Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(screenshot)), image.Id);

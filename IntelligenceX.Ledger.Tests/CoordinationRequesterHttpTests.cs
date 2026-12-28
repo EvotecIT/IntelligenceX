@@ -22,9 +22,9 @@ public sealed class CoordinationRequesterHttpTests {
             InitialPolicy = new(1, [new("synthetic-machine", 1, 1, 4, 4096, ["validation"])], GrantSeconds: 15),
             Principals = [requester, hostPrincipal, new("operator", "operator", operatorToken, ["sample"])]
         }, async (endpoint, settings, token) => {
-            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken));
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
-            using var admin = LedgerReadClient.ForCoordination(new(endpoint, operatorToken));
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, clientToken), LedgerTestLimits.Unhurried);
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
+            using var admin = LedgerReadClient.ForCoordination(new(endpoint, operatorToken), LedgerTestLimits.Unhurried);
             using var database = new DBAClientX.SQLite();
             await using var session = await database.OpenSessionAsync(Path.Combine(settings.DataDirectory, "coordination.sqlite"), token);
             async Task<string> State() => (string)(await session.ExecuteScalarAsync(
@@ -59,7 +59,7 @@ public sealed class CoordinationRequesterHttpTests {
             InitialPolicy = new(1, [new("synthetic-machine", 2, 1, 4, 4096, ["review"])], GrantSeconds: 37),
             Principals = [new("host", "host", hostToken, ["sample"], "synthetic-machine")]
         }, async (endpoint, _, token) => {
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
             var acknowledged = await host.HostAsync(new("synthetic-machine", "boot", DateTimeOffset.UtcNow, ["review"]), token);
             Assert.True(acknowledged.Acknowledged);
             Assert.Equal(37, acknowledged.GrantSeconds);
@@ -84,9 +84,9 @@ public sealed class CoordinationRequesterHttpTests {
             Principals = [new("host", "host", hostToken, ["sample", "next-project"], "synthetic-machine", AllowRequesterEnrollment: true),
                 new("other-requester", "client", otherToken, ["sample"])]
         }, async (endpoint, _, token) => {
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
-            using var requester = LedgerReadClient.ForCoordination(new(endpoint, requesterToken));
-            using var other = LedgerReadClient.ForCoordination(new(endpoint, otherToken));
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
+            using var requester = LedgerReadClient.ForCoordination(new(endpoint, requesterToken), LedgerTestLimits.Unhurried);
+            using var other = LedgerReadClient.ForCoordination(new(endpoint, otherToken), LedgerTestLimits.Unhurried);
             var now = DateTimeOffset.UtcNow;
             var candidate = new WorkCheckpoint("sample", "feature/sample", new('a', 40), null, "checkpoint", "validate");
             await host.HostAsync(new("synthetic-machine", "boot", now, ["review"]), token);
@@ -152,10 +152,10 @@ public sealed class CoordinationRequesterHttpTests {
                 new("unqualified", "host", unqualifiedToken, ["sample"], "synthetic-machine"),
                 new("other-host", "host", new('o', 32), ["sample"], "other-machine")]
         }, async (endpoint, settings, token) => {
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
-            using var unqualified = LedgerReadClient.ForCoordination(new(endpoint, unqualifiedToken));
-            using var requester = LedgerReadClient.ForCoordination(new(endpoint, requesterToken));
-            using var otherHost = LedgerReadClient.ForCoordination(new(endpoint, new('o', 32)));
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
+            using var unqualified = LedgerReadClient.ForCoordination(new(endpoint, unqualifiedToken), LedgerTestLimits.Unhurried);
+            using var requester = LedgerReadClient.ForCoordination(new(endpoint, requesterToken), LedgerTestLimits.Unhurried);
+            using var otherHost = LedgerReadClient.ForCoordination(new(endpoint, new('o', 32)), LedgerTestLimits.Unhurried);
             var candidate = new WorkCheckpoint("sample", "feature/sample", new('a', 40), null, "checkpoint", "validate");
             var now = DateTimeOffset.UtcNow;
             await host.HostAsync(new("synthetic-machine", "boot", now, ["reservation"]), token);

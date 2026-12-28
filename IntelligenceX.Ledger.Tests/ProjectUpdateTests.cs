@@ -134,7 +134,7 @@ public sealed class ProjectUpdateTests {
             InitialPolicy = new(1, [new("node", 2, 1, 4, 4096, ["test"], AllowedCreateProviders: ["codex"])]),
             Principals = [new("client", "client", secret, ["sample"], "node")]
         }, async (endpoint, _, token) => {
-            using var client = LedgerReadClient.ForCoordination(new(endpoint, secret));
+            using var client = LedgerReadClient.ForCoordination(new(endpoint, secret), LedgerTestLimits.Unhurried);
             var tools = new ProjectTools(client);
             var work = await tools.Question("sample", "What changed?", new string('a', 40), true, "question-1", "main",
                 capability: "test", provider: "codex", sessionId: "thread-a", sessionProvider: "codex", token: token);
@@ -283,8 +283,8 @@ public sealed class ProjectUpdateTests {
                 new("bob", "client", bobToken, ["org/widget"]),
                 new("agent", "host", new string('h', 32), ["org/widget"], "node")]
         }, async (endpoint, settings, token) => {
-            using var alice = LedgerReadClient.ForCoordination(new(endpoint, aliceToken));
-            using var bob = LedgerReadClient.ForCoordination(new(endpoint, bobToken));
+            using var alice = LedgerReadClient.ForCoordination(new(endpoint, aliceToken), LedgerTestLimits.Unhurried);
+            using var bob = LedgerReadClient.ForCoordination(new(endpoint, bobToken), LedgerTestLimits.Unhurried);
             var tools = new ProjectTools(bob);
             var sha = new string('c', 40);
             var update = new ProjectUpdate("Org/Widget", "build", "answer", "Use the SDK", "guide.md", 0,

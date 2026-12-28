@@ -31,9 +31,9 @@ public sealed class DiscussionTests {
                 new("mac-client", "client", macToken, ["sample"], "mac"),
                 .. Hosts()]
         }, async (endpoint, _, token) => {
-            using var pc = LedgerReadClient.ForCoordination(new(endpoint, pcToken));
-            using var mac = LedgerReadClient.ForCoordination(new(endpoint, macToken));
-            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken));
+            using var pc = LedgerReadClient.ForCoordination(new(endpoint, pcToken), LedgerTestLimits.Unhurried);
+            using var mac = LedgerReadClient.ForCoordination(new(endpoint, macToken), LedgerTestLimits.Unhurried);
+            using var host = LedgerReadClient.ForCoordination(new(endpoint, hostToken), LedgerTestLimits.Unhurried);
             using var a = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using var b = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             Task<DiscussionResult> Send(DiscussionCommand cmd) => cmd.SenderSessionId == A ?
