@@ -29,7 +29,7 @@ internal sealed record UseCase(string Id, string Name, IReadOnlyList<PageInfo> P
         new("domains-email", "Domains and email", [], NoSources, new(["dnsclientx", "domaindetective", "email"],
             ["Check the email setup of a domain", "Is this DNS change live everywhere?", "Which certificate does this site use?"])),
         new("coding-agents", "Coding agents",
-            [new("Agents", "IconAgents", () => new AgentsView()) { CountsNeeds = true }, new("GitHub", "IconGitHub")], AgentSources.Create) { Reports = true }
+            [new("Agents", "IconAgents", () => new AgentsView()) { CountsNeeds = true }, new("GitHub", "IconGitHub", () => new GitHubView())], AgentSources.Create) { Reports = true }
     ];
 
     private static IReadOnlyList<IDeskSource> NoSources(DeskSettings settings, DeskPaths paths) => [];
@@ -38,5 +38,5 @@ internal sealed record UseCase(string Id, string Name, IReadOnlyList<PageInfo> P
 
     /// <summary>The sidebar: chat first, then what the uses add, then what every use shares.</summary>
     public static IReadOnlyList<PageInfo> Sidebar(IEnumerable<UseCase> uses) =>
-        [new("New chat", "IconChat", () => new ChatView()), .. uses.SelectMany(use => use.Pages), new("Usage", "IconUsage"), new("Settings", "IconSettings", () => new SettingsView())];
+        [new("New chat", "IconChat", () => new ChatView()), .. uses.SelectMany(use => use.Pages), new("Usage", "IconUsage", () => new UsageView()), new("Settings", "IconSettings", () => new SettingsView())];
 }
