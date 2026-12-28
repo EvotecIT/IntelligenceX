@@ -109,7 +109,7 @@ Assert-PackageEntry -Manifest $ledger[0] -Entry 'icon.png'
 Assert-PackageMissingEntry -Manifest $ledger[0] -Entry 'lib/net472/IntelligenceX.Ledger.Contracts.dll'
 if ((@($ledger[0].DependencyFrameworks | Sort-Object -Unique) -join ',') -ne 'net10.0' -or
     @($ledger[0].Dependencies | Where-Object id).Count -ne 0) {
-    throw 'Ledger contracts must retain its two modern targets and platform-only dependency graph.'
+    throw 'Ledger contracts must keep its net10.0 target and platform-only dependency graph.'
 }
 Assert-PackageMissingEntry -Manifest $storage[0] -Entry 'lib/net472/IntelligenceX.Storage.SQLite.dll'
 Assert-PackageMissingEntry -Manifest $storage[0] -Entry 'ref/net472/IntelligenceX.Storage.SQLite.dll'
@@ -138,7 +138,7 @@ if (($storageFrameworks -join ',') -ne 'net10.0') {
     throw "The storage package targets an unexpected framework set: $($storageFrameworks -join ', ')."
 }
 $dbaDependency = @($storage[0].Dependencies | Where-Object id -EQ 'DBAClientX.SQLite')
-if ($dbaDependency.Count -ne 2) {
+if ($dbaDependency.Count -ne $storageFrameworks.Count) {
     throw "Expected one DBAClientX.SQLite dependency in each supported storage framework group."
 }
 foreach ($dependency in $dbaDependency) {

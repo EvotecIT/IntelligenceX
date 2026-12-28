@@ -43,6 +43,7 @@ Confirm the next PR is reviewed end-to-end (analysis + reviewer) without manual 
    - Validate config and catalog locally:
      - `dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- analyze validate-catalog --workspace .`
      - `dotnet run --project IntelligenceX.Cli/IntelligenceX.Cli.csproj --framework net10.0 -- analyze run --config .intelligencex/reviewer.json --out artifacts --framework net10.0`
+       (the second `--framework` selects which C# projects are analyzed, so use the one your projects target)
 4. Bot cannot auto-resolve threads:
    - If logs show integration permission errors, keep review functional and treat thread auto-resolve as non-blocking until token permissions are updated.
 
