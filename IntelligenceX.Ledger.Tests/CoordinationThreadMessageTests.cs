@@ -68,7 +68,7 @@ public sealed class CoordinationThreadMessageTests {
             var startedAtUtc = self.StartTime.ToUniversalTime();
             File.WriteAllText(marker, JsonSerializer.Serialize(new { config, pid, startedAtUtc = startedAtUtc.AddMinutes(-1) }));
             Assert.Throws<ModelContextProtocol.McpException>(() => route.RequireDistinctInbox(("claude", Sender)));
-            File.WriteAllText(marker, JsonSerializer.Serialize(new { config, pid, startedAtUtc }));
+            File.WriteAllText(marker, JsonSerializer.Serialize(new { config, pid, startedAtUtc = startedAtUtc.AddMilliseconds(500) }));
             route.RequireDistinctInbox(("claude", Sender));
             var job = Directory.CreateDirectory(Path.Combine(ClaudeAppJobs.Root(state), "job", "turn")).FullName;
             Assert.True(ClaudeAppJobs.TryClaim(job, Sender));

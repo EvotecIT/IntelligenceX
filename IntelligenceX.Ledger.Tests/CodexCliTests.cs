@@ -53,6 +53,18 @@ public sealed class CodexCliTests {
     }
 
     [Fact]
+    public void BusyPinnedWakesStayWithLedgerUntilDirectDeliveryIsPossible() {
+        var path = Path.Combine(Path.GetTempPath(), "example.sock");
+        var address = "unix://" + path;
+        Assert.Equal("codex-background-queue-busy", Assert.Throws<CodexDeliveryRefusedException>(() =>
+            CodexRunner.QueueTarget(address, true, CodexDeliveryMode.WakeAfterTurn)).Message);
+        Assert.Equal(path, CodexRunner.QueueTarget(address, true, CodexDeliveryMode.Existing));
+        Assert.Null(CodexRunner.QueueTarget(null, true, CodexDeliveryMode.WakeAfterTurn));
+        Assert.Equal("codex-background-connection-unavailable", Assert.Throws<CodexDeliveryRefusedException>(() =>
+            CodexRunner.QueueTarget(path, true, CodexDeliveryMode.WakeAfterTurn)).Message);
+    }
+
+    [Fact]
     public async Task RequiredServerNeverFallsBackWhenOffline() {
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "app server.sock");
         Assert.Null(CodexAppServer.RequiredSocket(null));

@@ -98,7 +98,8 @@ public sealed class LocalRoute {
             !marker.TryGetProperty("startedAtUtc", out var timestamp) || !timestamp.TryGetDateTimeOffset(out var started)) return false;
         try {
             using var process = System.Diagnostics.Process.GetProcessById(pid);
-            return !process.HasExited && process.StartTime.ToUniversalTime() == started.UtcDateTime;
+            // Match the installer's tolerance for process start times sampled by separate runtimes.
+            return !process.HasExited && Math.Abs((process.StartTime.ToUniversalTime() - started.UtcDateTime).TotalSeconds) <= 2;
         } catch (Exception error) when (error is ArgumentException or InvalidOperationException or
             System.ComponentModel.Win32Exception or NotSupportedException) { return false; }
     }

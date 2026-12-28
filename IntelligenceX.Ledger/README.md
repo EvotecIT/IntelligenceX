@@ -292,14 +292,15 @@ using the same address as `codex app-server --listen`. Use a trusted local serve
 your account, a directory only you can write, and the same Codex home. Ledger uses the official
 CLI proxy for helper creation, follow-up turns and reconnects. If that server is unavailable,
 the connection fails and the next attempt checks the socket again. Addressed messages still
-use an isolated client for approval handling. Scheduled wakes use `queue --resume --remote`
-with the same required address when the thread is busy.
+use an isolated client for approval handling. Scheduled wakes for a busy thread stay in Ledger until
+the shared server can accept a direct turn. If another writer holds the thread, helper
+results and questions use `queue --resume --remote` with that same server.
 
 Run `IntelligenceX.Ledger agent-check --config <agent.json>` before restarting the agent.
 Look for `codex.available` and `codex.transport` (`shared-socket` or `private-stdio`).
 For a required socket the check also verifies the CLI queue options and, when there is a
 thread to inspect, reads its queue. It leaves `queueWrite` unverified because adding test
-input would change a real conversation. Verify a busy-thread wake on a test thread before
+input would change a real conversation. Verify a queued follow-up on a test thread before
 relying on queued delivery. Confirmation reads persisted history in the same Codex home
 even if the shared server goes offline. For live sidebar updates,
 Desktop must also connect to that same server. An app using private stdio has no address

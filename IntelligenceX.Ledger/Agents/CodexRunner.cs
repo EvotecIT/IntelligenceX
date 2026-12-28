@@ -791,12 +791,7 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
     private async Task<(CodexDelivery, CodexAppServer, TurnWatch)> QueueInsteadAsync(CodexAppServer server, TurnWatch watch, string threadId,
         string text, string model, int knownInputs, DateTimeOffset began, CodexDeliveryMode mode, CancellationToken token) {
         var requireResume = mode == CodexDeliveryMode.WakeAfterTurn;
-        // Queue --resume can write input even when it cannot connect to its default daemon.
-        // Leave scheduled input in Ledger unless the same native route already answered.
-        var remote = CodexAppServer.RequiredSocket(controlSocket);
-        if (requireResume && (!server.Live || remote is null && controlSocket is not null &&
-            !string.Equals(controlSocket, CodexAppServer.DefaultControlSocket(), StringComparison.Ordinal)))
-            throw new CodexDeliveryRefusedException("codex-background-connection-unavailable");
+        var remote = QueueTarget(controlSocket, server.Live, mode);
         if (requireResume) await EnsureNativeQueueEmptyAsync(server, threadId, token).ConfigureAwait(false);
         await server.DisposeAsync().ConfigureAwait(false);
         var queued = await QueueAsync(threadId, text, requireResume, token, remote).ConfigureAwait(false);
@@ -810,6 +805,17 @@ internal sealed class CodexRunner(string executable, string? controlSocket) {
             _ => "queue-parked"
         };
         return (new(route, "queued", model), server, watch);
+    }
+
+    internal static string? QueueTarget(string? socket, bool live, CodexDeliveryMode mode) {
+        var remote = CodexAppServer.RequiredSocket(socket);
+        if (mode != CodexDeliveryMode.WakeAfterTurn) return remote;
+        // A shared server can acknowledge queue/add and then refuse resume. Keep a scheduled
+        // wake in Ledger until the pinned server accepts a direct turn, without risking a replay.
+        if (remote is not null) throw new CodexDeliveryRefusedException("codex-background-queue-busy");
+        if (!live || socket is not null && !string.Equals(socket, CodexAppServer.DefaultControlSocket(), StringComparison.Ordinal))
+            throw new CodexDeliveryRefusedException("codex-background-connection-unavailable");
+        return null;
     }
 
     private async Task EnsureNativeQueueEmptyAsync(CodexAppServer server, string threadId, CancellationToken token) {
