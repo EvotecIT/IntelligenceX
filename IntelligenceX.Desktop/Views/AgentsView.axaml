@@ -49,18 +49,35 @@
               <TextBlock Classes="heading" Text="Working now" />
               <TextBlock Classes="caption" Text="{Binding WorkingCount}" VerticalAlignment="Center" />
             </StackPanel>
+            <ItemsControl ItemsSource="{Binding Projects}" IsVisible="{Binding HasProjects}" AutomationProperties.Name="Show agents of" Margin="0,0,0,12">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="6" LineSpacing="6" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="views:ProjectRow">
+                  <Button Classes="chip" Classes.selected="{Binding IsOn}" Command="{Binding Pick}">
+                    <TextBlock><Run Text="{Binding Name}" /><Run Text="  " /><Run Text="{Binding Count, Mode=OneWay}" Foreground="{DynamicResource Dfx.TextMuted}" /></TextBlock>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
             <Border Classes="card" Padding="0,6">
               <StackPanel>
                 <ItemsControl ItemsSource="{Binding Work}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="views:WorkRow">
-                      <Grid ColumnDefinitions="18,*,70,100,64" ColumnSpacing="14" Height="44" Margin="20,0">
+                      <StackPanel>
+                      <Panel>
+                      <!-- Only a row that opens something is a button. It lies under the text, so both kinds look the same at rest. -->
+                      <Button Classes="row" Command="{Binding Open}" IsVisible="{Binding CanOpen}" ToolTip.Tip="{Binding Item.OpenHint}" AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Item.OpenHint}" Height="44" Margin="6,0" HorizontalAlignment="Stretch" />
+                      <Grid ColumnDefinitions="18,*,70,100,64" ColumnSpacing="14" Height="44" Margin="20,0" IsHitTestVisible="False">
                         <dfx:BusyRing Width="18" Height="18" Thickness="2.5" />
                         <TextBlock Grid.Column="1" Classes="cut" VerticalAlignment="Center"><Run Text="{Binding Title}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Project}" FontSize="12" Foreground="{DynamicResource Dfx.TextMuted}" /></TextBlock>
-                        <TextBlock Grid.Column="2" Classes="secondary cut" Text="{Binding Agent}" FontSize="13" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="3" Classes="secondary cut" Text="{Binding Machine}" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Classes="secondary cut" Text="{Binding Item.Agent}" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="3" Classes="secondary cut" Text="{Binding Item.Machine}" FontSize="13" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="4" Classes="caption" Text="{Binding Time}" TextAlignment="Right" VerticalAlignment="Center" />
                       </Grid>
+                      </Panel>
+                      <TextBlock Classes="caption" Text="{Binding Outcome}" IsVisible="{Binding HasOutcome}" TextWrapping="Wrap" Margin="52,0,20,10" />
+                      </StackPanel>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>

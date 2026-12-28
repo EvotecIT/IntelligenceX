@@ -37,7 +37,8 @@ internal sealed class SampleSource(string day, DateTimeOffset now) : IDeskSource
         NeedItem[] old = [new("6", NeedKind.Decision, "Rename the export package", "billing-reports") { SinceUtc = now.AddDays(-9), Url = link, Action = "Open" },
             new("7", NeedKind.Decision, "Drop the 32-bit build", "mail-gateway") { SinceUtc = now.AddDays(-15), Url = link, Action = "Open" }];
         WorkItem Working(string title, string project, string agent, string machine, double minutes) =>
-            new(title, agent, true) { Title = title, Project = project, Machine = machine, SinceUtc = Ago(minutes) };
+            new(title, agent, true) { Title = title, Project = project, Machine = machine, SinceUtc = Ago(minutes),
+                Open = machine == "workstation" ? () => Task.FromResult(true) : null, OpenHint = machine == "workstation" ? "Open this session" : null };
         WorkItem[] work = [
             Working("Move the parser to spans", "invoice-importer", "Codex", "workstation", 14),
             Working("Portal accessibility pass", "portal", "Claude", "laptop", 9),

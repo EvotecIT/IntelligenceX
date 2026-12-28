@@ -65,7 +65,42 @@ internal sealed class NeedRow : Bindable {
     public bool HasAction => Item.Action is not null;
 }
 
-internal sealed record WorkRow(string Title, string? Project, string Agent, string? Machine, string Time);
+/// <summary>One working agent. The row stays while its session works, so it keeps the focus and what became of a click.</summary>
+internal sealed class WorkRow : Bindable {
+    private bool _busy;
+
+    public WorkRow(WorkItem item) => (Item, Open) = (item, new Command(() => _ = OpenAsync()));
+
+    public WorkItem Item { get; private set; }
+    public string Title => Item.Title ?? Item.Project ?? "Untitled session";
+    public string? Project => Item.Title is null ? null : Item.Project;
+    public string Time { get; private set; } = "";
+    public bool CanOpen => Item.Open is not null;
+    public ICommand Open { get; }
+    public string? Outcome { get; private set; }
+    public bool HasOutcome => Outcome is not null;
+
+    public WorkRow With(WorkItem item, string time) {
+        // Each reading brings its own way to open, which is no change to show.
+        var same = time == Time && CanOpen == item.Open is not null && Item with { Open = null } == item with { Open = null };
+        (Item, Time) = (item, time);
+        if (!same) Notify();
+        return this;
+    }
+
+    internal async Task OpenAsync() {
+        if (_busy || Item.Open is not { } open) return;
+        (_busy, Outcome) = (true, "Opening…");
+        Notify();
+        bool opened;
+        try { opened = await open(); }
+        catch (Exception error) when (error is not OutOfMemoryException) { DeskLog.Write("Not opened: " + error.Message); opened = false; }
+        (_busy, Outcome) = (false, opened ? null : "That didn't open from here. Open it in its own app.");
+        Notify();
+    }
+}
+
+/// <summary>A project agents work in. A click shows only its agents; another click, or "All", shows everything again.</summary>
 
 /// <summary>One limit on a ring. <see cref="Tone"/> says how close it is: warning past the warn mark, danger past the bad one.</summary>
 internal sealed record LimitRow(string Name, double? Percent, string Value, string Line, string Short, Tone Tone) {
@@ -87,15 +122,31 @@ internal sealed record SignInRow(string Provider, string State, string? Detail, 
 
 internal sealed record ChangeRow(string Text, string Meta, bool IsWarn, bool IsBad);
 
-internal sealed record ProjectRow(string Name, int Count);
+internal sealed class ProjectRow(string? project, Action<string?> pick) : Bindable {
+    public string? Project => project;
+    public string Name => project ?? "All";
+    public int Count { get; private set; }
+    public bool IsOn { get; private set; }
+    public ICommand Pick { get; } = new Command(() => pick(project));
+
+    public ProjectRow With(int count, bool on) {
+        if ((count, on) != (Count, IsOn)) { (Count, IsOn) = (count, on); Notify(); }
+        return this;
+    }
+}
 
 /// <summary>What the views bind to. The notch, the glance panel and the pages share one instance, so they can't disagree.</summary>
 internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string, Task<bool>> answer, Action<string> openLink) : INotifyPropertyChanged {
     private DeskSnapshot _desk = DeskSnapshot.Starting;
     private DeskSettings _settings = settings;
     private bool _showOlder;
+    private string? _project;
+    private readonly DeskNews _news = new();
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>Raised on the UI thread for each change that deserves a notification.</summary>
+    public event Action<DeskNotice>? News;
 
     public UsagePage Usage { get; } = new();
     public GitHubPage GitHub { get; } = new(openLink);
@@ -134,7 +185,8 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
     public string MoreLimits => _desk.Limits.Count > Limits.Count ? "+" + (_desk.Limits.Count - Limits.Count) + " more" : "";
     public string MachinesTitle => _desk.Machines.Count <= 1 ? "This PC" : "Machines";
     public bool HasMachines => Machines.Count > 0;
-    public bool HasProjects => Projects.Count > 0;
+    /// <summary>With a single project there is nothing to choose.</summary>
+    public bool HasProjects => Projects.Count > 2;
     public string Problem => string.Join(" ", _desk.Problems);
     public bool HasProblem => _desk.Problems.Count > 0;
     public LimitRow? Tightest => Limits.FirstOrDefault(limit => limit.Percent is not null);
@@ -167,13 +219,10 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
         Replace(Needs, needs);
         Replace(GlanceNeeds, needs.Take(_settings.GlanceNeeds));
         Replace(Older, older);
-        Replace(Work, desk.Working.Select(item => new WorkRow(item.Title ?? item.Project ?? "Untitled session", item.Title is null ? null : item.Project,
-            item.Agent, item.Machine, item.SinceUtc is { } since ? Wording.Elapsed(since, desk.AtUtc) : "")));
+        ShowWork();
         Replace(Limits, limits.Take(_settings.GlanceLimits));
         Replace(NotchRings, limits.Take(_settings.MaxRings));
         Replace(Machines, desk.Machines.Select(Machine));
-        Replace(Projects, desk.Working.Select(item => item.Project).OfType<string>().GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.OrdinalIgnoreCase).Select(group => new ProjectRow(group.Key, group.Count())));
         Replace(SignIns, (desk.Ledger?.SignIns ?? []).GroupBy(item => item.Machine).Select(group => new SignInGroup(group.Key,
             group.Select(item => new SignInRow(item.Provider, item.State, item.Detail, item.Health == MachineHealth.Warn, item.Health == MachineHealth.Bad)).ToArray())));
         Replace(Changes, (desk.Ledger?.Changes ?? []).Select(item => new ChangeRow(item.Text, item.Machine + " · " + Wording.Ago(item.AtUtc, desk.AtUtc),
@@ -183,7 +232,23 @@ internal sealed class DeskViewModel(DeskSettings settings, Func<NeedItem, string
         Usage.Apply(desk, _settings, off);
         GitHub.Apply(desk);
         Notify();
+        foreach (var notice in _news.Take(desk, _settings)) News?.Invoke(notice);
     }
+
+    private void ShowWork() {
+        var projects = _desk.Working.Select(item => item.Project).OfType<string>().GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.OrdinalIgnoreCase).ToArray();
+        // A project whose last agent finished would leave an empty list behind.
+        if (projects.Length < 2 || projects.All(group => !Same(group.Key, _project))) _project = null;
+        ProjectRow Row(string? name, int count) => (Projects.FirstOrDefault(row => row.Project == name) ?? new(name, Pick)).With(count, Same(name, _project));
+        Replace(Projects, projects.Length == 0 ? [] : projects.Select(group => Row(group.Key, group.Count())).Prepend(Row(null, _desk.Working.Count)).ToArray());
+        Replace(Work, _desk.Working.Where(item => _project is null || Same(item.Project, _project)).Select(item => (Work.FirstOrDefault(row => row.Item.Key == item.Key) ?? new(item))
+            .With(item, item.SinceUtc is { } since ? Wording.Elapsed(since, _desk.AtUtc) : "")).ToArray());
+    }
+
+    private static bool Same(string? one, string? other) => string.Equals(one, other, StringComparison.OrdinalIgnoreCase);
+
+    private void Pick(string? project) { _project = Same(project, _project) ? null : project; ShowWork(); Notify(); }
 
     private Dictionary<string, NeedRow> _rows = [];
 

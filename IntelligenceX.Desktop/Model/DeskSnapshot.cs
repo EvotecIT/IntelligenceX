@@ -25,6 +25,10 @@ internal sealed record WorkItem(string Key, string Agent, bool Working) {
     public string? Project { get; init; }
     public string? Machine { get; init; }
     public DateTimeOffset? SinceUtc { get; init; }
+    /// <summary>Shows the session, or its folder, on this PC. Null when the source has no way to. False when nothing opened.</summary>
+    public Func<Task<bool>>? Open { get; init; }
+    /// <summary>What <see cref="Open"/> leads to.</summary>
+    public string? OpenHint { get; init; }
 }
 
 /// <summary>One provider window. A null <see cref="UsedPercent"/> means no reading, which is not zero.</summary>

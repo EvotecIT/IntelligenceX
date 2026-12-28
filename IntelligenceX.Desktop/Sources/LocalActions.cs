@@ -7,6 +7,8 @@ namespace IntelligenceX.Desktop.Sources;
 internal interface ILocalActions {
     /// <summary>Opens a session in the provider's own app. False when it didn't open.</summary>
     Task<bool> OpenSessionAsync(string provider, string id, string? folder, CancellationToken token);
+    /// <summary>Shows a folder on this PC.</summary>
+    bool OpenFolder(string folder);
     /// <summary>Opens a terminal with the provider's own sign-in. The person completes it there.</summary>
     bool SignIn(string provider);
 }
@@ -54,6 +56,14 @@ internal sealed class LocalActions : ILocalActions {
         } catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException) { DeskLog.Write("Session not opened: " + error.Message); }
         return false;
     }
+
+    /// <summary>Whether a path from a log is a folder on this PC. A network path isn't, and is never touched.</summary>
+    public static bool IsFolder(string? path) => path is not null && Path.IsPathFullyQualified(path) && !path.StartsWith(@"\\", StringComparison.Ordinal) &&
+        !path.StartsWith("//", StringComparison.Ordinal) && Directory.Exists(path);
+
+    // The separator at the end keeps Windows from starting a program of the same name beside the folder.
+    public bool OpenFolder(string folder) => IsFolder(folder) && Start(OperatingSystem.IsWindows() ? new ProcessStartInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar) { UseShellExecute = true }
+        : new ProcessStartInfo(OperatingSystem.IsMacOS() ? "/usr/bin/open" : "xdg-open") { ArgumentList = { folder } });
 
     public bool SignIn(string provider) {
         if (SignInCommand(provider) is not { } command) return false;

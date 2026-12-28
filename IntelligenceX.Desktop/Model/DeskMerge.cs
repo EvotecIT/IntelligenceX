@@ -37,6 +37,7 @@ internal static class DeskMerge {
     /// first source that knows.</summary>
     private static WorkItem Combine(IEnumerable<WorkItem> seen) => seen.Aggregate((first, next) => first with {
         Working = first.Working || next.Working, Title = first.Title ?? next.Title, Project = first.Project ?? next.Project,
-        Machine = first.Machine ?? next.Machine, SinceUtc = first.SinceUtc ?? next.SinceUtc
+        Machine = first.Machine ?? next.Machine, SinceUtc = first.SinceUtc ?? next.SinceUtc,
+        Open = first.Open ?? next.Open, OpenHint = first.Open is null ? next.OpenHint : first.OpenHint
     });
 }

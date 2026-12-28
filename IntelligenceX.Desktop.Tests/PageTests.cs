@@ -185,6 +185,7 @@ public sealed class PageTests : IDisposable {
     internal sealed class Actions : ILocalActions {
         public List<string> Done { get; } = [];
         public Task<bool> OpenSessionAsync(string provider, string id, string? folder, CancellationToken token) { Done.Add("open " + provider + " " + id); return Task.FromResult(true); }
+        public bool OpenFolder(string folder) { Done.Add("folder " + folder); return true; }
         public bool SignIn(string provider) { Done.Add("sign in " + provider); return true; }
     }
 }
