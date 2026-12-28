@@ -68,7 +68,7 @@ public sealed class AdSmartCardPostureTool : ActiveDirectoryToolBase, ITool {
     public override ToolDefinition Definition => DefinitionValue;
 
     /// <inheritdoc />
-    protected override Task<string> InvokeCoreAsync(JsonObject? arguments, CancellationToken cancellationToken) {
+    protected override async Task<string> InvokeCoreAsync(JsonObject? arguments, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
 
         var (domainName, forestName, maxResults) = ResolveDomainAndForestScopeWithMaxResults(arguments);
@@ -83,18 +83,23 @@ public sealed class AdSmartCardPostureTool : ActiveDirectoryToolBase, ITool {
                 queryName: "smart-card posture",
                 targetDomains: out var targetDomains,
                 errorResponse: out var targetDomainError)) {
-            return Task.FromResult(targetDomainError!);
+            return targetDomainError!;
         }
 
         var summaries = new List<SmartCardPostureSummaryRow>(targetDomains.Length);
         var details = new List<SmartCardPostureDetail>(targetDomains.Length);
         var errors = new List<SmartCardPostureError>();
 
-        RunPerTargetCollection(
+        await RunPerTargetCollectionAsync(
             targets: targetDomains,
-            collect: domain => {
-                var domainDn = DomainHelper.DomainNameToDistinguishedName(domain);
-                var view = SmartCardPostureService.Evaluate(domain, domainDn);
+            collectAsync: async domain => {
+                var view = await SmartCardPostureService.EvaluateAsync(domain, cancellationToken).ConfigureAwait(false);
+                if (!view.PrivilegedComplete) {
+                    errors.Add(new SmartCardPostureError(domain, "The members of Domain Admins could not be read completely."));
+                }
+                if (!view.SmartCardPasswordAgeComplete) {
+                    errors.Add(new SmartCardPostureError(domain, "Smart-card accounts and their password ages could not be read completely."));
+                }
                 summaries.Add(new SmartCardPostureSummaryRow(
                     DomainName: view.DomainName,
                     PrivilegedUsers: view.PrivilegedUsers,
@@ -116,7 +121,7 @@ public sealed class AdSmartCardPostureTool : ActiveDirectoryToolBase, ITool {
             },
             errorFactory: (domain, ex) => new SmartCardPostureError(domain, ToCollectorErrorMessage(ex)),
             errors: errors,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var projectedRows = CapRows(summaries, maxResults, out var scanned, out var truncated);
         var projectedDomains = BuildProjectedSet(projectedRows, static row => row.DomainName);
@@ -133,7 +138,7 @@ public sealed class AdSmartCardPostureTool : ActiveDirectoryToolBase, ITool {
             Domains: projectedRows,
             DomainDetails: projectedDetails);
 
-        return Task.FromResult(BuildAutoTableResponse(
+        return BuildAutoTableResponse(
             arguments: arguments,
             model: result,
             sourceRows: projectedRows,
@@ -148,6 +153,6 @@ public sealed class AdSmartCardPostureTool : ActiveDirectoryToolBase, ITool {
                 meta.Add("max_finding_rows_per_domain", maxFindingRowsPerDomain);
                 meta.Add("error_count", errors.Count);
                 AddDomainAndForestAndMaxResultsMeta(meta, domainName, forestName, maxResults);
-            }));
+            });
     }
 }

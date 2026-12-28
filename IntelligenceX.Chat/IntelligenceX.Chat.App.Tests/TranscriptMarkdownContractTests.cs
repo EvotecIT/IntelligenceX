@@ -65,25 +65,4 @@ public sealed class TranscriptMarkdownContractTests {
         Assert.DoesNotContain("```ix-network", normalized, StringComparison.Ordinal);
         Assert.DoesNotContain("```ix-dataview", normalized, StringComparison.Ordinal);
     }
-
-    /// <summary>
-    /// Ensures DOCX preparation keeps legacy grouped definition repair isolated behind an explicit capability flag.
-    /// </summary>
-    [Fact]
-    public void PrepareTranscriptMarkdownForDocx_OptionallySeparatesGroupedDefinitionLikeParagraphs() {
-        const string markdown = """
-            # Transcript
-
-            Status: healthy
-            Impact: none
-            """;
-
-        var preserved = TranscriptMarkdownContract.PrepareTranscriptMarkdownForDocx(markdown, preservesGroupedDefinitionLikeParagraphs: true)
-            .Replace("\r\n", "\n", StringComparison.Ordinal);
-        var repaired = TranscriptMarkdownContract.PrepareTranscriptMarkdownForDocx(markdown, preservesGroupedDefinitionLikeParagraphs: false)
-            .Replace("\r\n", "\n", StringComparison.Ordinal);
-
-        Assert.Contains("Status: healthy\nImpact: none", preserved, StringComparison.Ordinal);
-        Assert.Contains("Status: healthy\n\nImpact: none", repaired, StringComparison.Ordinal);
-    }
 }

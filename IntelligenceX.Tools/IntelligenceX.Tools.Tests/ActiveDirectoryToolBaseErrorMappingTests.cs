@@ -430,6 +430,41 @@ public class ActiveDirectoryToolBaseErrorMappingTests {
         Assert.Equal("Typed collection error.", root.GetProperty("error").GetString());
     }
 
+    [Fact]
+    public async Task RunPerTargetCollectionAsync_CancelledDuringLastTarget_ShouldPropagateCancellation() {
+        using var cancellation = new CancellationTokenSource();
+        var errors = new List<string>();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => HarnessTool.CollectAsync(
+            ["contoso.com"],
+            _ => {
+                cancellation.Cancel();
+                return Task.FromCanceled(cancellation.Token);
+            },
+            errors,
+            cancellation.Token));
+
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task RunPerTargetCollectionAsync_TargetTimesOut_ShouldRecordErrorAndContinue() {
+        var errors = new List<string>();
+        var visited = new List<string>();
+
+        await HarnessTool.CollectAsync(
+            ["contoso.com", "fabrikam.com"],
+            target => {
+                visited.Add(target);
+                return target == "contoso.com" ? Task.FromException(new TaskCanceledException()) : Task.CompletedTask;
+            },
+            errors,
+            CancellationToken.None);
+
+        Assert.Equal(["contoso.com"], errors);
+        Assert.Equal(["contoso.com", "fabrikam.com"], visited);
+    }
+
     private sealed class HarnessTool : ActiveDirectoryToolBase {
         private static readonly ToolDefinition DefinitionValue = new(
             "ad_test_harness",
@@ -437,6 +472,13 @@ public class ActiveDirectoryToolBaseErrorMappingTests {
             ToolSchema.Object().NoAdditionalProperties());
 
         public HarnessTool() : base(new ActiveDirectoryToolOptions()) { }
+
+        public static Task CollectAsync(
+            IEnumerable<string> targets,
+            Func<string, Task> collectAsync,
+            ICollection<string> errors,
+            CancellationToken cancellationToken) =>
+            RunPerTargetCollectionAsync(targets, collectAsync, static (target, _) => target, errors, cancellationToken);
 
         public override ToolDefinition Definition => DefinitionValue;
 

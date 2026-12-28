@@ -138,12 +138,12 @@ public sealed partial class LocalExportArtifactWriterTests {
             2500);
 
         Assert.Equal("Calibri", options.FontFamily);
-        Assert.True(options.AllowLocalImages);
+        Assert.True(options.ImageSources.IncludeLocalFiles);
         Assert.True(options.PreferNarrativeSingleLineDefinitions);
-        Assert.Equal(100d, options.MaxImageWidthPercentOfContent);
-        Assert.Equal(2000, options.MaxImageWidthPixels);
-        Assert.Contains("C:\\allowed-a", options.AllowedImageDirectories);
-        Assert.Contains("C:\\allowed-b", options.AllowedImageDirectories);
+        Assert.Equal(100d, options.ImageLayout.MaxWidthPercentOfContent);
+        Assert.Equal(2000d, options.ImageLayout.MaxWidth?.ToPixels());
+        Assert.Contains("C:\\allowed-a", options.ImageSources.AllowedDirectories);
+        Assert.Contains("C:\\allowed-b", options.ImageSources.AllowedDirectories);
 
         var readerOptionsProperty = options.GetType().GetProperty("ReaderOptions");
         if (readerOptionsProperty == null) {

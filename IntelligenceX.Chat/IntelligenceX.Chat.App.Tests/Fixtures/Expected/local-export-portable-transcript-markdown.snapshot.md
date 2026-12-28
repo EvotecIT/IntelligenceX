@@ -4,7 +4,7 @@
 
 Recent evidence:
 
-### Top 30 recent events \(preview\)
+### Top 30 recent events (preview)
 
 Chart preview:
 

@@ -1,3 +1,5 @@
+using IntelligenceX.Chat.App.Rendering;
+using IntelligenceX.Chat.ExportArtifacts;
 using OfficeIMO.Markdown;
 using OfficeIMO.MarkdownRenderer;
 using OfficeIMO.Word.Markdown;
@@ -6,7 +8,7 @@ namespace IntelligenceX.Chat.App;
 
 internal static class OfficeImoMarkdownRuntimeContract {
     public static MarkdownRendererOptions CreateTranscriptRendererOptions() {
-        return MarkdownRendererPresets.CreateIntelligenceXTranscriptDesktopShell();
+        return TranscriptRendererOptions.Create();
     }
 
     public static string ApplyTranscriptMarkdownPreProcessors(string markdown) {
@@ -14,9 +16,7 @@ internal static class OfficeImoMarkdownRuntimeContract {
             return markdown;
         }
 
-        return MarkdownTranscriptPreparation.PrepareIntelligenceXTranscriptForExport(
-            markdown,
-            MarkdownVisualFenceLanguageMode.GenericSemanticFence);
+        return TranscriptMarkdownContract.PrepareTranscriptMarkdownForExport(markdown);
     }
 
     public static string DescribeMarkdownRendererContract() {
@@ -40,7 +40,7 @@ internal static class OfficeImoMarkdownInputNormalizationRuntimeContract {
 
         return MarkdownInputNormalizer.Normalize(
             text,
-            MarkdownInputNormalizationPresets.CreateIntelligenceXTranscript());
+            new MarkdownInputNormalizationOptions().ApplyPreset(MarkdownInputNormalizationPreset.IntelligenceXTranscript));
     }
 }
 
@@ -63,7 +63,7 @@ internal static class OfficeImoTestAssemblyContractDiagnostics {
 
     public static string DescribeWordMarkdownContract() {
         return Describe(
-            typeof(MarkdownToWordOptions).Assembly,
+            typeof(MarkdownWordExportOptions).Assembly,
             "OfficeIMO.Word.Markdown",
             "1.0.13",
             "transcript markdown-to-word conversion");

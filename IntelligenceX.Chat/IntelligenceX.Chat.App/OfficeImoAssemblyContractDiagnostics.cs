@@ -8,9 +8,9 @@ using OfficeIMO.Word.Markdown;
 namespace IntelligenceX.Chat.App;
 
 internal static class OfficeImoAssemblyContractDiagnostics {
-    private static readonly Version MinimumMarkdownRendererVersion = new(0, 2, 30);
-    private static readonly Version MinimumMarkdownVersion = new(0, 6, 30);
-    private static readonly Version MinimumWordMarkdownVersion = new(1, 0, 9);
+    private static readonly Version MinimumMarkdownRendererVersion = new(4, 1, 0);
+    private static readonly Version MinimumMarkdownVersion = new(4, 1, 0);
+    private static readonly Version MinimumWordMarkdownVersion = new(4, 1, 0);
 
     public static string DescribeMarkdownRendererContract() {
         return DescribeAssemblyContract(
@@ -30,7 +30,7 @@ internal static class OfficeImoAssemblyContractDiagnostics {
 
     public static string DescribeWordMarkdownContract() {
         return DescribeAssemblyContract(
-            typeof(MarkdownToWordOptions).Assembly,
+            typeof(MarkdownWordExportOptions).Assembly,
             "OfficeIMO.Word.Markdown",
             MinimumWordMarkdownVersion,
             "transcript markdown-to-word conversion");

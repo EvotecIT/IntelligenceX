@@ -168,10 +168,10 @@ public sealed partial class TranscriptHtmlFormatterTests {
         var options = OfficeImoMarkdownRuntimeContract.CreateTranscriptRendererOptions();
         var now = new DateTime(2026, 3, 23, 12, 4, 18, DateTimeKind.Local);
         string sourceHtml = ReadOfficeImoHtmlFixture("officeimo-shared-visual-hosts.html");
-        string markdown = HtmlConversionDocument.Parse(sourceHtml).ToMarkdown(new HtmlToMarkdownOptions {
+        string markdown = HtmlConversionDocument.Parse(sourceHtml).ToMarkdown(new HtmlMarkdownExportOptions {
             BaseUri = new Uri("https://example.com/visuals/archive.html"),
-            MarkdownWriteOptions = MarkdownWriteOptions.CreateOfficeIMOProfile()
-        });
+            Output = MarkdownSaveOptions.CreateOfficeIMOProfile()
+        }).ToMarkdown();
 
         var html = TranscriptHtmlFormatter.Format(new[] {
             ("Assistant", markdown, now)
