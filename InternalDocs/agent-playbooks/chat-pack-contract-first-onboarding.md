@@ -9,7 +9,7 @@ Internal guide for adding a new tool pack so Chat picks it up with zero Chat sou
 
 ## Zero-Chat-Edits Rule
 When adding a pack or tool, do not modify:
-- `IntelligenceX.Chat.App/*` for tool-name formatting/routing special-cases.
+- `IntelligenceX.Desktop/*` for tool-name formatting/routing special-cases.
 - `IntelligenceX.Chat.Service/*` for pack-id/tool-name switches.
 - Any fallback path that rewrites from one pack/tool to another.
 

@@ -3,18 +3,6 @@
   "ProjectRoot": "..",
   "Profiles": [
     {
-      "Name": "Chat.App",
-      "Kind": "Script",
-      "Path": "Build/Chat/Run-ChatApp.ps1",
-      "Framework": "project-defined",
-      "PassConfiguration": true,
-      "PassNoBuild": true,
-      "PassIncludePrivateToolPacks": true,
-      "PassTestimoXRoot": true,
-      "Description": "WinUI desktop chat app with the local runtime sidecar managed automatically.",
-      "Example": "pwsh ./Build/Run-Project.ps1 -Target Chat.App"
-    },
-    {
       "Name": "Chat.Host",
       "Kind": "Script",
       "Path": "Build/Chat/Run-Chat.ps1",
@@ -50,15 +38,6 @@
       "PassTestimoXRoot": true,
       "Description": "IX Desktop: chat with the tool packs, the notch, the tray panel and the Agents page.",
       "Example": "pwsh ./Build/Run-Project.ps1 -Target Desktop"
-    },
-    {
-      "Name": "Tray",
-      "Kind": "Project",
-      "ProjectPath": "IntelligenceX.Tray/IntelligenceX.Tray.csproj",
-      "Framework": "project-defined",
-      "PassExtraArgs": true,
-      "Description": "Windows tray app shell.",
-      "Example": "pwsh ./Build/Run-Project.ps1 -Target Tray"
     },
     {
       "Name": "Cli",

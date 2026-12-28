@@ -12,13 +12,13 @@
   },
   {
     "title": "IX Chat",
-    "description": "Windows tray app for local AI conversations with runtime switching, persistent threads, tool packs, and no IntelligenceX-hosted backend.",
+    "description": "Desktop app for local AI conversations with your choice of provider, saved chats, tool packs, and no IntelligenceX-hosted backend.",
     "icon": "chat",
     "link": "/docs/chat/overview/",
     "tag": "Desktop App",
     "badge": "New",
     "featured": false,
-    "install": "pwsh .\\Build\\Run-ChatApp.ps1 -Configuration Release",
+    "install": "pwsh .\\Build\\Chat\\Run-Desktop.ps1",
     "screenshot": "/assets/screenshots/product-chat.svg"
   },
   {

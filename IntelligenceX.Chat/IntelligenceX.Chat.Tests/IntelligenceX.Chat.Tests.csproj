@@ -25,6 +25,7 @@
     <ProjectReference Include="..\IntelligenceX.Chat.Tooling\IntelligenceX.Chat.Tooling.csproj" />
     <ProjectReference Include="..\IntelligenceX.Chat.Host\IntelligenceX.Chat.Host.csproj" />
     <ProjectReference Include="..\IntelligenceX.Chat.Client\IntelligenceX.Chat.Client.csproj" />
+    <ProjectReference Include="..\IntelligenceX.Chat.ExportArtifacts\IntelligenceX.Chat.ExportArtifacts.csproj" />
     <ProjectReference Include="..\..\IntelligenceX.Tools\IntelligenceX.Tools.ADPlayground\IntelligenceX.Tools.ADPlayground.csproj" />
     <ProjectReference Include="..\..\IntelligenceX.Tools\IntelligenceX.Tools.DnsClientX\IntelligenceX.Tools.DnsClientX.csproj" />
     <ProjectReference Include="..\..\IntelligenceX.Tools\IntelligenceX.Tools.DomainDetective\IntelligenceX.Tools.DomainDetective.csproj" />

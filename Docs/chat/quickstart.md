@@ -15,9 +15,8 @@ Get IX Chat running on your Windows machine in a few minutes.
 
 ## Prerequisites
 
-- Windows 10 (1809+) or Windows 11
-- .NET 8.0 Runtime or later
-- Windows App SDK runtime (installed automatically with the app)
+- Windows 10 or Windows 11
+- .NET 10 SDK to build from source
 
 ## Running the Console Host
 
@@ -29,46 +28,27 @@ git clone https://github.com/EvotecIT/IntelligenceX.git
 cd IntelligenceX
 
 # Run the console host
-pwsh .\Build\Run-Chat.ps1 -AllowRoot C:\Support\GitHub
+pwsh .\Build\Chat\Run-Chat.ps1 -AllowRoot C:\Support\GitHub
 ```
 
-## Running the Tray App
-
-The WinUI app provides the desktop tray experience:
+## Running IX Desktop
 
 ```powershell
-# Launch the desktop app
-pwsh .\Build\Run-ChatApp.ps1 -Configuration Release
+pwsh .\Build\Chat\Run-Desktop.ps1
 ```
 
-On first launch, IX Chat will:
-1. Add a tray icon to your Windows taskbar
-2. Start the console host process automatically
-3. Open the chat window
+This builds the app with its chat service and tool packs and opens the window. Closing the window leaves IX Desktop in the notification area; its menu there quits it.
 
-## First Login
+## First start
 
-1. Click the tray icon to open the chat window
-2. Open **Options -> Runtime**
-3. Pick a runtime mode:
-   - **Use ChatGPT Runtime** (native)
-   - **Use Copilot Subscription** (`copilot-native`)
-   - **Use LM Studio Runtime** (compatible-http)
-4. Complete browser sign-in for ChatGPT. For native Copilot, set `COPILOT_GITHUB_TOKEN` for the service to a GitHub credential with Copilot access, then restart the service. IX Desktop can sign in to GitHub with a short code instead.
-5. For compatible-http providers, configure base URL/API key in **Show Advanced Runtime** if needed
-6. Click **Refresh Models** and verify the active runtime badge
+1. Pick what should write the answers: **ChatGPT**, **GitHub Copilot** or a model **on this PC**.
+2. Sign in when asked. ChatGPT opens your browser, and GitHub Copilot shows a short code to type on GitHub's page.
+3. IX asks the model one short question to check that it works.
 
-## Status Indicators
-
-| Indicator | Meaning |
-|---|---|
-| Green dot | Connected and ready |
-| Yellow dot | Connecting or authenticating |
-| Red dot | Disconnected or error |
-| Spinning | Processing a request |
+[Chat runtime modes and local providers](/docs/apps/chat-local-providers/) explains each choice.
 
 ## Next Steps
 
-- [Architecture](/docs/chat/architecture/) -- Understand the dual-process design
+- [Architecture](/docs/chat/architecture/) -- How the app and its service work together
 - [Tool Packs](/docs/tools/overview/) -- Enable AI tool calling
 - [Configuration](/docs/reviewer/configuration/) -- Shared configuration options

@@ -15,11 +15,6 @@
       "Group": "tools"
     },
     {
-      "Id": "tray",
-      "Path": "IntelligenceX.Tray/IntelligenceX.Tray.csproj",
-      "Group": "tools"
-    },
-    {
       "Id": "chat-host",
       "Path": "IntelligenceX.Chat/IntelligenceX.Chat.Host/IntelligenceX.Chat.Host.csproj",
       "Group": "tools"
@@ -30,14 +25,9 @@
       "Group": "tools"
     },
     {
-      "Id": "chat-app",
-      "Path": "IntelligenceX.Chat/IntelligenceX.Chat.App/IntelligenceX.Chat.App.csproj",
+      "Id": "desktop",
+      "Path": "IntelligenceX.Desktop/IntelligenceX.Desktop.csproj",
       "Group": "tools"
-    },
-    {
-      "Id": "tray-store",
-      "Path": "Installer/IntelligenceX.Tray.Store/IntelligenceX.Tray.Store.wapproj",
-      "Group": "store"
     }
   ],
   "DotNet": {
@@ -70,32 +60,6 @@
         "Zip": true,
         "ZipNameTemplate": "IntelligenceX.Cli-{framework}-{rid}-{style}.zip",
         "RenameTo": "intelligencex"
-      }
-    },
-    {
-      "Name": "IntelligenceX.Tray",
-      "ProjectId": "tray",
-      "Publish": {
-        "Framework": "net10.0-windows10.0.19041.0",
-        "Styles": [
-          "FrameworkDependent",
-          "PortableCompat"
-        ],
-        "Runtimes": [
-          "win-x64",
-          "win-arm64"
-        ],
-        "OutputPath": "Artifacts/IntelligenceX.Tray/{rid}/{framework}/{style}",
-        "Zip": true,
-        "ZipNameTemplate": "IntelligenceX.Tray-{framework}-{rid}-{style}.zip",
-        "StyleOverrides": {
-          "PortableCompat": {
-            "MsBuildProperties": {
-              "PublishSingleFile": "false",
-              "WindowsAppSDKSelfContained": "true"
-            }
-          }
-        }
       }
     },
     {
@@ -142,13 +106,10 @@
       }
     },
     {
-      "Name": "IntelligenceX.Chat.App",
-      "ProjectId": "chat-app",
+      "Name": "IntelligenceX.Desktop",
+      "ProjectId": "desktop",
       "Publish": {
-        "Framework": "net10.0-windows10.0.26100.0",
-        "MsBuildProperties": {
-          "SkipChatServiceSidecarBuild": "true"
-        },
+        "Framework": "net10.0",
         "Styles": [
           "FrameworkDependent",
           "PortableCompat"
@@ -156,15 +117,13 @@
         "Runtimes": [
           "win-x64"
         ],
-        "OutputPath": "Artifacts/IntelligenceX.Chat.App/{rid}/{framework}/{style}",
+        "OutputPath": "Artifacts/IntelligenceX.Desktop/{rid}/{framework}/{style}",
         "Zip": true,
-        "ZipNameTemplate": "IntelligenceX.Chat.App-{framework}-{rid}-{style}.zip",
+        "ZipNameTemplate": "IntelligenceX.Desktop-{framework}-{rid}-{style}.zip",
         "StyleOverrides": {
           "PortableCompat": {
             "MsBuildProperties": {
-              "PublishSingleFile": "false",
-              "EnableMsixTooling": "true",
-              "WindowsAppSDKSelfContained": "true"
+              "PublishSingleFile": "false"
             }
           }
         }
@@ -173,27 +132,10 @@
   ],
   "Bundles": [
     {
-      "Id": "IntelligenceX.Tray.Portable",
-      "PrepareFromTarget": "IntelligenceX.Tray",
+      "Id": "IntelligenceX.Desktop.Portable",
+      "PrepareFromTarget": "IntelligenceX.Desktop",
       "Frameworks": [
-        "net10.0-windows10.0.19041.0"
-      ],
-      "Runtimes": [
-        "win-x64",
-        "win-arm64"
-      ],
-      "Styles": [
-        "PortableCompat"
-      ],
-      "OutputPath": "Artifacts/Portable/{rid}/IntelligenceX.Tray-Portable-{rid}",
-      "Zip": true,
-      "ZipPath": "Artifacts/Portable/{rid}/IntelligenceX.Tray-Portable-{rid}.zip"
-    },
-    {
-      "Id": "IntelligenceX.Chat.Portable",
-      "PrepareFromTarget": "IntelligenceX.Chat.App",
-      "Frameworks": [
-        "net10.0-windows10.0.26100.0"
+        "net10.0"
       ],
       "Runtimes": [
         "win-x64"
@@ -201,9 +143,9 @@
       "Styles": [
         "PortableCompat"
       ],
-      "OutputPath": "Artifacts/Portable/{rid}/IntelligenceX.Chat-Portable-{rid}",
+      "OutputPath": "Artifacts/Portable/{rid}/IntelligenceX.Desktop-Portable-{rid}",
       "Zip": true,
-      "ZipPath": "Artifacts/Portable/{rid}/IntelligenceX.Chat-Portable-{rid}.zip",
+      "ZipPath": "Artifacts/Portable/{rid}/IntelligenceX.Desktop-Portable-{rid}.zip",
       "Includes": [
         {
           "Target": "IntelligenceX.Chat.Service",
@@ -227,13 +169,11 @@
             "-Framework",
             "net10.0-windows",
             "-AppFramework",
-            "net10.0-windows10.0.26100.0",
+            "net10.0",
             "-Runtime",
             "{rid}",
-            "-PrimaryExecutable",
-            "IntelligenceX.Chat.App.exe",
             "-BundleName",
-            "IntelligenceX.Chat-Portable-{rid}",
+            "IntelligenceX.Desktop-Portable-{rid}",
             "-IncludeSymbols:{keepSymbols}",
             "-IncludeService",
             "-IncludePrivateToolPacks",
@@ -272,11 +212,11 @@
   ],
   "Installers": [
     {
-      "Id": "IntelligenceX.Chat.App.Msi",
-      "PrepareFromTarget": "IntelligenceX.Chat.App",
-      "PrepareFromBundleId": "IntelligenceX.Chat.Portable",
+      "Id": "IntelligenceX.Desktop.Msi",
+      "PrepareFromTarget": "IntelligenceX.Desktop",
+      "PrepareFromBundleId": "IntelligenceX.Desktop.Portable",
       "Frameworks": [
-        "net10.0-windows10.0.26100.0"
+        "net10.0"
       ],
       "Runtimes": [
         "win-x64"
@@ -284,33 +224,38 @@
       "Styles": [
         "PortableCompat"
       ],
+      "MsBuildProperties": {
+        "SuppressIces": "ICE60"
+      },
+      "OutputPath": "Artifacts/Msi/{rid}",
+      "OutputName": "IntelligenceX-{version}-{rid}",
       "Harvest": "Auto",
       "HarvestDirectoryRefId": "INSTALLFOLDER",
       "HarvestComponentGroupId": "ProductFiles",
       "HarvestExcludePatterns": [
-        "IntelligenceX.Chat.App.exe",
-        "run-chat.ps1",
-        "run-chat.cmd",
+        "IntelligenceX.Desktop.exe",
+        "run-intelligencex.ps1",
+        "run-intelligencex.cmd",
         "README.md",
         "portable-bundle.json",
         "createdump.exe"
       ],
       "Authoring": {
         "Product": {
-          "Name": "IntelligenceX Chat",
+          "Name": "IntelligenceX",
           "Manufacturer": "Evotec",
           "Version": "1.0.0",
           "UpgradeCode": "{a2b787a5-f539-4763-add6-2baa2c2518c7}",
           "Scope": "PerMachine",
-          "DowngradeErrorMessage": "A newer version of IntelligenceX Chat is already installed."
+          "DowngradeErrorMessage": "A newer version of IntelligenceX is already installed."
         },
         "CompanyFolderName": "Evotec",
-        "InstallDirectoryName": "IntelligenceX Chat",
+        "InstallDirectoryName": "IntelligenceX",
         "PayloadComponentGroupId": "ProductFiles",
         "ExitLaunch": {
           "Enabled": true,
-          "Text": "Launch IntelligenceX Chat",
-          "Target": "[INSTALLFOLDER]IntelligenceX.Chat.App.exe"
+          "Text": "Launch IntelligenceX",
+          "Target": "[INSTALLFOLDER]IntelligenceX.Desktop.exe"
         },
         "Directories": [
           {
@@ -318,7 +263,7 @@
             "Segments": [
               {
                 "Id": "ApplicationProgramsFolder",
-                "Name": "IntelligenceX Chat"
+                "Name": "IntelligenceX"
               }
             ]
           }
@@ -326,22 +271,22 @@
         "Components": [
           {
             "Type": "File",
-            "Id": "ChatAppExecutable",
+            "Id": "DesktopExecutable",
             "DirectoryRefId": "INSTALLFOLDER",
             "Guid": "*",
-            "FileId": "ChatAppExe",
-            "Source": "$(var.PayloadDir)\\IntelligenceX.Chat.App.exe",
-            "Name": "IntelligenceX.Chat.App.exe"
+            "FileId": "DesktopExe",
+            "Source": "$(var.PayloadDir)\\IntelligenceX.Desktop.exe",
+            "Name": "IntelligenceX.Desktop.exe"
           },
           {
             "Type": "Shortcut",
-            "Id": "LaunchChatShortcut",
+            "Id": "LaunchDesktopShortcut",
             "DirectoryRefId": "ApplicationProgramsFolder",
-            "ShortcutId": "LaunchChatShortcut",
-            "Name": "IntelligenceX Chat",
-            "TargetFileId": "ChatAppExe",
+            "ShortcutId": "LaunchDesktopShortcut",
+            "Name": "IntelligenceX",
+            "Target": "[INSTALLFOLDER]IntelligenceX.Desktop.exe",
             "WorkingDirectoryId": "INSTALLFOLDER",
-            "RegistryKey": "Software\\Evotec\\IntelligenceX\\Chat",
+            "RegistryKey": "Software\\Evotec\\IntelligenceX\\Desktop",
             "RegistryValueName": "LaunchShortcut"
           }
         ]
@@ -355,37 +300,6 @@
         "StatePath": "Artifacts/DotNetPublish/Msi/{installer}/version.state.json",
         "PropertyName": "ProductVersion",
         "PatchCap": 65535
-      }
-    }
-  ],
-  "StorePackages": [
-    {
-      "Id": "IntelligenceX.Tray.Store",
-      "PrepareFromTarget": "IntelligenceX.Tray",
-      "PackagingProjectId": "tray-store",
-      "Frameworks": [
-        "net10.0-windows10.0.19041.0"
-      ],
-      "Runtimes": [
-        "win-x64",
-        "win-arm64"
-      ],
-      "Styles": [
-        "FrameworkDependent",
-        "PortableCompat"
-      ],
-      "OutputPath": "Artifacts/DotNetPublish/Store/{storePackage}/{target}/{rid}/{framework}/{style}",
-      "BuildMode": "StoreUpload",
-      "Bundle": "Always",
-      "GenerateAppInstaller": true,
-      "AppInstaller": {
-        "Enabled": true,
-        "SchemaVersion": "2021",
-        "HoursBetweenUpdateChecks": 12,
-        "ShowPrompt": true,
-        "UpdateBlocksActivation": false,
-        "AutomaticBackgroundTask": true,
-        "ForceUpdateFromAnyVersion": false
       }
     }
   ],

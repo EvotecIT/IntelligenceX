@@ -79,16 +79,16 @@ Apps, tools, installers, and coordinated releases:
 ```powershell
 pwsh ./Build/Build-Product.ps1 -Plan
 pwsh ./Build/Build-Product.ps1
-pwsh ./Build/Build-Product.ps1 -Configuration Debug -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat -IncludeSymbols
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat -SignInstaller -SignThumbprint <thumbprint>
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat -SignInstaller -SignSubjectName "Evotec Code Signing" -SignOnFailure Warn
+pwsh ./Build/Build-Product.ps1 -Configuration Debug -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat -IncludeSymbols
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat -SignInstaller -SignThumbprint <thumbprint>
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat -SignInstaller -SignSubjectName "Evotec Code Signing" -SignOnFailure Warn
 pwsh ./Build/Build-Product.ps1 -PublishProjectGitHub
 pwsh ./Build/Build-Product.ps1 -ToolsOnly -PublishToolGitHub
 pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.Host -Styles FrameworkDependent
 pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.Service -Styles PortableCompat
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat -PublishToolGitHub
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat -PublishToolGitHub
 ```
 
 What this covers today:
@@ -97,15 +97,15 @@ What this covers today:
 - public NuGet packaging through the small `Build-Project.ps1` wrapper and focused `Build\project.build.json`
 - package artifact validation through `Build/Test-Packages.ps1`, which inspects the actual payload and portable symbols, then restores and runs a clean consumer from the local package feed
 - plugin NuGet packaging through PowerForge unified `release.json`
-- `IntelligenceX.Cli`, `IntelligenceX.Tray`, `IntelligenceX.Chat.Host`, `IntelligenceX.Chat.Service`, and `IntelligenceX.Chat.App` publish/zip through PowerForge DotNetPublish
-- `IntelligenceX.Chat.App` portable publish composes the client bundle through PowerForge, including the service sidecar, plugin payload, helper launchers, bundle metadata, zip, and WiX MSI
+- `IntelligenceX.Cli`, `IntelligenceX.Chat.Host`, `IntelligenceX.Chat.Service`, and `IntelligenceX.Desktop` publish/zip through PowerForge DotNetPublish
+- `IntelligenceX.Desktop` portable publish composes the client bundle through PowerForge, including the service sidecar, plugin payload, helper launchers, bundle metadata, zip, and WiX MSI
 - style choice through PowerForge (`FrameworkDependent` for smaller runtime-required outputs, `PortableCompat` for self-contained outputs)
 - symbol-preserving outputs and MSI signing can now be requested through the unified `Build-Product.ps1` / `powerforge release` path as well
 - repo-level release staging can now stay on the unified path as well through `-StageRoot` / `Build-Release.ps1`, which copies assets into `nuget`, `portable`, `installer`, `tools`, and `metadata` without a repo-local manifest-copy helper
 - the checked-in `Build/release.json` now uses PowerForge `UploadReady` staging by default so local and CI release handoff land in one root with `NuGet`, `GitHub`, `Winget`, and metadata instead of scattered artifact folders
 - signing policy can now be selected from the unified path as well (`Warn` / `Fail` / `Skip`), which is useful when USB-token middleware like SafeNet may pop interactive PIN/password UI
 - optional GitHub release publishing for the package asset set
-- optional GitHub release publishing for CLI/tray/chat assets, including MSI outputs when produced by DotNetPublish
+- optional GitHub release publishing for CLI/desktop/chat assets, including MSI outputs when produced by DotNetPublish
 
 Quick reference:
 - `Build/Release-Matrix.md` now summarizes the front-door commands, style choices, unified targets, and the remaining legacy fallback triggers on one page.
@@ -115,14 +115,13 @@ Quick reference:
 - `Build-Product.ps1` and `Build-Release.ps1` still accept `-TestimoXRoot`, but that should now be the exception rather than the normal path.
 
 Current staged notes:
-- WinAppSDK single-file publish still has app-specific runtime expectations, so keep validating the portable app output when changing startup/bootstrap code.
 - `Build-Release.ps1` remains the repo-specific full release wrapper when you want workspace validation, package assets, portable chat bundle, MSI, and release manifests/checksums in one command.
 - `Build-Release.ps1` is now a thin wrapper over `Build-Product.ps1` for the normal `Frontend app` release flow, and PowerForge itself stages the produced package/portable/MSI assets into the release folder.
 - `Build-Release.ps1` no longer re-implements skip/fallback orchestration in PowerShell; unsupported cases like `Frontend host` now fail fast and point callers at the advanced helpers directly.
 - `Build\Advanced\Package-Portable.ps1` remains a valid fallback/manual entrypoint, but it now reuses the same bundle-finishing helper as the PowerForge path instead of owning that logic outright.
 - `Build\Internal\Complete-PortableBundle.ps1` is now thin: it exports plugin folders, generates IntelligenceX-specific launcher/README files, and delegates archive/delete/metadata mechanics to `powerforge dotnet bundle-postprocess`.
 - `Build\Advanced\Build-Installer.ps1` remains a valid fallback/manual entrypoint, but the default MSI path is now `Build-Product.ps1` -> PowerForge DotNetPublish.
-- `Build\powerforge.dotnetpublish.json` is now the active unified CLI/tray/chat-host/chat-service/chat-app publish config.
+- `Build\powerforge.dotnetpublish.json` is now the active unified CLI/desktop/chat-host/chat-service publish config.
 - `Build\release.json` now also owns the normal workspace-preflight hook through `WorkspaceValidation`, so `Build-Product.ps1` stays thin.
 - `Build\project.build.json` owns the focused package lane, so `Build-Project.ps1` builds and publishes `IntelligenceX` before `IntelligenceX.Storage.SQLite` without requiring desktop-app Winget assets. `Build\release.packages.json` remains available to the wider release graph when release staging arguments are supplied.
 - `Build-Product.ps1` now resolves user-supplied release output paths from the repo root, which removes the old surprise where `.\Artifacts\...` ended up under `Build\Artifacts\...` because PowerForge resolved them relative to the config file.
@@ -155,8 +154,8 @@ Default output:
 
 Current release intent:
 - the unified package lane stages the public `IntelligenceX` and `IntelligenceX.Storage.SQLite` NuGet packages rather than internal tool-pack nupkgs
-- the unified app lane stages Tray portable and Chat portable assets into `GitHub`
-- PowerForge also emits Tray + Chat Winget manifests from those same staged files under `Winget`
+- the unified app lane stages the IX Desktop portable assets into `GitHub`
+- PowerForge also emits the IX Desktop Winget manifest from those same staged files under `Winget`
 
 Installer-only (build from an existing portable payload or package one on demand):
 
@@ -180,36 +179,14 @@ Chat (single app default = Host, service optional):
 ```powershell
 pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.Host -Runtimes win-x64 -Frameworks net10.0-windows -Styles FrameworkDependent
 pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.Service -Runtimes win-x64 -Frameworks net10.0-windows -Styles PortableCompat
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Runtimes win-x64 -Frameworks net10.0-windows10.0.26100.0 -Styles PortableCompat
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Runtimes win-x64 -Frameworks net10.0 -Styles PortableCompat
 ```
-
-Tray app:
-
-```powershell
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Tray -Runtimes win-x64 -Frameworks net10.0-windows10.0.19041.0 -Styles PortableCompat
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Tray -Runtimes win-x64 -Frameworks net10.0-windows10.0.19041.0 -Styles FrameworkDependent
-```
-
-Tray Store package:
-
-```powershell
-pwsh ./Build/Store/Prepare-TrayStoreSubmission.ps1 -SubmissionMode None
-pwsh ./Build/Store/Prepare-TrayStoreSubmission.ps1 -SkipBuild -SubmissionMode Plan
-```
-
-Store notes:
-- the packaging project is `Installer/IntelligenceX.Tray.Store/IntelligenceX.Tray.Store.wapproj`
-- PowerForge now routes `*.wapproj` Store builds through Visual Studio MSBuild automatically
-- Store submission selects `*.msixupload` artifacts from `Artifacts/DotNetPublish/manifest.json`, which requires PSPublishModule/PowerForge `3.0.22` or newer
-- the checked-in app manifest uses placeholder identity/publisher values for local validation; replace them with the real Partner Center identity before submitting
-- copy `Build/store.submit.tray.example.json` to ignored `Build/store.submit.tray.local.json` and keep Partner Center credentials out of source control
-- use `InternalDocs/build/tray-store-publishing.md` for the full readiness and production-submit checklist
 
 Portable app bundle (recommended for end users):
 
 ```powershell
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat
-pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Chat.App -Styles PortableCompat -PublishToolGitHub
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat
+pwsh ./Build/Build-Product.ps1 -ToolsOnly -Targets IntelligenceX.Desktop -Styles PortableCompat -PublishToolGitHub
 ```
 
 Fallback/manual bundle path:
@@ -272,14 +249,13 @@ Unified local runner:
 
 ```powershell
 pwsh ./Build/Run-Project.ps1 -ListTargets
-pwsh ./Build/Run-Project.ps1 -Target Chat.App
+pwsh ./Build/Run-Project.ps1 -Target Desktop
 pwsh ./Build/Run-Project.ps1 -Target Chat.Host -AllowRoot C:\Support\GitHub
 pwsh ./Build/Run-Project.ps1 -Target Chat.Service -AllowRoot C:\Support\GitHub
-pwsh ./Build/Run-Project.ps1 -Target Tray
 pwsh ./Build/Run-Project.ps1 -Target Cli -ExtraArgs setup,wizard
 ```
 
-`Run-Project.ps1` now prints the resolved run-profiles path and the exact PowerForge command it is about to launch, so it is easier to see what `Tray`, `Chat.App`, or `Cli` actually map to.
+`Run-Project.ps1` now prints the resolved run-profiles path and the exact PowerForge command it is about to launch, so it is easier to see what `Desktop` or `Cli` actually map to.
 
 Specialized chat commands:
 
@@ -291,14 +267,14 @@ pwsh ./Build/Chat/Run-Chat.ps1 -AllowRoot C:\Support\GitHub -PluginPath .\Artifa
 
 This runs `IntelligenceX.Chat.Host` directly as the user-facing app.
 
-WinUI desktop app (auto-manages local runtime):
+IX Desktop (starts the chat service itself):
 
 ```powershell
-pwsh ./Build/Chat/Run-ChatApp.ps1 -Configuration Release
-pwsh ./Build/Chat/Run-ChatApp.ps1 -Configuration Release -IncludePrivateToolPacks -TestimoXRoot C:\Support\GitHub\TestimoX
+pwsh ./Build/Chat/Run-Desktop.ps1
+pwsh ./Build/Chat/Run-Desktop.ps1 -IncludePrivateToolPacks -TestimoXRoot C:\Support\GitHub\TestimoX
 ```
 
-`Run-Project.ps1` is the top-level runtime entrypoint. `Build\Chat\Run-Chat.ps1` and `Build\Chat\Run-ChatApp.ps1` remain the specialized chat-focused runners.
+`Run-Project.ps1` is the top-level runtime entrypoint. `Build\Chat\Run-Chat.ps1` and `Build\Chat\Run-Desktop.ps1` remain the specialized chat-focused runners.
 
 Plugin discovery defaults:
 - `%LOCALAPPDATA%\IntelligenceX.Chat\plugins`

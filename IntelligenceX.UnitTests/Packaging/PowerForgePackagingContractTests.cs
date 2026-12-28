@@ -12,10 +12,10 @@ public sealed class PowerForgePackagingContractTests
         var installer = document.RootElement
             .GetProperty("Installers")
             .EnumerateArray()
-            .Single(item => item.GetProperty("Id").GetString() == "IntelligenceX.Chat.App.Msi");
+            .Single(item => item.GetProperty("Id").GetString() == "IntelligenceX.Desktop.Msi");
 
         var product = installer.GetProperty("Authoring").GetProperty("Product");
-        Assert.Equal("IntelligenceX Chat", product.GetProperty("Name").GetString());
+        Assert.Equal("IntelligenceX", product.GetProperty("Name").GetString());
         Assert.Equal("{a2b787a5-f539-4763-add6-2baa2c2518c7}", product.GetProperty("UpgradeCode").GetString());
 
         var excludes = installer.GetProperty("HarvestExcludePatterns")
@@ -23,9 +23,9 @@ public sealed class PowerForgePackagingContractTests
             .Select(item => item.GetString() ?? string.Empty)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        Assert.Contains("IntelligenceX.Chat.App.exe", excludes);
-        Assert.Contains("run-chat.ps1", excludes);
-        Assert.Contains("run-chat.cmd", excludes);
+        Assert.Contains("IntelligenceX.Desktop.exe", excludes);
+        Assert.Contains("run-intelligencex.ps1", excludes);
+        Assert.Contains("run-intelligencex.cmd", excludes);
         Assert.Contains("README.md", excludes);
         Assert.Contains("portable-bundle.json", excludes);
         Assert.Contains("createdump.exe", excludes);

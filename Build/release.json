@@ -88,41 +88,11 @@
     "InstallerUrlTemplate": "https://github.com/EvotecIT/IntelligenceX/releases/download/v{PackageVersion}/{FileName}",
     "Packages": [
       {
-        "PackageIdentifier": "EvotecIT.IntelligenceX.Tray",
+        "PackageIdentifier": "EvotecIT.IntelligenceX.Desktop",
         "Publisher": "Evotec",
-        "PackageName": "IntelligenceX Tray",
+        "PackageName": "IntelligenceX",
         "License": "MIT",
-        "ShortDescription": "Windows tray app for IntelligenceX local chat and workflows.",
-        "Tags": [
-          "intelligencex",
-          "tray",
-          "chat"
-        ],
-        "Installers": [
-          {
-            "Category": "Portable",
-            "Target": "IntelligenceX.Tray",
-            "Runtime": "win-x64",
-            "InstallerType": "zip",
-            "NestedInstallerType": "portable",
-            "RelativeFilePath": "IntelligenceX.Tray.exe"
-          },
-          {
-            "Category": "Portable",
-            "Target": "IntelligenceX.Tray",
-            "Runtime": "win-arm64",
-            "InstallerType": "zip",
-            "NestedInstallerType": "portable",
-            "RelativeFilePath": "IntelligenceX.Tray.exe"
-          }
-        ]
-      },
-      {
-        "PackageIdentifier": "EvotecIT.IntelligenceX.Chat",
-        "Publisher": "Evotec",
-        "PackageName": "IntelligenceX Chat",
-        "License": "MIT",
-        "ShortDescription": "Portable Windows chat app for IntelligenceX local workflows.",
+        "ShortDescription": "Desktop app for IntelligenceX: chat with local tools, and agents, limits and decisions at a glance.",
         "Tags": [
           "intelligencex",
           "chat",
@@ -131,11 +101,11 @@
         "Installers": [
           {
             "Category": "Portable",
-            "Target": "IntelligenceX.Chat.App",
+            "Target": "IntelligenceX.Desktop",
             "Runtime": "win-x64",
             "InstallerType": "zip",
             "NestedInstallerType": "portable",
-            "RelativeFilePath": "IntelligenceX.Chat.App.exe"
+            "RelativeFilePath": "IntelligenceX.Desktop.exe"
           }
         ]
       }

@@ -35,7 +35,7 @@ pwsh ./Build/Advanced/Package-Portable.ps1 `
     [string] $Frontend = 'app',
 
     [string] $Framework = 'net10.0-windows',
-    [string] $AppFramework = 'net10.0-windows10.0.26100.0',
+    [string] $AppFramework = 'net10.0',
     [switch] $SelfContained = $true,
     [switch] $SingleFile = $true,
     [switch] $Trim,
@@ -178,7 +178,7 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) {
     $OutDir = Join-Path $script:RepoRoot ("Artifacts\Portable\{0}" -f $Runtime)
 }
 if ([string]::IsNullOrWhiteSpace($BundleName)) {
-    $BundleName = "IntelligenceX.Chat-Portable-$Runtime"
+    $BundleName = $(if ($Frontend -eq 'app') { "IntelligenceX.Desktop-Portable-$Runtime" } else { "IntelligenceX.Chat-Portable-$Runtime" })
 }
 
 $bundleRoot = Join-Path $OutDir $BundleName
@@ -202,7 +202,7 @@ New-Item -ItemType Directory -Path $bundleRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $pluginsOut -Force | Out-Null
 
 $hostProject = Join-Path $script:RepoRoot 'IntelligenceX.Chat\IntelligenceX.Chat.Host\IntelligenceX.Chat.Host.csproj'
-$appProject = Join-Path $script:RepoRoot 'IntelligenceX.Chat\IntelligenceX.Chat.App\IntelligenceX.Chat.App.csproj'
+$appProject = Join-Path $script:RepoRoot 'IntelligenceX.Desktop\IntelligenceX.Desktop.csproj'
 $serviceProject = Join-Path $script:RepoRoot 'IntelligenceX.Chat\IntelligenceX.Chat.Service\IntelligenceX.Chat.Service.csproj'
 $exportScript = Join-Path $script:RepoRoot 'Build\Internal\Export-PluginFolders.ps1'
 $completeBundleScript = Join-Path $script:RepoRoot 'Build\Internal\Complete-PortableBundle.ps1'
@@ -222,13 +222,13 @@ Write-Step "Include portable helpers: $([bool]$IncludePortableHelpers)"
 Write-Step "Include bundle metadata: $([bool]$IncludeBundleMetadata)"
 
 if ($frontendNormalized -eq 'app') {
-    Write-Header 'Publish WinUI App (primary app)'
-    Publish-Project -ProjectPath $appProject -OutputPath $bundleRoot -FrameworkOverride $AppFramework -DisableSingleFile -AdditionalArgs @('/p:SkipChatServiceSidecarBuild=true', '/p:WarningsNotAsErrors=NU1510')
+    Write-Header 'Publish IX Desktop (primary app)'
+    Publish-Project -ProjectPath $appProject -OutputPath $bundleRoot -FrameworkOverride $AppFramework -DisableSingleFile -AdditionalArgs @('/p:WarningsNotAsErrors=NU1510')
     if (-not $IncludeService) {
-        Write-Warn 'IncludeService was not specified. Publishing service payload anyway because WinUI app requires local sidecar for default runtime mode.'
+        Write-Warn 'IncludeService was not specified. Publishing service payload anyway because IX Desktop needs it for chat.'
     }
     $serviceIncluded = $true
-    Write-Header 'Publish Service (required for WinUI app runtime)'
+    Write-Header 'Publish Service (required for chat)'
     Publish-Project -ProjectPath $serviceProject -OutputPath $serviceOut -FrameworkOverride $Framework -DisableSingleFile -AdditionalArgs @('/p:WarningsNotAsErrors=NU1510')
 } else {
     Write-Header 'Publish Host (primary app)'

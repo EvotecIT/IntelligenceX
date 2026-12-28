@@ -4,10 +4,8 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 
 $exportArtifactsProject = Join-Path $repoRoot 'IntelligenceX.Chat\IntelligenceX.Chat.ExportArtifacts\IntelligenceX.Chat.ExportArtifacts.csproj'
-$appTestsProject = Join-Path $repoRoot 'IntelligenceX.Chat\IntelligenceX.Chat.App.Tests\IntelligenceX.Chat.App.Tests.csproj'
 
 $packageModeProperty = '-p:UseLocalOfficeImoCheckout=false'
-$skipSidecarBuildProperty = '-p:SkipChatServiceSidecarBuild=true'
 Write-Output 'Running OfficeIMO markdown package-mode gate...'
 
 function Invoke-DotNet {
@@ -23,7 +21,7 @@ function Invoke-DotNet {
 }
 
 function Assert-PackageMode($projectPath) {
-    $effectiveMode = (& dotnet msbuild $projectPath -nologo -getProperty:UseLocalOfficeImoCheckout $packageModeProperty $skipSidecarBuildProperty | Select-Object -Last 1).Trim()
+    $effectiveMode = (& dotnet msbuild $projectPath -nologo -getProperty:UseLocalOfficeImoCheckout $packageModeProperty | Select-Object -Last 1).Trim()
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet msbuild property lookup failed for $projectPath with exit code $LASTEXITCODE."
     }
@@ -34,9 +32,6 @@ function Assert-PackageMode($projectPath) {
 }
 
 Assert-PackageMode -projectPath $exportArtifactsProject
-Assert-PackageMode -projectPath $appTestsProject
 
-Invoke-DotNet -Arguments @('restore', $exportArtifactsProject, $packageModeProperty, $skipSidecarBuildProperty, '--force-evaluate')
-Invoke-DotNet -Arguments @('restore', $appTestsProject, $packageModeProperty, $skipSidecarBuildProperty, '--force-evaluate')
-Invoke-DotNet -Arguments @('build', $exportArtifactsProject, $packageModeProperty, $skipSidecarBuildProperty, '--configuration', 'Release', '--no-restore')
-Invoke-DotNet -Arguments @('build', $appTestsProject, $packageModeProperty, $skipSidecarBuildProperty, '--configuration', 'Release', '--no-restore')
+Invoke-DotNet -Arguments @('restore', $exportArtifactsProject, $packageModeProperty, '--force-evaluate')
+Invoke-DotNet -Arguments @('build', $exportArtifactsProject, $packageModeProperty, '--configuration', 'Release', '--no-restore')
