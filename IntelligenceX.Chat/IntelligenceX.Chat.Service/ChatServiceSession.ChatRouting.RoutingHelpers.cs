@@ -441,7 +441,8 @@ internal sealed partial class ChatServiceSession {
                 continue;
             }
 
-            if (disabled is { Count: > 0 } && disabled.Contains(normalizedName)) {
+            // An alias is another way to call the same tool.
+            if (disabled is { Count: > 0 } && (disabled.Contains(normalizedName) || disabled.Contains(definition.CanonicalName))) {
                 continue;
             }
 

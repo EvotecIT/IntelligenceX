@@ -371,6 +371,7 @@ public static class ToolCatalogExportBuilder {
 
         return new ToolDefinitionDto {
             Name = definition.Name,
+            AliasOf = string.IsNullOrWhiteSpace(definition.AliasOf) ? null : definition.AliasOf,
             Description = definition.Description ?? string.Empty,
             DisplayName = ResolveToolDisplayName(definition),
             Category = ResolveExportToolCategory(definition, orchestrationEntry, packLookup),

@@ -17,4 +17,5 @@ id: act_<short_ascii_id>
 title: <one-line action title>
 request: <the exact request to run once confirmed>
 mutating: true
+tools: <exact names of the tools that make the change; only these are turned on>
 reply: /act <id>

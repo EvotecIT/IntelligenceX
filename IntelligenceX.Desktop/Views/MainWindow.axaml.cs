@@ -35,11 +35,7 @@ internal sealed partial class MainWindow : Window {
         desk.PropertyChanged += Count;
         Closed += (_, _) => desk.PropertyChanged -= Count;
         Pages.SelectionChanged += (_, _) => Pick();
-        Chats.SelectionChanged += (_, _) => {
-            if (_following || Chats.SelectedItem is not Conversation chat) return;
-            Body.Content = _pages[0].View;
-            desk.Chat?.Open(chat);
-        };
+        Chats.OpenRequested += chat => { _desk.Chat?.Open(chat); Body.Content = _pages[0].View; Follow(null, new(null)); };
         if (desk.Chat is { } chats) {
             chats.PropertyChanged += Follow;
             chats.Setup.Picked += ShowChat;
@@ -72,7 +68,7 @@ internal sealed partial class MainWindow : Window {
             if (open is not null && sender is not null && open != _open) Body.Content = _pages[0].View;
             _open = open;
             var chatting = Body.Content == _pages[0].View;
-            Chats.SelectedItem = chatting ? open : null;
+            Chats.IsActive = chatting;
             if (chatting) Pages.SelectedItem = open is null ? _pages[0] : null;
         } finally { _following = false; }
     }

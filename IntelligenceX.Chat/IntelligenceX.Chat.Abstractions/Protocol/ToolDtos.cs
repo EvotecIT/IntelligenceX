@@ -14,6 +14,10 @@ public sealed record ToolDefinitionDto {
     /// </summary>
     public required string Name { get; init; }
     /// <summary>
+    /// Name of the tool this one is another name for. Null when it is a tool of its own.
+    /// </summary>
+    public string? AliasOf { get; init; }
+    /// <summary>
     /// Tool description.
     /// </summary>
     public required string Description { get; init; }

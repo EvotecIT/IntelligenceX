@@ -47,8 +47,14 @@ internal partial class OpenAICompatibleHttpTransport {
             return null;
         }
 
+        // The catalog is next to "v1". Whatever comes before it stays, because a key may only go to the address it was given for.
+        var path = apiBase.AbsolutePath.TrimEnd('/');
+        if (path.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) {
+            path = path.Substring(0, path.Length - 3);
+        }
+
         var builder = new UriBuilder(apiBase) {
-            Path = "/api/v0/models",
+            Path = path + "/api/v0/models",
             Query = string.Empty
         };
         return builder.Uri;

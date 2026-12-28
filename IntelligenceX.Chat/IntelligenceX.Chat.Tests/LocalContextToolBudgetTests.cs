@@ -85,6 +85,15 @@ public sealed class LocalContextToolBudgetTests {
         if (compact) Assert.InRange(instructions.Length, 200, 4_000);
     }
 
+    /// <summary>The model doesn't get tools that wait for an approval, so it has to know their names to propose one.</summary>
+    [Fact]
+    public void TheInstructionsNameToolsThatWaitForAnApproval() {
+        var session = Session(OpenAITransportKind.CompatibleHttp, LocalServer);
+
+        Assert.Contains("ad_reset, ad_unlock", session.BuildTurnInstructionsWithRuntimeIdentityForTesting("local", null, ["ad_reset", "ad_unlock"]), StringComparison.Ordinal);
+        Assert.DoesNotContain("off until the user confirms", session.BuildTurnInstructionsWithRuntimeIdentityForTesting("local"), StringComparison.Ordinal);
+    }
+
     private static int Size(ToolDefinition tool) => tool.Name.Length + (tool.GetDescriptionWithTags()?.Length ?? 0) + JsonLite.Serialize(JsonValue.From(tool.Parameters!)).Length;
 
     private static ChatServiceSession Session(OpenAITransportKind transport, string? address) {

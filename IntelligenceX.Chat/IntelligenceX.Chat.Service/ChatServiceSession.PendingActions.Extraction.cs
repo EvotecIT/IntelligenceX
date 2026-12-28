@@ -88,6 +88,10 @@ internal sealed partial class ChatServiceSession {
                     reply = field;
                     continue;
                 }
+                if (TryReadField(current, "tools", out _)) {
+                    // The app reads these to decide what the action may use. They are not part of the request.
+                    continue;
+                }
                 if (TryReadField(current, "mutating", out field)) {
                     if (TryParseProtocolBoolean(field, out var parsedMutating)) {
                         mutating = parsedMutating;

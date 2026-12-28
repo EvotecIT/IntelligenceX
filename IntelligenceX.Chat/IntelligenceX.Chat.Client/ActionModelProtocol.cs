@@ -9,6 +9,8 @@ namespace IntelligenceX.Chat.Client;
 internal sealed record AssistantPendingAction(string Id, string Title, string Request, string Reply) {
     /// <summary>Whether the assistant said the action changes something; null when it did not say.</summary>
     public bool? Mutating { get; init; }
+    /// <summary>The tools the assistant said the action needs, as it wrote them.</summary>
+    public IReadOnlyList<string> Tools { get; init; } = Array.Empty<string>();
 }
 
 internal static class ActionModelProtocol {
@@ -19,7 +21,7 @@ internal static class ActionModelProtocol {
     private const string DomainIntentChoiceMarker = "ix:domain-intent-choice:v1";
     private const int MaxActionParsingChars = 64 * 1024;
     private static readonly Regex LooseActionBlockRegex = new(
-        @"(?is)(?:^|\n)\s*id\s*:?\s*(?<id>[^\r\n]+)\s*\r?\n\s*title\s*:?\s*(?<title>[^\r\n]*)\s*\r?\n\s*request\s*:?\s*(?<request>.*?)(?:\r?\n\s*mutating\s*:?\s*(?<mutating>\S*)[^\S\r\n]*)?\r?\n\s*reply\s*:?\s*(?<reply>[^\r\n]+)",
+        @"(?is)(?:^|\n)\s*id\s*:?\s*(?<id>[^\r\n]+)\s*\r?\n\s*title\s*:?\s*(?<title>[^\r\n]*)\s*\r?\n\s*request\s*:?\s*(?<request>.*?)(?:\r?\n\s*mutating\s*:?\s*(?<mutating>\S*)[^\S\r\n]*)?(?:\r?\n\s*tools\s*:(?<tools>[^\r\n]*))?\r?\n\s*reply\s*:?\s*(?<reply>[^\r\n]+)",
         RegexOptions.CultureInvariant);
 
     public static bool TryStripAndExtractPendingActions(
@@ -80,6 +82,7 @@ internal static class ActionModelProtocol {
             var title = string.Empty;
             var reply = string.Empty;
             bool? mutating = null;
+            var tools = string.Empty;
             var requestBuilder = new StringBuilder();
             var sawRequest = false;
             var endExclusive = markerIndex + 1;
@@ -125,6 +128,10 @@ internal static class ActionModelProtocol {
                     mutating = bool.TryParse(field, out var changes) ? changes : null;
                     continue;
                 }
+                if (TryReadField(trimmedCurrent, "tools", out field)) {
+                    tools = field;
+                    continue;
+                }
                 if (TryReadField(trimmedCurrent, "reply", out field)) {
                     reply = field;
                     continue;
@@ -154,7 +161,7 @@ internal static class ActionModelProtocol {
                     Id: id,
                     Title: title,
                     Request: request,
-                    Reply: reply) { Mutating = mutating });
+                    Reply: reply) { Mutating = mutating, Tools = ReadToolNames(tools) });
             }
 
             i = Math.Max(i, endExclusive - 1);
@@ -373,6 +380,9 @@ internal static class ActionModelProtocol {
         return sb.ToString().TrimEnd();
     }
 
+    private static string[] ReadToolNames(string value) =>
+        value.Split([',', ';', ' ', '\t', '`', '"', '\'', '[', ']'], StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
     private static bool TryReadField(string line, string name, out string value) {
         value = string.Empty;
         if (string.IsNullOrWhiteSpace(line)) {
@@ -428,7 +438,7 @@ internal static class ActionModelProtocol {
                 continue;
             }
 
-            extracted.Add(new AssistantPendingAction(id, title, request, reply) { Mutating = bool.TryParse(match.Groups["mutating"].Value, out var changes) ? changes : null });
+            extracted.Add(new AssistantPendingAction(id, title, request, reply) { Mutating = bool.TryParse(match.Groups["mutating"].Value, out var changes) ? changes : null, Tools = ReadToolNames(match.Groups["tools"].Value) });
             removeRanges.Add((match.Index, match.Index + match.Length));
         }
 
