@@ -59,8 +59,9 @@ internal static partial class CheckoutScanner {
         var truncated = incomplete;
         var repositories = new List<string>();
         foreach (var root in roots) {
-            if (Children(root, budget.Token) is { } children) repositories.AddRange(children);
-            else truncated = true;
+            var (children, complete) = Children(root, budget.Token);
+            repositories.AddRange(children);
+            truncated |= !complete;
         }
         var unique = repositories.Distinct(PathComparer).ToArray();
         if (unique.Length > MaximumRepositories) { truncated = true; unique = unique[..MaximumRepositories]; }
@@ -83,20 +84,26 @@ internal static partial class CheckoutScanner {
         return census;
     }
 
-    /// <summary>Repositories directly under a root, or null when the root could not be read.</summary>
-    private static string[]? Children(string root, CancellationToken token) {
-        if (!MacVolumeScan.Allowed(root)) return null;
+    private static (string[] Children, bool Complete) Children(string root, CancellationToken token) {
         try {
-            var children = new List<string>();
             var directories = MacVolumeScan.Read(root, () => Directory.GetDirectories(root), null);
-            if (directories is null) return null;
-            foreach (var child in directories) {
-                if (token.IsCancellationRequested || MacVolumeScan.IsDirectory(Path.Combine(child, ".git")) is not { } exists) return null;
-                if (exists) children.Add(child);
-            }
-            return children.Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        } catch (IOException) { return null; }
-        catch (UnauthorizedAccessException) { return null; }
+            if (directories is not null) return Repositories(directories, MacVolumeScan.IsDirectory, token);
+        } catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return ([], false);
+    }
+
+    internal static (string[] Children, bool Complete) Repositories(string[] directories,
+        Func<string, bool?> isDirectory, CancellationToken token) {
+        var children = new List<string>();
+        var complete = true;
+        foreach (var child in directories) {
+            if (token.IsCancellationRequested) { complete = false; break; }
+            var exists = isDirectory(Path.Combine(child, ".git"));
+            if (exists == null) complete = false;
+            else if (exists.Value) children.Add(child);
+        }
+        return (children.Order(StringComparer.OrdinalIgnoreCase).ToArray(), complete);
     }
 
     /// <summary>The repository's checkouts, and whether every Git read needed to decide its membership succeeded.</summary>

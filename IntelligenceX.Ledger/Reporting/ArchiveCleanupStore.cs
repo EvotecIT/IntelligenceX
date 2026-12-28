@@ -190,7 +190,7 @@ internal sealed class ArchiveCleanupStore(ReporterSettings settings, Action<stri
 
     internal static string PathState(string path) => PathState(path, false);
 
-    private static string PathState(string path, bool background) {
+    internal static string PathState(string path, bool background) {
         if (!TryNormalize(path, out var fullPath) || !Directory.Exists(Path.GetPathRoot(fullPath))) return "unavailable";
         try {
             var ancestry = new Stack<string>();

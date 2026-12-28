@@ -86,12 +86,45 @@ public sealed class VolumeScanTests {
     [Fact]
     public async Task ScanDeadlinesAreDistinctFromGitFailuresAndCallerCancellation() {
         var directory = Path.GetTempPath();
-        Assert.Null(await Reporting.ReporterWorkspaceCache.ScanGitAsync(directory, ["invalid-subcommand"], default));
-        await Assert.ThrowsAsync<Reporting.ReporterWorkspaceCache.ScanTimeoutException>(() =>
+        Assert.Null(await Reporting.ReporterWorkspaceCache.ScanGitAsync(directory, ["rev-parse", "--verify", "invalid revision"], default, TimeSpan.FromSeconds(30)));
+        await Assert.ThrowsAsync<TimeoutException>(() =>
             Reporting.ReporterWorkspaceCache.RunBoundedAsync("git", directory, ["--version"], default,
                 TimeSpan.FromMilliseconds(20), false, (_, ct) => Task.Delay(Timeout.Infinite, ct), backgroundScan: true));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             Reporting.ReporterWorkspaceCache.ScanGitAsync(directory, ["--version"], new CancellationToken(true)));
+    }
+
+    [Fact]
+    public async Task TimedOutGitProcessHoldsItsSlotUntilExit() {
+        var clock = new Clock();
+        var gate = new VolumeScanGate(() => Task.FromResult(true), clock);
+        var exit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        Task<bool> Launch() { Interlocked.Increment(ref calls); return exit.Task; }
+        await Assert.ThrowsAsync<TimeoutException>(() => gate.ScanAsync(Launch, TimeSpan.Zero, default));
+        clock.Now = clock.Now.AddHours(1);
+        Assert.True(gate.NotResponding);
+        await Assert.ThrowsAsync<TimeoutException>(() => gate.ScanAsync(Launch, TimeSpan.FromSeconds(1), default));
+        Assert.False(gate.Read(() => true, false));
+        exit.SetResult(true);
+        Assert.True(SpinWait.SpinUntil(gate.Available, TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, calls);
+        Assert.False(gate.NotResponding);
+    }
+
+    [Fact]
+    public async Task IncompleteDiscoveryWithNoReadableRootStillProducesTruncatedCoverage() {
+        var census = await Reporting.CheckoutScanner.ScanAsync([], DateTimeOffset.UtcNow, default, incomplete: true);
+        Assert.True(census.Truncated);
+        Assert.Empty(census.Checkouts);
+    }
+
+    [Fact]
+    public void UnreadableChildPreservesReadableSiblingsAndInvalidatesCoverage() {
+        var (children, complete) = Reporting.CheckoutScanner.Repositories(["first", "denied", "last"],
+            path => path == Path.Combine("denied", ".git") ? null : true, default);
+        Assert.False(complete);
+        Assert.Equal(["first", "last"], children);
     }
 
     [Fact]
@@ -114,6 +147,14 @@ public sealed class VolumeScanTests {
         Assert.Equal(0, reads);
         Assert.Equal("/Volumes/Build Drive", MacVolumeScan.Volume("/home/sample/repo/folder", "/home/sample", Read));
         Assert.Equal(1, reads);
+        string? Aliases(string path) => path switch {
+            "/home/sample/link" => "mounts",
+            "/home/sample/mounts" => "/Volumes",
+            "/home/sample/loop" => "loop",
+            _ => throw new InvalidOperationException("Unexpected lookup at " + path)
+        };
+        Assert.Equal("/Volumes/Build Drive", MacVolumeScan.Volume("/home/sample/link/Build Drive/repo", "/home/sample", Aliases));
+        Assert.Null(MacVolumeScan.Volume("/home/sample/loop/repo", "/home/sample", Aliases));
         Assert.Null(MacVolumeScan.Volume("/Volumes2/local", "/home/sample", Read));
     }
 }

@@ -250,7 +250,7 @@ public static class LocalReporter {
                 try {
                     var directories = watcher.CurrentSnapshot.Sessions.Select(session => session.WorkingDirectory).OfType<string>();
                     var (roots, incomplete) = await CheckoutScanner.DiscoverAsync(settings.RepositoryRoots, directories, stop.Token);
-                    if (roots.Length > 0) Volatile.Write(ref pendingCensus,
+                    if (roots.Length > 0 || incomplete) Volatile.Write(ref pendingCensus,
                         await CheckoutScanner.ScanAsync(roots, DateTimeOffset.UtcNow, stop.Token, incomplete));
                 } catch (Exception error) when (!stop.IsCancellationRequested &&
                     error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException) {

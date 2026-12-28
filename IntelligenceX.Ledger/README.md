@@ -97,7 +97,8 @@ the activity flag leaves the machine. A recent observation sets
 `resources.benchmarkRunning` in `machine_status` and counts toward the benchmark
 policy without creating a reservation. The default policy reports
 `canStartHeavy=no` with `benchmark-active`. Observations expire after two minutes.
-Use a benchmark lease for reliable exclusion, especially for custom launchers.
+Process names alone cannot deny a booking. Use a benchmark lease for reliable
+exclusion, especially for custom launchers.
 
 On macOS, a failed external volume check pauses background scans of that volume.
 The first retries wait at least 5 and 15 seconds. Subsequent waits start at one

@@ -184,7 +184,7 @@ internal static partial class CoordinationEndpoints {
                 };
             }, DateTimeOffset.UtcNow, ct);
             store.RecordPulse(host!.MachineId, DateTimeOffset.UtcNow, http.Request.Headers["X-Ledger-Version"].FirstOrDefault(),
-                http.Request.Headers[ComponentBuild.Header].FirstOrDefault());
+                http.Request.Headers[ComponentBuild.Header].FirstOrDefault(), host.DriveNotResponding ? host.ObservedAtUtc : null);
             return Results.Ok(acknowledgement);
         });
         // The policy narrowed to the calling host's own machine, for the local store it runs while the Ledger can't be reached.

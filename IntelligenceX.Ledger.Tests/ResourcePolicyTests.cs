@@ -29,7 +29,23 @@ public sealed class ResourcePolicyTests : IDisposable {
     [InlineData("dotnet build Tools.Benchmarks.csproj", false)]
     [InlineData("/usr/bin/vim /tmp/Example.Benchmarks.dll", false)]
     public void BenchmarkDetectionChecksTheRunningProgram(string command, bool expected) =>
-        Assert.Equal(expected, BenchmarkActivity.IsBenchmark(command));
+        Assert.Equal(expected, BenchmarkActivity.IsBenchmark(command.Split(' ')));
+
+    [Theory]
+    [InlineData("/Volumes/Build Drive/Example.Benchmarks", "--job", "short", true)]
+    [InlineData("dotnet", "/Volumes/Build Drive/Sample.Benchmarks.dll", "", true)]
+    [InlineData("dotnet", "run", "--project", true)]
+    [InlineData("vim", "/Volumes/Build Drive/Sample.Benchmarks.dll", "", false)]
+    [InlineData("dotnet", "build", "--project", false)]
+    public void ProcessArgumentsRespectBoundariesAndStopBeforeEnvironment(string exe, string arg, string option, bool expected) {
+        string[] argv = [exe, arg, option, "/Volumes/Build Drive/Sample.Benchmarks.csproj"];
+        var payload = System.Text.Encoding.UTF8.GetBytes("/path to/host\0\0" + string.Join('\0', argv) + "\0EXTRA=value\0");
+        var data = BitConverter.GetBytes(argv.Length).Concat(payload).ToArray();
+        var parsed = BenchmarkActivity.MacArguments(data);
+        Assert.Equal(argv, parsed);
+        Assert.Equal(expected, BenchmarkActivity.IsBenchmark(parsed!));
+        Assert.Null(BenchmarkActivity.MacArguments(data.AsSpan(0, 9)));
+    }
 
     [Fact]
     public async Task IndependentReporterAndUnconfiguredCapacityStillProtectAnObservedRun() {
@@ -45,15 +61,12 @@ public sealed class ResourcePolicyTests : IDisposable {
         Assert.True(status.DriveNotResponding);
         Assert.Equal("benchmark-active", status.Resources!.Reason);
         var lease = new LeaseAcquire("build:synthetic", "builder", "synthetic", "compile", 600);
-        Assert.Equal("queued", (await store.AcquireLeaseAsync(lease, later)).State);
-        await store.MaintainLeasesAsync(later.AddSeconds(10));
-        Assert.Empty((await store.WhoAsync(lease.Key, false, later.AddSeconds(10))).Leases);
-        await store.MaintainLeasesAsync(Now.AddMinutes(3));
-        Assert.Single((await store.WhoAsync(lease.Key, false, Now.AddMinutes(3))).Leases);
+        Assert.True((await store.AcquireLeaseAsync(lease, later)).Ok);
+        Assert.Single((await store.WhoAsync(lease.Key, false, later.AddSeconds(10))).Leases);
     }
 
     [Fact]
-    public async Task UnbookedBenchmarkBlocksHeavyWorkWithoutCreatingLeasesAndExpires() {
+    public async Task UnbookedBenchmarkAdvisesAgainstHeavyWorkWithoutCreatingLeasesAndExpires() {
         using var store = new LedgerStore(Database, new(new()), _ => Task.FromResult(Policy));
         await store.InitializeAsync();
         var report = new ReporterHealth("synthetic", "reporter", "v1", Now, ["benchmark-running", "drive-not-responding"]) {
@@ -66,7 +79,7 @@ public sealed class ResourcePolicyTests : IDisposable {
         Assert.Equal("benchmark-active", status.Resources.Reason);
         Assert.True(status.DriveNotResponding);
         Assert.Empty(status.Leases);
-        Assert.Equal("queued", (await store.AcquireLeaseAsync(new("test:synthetic", "tester", "synthetic", "tests", 600), Now)).State);
+        Assert.True((await store.AcquireLeaseAsync(new("test:synthetic", "tester", "synthetic", "tests", 600), Now)).Ok);
         Assert.True((await store.AcquireLeaseAsync(new("branch:example/repo:feature", "editor", "synthetic", "edit", 600), Now)).Ok);
         var stale = await store.MachineStatusAsync("synthetic", "healthy", Now.AddMinutes(3));
         Assert.Null(stale.Resources!.BenchmarkRunning);

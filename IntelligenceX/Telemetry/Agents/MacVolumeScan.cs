@@ -35,7 +35,8 @@ internal static class MacVolumeScan {
 
     internal static bool External(string path) => Gate(path) != null;
 
-    internal static void TimedOut(string path) => Gate(path)?.Failed();
+    internal static Task<T> ScanAsync<T>(string path, Func<Task<T>> scan, TimeSpan timeout, CancellationToken token) =>
+        Gate(path) is { } gate ? gate.ScanAsync(scan, timeout, token) : scan();
 
     internal static bool IsTimeout(IOException error) =>
         (error.HResult & 0xffff) == 60 || error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 60 };
@@ -61,22 +62,29 @@ internal static class MacVolumeScan {
     // Read the local link itself, never resolve the external target to find its mount.
     internal static string? Volume(string path, string home, Func<string, string?> link) {
         const string prefix = "/Volumes/";
-        if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && home.Length != 0 &&
-            path.StartsWith(home + "/", StringComparison.Ordinal)) {
+        // Resolve local aliases one at a time, retaining the suffix even when the link points to /Volumes itself.
+        // Bound both cycles and expanding links such as "a -> a/subdirectory".
+        for (var hop = 0; hop < 16; hop++) {
+            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && path.Length > prefix.Length) {
+                var end = path.IndexOf('/', prefix.Length);
+                return end < 0 ? path : path[..end];
+            }
+            if (home.Length == 0 || !path.StartsWith(home + "/", StringComparison.Ordinal)) return null;
             var part = home;
+            var changed = false;
             foreach (var segment in path[(home.Length + 1)..].Split('/')) {
                 var previous = part;
                 part = Path.Combine(part, segment);
                 try {
                     if (link(part) is not { } target) continue;
-                    path = Path.GetFullPath(target, previous);
+                    path = Path.GetFullPath(target.TrimEnd('/') + path[part.Length..], previous);
+                    changed = true;
                     break;
-                } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { break; }
+                } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
             }
+            if (!changed) return null;
         }
-        if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || path.Length <= prefix.Length) return null;
-        var end = path.IndexOf('/', prefix.Length);
-        return end < 0 ? path : path[..end];
+        return null;
     }
 }
 
@@ -110,9 +118,9 @@ internal sealed class VolumeScanGate(Func<Task<bool>> check, TimeProvider time, 
 
     internal bool Available() {
         lock (_sync) {
-            if (time.GetUtcNow() < _next) return _available;
             if (_pending is { IsCompleted: false }) return false;
             if (_pending != null) _ = _pending.Exception;
+            if (time.GetUtcNow() < _next) return _available;
             try {
                 var probe = check();
                 _pending = probe;
@@ -128,6 +136,23 @@ internal sealed class VolumeScanGate(Func<Task<bool>> check, TimeProvider time, 
                 Failed(e is TimeoutException || e is IOException io && MacVolumeScan.IsTimeout(io));
             }
             return false;
+        }
+    }
+
+    // Retain the operation until process exit, even if the caller has stopped waiting for it.
+    internal async Task<T> ScanAsync<T>(Func<Task<T>> scan, TimeSpan timeout, CancellationToken token) {
+        Task<T> operation;
+        lock (_sync) {
+            token.ThrowIfCancellationRequested();
+            if (!Available()) throw new TimeoutException();
+            operation = Task.Run(scan, token);
+            _pending = operation;
+        }
+        try {
+            return await operation.WaitAsync(timeout, token).ConfigureAwait(false);
+        } catch (TimeoutException) {
+            Failed();
+            throw;
         }
     }
 

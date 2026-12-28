@@ -74,10 +74,17 @@ def exercise(previous, candidate, root, size=5):
                     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
                     host = dict(machineId=machine, bootId="boot", observedAtUtc=now, capabilities=["test"],
                                 creatableProviders=["codex"], providerBlocks=dict(claude="signed-out"))
+                    if phase % 2:
+                        # Keep a warning active across rollback to a writer with strict projection validation.
+                        host["driveNotResponding"] = index == 0
                     ack = call(command + "hosts", token, host, build if index else None)
                     assert ack["acknowledged"] and ack["acceptsProviderBlocks"]
                     call("/api/ledger/v1/reporters/health", write, dict(machineId=machine, reporterId="report-" + machine,
                          sourceVersion="1", observedAtUtc=now, coverage=[]), build)
+                    if phase % 2:
+                        assert ack["acceptsDriveStatus"]
+                        status = call("/api/ledger/v1/machine-status/" + machine, read)
+                        assert status.get("driveNotResponding", False) == (index == 0)
                 work = call(command + ("ask/recover" if phase % 2 else "ask"), user, ask)
                 assert work["state"] == "queued" and work["blocker"]["code"] == "provider-signed-out"
                 if order is None:

@@ -117,11 +117,10 @@ public sealed partial class LedgerStore {
         if (reason is not null || KeyClass(lease.Key) is not ("bench" or "build" or "test")) return reason;
         var health = await db.QueryAsListAsync("SELECT json FROM reporter_health WHERE machine=@machine ORDER BY observed DESC",
             row => Read<ReporterHealth>(row.GetString(0)), new Dictionary<string, object?> { ["machine"] = lease.Machine }, cancellationToken: token);
-        var observation = health.FirstOrDefault(value => value.Probe is not null);
-        var probe = observation?.Probe ?? new ProbeAvailability("unavailable");
-        var status = await MachineResourcesAsync(db, lease.Machine, probe, policy, now, token, Activity(health, now).Benchmark);
-        if (status.BenchmarkRunning == true && KeyClass(lease.Key) == "bench") return "heavy-work-active";
-        return status.Reason is "benchmark-active" or "sustained-cpu" or "memory-pressure" or "machine-disabled" ? status.Reason : null;
+        var probe = health.FirstOrDefault(value => value.Probe is not null)?.Probe ?? new ProbeAvailability("unavailable");
+        // An observed process is advisory. Only an explicit benchmark lease reserves capacity.
+        var status = await MachineResourcesAsync(db, lease.Machine, probe, policy, now, token, running: null);
+        return status.Reason is "sustained-cpu" or "memory-pressure" or "machine-disabled" ? status.Reason : null;
     }
 
     private static async Task<string?> BenchmarkBudgetReasonAsync(SQLiteAsyncSession db, Lease lease, int ttl,

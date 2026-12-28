@@ -83,10 +83,13 @@ internal sealed class ReporterWorkspaceCache {
 
     internal sealed class ScanTimeoutException : IOException;
 
-    internal static Task<string?> ScanGitAsync(string directory, string[] arguments, CancellationToken token, TimeSpan? timeout = null) {
+    internal static async Task<string?> ScanGitAsync(string directory, string[] arguments, CancellationToken token, TimeSpan? timeout = null) {
         token.ThrowIfCancellationRequested();
-        if (!MacVolumeScan.Allowed(directory)) throw new ScanTimeoutException();
-        return RunBoundedAsync("git", directory, GitArguments(directory, arguments), token, timeout, false, backgroundScan: true);
+        var limit = timeout ?? TimeSpan.FromSeconds(3);
+        try {
+            return await MacVolumeScan.ScanAsync(directory, () => RunBoundedAsync("git", directory,
+                GitArguments(directory, arguments), token, limit, false, backgroundScan: true), limit, token);
+        } catch (TimeoutException) { throw new ScanTimeoutException(); }
     }
 
     private static string[] GitArguments(string directory, string[] arguments) =>
@@ -134,16 +137,14 @@ internal sealed class ReporterWorkspaceCache {
             return process.ExitCode == 0 ? text : null;
         } catch (Exception error) when (!token.IsCancellationRequested && error is not PrHold &&
             error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) {
-            if (backgroundScan && deadline.IsCancellationRequested) {
-                MacVolumeScan.TimedOut(directory);
-                throw new ScanTimeoutException();
-            }
+            if (backgroundScan && deadline.IsCancellationRequested) throw new TimeoutException();
             return null;
         } finally {
-            var grace = backgroundScan ? TimeSpan.FromSeconds(1) : Timeout.InfiniteTimeSpan;
+            var grace = backgroundScan && !MacVolumeScan.External(directory) ? TimeSpan.FromSeconds(1) : Timeout.InfiniteTimeSpan;
             try {
                 if (process.Id > 0 && !process.HasExited) {
-                    process.Kill(entireProcessTree: true);
+                    try { process.Kill(entireProcessTree: true); }
+                    catch (System.ComponentModel.Win32Exception) when (backgroundScan) { }
                     await process.WaitForExitAsync().WaitAsync(grace);
                 }
             } catch (TimeoutException) when (backgroundScan) { }
