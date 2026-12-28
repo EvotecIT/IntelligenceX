@@ -1,9 +1,11 @@
 using System;
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,8 +25,10 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
 
     private NamedPipeClientStream? _pipe;
     private StreamReader? _reader;
-    private StreamWriter? _writer;
-    private CancellationTokenSource? _readLoopCts;
+    // Canceled as soon as the connection ends, so nothing keeps waiting for it. It is never disposed,
+    // because requests can still look at it afterwards.
+    private CancellationTokenSource? _connectionCts;
+    private bool _lastWriteInterrupted;
     private Task? _readLoop;
 
     /// <summary>
@@ -61,13 +65,13 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
 
         _pipe = pipe;
         _reader = new StreamReader(pipe, leaveOpen: true);
-        _writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
 
         // Keep the read loop lifetime independent from the short connect timeout token.
         // The caller may use a very small token for ConnectAsync; linking here would
         // cancel the session shortly after a successful connection.
-        _readLoopCts = new CancellationTokenSource();
-        _readLoop = Task.Run(() => ReadLoopAsync(_readLoopCts.Token), CancellationToken.None);
+        var connection = new CancellationTokenSource();
+        _connectionCts = connection;
+        _readLoop = Task.Run(() => ReadLoopAsync(connection), CancellationToken.None);
     }
 
     /// <summary>
@@ -82,6 +86,7 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
             throw new ArgumentException("RequestId is required.", nameof(request));
         }
 
+        var connection = _connectionCts ?? throw new InvalidOperationException("Not connected.");
         var tcs = new TaskCompletionSource<ChatServiceMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_pending.TryAdd(request.RequestId, tcs)) {
             throw new InvalidOperationException($"A request with id '{request.RequestId}' is already in flight.");
@@ -89,6 +94,7 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
 
         try {
             using var reg = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+            using var disconnected = connection.Token.Register(() => tcs.TrySetException(new IOException("Disconnected.")));
             await SendAsync(request, cancellationToken).ConfigureAwait(false);
             var msg = await tcs.Task.ConfigureAwait(false);
             if (msg is ErrorMessage err) {
@@ -111,18 +117,33 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
             throw new ArgumentNullException(nameof(request));
         }
 
-        var writer = _writer ?? throw new InvalidOperationException("Not connected.");
+        var pipe = _pipe;
+        var connection = _connectionCts;
+        if (pipe is null || connection is null) {
+            throw new InvalidOperationException("Not connected.");
+        }
         var json = JsonSerializer.Serialize(request, ChatServiceJsonContext.Default.ChatServiceRequest);
 
-        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try {
-            await writer.WriteLineAsync(json.AsMemory(), cancellationToken).ConfigureAwait(false);
-        } finally {
-            _writeLock.Release();
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connection.Token);
+            await _writeLock.WaitAsync(linked.Token).ConfigureAwait(false);
+            try {
+                // A canceled write can leave part of its line in the pipe. End that line first, so the service
+                // rejects only the canceled request. It skips the blank line when nothing was left behind.
+                var line = Encoding.UTF8.GetBytes((_lastWriteInterrupted ? "\n" : string.Empty) + json + "\n");
+                _lastWriteInterrupted = true;
+                await pipe.WriteAsync(line, linked.Token).ConfigureAwait(false);
+                _lastWriteInterrupted = false;
+            } finally {
+                _writeLock.Release();
+            }
+        } catch (Exception ex) when (connection.IsCancellationRequested && !cancellationToken.IsCancellationRequested) {
+            throw new IOException("Disconnected.", ex);
         }
     }
 
-    private async Task ReadLoopAsync(CancellationToken cancellationToken) {
+    private async Task ReadLoopAsync(CancellationTokenSource connection) {
+        var cancellationToken = connection.Token;
         var reader = _reader!;
         while (!cancellationToken.IsCancellationRequested) {
             string? line;
@@ -147,7 +168,7 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
                 continue;
             }
 
-            MessageReceived?.Invoke(msg);
+            NotifyMessageReceived(msg);
 
             // Only correlate response frames (events flow through MessageReceived).
             if (msg.Kind == ChatServiceMessageKind.Response && !string.IsNullOrWhiteSpace(msg.RequestId)) {
@@ -157,12 +178,24 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
             }
         }
 
-        // Fail any pending requests on disconnect.
-        foreach (var item in _pending) {
-            item.Value.TrySetException(new IOException("Disconnected."));
-        }
-        _pending.Clear();
+        // Ends every request that is being sent, queued or waiting for its response.
+        connection.Cancel();
         SignalDisconnected();
+    }
+
+    /// <summary>A failing handler must not end the read loop: every pending response would be lost with it.</summary>
+    private void NotifyMessageReceived(ChatServiceMessage message) {
+        if (MessageReceived is not { } handlers) {
+            return;
+        }
+
+        foreach (var handler in handlers.GetInvocationList()) {
+            try {
+                ((Action<ChatServiceMessage>)handler)(message);
+            } catch (Exception ex) {
+                Trace.TraceError("A chat service message handler failed: " + ex);
+            }
+        }
     }
 
     internal static ChatServiceMessage? TryDeserializeMessageLine(string line, Func<string, ChatServiceMessage?>? primaryDeserializer = null) {
@@ -260,7 +293,7 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
     /// </summary>
     public async ValueTask DisposeAsync() {
         try {
-            _readLoopCts?.Cancel();
+            _connectionCts?.Cancel();
         } catch {
             // Ignore.
         }
@@ -274,11 +307,6 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
         }
 
         try {
-            _writer?.Dispose();
-        } catch {
-            // Ignore.
-        }
-        try {
             _reader?.Dispose();
         } catch {
             // Ignore.
@@ -289,8 +317,6 @@ public sealed class ChatServiceClient : IChatServiceClient, IAsyncDisposable {
             // Ignore.
         }
 
-        _writeLock.Dispose();
-        _readLoopCts?.Dispose();
         SignalDisconnected();
     }
 

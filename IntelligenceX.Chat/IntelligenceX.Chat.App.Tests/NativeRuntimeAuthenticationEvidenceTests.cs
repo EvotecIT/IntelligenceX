@@ -52,8 +52,10 @@ public sealed class NativeRuntimeAuthenticationEvidenceTests {
                     } else {
                         throw new InvalidOperationException("Unexpected fixture request: " + request.GetType().Name);
                     }
+                    // Decide before replying: the test changes the model as soon as a reply arrives.
+                    var stopAfterReply = request is HelloRequest && model == "current-model";
                     await writer.WriteLineAsync(JsonSerializer.Serialize(response, ChatServiceJsonContext.Default.ChatServiceMessage).AsMemory(), token);
-                    if (request is HelloRequest && model == "current-model") {
+                    if (stopAfterReply) {
                         await closeServer.Task.WaitAsync(token);
                         return;
                     }
