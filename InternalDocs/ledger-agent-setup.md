@@ -550,12 +550,74 @@ included. A symlink or junction is removed without touching its target. A volume
 the ticket. Push or copy anything worth keeping first. Archive observation of previously registered scratch paths
 continues to report whether those paths remain.
 
+### Resume an interrupted allocation
+
+If the cleanup CLI reports `allocating`, use `cleanup allocate --id <ticket-uuid>`
+with the same agent configuration in the original native session. Recover the ID from
+`cleanup list` if the command was interrupted before printing it. A retry can only
+finish that session's existing ticket. Check unexpected contents or a missing marker
+on the owning machine. Keep them intact until ownership is clear. Only use the
+directory after the command returns `allocated`. For MCP, repeat the original
+`operationId` instead.
+
+### Prevent abandoned builds and check what remains
+
+Run `IntelligenceX.Ledger cleanup run --foreground dotnet build -c Release` from a
+native session for a foreground build. The child inherits private temporary paths and
+build server reuse is disabled. Normal project outputs still go to their configured paths.
+The program must wait for **all** its children before it exits. The wrapper waits only
+for that program. Use a normal scratch ticket for background processes, persistent
+servers, checkouts, or output another task still needs.
+
+The command writes the ticket ID and state to stderr. If release fails, it reports the
+ticket for inspection and preserves the exit code of the completed program. After exit, even on a failed
+build, the agent can retire temporary files. It checks file identities, paths, sizes and modification
+times before and after claiming the directory. On Unix it claims entries under fresh
+names before removal. An interrupted final claim can leave a `.finalizing` directory
+for inspection. Find it by appending `.finalizing` to the exact ticket path returned
+by `cleanup status`. The usual `cleanup inspect` checks `.retiring` for a claimed
+ticket. It cannot inspect this last staging path. Verify the owner and contents on
+the owning machine. Preserve anything unverified and leave the hold in place.
+Once all consumers have stopped and the contents are accounted for, move the
+verified final claim to a separate recovery location or remove the verified empty
+directory. Retry the original ticket only after the staging path is absent. A checkout, link, failed scan or
+change leaves a hold. Verify the ticket with `cleanup status --id <uuid>` after the sweep.
+Inspect a hold and confirm all consumers have finished before requesting explicit deletion.
+A surviving writer can still change an open file during removal. Use foreground mode only
+when the command owns all writers and waits for them. A normal delete authorizes disposal of the entire ticket.
+
+Run `IntelligenceX.Ledger cleanup audit` on the owning host for a bounded, local
+comparison of physical scratch and helper directories against tickets, markers and run
+records. It checks at most 4,096 entries per root and samples 64 top-level workspace
+entries. It never runs Git or follows links to classify checkouts. An incomplete scan
+returns exit code 1. Treat missing, incomplete, unverified and truncated observations as
+holds. A `deleted-but-present` path may have been recreated by a late writer after
+cleanup. Its previous ticket grants no authority over the new directory. Check for
+surviving consumers, including tools that inherit temporary environment settings.
+Keep paths and session details private.
+
+For a trusted checkout identified by the audit, run
+`IntelligenceX.Ledger cleanup assess --trusted-checkout <path>`. This runs Git, including
+a noninteractive check of origin. It checks tracked, untracked, ignored and hidden index
+entries. For a standalone checkout it also checks for linked worktrees and local
+references, including backup refs. When assessing a linked worktree, review shared
+references in the parent repository separately. A submodule requires separate review
+even if the parent checkout is clean. A published head still requires checking the
+task's acceptance, owner, other consumers, remaining refs and files outside the checkout. Use the existing worktree retirement or requester-approved workspace removal
+route only after checking the exact target again. Never remove the parent of a worktree
+as a substitute for unregistering it. Pending input and unpublished work stay protected.
+
 ### Manage scratch from Codex or Claude
 
 The coordination MCP server uses the local agent on the same machine. The read-only server
 does not offer these operations. Start with `scratch_allocate` and supply a new UUID as
 `operationId`. Retry with the same UUID in the same session if the response is lost. Only
 write to a ticket in state `allocated`. Keep the returned ID until cleanup finishes.
+
+Codex can supply the native thread UUID through tool-call metadata when the MCP server
+starts without a thread environment. A conflicting launcher identity blocks the operation.
+If neither identity is available, use the local cleanup CLI in the original session's shell.
+Claude uses its native session UUID.
 
 Use `scratch_list` to recover this session's outstanding tickets. Pass `next` as `after`
 to continue. Ticket states are current. Sizes, review flags and the machine-wide summary

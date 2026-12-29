@@ -5,7 +5,12 @@ using IntelligenceX.Ledger.Contracts;
 namespace IntelligenceX.Ledger.Reporting;
 
 internal sealed record ScratchCleanupReceipt(Guid Id, string Machine, string Path, string State, string Next, string? Reason = null,
-    ScratchOwner? Owner = null, DateTimeOffset? CreatedUtc = null);
+    ScratchOwner? Owner = null, DateTimeOffset? CreatedUtc = null, string? TemporaryStamp = null);
+
+internal sealed class ScratchAllocationInterrupted(Guid id, Exception cause) : IOException(
+    $"Retry cleanup allocate --id {id:D} from the original native session with the same agent configuration.", cause) {
+    internal Guid TicketId => id;
+}
 
 /// <summary>Host-local deletion of directories allocated for disposal by this Ledger agent.</summary>
 internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
@@ -58,28 +63,46 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         var id = operationId.HasValue && owner != null ? AllocationId(owner, operationId.Value) : Guid.NewGuid();
         using var locked = Lock(id);
         if (File.Exists(Ticket(id))) {
-            var prior = Owned(Read(id), owner);
-            if (prior.State == "allocating") return CompleteAllocation(prior);
-            if (prior.State == "allocated") {
-                CheckDirectory(prior.Path);
-                VerifyMarker(prior.Path, id);
-            }
-            return prior;
+            return ResumeAllocation(Owned(Read(id), owner));
         }
         EnsureDirectory(_data);
         if (ArchiveCleanupStore.PathState(Target(id)) != "absent" || ArchiveCleanupStore.PathState(Retiring(id)) != "absent")
             throw new InvalidDataException("scratch-path-occupied");
-        var intent = Save(View(id, "allocating", "Retry the same allocation to finish creating the directory.") with {
+        var intent = Save(View(id, "allocating", owner == null ? "Inspect the incomplete allocation on its owning machine." :
+            $"Retry cleanup allocate --id {id:D} from the original session, or repeat the original MCP allocation.") with {
             Owner = owner, CreatedUtc = DateTimeOffset.UtcNow
         });
-        return CompleteAllocation(intent);
+        return ResumeAllocation(intent);
+    }
+
+    // Unlike a new allocation, a ticket ID can only select a pre-existing, owned intent.
+    internal ScratchCleanupReceipt RetryAllocation(Guid id, ScratchOwner? owner) {
+        if (owner == null) throw new InvalidDataException("native-scratch-owner-required");
+        if (id == Guid.Empty || !File.Exists(Ticket(id))) throw new InvalidDataException("cleanup-ticket-not-found");
+        using var locked = Lock(id);
+        var prior = Owned(Read(id), owner);
+        if (prior.State is not ("allocating" or "allocated")) throw new InvalidDataException("allocation-not-retryable");
+        return ResumeAllocation(prior);
+    }
+
+    private ScratchCleanupReceipt ResumeAllocation(ScratchCleanupReceipt prior) {
+        if (prior.State == "allocated") {
+            CheckDirectory(prior.Path);
+            VerifyMarker(prior.Path, prior.Id);
+        }
+        if (prior.State != "allocating") return prior;
+        try { return CompleteAllocation(prior); }
+        catch (Exception error) when (prior.Owner != null && error is IOException or UnauthorizedAccessException) {
+            throw new ScratchAllocationInterrupted(prior.Id, error);
+        }
     }
 
     private ScratchCleanupReceipt CompleteAllocation(ScratchCleanupReceipt intent) {
         var id = intent.Id;
         var staging = intent.Path + ".allocating";
         EnsureDirectory(_data);
-        if (ArchiveCleanupStore.PathState(Retiring(id)) != "absent") throw new InvalidDataException("scratch-path-occupied");
+        if (ArchiveCleanupStore.PathState(Retiring(id)) != "absent" ||
+            ArchiveCleanupStore.PathState(intent.Path + ".finalizing") != "absent") throw new InvalidDataException("scratch-path-occupied");
         if (ArchiveCleanupStore.PathState(intent.Path) == "absent") {
             if (ArchiveCleanupStore.PathState(staging) == "absent") {
                 if (OperatingSystem.IsWindows()) Directory.CreateDirectory(staging);
@@ -104,6 +127,9 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         if (ArchiveCleanupStore.PathState(staging) != "absent") throw new InvalidDataException("scratch-path-occupied");
         CheckDirectory(intent.Path);
         VerifyMarker(intent.Path, id);
+        // The rename may have completed before an interrupted receipt write. Never adopt added files.
+        if (Directory.EnumerateFileSystemEntries(intent.Path).Any(p => Path.GetFileName(p) != Marker))
+            throw new InvalidDataException("scratch-path-occupied");
         return Save(intent with { State = "allocated", Next = "Use this directory. When finished, request cleanup delete with this ID." });
     }
 
@@ -117,7 +143,7 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
                 Save(View(id, "deleting", "The owning Ledger agent will retry the claimed directory.")),
             ("delete", "held-finalizing") =>
                 Save(View(id, "finalizing", "The owning Ledger agent will verify the remaining empty directory.")),
-            ("cancel", "queued" or "held") =>
+            ("cancel", "queued" or "temporary" or "held") =>
                 Save(View(id, "cancelled", "The directory is retained. Request delete again when it can be removed.")),
             _ => prior
         };
@@ -141,7 +167,7 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
             try {
                 using var locked = Lock(id);
                 var job = Read(id);
-                if (job.State is "queued" or "claiming" or "deleting" or "finalizing") Delete(job, token);
+                if (job.State is "temporary" or "temporary-claim" or "queued" or "claiming" or "deleting" or "finalizing") Delete(job, token);
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) {
                 AgentService.Log("scratch-cleanup-ticket-unavailable", id.ToString("N"));
             }
@@ -152,44 +178,77 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         var id = job.Id;
         var target = Target(id);
         var retiring = Retiring(id);
+        // A crash between the exclusive Unix root claim and rmdir needs inspection. Never resume
+        // unrestricted cleanup or report a missing .retiring path as success in that case.
+        var finalClaim = target + ".finalizing";
+        if (ArchiveCleanupStore.PathState(finalClaim) != "absent") {
+            Save(View(id, "held-claimed", "Inspect the .finalizing directory before retrying.", "final-claim-present"));
+            return;
+        }
         var pathState = ArchiveCleanupStore.PathState(target);
         var retiringState = ArchiveCleanupStore.PathState(retiring);
         var finalizing = job.State == "finalizing";
         var claimed = job.State is "deleting" or "finalizing" ||
-            job.State == "claiming" && retiringState == "directory-present";
+            job.State is "claiming" or "temporary-claim" && retiringState == "directory-present";
         if (pathState is not ("directory-present" or "absent") || retiringState is not ("directory-present" or "absent") ||
             pathState == "directory-present" && retiringState == "directory-present" ||
-            job.State == "queued" && retiringState != "absent") {
+            job.State is "queued" or "temporary" && retiringState != "absent") {
             Save(View(id, finalizing ? "held-finalizing" : claimed ? "held-claimed" : "held",
                 "Inspect the exact directory and request delete again.", "path-identity-unconfirmed"));
             return;
         }
 
         try {
+            var automatic = job.State is "temporary" or "temporary-claim";
+            OwnedDirectoryRemoval.TemporaryTree? CheckTemporary(string path) {
+                if (!automatic) return null;
+                var tree = new OwnedDirectoryRemoval.TemporaryTree(MaximumEntries);
+                if (job.TemporaryStamp == null || job.TemporaryStamp != TemporaryStamp(job, path, token, tree))
+                    throw new InvalidDataException("temporary-content-changed");
+                return tree;
+            }
             // The rename claims the exact original path, so a newly
             // created directory at that path is never used for deletion of a partially completed request.
             if (pathState == "directory-present") {
                 if (claimed) throw new InvalidDataException("claim-not-confirmed");
                 VerifyMarker(target, id);
-                Save(View(id, "claiming", "Ledger is claiming this directory for removal."));
+                CheckTemporary(target);
+                Save(job with { State = automatic ? "temporary-claim" : "claiming", Next = "Ledger is claiming this directory for removal." });
                 Directory.Move(target, retiring);
                 claimed = true;
             }
-            if (!finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present") {
-                Save(View(id, "deleting", "Ledger is removing the claimed scratch directory."));
-                OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: false, token);
-                Save(View(id, "finalizing", "Ledger is removing the identity marker and the empty directory."));
-                finalizing = true;
+            var retiringPresent = ArchiveCleanupStore.PathState(retiring) == "directory-present";
+            if (automatic && !retiringPresent) throw new InvalidDataException("temporary-removal-unconfirmed");
+            if (!finalizing && retiringPresent) {
+                var tree = CheckTemporary(retiring);
+                if (!automatic) Save(View(id, "deleting", "Ledger is removing the claimed scratch directory."));
+                OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: false, token, temporary: tree);
+                if (tree != null) {
+                    // A restart must repeat the automatic checks or hold, never resume unrestricted finalization.
+                    OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: true, token, temporary: tree);
+                } else {
+                    Save(View(id, "finalizing", "Ledger is removing the identity marker and the empty directory."));
+                    finalizing = true;
+                }
             }
-            if (finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present")
+            if (finalizing) {
+                // A restart after a missing removal receipt cannot prove which directory disappeared.
+                if (ArchiveCleanupStore.PathState(retiring) != "directory-present")
+                    throw new InvalidDataException("removal-unconfirmed");
                 OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: true, token);
-            if (ArchiveCleanupStore.PathState(target) != "absent" || ArchiveCleanupStore.PathState(retiring) != "absent")
+            }
+            if (ArchiveCleanupStore.PathState(target) != "absent" || ArchiveCleanupStore.PathState(retiring) != "absent" ||
+                ArchiveCleanupStore.PathState(finalClaim) != "absent")
                 throw new InvalidDataException("removal-unconfirmed");
             Save(View(id, "deleted", "No further action."));
         } catch (InvalidDataException error) {
             Save(View(id, finalizing ? "held-finalizing" : claimed ? "held-claimed" : "held",
                 "Inspect the exact directory and resolve the hold before retrying.", error.Message));
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            if (!finalizing && job.State is ("temporary" or "temporary-claim")) {
+                Save(View(id, claimed ? "held-claimed" : "held", "Inspect this temporary directory before removing it.", "filesystem-busy"));
+                return;
+            }
             var canRetry = claimed || ArchiveCleanupStore.PathState(retiring) == "directory-present";
             Save(View(id, finalizing ? "finalizing" : canRetry ? "deleting" : "held", canRetry
                 ? "Ledger will retry the claimed directory."

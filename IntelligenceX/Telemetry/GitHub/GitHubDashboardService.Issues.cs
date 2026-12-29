@@ -38,10 +38,26 @@ public sealed partial class GitHubDashboardService {
         throw new System.InvalidOperationException("Too many open issues to check for an existing one.");
     }
 
-    /// <summary>Whether an issue is still open.</summary>
-    internal async Task<bool> IssueOpenAsync(string repository, int number, CancellationToken token) {
+    /// <summary>Open returns null. A close event can name the commit that closed the issue.</summary>
+    internal async Task<(System.DateTimeOffset At, string? Commit)?> IssueClosureAsync(string repository, int number, CancellationToken token) {
         using var document = await GetJsonAsync("/repos/" + repository + "/issues/" + number, token).ConfigureAwait(false);
-        return document.RootElement.TryGetProperty("state", out var state) && state.GetString() == "open";
+        var state = document.RootElement.GetProperty("state").GetString();
+        if (state == "open") return null;
+        if (state != "closed" || !document.RootElement.GetProperty("closed_at").TryGetDateTimeOffset(out var at))
+            throw new JsonException("Unknown issue state.");
+        // Closure is authoritative even when the optional history is inaccessible or spans more than one page.
+        try {
+            using var events = await GetJsonAsync("/repos/" + repository + "/issues/" + number + "/events?per_page=100", token)
+                .ConfigureAwait(false);
+            foreach (var entry in events.RootElement.EnumerateArray()) {
+                if (entry.TryGetProperty("event", out var kind) && kind.GetString() == "closed" &&
+                    entry.TryGetProperty("created_at", out var time) && time.TryGetDateTimeOffset(out var stamp) && stamp == at &&
+                    entry.TryGetProperty("commit_id", out var sha) && sha.GetString() is { Length: 40 } commit &&
+                    System.Linq.Enumerable.All(commit, System.Uri.IsHexDigit)) return (at, commit);
+            }
+        } catch (System.Exception e) when (e is HttpRequestException or JsonException or System.InvalidOperationException) { }
+        catch (System.OperationCanceledException) when (!token.IsCancellationRequested) { }
+        return (at, null);
     }
 
     private static HttpRequestMessage JsonRequest(HttpMethod method, string path, object value) => new(method, path) {

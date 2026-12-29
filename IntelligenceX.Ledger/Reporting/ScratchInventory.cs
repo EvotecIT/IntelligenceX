@@ -142,9 +142,45 @@ internal sealed partial class ScratchCleanupStore {
         } else if (state != "absent") incomplete++;
         var review = items.Where(t => t.Review).ToArray();
         return new(items.ToArray(), new(now, items.Count(t => t.State == "allocated"),
-            items.Count(t => t.State is "queued" or "claiming" or "deleting" or "finalizing"),
+            items.Count(t => t.State is "temporary" or "temporary-claim" or "queued" or "claiming" or "deleting" or "finalizing"),
             items.Count(t => t.State == "allocating" || t.State.StartsWith("held", StringComparison.Ordinal)), items.Count(t => t.State == "cancelled"),
             review.Length, review.Aggregate(0L, (total, t) => total + Math.Min(long.MaxValue - total, t.Bytes ?? 0)), incomplete));
+    }
+
+    // A concurrent sweep opens even allocated tickets briefly. Retry only lock acquisition,
+    // never a partially completed scan or state transition.
+    private FileStream LockForRelease(Guid id) {
+        const int retries = 4;
+        for (var attempt = 0; ; attempt++) {
+            try { return Lock(id); }
+            catch (IOException) when (attempt < retries) { Thread.Sleep(20 << attempt); }
+        }
+    }
+
+    internal ScratchCleanupReceipt ReleaseTemporary(Guid id, ScratchOwner owner) {
+        using var locked = LockForRelease(id);
+        var job = Owned(Read(id), owner);
+        if (job.State != "allocated") return job;
+        try {
+            var stamp = TemporaryStamp(job, job.Path, CancellationToken.None, new(MaximumEntries));
+            return Save(job with { State = "temporary", TemporaryStamp = stamp, Next = "Check cleanup status after the next sweep." });
+        } catch (Exception error) when (Unreadable(error) || error is OverflowException) {
+            var reason = error is InvalidDataException ? error.Message : "measurement-unavailable";
+            return Save(job with { State = "held", Reason = reason, Next = Guidance(reason, "Inspect this ticket before cleanup.") });
+        }
+    }
+
+    private static string TemporaryStamp(ScratchCleanupReceipt job, string path, CancellationToken token, OwnedDirectoryRemoval.TemporaryTree tree) {
+        using var scan = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var readToken = scan.Token;
+        try {
+            return MacVolumeScan.Read<string?>(path, () => {
+                OwnedDirectoryRemoval.Apply(path, job.Id, Marker, finalizing: false, readToken, temporary: tree);
+                return tree.Seal();
+            }, null, TimeSpan.FromSeconds(15)) ?? throw new InvalidDataException("temporary-scan-unavailable");
+        } catch (Exception e) when (Unreadable(e) && e is not InvalidDataException || e is OverflowException) {
+            throw new InvalidDataException("temporary-scan-unavailable", e);
+        } finally { scan.Cancel(); }
     }
 
     private static (long Bytes, DateTimeOffset Latest) Measure(ScratchTicket ticket, ref int remaining, CancellationToken token) {

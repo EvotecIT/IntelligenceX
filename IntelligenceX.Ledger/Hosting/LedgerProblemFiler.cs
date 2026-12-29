@@ -34,18 +34,23 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
     }
 
     private async Task FileAsync(CancellationToken stop) {
-        var due = await store.ExecuteAsync((engine, _) => engine.ProblemsToFile(), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
+        var due = await store.ExecuteAsync((engine, state) => engine.ProblemsToFile()
+            .Select(p => (Problem: p, History: state.ProblemHistory.GetValueOrDefault(p.Id))).ToArray(), DateTimeOffset.UtcNow, stop).ConfigureAwait(false);
         if (due.Length == 0) return;
         using var github = await GitHubAsync(stop).ConfigureAwait(false);
         if (github is null) return;
-        foreach (var problem in due) {
+        foreach (var (problem, history) in due) {
             try {
                 // An issue in another repository, from before the setting changed, counts as no issue here.
                 var current = problem.IssueIn(settings.Repository);
-                var open = current is { } known && await github.IssueOpenAsync(settings.Repository, known, stop).ConfigureAwait(false);
+                var closure = current is { } known ? await github.IssueClosureAsync(settings.Repository, known, stop).ConfigureAwait(false) : null;
                 var filed = problem.FiledCount;
                 int issue;
-                if (open) {
+                var status = closure is { } closed ? ProblemHistory.Classify(problem, history, closed.At, closed.Commit) : null;
+                if (status is "historical" or "previous-build") {
+                    // Keep delayed reports and repeats from the previously affected build on their existing issue.
+                    issue = current!.Value;
+                } else if (current != null && closure == null) {
                     issue = current!.Value;
                     if (CoordinationEngine.CommentDue(problem)) {
                         await github.CommentOnIssueAsync(settings.Repository, issue, Comment(problem), stop).ConfigureAwait(false);
@@ -56,13 +61,15 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
                     // An earlier pass created it, but its answer or record was lost.
                     issue = created;
                 } else {
-                    issue = await github.CreateIssueAsync(settings.Repository, Title(problem), Body(problem, current), [settings.Label], stop)
+                    issue = await github.CreateIssueAsync(settings.Repository, Title(problem), Body(problem, current,
+                        status == "possible-regression"), [settings.Label], stop)
                         .ConfigureAwait(false);
                     filed = problem.Count;
                 }
                 // GitHub has the issue or comment now, so record it even when shutdown canceled the pass.
                 using var record = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                await store.ExecuteAsync((engine, _) => engine.ProblemFiled(problem.Id, settings.Repository, issue, filed, problem.Count), DateTimeOffset.UtcNow,
+                await store.ExecuteAsync((engine, _) => engine.ProblemFiled(problem.Id, settings.Repository, issue, filed, problem.Count,
+                    closure == null ? null : current, closure?.At, closure?.Commit), DateTimeOffset.UtcNow,
                     record.Token).ConfigureAwait(false);
             } catch (Exception error) when (error is HttpRequestException or InvalidOperationException or JsonException or IOException or
                 KeyNotFoundException || error is OperationCanceledException && !stop.IsCancellationRequested) {
@@ -94,15 +101,16 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
 
     /// <summary>The public issue text. The detail stays in the Ledger: it is free text, and no cleaning catches every way a
     /// credential or private path can be written.</summary>
-    internal string Body(LedgerProblem problem, int? closed) => string.Join("\n", new[] {
+    internal string Body(LedgerProblem problem, int? closed, bool possibleRegression = false) => string.Join("\n", new[] {
         problem.Summary,
         "",
         "- Tool: `" + problem.Tool + "`",
         "- Kind: " + KindText(problem.Kind),
         "- " + Seen(problem),
-        commit is null ? null : "- Ledger version: `" + commit[..Math.Min(12, commit.Length)] + "`",
+        commit is null ? null : "- Writer version: `" + commit[..Math.Min(12, commit.Length)] + "`",
         closed is null ? null : "\nThis came back after #" + closed.Value.ToString(CultureInfo.InvariantCulture) + " was closed.",
         "",
+        possibleRegression ? "A report names the closing revision. Check for a possible regression." : null,
         problem.Automatic
             ? "The Ledger tools filed this after the same call failed more than once. Further reports of it are added here."
             : "Reported through the Ledger's problem reports. Further reports of the same problem are added here.",
@@ -115,7 +123,7 @@ internal sealed class LedgerProblemFiler(CoordinationStore store, LedgerProblemS
     internal static string Marker(LedgerProblem problem) => "<!-- ledger-problem: " + problem.Id + " -->";
 
     internal string Comment(LedgerProblem problem) => Seen(problem) +
-        (commit is null ? "." : ", most recently with `" + commit[..Math.Min(12, commit.Length)] + "`.");
+        (commit is null ? "." : ", recorded by writer `" + commit[..Math.Min(12, commit.Length)] + "`.");
 
     private static string Seen(LedgerProblem problem) => "Seen " + problem.Count.ToString(CultureInfo.InvariantCulture) +
         (problem.Count == 1 ? " time" : " times") + " on " + problem.Machines.Length.ToString(CultureInfo.InvariantCulture) +

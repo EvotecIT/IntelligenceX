@@ -36,7 +36,7 @@ public sealed partial class CoordinationEngine {
         wake.State == "uncertain" && wake.Delivery is { Stage: "uncertain" } delivery && CodexQueueEvidence(delivery.EvidenceRef);
 
     // The writer or the sending host can lose the response after Codex accepts an input.
-    private static bool UnconfirmedCodexEvidence(string? evidence) =>
+    internal static bool UnconfirmedCodexEvidence(string? evidence) =>
         evidence is "delivery-unconfirmed" or "delivery-interrupted" or "codex-delivery-unresolved";
 
     private static bool UnconfirmedCodexWake(CoordinationWake wake) =>
@@ -54,7 +54,7 @@ public sealed partial class CoordinationEngine {
     private static string ClaudeQueued(CoordinationWake wake) => wake.Message is null
         ? "claude-hook-rewake" : CoordinationWakeDeliveryCommand.ClaudeMessageQueued;
 
-    private static bool QueuedClaudeWake(CoordinationWake wake) => wake.Provider == "claude" &&
+    internal static bool QueuedClaudeWake(CoordinationWake wake) => wake.Provider == "claude" &&
         wake.State == "uncertain" && wake.Delivery is { Stage: "uncertain" } queued && queued.EvidenceRef == ClaudeQueued(wake);
 
     private static bool ClaudeWakeAwaitingObservation(CoordinationWake wake) => QueuedClaudeWake(wake) ||

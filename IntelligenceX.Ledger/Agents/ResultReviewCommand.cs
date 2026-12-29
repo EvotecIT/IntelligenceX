@@ -6,7 +6,8 @@ namespace IntelligenceX.Ledger.Agents;
 
 /// <summary>Local, preview-first review. No supplied message or turn can stand in for native evidence.</summary>
 internal static class ResultReviewCommand {
-    internal const string Usage = "IntelligenceX.Ledger review-result pickup|pickup-local --config <agent.json> --request <id> [--apply <digest>]\n" +
+    internal const string Usage = "IntelligenceX.Ledger review-result inventory --config <agent.json>\n" +
+        "       IntelligenceX.Ledger review-result pickup|pickup-local --config <agent.json> --request <id> [--apply <digest>]\n" +
         "       IntelligenceX.Ledger review-result close-paused --config <operator-client.json> --request <id> --review <reference> [--apply <digest>]";
 
     internal static async Task<int> RunAsync(string[] args) {
@@ -15,6 +16,8 @@ internal static class ResultReviewCommand {
         var command = apply ? args[..^2] : args;
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         try {
+            if (!apply && command is [_, "inventory", "--config", var settings])
+                return await ResultInventory.ReadAsync(AgentHost.Load(settings), limit.Token);
             if (command is [_, "pickup" or "pickup-local", "--config", var agent, "--request", var id])
                 return await PickupAsync(AgentHost.Load(agent), command[1], id, digest, limit.Token);
             if (command is [_, "close-paused", "--config", var config, "--request", var request, "--review", var review])
@@ -37,7 +40,7 @@ internal static class ResultReviewCommand {
         var result = await client.ResultAsync(id, token);
         if (result.RequestId != id || result.ReturnTo.MachineId != settings.MachineId ||
             result.ReturnTo.Provider != "codex" || !Guid.TryParseExact(result.ReturnTo.SessionId, "D", out _) ||
-            result.State != "uncertain" || result.SendingAtUtc is not { } sent || result.AttemptId is not { } attempt)
+            Evidence(result) == PickupEvidence.None || result.SendingAtUtc is not { } sent || result.AttemptId is not { } attempt)
             return Held();
         var artifact = await client.DeliveryResultContentAsync(id, token);
         var runner = new CodexRunner(settings.CodexExecutable, settings.CodexControlSocket);
@@ -53,7 +56,7 @@ internal static class ResultReviewCommand {
         // Historical review must never broaden the automatic receiving agent's feed.
         if (!await OfferedAsync(result, after => client.ResultsAsync(token, after))) return Held();
         if (!Approve(new { action, id, result.Generation, result.ResultRef, attempt, result.DeliveryHost,
-            result.ReturnTo.SessionId, sent, turn }, digest)) return 0;
+            result.ReturnTo.SessionId, sent, turn, warning = "Recording a proven ask result also accepts and consumes it." }, digest)) return 0;
         var recorded = await client.ResultReceiptAsync(id, new(result.Generation, new(attempt, "submitted", "codex-turn-" + turn)), token);
         Console.WriteLine(JsonSerializer.Serialize(new { recorded.State, recorded.ConsumedAtUtc }));
         return recorded.State == "submitted" ? 0 : 1;
@@ -71,15 +74,26 @@ internal static class ResultReviewCommand {
 
     internal sealed record PickupMatch(string Turn, bool AttemptVerified);
 
+    internal enum PickupEvidence { None, Legacy, Tagged }
+
+    internal static PickupEvidence Evidence(CoordinationResultOutbox result) {
+        if (result.State != "uncertain" || result.ConsumedAtUtc != null || result.SendingAtUtc == null ||
+            result.AttemptId is not { } attempt) return PickupEvidence.None;
+        var queued = result.EvidenceRef?.StartsWith("codex-queued-", StringComparison.Ordinal) == true;
+        if (attempt.StartsWith("pickup-", StringComparison.Ordinal) && Guid.TryParseExact(attempt[7..], "N", out var tag) &&
+            tag != Guid.Empty && (queued || CoordinationEngine.UnconfirmedCodexEvidence(result.EvidenceRef)))
+            return PickupEvidence.Tagged;
+        // Legacy untagged notices can only provide a manual preview of the first generation.
+        return queued && result.Generation == 1 && attempt == "result-" + LocalFiles.Hash(result.RequestId, 1, null)[..32]
+            ? PickupEvidence.Legacy : PickupEvidence.None;
+    }
+
     internal static PickupMatch? Match(CoordinationResultOutbox result, CoordinationArtifact artifact, JsonElement turns) {
-        if (result.State != "uncertain" || result.ConsumedAtUtc != null || result.SendingAtUtc is not { } sent ||
+        var evidence = Evidence(result);
+        if (evidence == PickupEvidence.None || result.SendingAtUtc is not { } sent ||
             result.ResultRef != artifact.ResultRef || result.AttemptId is not { } attempt ||
-            result.EvidenceRef?.StartsWith("codex-queued-", StringComparison.Ordinal) != true ||
             turns.ValueKind != JsonValueKind.Array) return null;
-        var tagged = attempt.StartsWith("pickup-", StringComparison.Ordinal) && Guid.TryParseExact(attempt[7..], "N", out _);
-        // Legacy untagged notices are ambiguous across generations and retries.
-        if (!tagged && (result.Generation != 1 || attempt != "result-" + LocalFiles.Hash(result.RequestId, 1, null)[..32]))
-            return null;
+        var tagged = evidence == PickupEvidence.Tagged;
         var expected = tagged ? AgentService.ResultText(result, artifact, attempt) : CoordinationResultNotice.Format(result, artifact);
         string? match = null;
         foreach (var turn in turns.EnumerateArray()) {

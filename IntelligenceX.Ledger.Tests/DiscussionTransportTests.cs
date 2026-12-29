@@ -61,7 +61,7 @@ public sealed class DiscussionTransportTests {
             LedgerReadJson.Default.DiscussionResult)!.Items);
 
     internal static async Task<string> InvokeTool(string config, string? codex, string? claude,
-        string name, object arguments, CancellationToken token) {
+        string name, object arguments, CancellationToken token, object? metadata = null) {
         var start = new ProcessStartInfo("dotnet") {
             ArgumentList = { Path.Combine(AppContext.BaseDirectory, "IntelligenceX.Ledger.Mcp.dll"), "--coordination-config", config },
             UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
@@ -94,7 +94,7 @@ public sealed class DiscussionTransportTests {
             await Call(1, "initialize", new { protocolVersion = "2025-06-18", capabilities = new { },
                 clientInfo = new { name = "fixture", version = "1" } });
             await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
-            var reply = await Call(2, "tools/call", new { name, arguments });
+            var reply = await Call(2, "tools/call", metadata is null ? new { name, arguments } : (object)new { name, arguments, _meta = metadata });
             var json = reply.GetProperty("content")[0].GetProperty("text").GetString()!;
             return json;
         } finally {

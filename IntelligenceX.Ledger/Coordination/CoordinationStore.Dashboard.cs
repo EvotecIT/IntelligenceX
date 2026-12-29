@@ -79,7 +79,7 @@ public sealed partial class CoordinationStore {
                 waits.Length == 0 ? null : waits[(int)Math.Ceiling(waits.Length * 0.95) - 1], oldest,
                 work.Count(w => state.ResultOutbox.GetValueOrDefault(w.Request.Id) is { ConsumedAtUtc: null, State: not CoordinationEngine.Unverified }),
                 questions.Hits, questions.Misses, questions.Conflicts, _monitoringSince) {
-                    Diagnosis = diagnose ? Diagnose(state, work, now, request, after, catalog) : null
+                    Diagnosis = diagnose ? Diagnose(state, work, now, request, after, catalog, caller) : null
                 };
         }, token);
     }

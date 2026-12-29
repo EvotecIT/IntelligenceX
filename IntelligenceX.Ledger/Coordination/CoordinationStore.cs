@@ -60,6 +60,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
               id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_branch_repository_identities(
               id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS coordination_problem_history(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS coordination_problems(id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS project_watch_cycles(
               prefix TEXT PRIMARY KEY, cycle INTEGER NOT NULL, settled INTEGER NOT NULL);
@@ -200,6 +201,9 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                 var problemsJson = await tx.ExecuteScalarAsync("SELECT json FROM coordination_problems WHERE id=1",
                     cancellationToken: ct) as string ?? "{}";
                 state.Problems = JsonSerializer.Deserialize<Dictionary<string, LedgerProblem>>(problemsJson, Json)!;
+                var historyJson = await tx.ExecuteScalarAsync("SELECT json FROM coordination_problem_history WHERE id=1",
+                    cancellationToken: ct) as string ?? "{}";
+                state.ProblemHistory = JsonSerializer.Deserialize<Dictionary<string, ProblemHistory>>(historyJson, Json)!;
                 await LoadQuestionPickupsAsync(tx, state, ct);
                 var messageState = await tx.ExecuteScalarAsync("SELECT json FROM coordination_thread_messages WHERE id=1",
                     cancellationToken: ct) as string ?? "{}";
@@ -345,6 +349,10 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                         INSERT INTO coordination_problems(id,json) VALUES(1,@json)
                         ON CONFLICT(id) DO UPDATE SET json=excluded.json
                         """, new Dictionary<string, object?> { ["json"] = problems }, ct);
+                var history = JsonSerializer.Serialize(state.ProblemHistory, Json);
+                if (history != historyJson) await tx.ExecuteNonQueryAsync(
+                    "INSERT OR REPLACE INTO coordination_problem_history(id,json) VALUES(1,@json)",
+                    new Dictionary<string, object?> { ["json"] = history }, ct);
                 var updatedMessages = JsonSerializer.Serialize(state.ThreadMessages, Json);
                 if (updatedMessages != messageState) await tx.ExecuteNonQueryAsync(
                     "INSERT OR REPLACE INTO coordination_thread_messages(id,json) VALUES(1,@json)",
@@ -484,11 +492,14 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     internal const int ArchivePageSize = 10000;
 
     /// <summary>Archived requests that finished at or after a time, oldest first, at most <see cref="ArchivePageSize"/>.</summary>
-    public async Task<CoordinationArchiveEntry[]> ArchivedSinceAsync(DateTimeOffset since, CancellationToken token = default) {
+    public Task<CoordinationArchiveEntry[]> ArchivedSinceAsync(DateTimeOffset since, CancellationToken token = default) =>
+        ArchivePageAsync(since, "", token);
+
+    internal async Task<CoordinationArchiveEntry[]> ArchivePageAsync(DateTimeOffset since, string afterId, CancellationToken token) {
         await using var db = await _database.OpenSessionAsync(path, token);
-        var rows = await db.QueryAsListAsync("SELECT json FROM coordination_archive WHERE finished>=@since ORDER BY finished,request LIMIT 10000",
+        var rows = await db.QueryAsListAsync("SELECT json FROM coordination_archive WHERE (finished,request) > (@since,@after) ORDER BY finished,request LIMIT 10000",
             r => JsonSerializer.Deserialize<CoordinationArchiveEntry>(r.GetString(0), Json)!,
-            new Dictionary<string, object?> { ["since"] = since.UtcDateTime.ToString("O") }, cancellationToken: token);
+            new Dictionary<string, object?> { ["since"] = since.UtcDateTime.ToString("O"), ["after"] = afterId }, cancellationToken: token);
         return await LoadArchivedPickupsAsync(db, rows, token);
     }
 

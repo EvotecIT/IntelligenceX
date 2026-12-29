@@ -393,12 +393,13 @@ internal sealed class LocalCoordination : IAsyncDisposable {
     /// <summary>The whole local archive, oldest first. The store reads at most 10,000 entries at a time.</summary>
     private async Task<List<CoordinationArchiveEntry>> ArchiveAsync(CancellationToken token) {
         var all = new List<CoordinationArchiveEntry>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var afterId = "";
         var since = DateTimeOffset.MinValue;
         while (true) {
-            var page = await _store.ArchivedSinceAsync(since, token).ConfigureAwait(false);
-            all.AddRange(page.Where(entry => seen.Add(entry.RequestId)));
-            if (page.Length < CoordinationStore.ArchivePageSize || page[^1].FinishedAtUtc == since) return all;
+            var page = await _store.ArchivePageAsync(since, afterId, token).ConfigureAwait(false);
+            all.AddRange(page);
+            if (page.Length < CoordinationStore.ArchivePageSize) return all;
+            afterId = page[^1].RequestId;
             since = page[^1].FinishedAtUtc;
         }
     }

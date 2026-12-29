@@ -117,7 +117,7 @@ internal sealed class HousekeepingMetrics {
             view.Receipts++;
             view.Count(ticket.State switch {
                 "allocated" or "deleted" or "cancelled" => ticket.State,
-                "queued" or "claiming" or "deleting" or "finalizing" => "waiting",
+                "temporary" or "temporary-claim" or "queued" or "claiming" or "deleting" or "finalizing" => "waiting",
                 _ => "held"
             });
         });

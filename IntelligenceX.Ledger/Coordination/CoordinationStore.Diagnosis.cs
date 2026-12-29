@@ -29,14 +29,52 @@ public sealed partial class CoordinationStore {
     internal long? WriterEpoch { get; init; }
 
     private FleetDiagnosis Diagnose(CoordinationState state, CoordinationWork[] scoped, DateTimeOffset now,
-        string? request, long after, (string? Revision, string[]? Coverage) catalog) {
+        string? request, long after, (string? Revision, string[]? Coverage) catalog, CoordinationPrincipal caller) {
+        var visibleWakes = state.Wakes.Values.Where(w => w.Owner == caller.Id).ToArray();
         const int limit = 32;
         var page = scoped.Where(w => w.Order > after && (request is null || w.Request.Id == request))
             .OrderBy(w => w.Order).Take(limit + 1).ToArray();
         return new(ComponentBuild.Read(ComponentBuild.Describe(), now), 1, catalog.Revision, catalog.Coverage ?? ["catalog-unavailable"],
             page.Take(limit).Select(w => Classify(state, w, now)).ToArray(), page.Length > limit ? page[limit - 1].Order : null) {
+                ProjectRecovery = Recovery(state, scoped, now),
+                OperatorRecovery = caller.Role == "operator"
+                    ? Recovery(state, state.Work.Values.Where(w => caller.AllowsProject(w.Request.Checkpoint.Project)).ToArray(), now) : null,
+                UnconfirmedWakes = visibleWakes.Count(w => w.State == "uncertain"),
+                QueuedClaudeWakes = visibleWakes.Count(CoordinationEngine.QueuedClaudeWake),
                 WriterId = WriterId, WriterEpoch = WriterEpoch, ProjectionVersion = Storage.LedgerStore.ProjectionVersion,
                 Capabilities = ["inbox-pickups", "recover-ask", "provider-blocks", "close-unverified", "close-paused-unverified", "actions-history"]
+            };
+    }
+
+    internal static RecoverySummary Recovery(CoordinationState state, CoordinationWork[] work, DateTimeOffset now) {
+        var pending = work.Select(w => state.ResultOutbox.GetValueOrDefault(w.Request.Id))
+            .OfType<CoordinationResultOutbox>().Where(r => r.ConsumedAtUtc == null).ToArray();
+        var holds = work.Select(w => state.Retirements.GetValueOrDefault(w.Request.Id))
+            .OfType<CoordinationRetirement>().Where(r => r.CompletedAtUtc == null).ToArray();
+        var questions = state.Questions.Values.Where(q => q.Kind == "question" && q.State == "asked").Select(q => (q.RequestId, q.Generation)).ToHashSet();
+        var reviews = 0;
+        var inputs = 0;
+        var changed = 0;
+        var unavailable = 0;
+        var blocked = 0;
+        var other = 0;
+        foreach (var job in holds) {
+            switch (job.WaitingOn) {
+                case null: break;
+                case "workspace-content-review": reviews++; break;
+                case "helper-input-pending": inputs++; break;
+                case "archive-checkpoint-changed": changed++; break;
+                case "workspace-observation-unavailable": unavailable++; break;
+                case "workspace-removal-blocked": blocked++; break;
+                default: other++; break;
+            }
+        }
+        return new(work.Length, pending.Count(r => r.State == "uncertain"),
+            pending.Count(r => r.State == "uncertain" && r.SendingAtUtc >= now.AddDays(-1)),
+            pending.Count(r => r.State == "held"), pending.Count(r => r.State == "intent"),
+            reviews, inputs, work.Count(w => w.State == "question" && questions.Contains((w.Request.Id, w.Generation)))) {
+                Retirements = new(holds.Length, reviews + inputs + changed + unavailable + blocked + other,
+                    changed, unavailable, blocked, other)
             };
     }
 
@@ -54,7 +92,10 @@ public sealed partial class CoordinationStore {
             "claude-hook-prompt" => "hook-attached",
             string tag when tag.StartsWith("codex-queued-", StringComparison.Ordinal) => "queued",
             string tag when tag.StartsWith("codex-steer-", StringComparison.Ordinal) => "steered",
-            string tag when tag.StartsWith("codex-turn-", StringComparison.Ordinal) => "turn-observed",
+            string tag when tag.StartsWith("codex-turn-", StringComparison.Ordinal) ||
+                tag.StartsWith("claude-turn-", StringComparison.Ordinal) => "turn-observed",
+            string tag when CoordinationEngine.UnconfirmedCodexEvidence(tag) => "interrupted-or-unconfirmed",
+            "recipient-archived" or "codex-thread-archived" => "recipient-archived",
             null => null,
             _ => "recorded"
         };
@@ -77,6 +118,10 @@ public sealed partial class CoordinationStore {
             cleanup, work.Blocker?.Code, next, cleanup switch {
                 null or "complete" => null,
                 "workspace-content-review" => "review-workspace-and-preserve-unpublished-content",
+                "helper-input-pending" => "check-pending-input-before-archive",
+                "archive-checkpoint-changed" => "verify-latest-archived-turn-before-removal",
+                "workspace-observation-unavailable" => "restore-workspace-access-before-review",
+                "workspace-removal-blocked" => "check-open-files-and-mounts",
                 "pending" => "await-retirement-host",
                 _ => "resolve-retirement-hold-before-removal"
             });

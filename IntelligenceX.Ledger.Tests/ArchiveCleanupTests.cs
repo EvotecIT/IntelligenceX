@@ -384,6 +384,44 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
+    public async Task CheckoutAssessmentHoldsBackupRefsAndNestedSubmoduleContentAndIgnoresFalseParents() {
+        var token = CancellationToken.None;
+        var repo = CreateDirectory("assessment");
+        async Task<string> Git(params string[] args) =>
+            (await ReporterWorkspaceCache.GitAsync(repo, args, token, LedgerTestLimits.Hang) ??
+                throw new InvalidOperationException(args[0])).Trim();
+        async Task Commit() => await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid",
+            "commit", "--allow-empty", "-m", "Fixture");
+        await Git("init", "--initial-branch=main");
+        File.WriteAllText(Path.Combine(repo, ".gitignore"), "private.txt\n");
+        await Git("add", ".gitignore");
+        await Commit();
+        var parent = await Git("rev-parse", "HEAD");
+        await Commit();
+        var checkout = await ArchiveCheckout.CaptureAsync(repo, token);
+        Assert.NotNull(checkout);
+        await Git("update-ref", "refs/original/refs/heads/backup", parent);
+        Assert.Equal("held:local-refs", await checkout.AssessAsync(token));
+        await Git("update-ref", "-d", "refs/original/refs/heads/backup");
+
+        // A graft hides the real parent. Even a graft present while Git is running cannot change this check.
+        var grafts = Path.Combine(repo, ".git", "info", "grafts");
+        Directory.CreateDirectory(Path.GetDirectoryName(grafts)!);
+        File.WriteAllText(grafts, checkout.Head + "\n");
+        Assert.Equal("", await ReporterWorkspaceCache.OriginalHistoryAsync(repo,
+            ["merge-base", "--is-ancestor", parent, checkout.Head], token, LedgerTestLimits.Hang));
+        File.Delete(grafts);
+
+        var nested = Path.Combine(repo, "nested");
+        await Git("clone", "--no-local", repo, nested);
+        await Git("update-index", "--add", "--cacheinfo", "160000," + checkout.Head + ",nested");
+        await Commit();
+        File.WriteAllText(Path.Combine(nested, "private.txt"), "preserve");
+        var containing = await ArchiveCheckout.CaptureAsync(repo, token);
+        Assert.Equal("held:submodule-content-unconfirmed", await containing!.AssessAsync(token));
+    }
+
+    [Fact]
     public async Task WorktreeCleanupPreservesIgnoredFilesAndCanRestoreTheRecycledCheckout() {
         var token = CancellationToken.None;
         var repository = CreateDirectory("git-primary");
@@ -428,9 +466,22 @@ public sealed class ArchiveCleanupTests : IDisposable {
         await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
         brief = JsonSerializer.SerializeToElement(store.Brief(id), LedgerJson.Options);
         Assert.Equal("held:checkout-has-hidden-index-paths", brief.GetProperty("cleanup").GetString());
+        var assessment = await ArchiveCheckout.CaptureAsync(worktree, token);
+        Assert.Equal("held:checkout-has-hidden-index-paths", await assessment!.AssessAsync(token));
         Assert.Contains("# uncommitted", File.ReadAllText(tracked));
         Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--no-assume-unchanged", ".gitignore"], token, LedgerTestLimits.Hang));
         File.WriteAllBytes(tracked, originalTrackedBytes);
+        var replacement = "refs/replace/" + new string('d', assessment.Head.Length);
+        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-ref", replacement, "HEAD"], token, LedgerTestLimits.Hang));
+        Assert.Equal("held:checkout-replacement-refs-unconfirmed", await assessment.AssessAsync(token));
+        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-ref", "-d", replacement], token, LedgerTestLimits.Hang));
+        var grafts = Path.GetFullPath((await ReporterWorkspaceCache.GitAsync(worktree, ["rev-parse", "--path-format=absolute",
+            "--git-path", "info/grafts"], token, LedgerTestLimits.Hang))!.Trim());
+        Assert.True(ArchiveCleanupStore.Contains(_root, grafts));
+        Directory.CreateDirectory(Path.GetDirectoryName(grafts)!);
+        File.WriteAllText(grafts, assessment.Head + "\n");
+        Assert.Equal("held:checkout-grafts-unconfirmed", await assessment.AssessAsync(token));
+        File.Delete(grafts);
 
         Assert.Equal("queued", store.RequestWorktreeDeletion(id, job.RequestId).WorktreeCleanup);
         await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
@@ -637,6 +688,12 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("finalizing", store.Apply(finalizing.Id, "delete").State);
         store.Sweep(CancellationToken.None);
         Assert.Equal("deleted", store.Apply(finalizing.Id, "status").State);
+
+        var missing = store.Allocate();
+        Directory.Move(missing.Path, Path.Combine(_root, "moved-during-finalization"));
+        SetState(missing, "finalizing");
+        store.Sweep(CancellationToken.None);
+        Assert.Equal("held-finalizing", store.Apply(missing.Id, "status").State);
     }
 
     [Fact]
@@ -754,6 +811,44 @@ public sealed class ArchiveCleanupTests : IDisposable {
         File.Delete(Path.Combine(ticket.Path, ".ix-ledger-scratch"));
         Assert.Throws<InvalidDataException>(() => store.Allocate(owner, operation));
         Assert.False(File.Exists(Path.Combine(ticket.Path, ".ix-ledger-scratch")));
+    }
+
+    [Theory]
+    [InlineData("codex")]
+    [InlineData("claude")]
+    public void CliAllocationRetryOnlyCompletesTheOriginalOwnersExistingTicket(string provider) {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner(provider, Guid.NewGuid());
+        var ticket = store.Allocate(owner);
+        var staging = ticket.Path + ".allocating";
+        var receipt = Path.Combine(settings.StateDirectory, "scratch-cleanup", ticket.Id.ToString("N") + ".json");
+        var intent = JsonSerializer.Serialize(ticket with { State = "allocating" }, LedgerJson.Options);
+        File.WriteAllText(receipt, intent);
+        Directory.Move(ticket.Path, staging);
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, null));
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, owner with { SessionId = Guid.NewGuid() }));
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, owner with { Provider = provider == "codex" ? "claude" : "codex" }));
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(Guid.NewGuid(), owner));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(receipt)!, "*.json"));
+        Assert.True(Directory.Exists(staging));
+        Assert.False(Directory.Exists(ticket.Path));
+        Assert.Equal(ticket, new ScratchCleanupStore(settings).RetryAllocation(ticket.Id, owner));
+        Assert.False(Directory.Exists(staging));
+        Assert.Equal(ticket, store.RetryAllocation(ticket.Id, owner));
+        File.WriteAllText(receipt, intent);
+        var other = Path.Combine(ticket.Path, "unrelated");
+        File.WriteAllText(other, "keep");
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, owner));
+        Assert.Equal("keep", File.ReadAllText(other));
+        Assert.Equal(intent, File.ReadAllText(receipt));
+        File.Delete(other);
+        Assert.Equal(ticket, store.RetryAllocation(ticket.Id, owner));
+        Assert.Equal("queued", store.Apply(ticket.Id, "delete", owner).State);
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, owner));
+        store.Sweep(default);
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, owner));
+        Assert.False(Directory.Exists(ticket.Path));
     }
 
     [Fact]
@@ -913,6 +1008,170 @@ public sealed class ArchiveCleanupTests : IDisposable {
         store.Sweep(default);
         Assert.Equal("deleted", store.Apply(ticket.Id, "status").State);
         Assert.Equal("untouched", File.ReadAllText(Path.Combine(outside, "keep")));
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, FileShare share,
+        IntPtr security, uint creation, uint flags, IntPtr template);
+
+    [Fact]
+    public async Task WindowsCleanupWaitsForTransientAncestorContentionWithoutRelaxingIdentityChecks() {
+        if (!OperatingSystem.IsWindows()) return;
+        var settings = ScratchSettings();
+        var ticket = new ScratchCleanupStore(settings).Allocate(new ScratchOwner("codex", Guid.NewGuid()));
+        var tree = new OwnedDirectoryRemoval.TemporaryTree(50);
+        void Visit(CancellationToken token) => OwnedDirectoryRemoval.Apply(ticket.Path, ticket.Id,
+            ".ix-ledger-scratch", false, token, temporary: tree);
+        Visit(default);
+        tree.Seal();
+        var late = Directory.CreateDirectory(Path.Combine(ticket.Path, "late", ".git"));
+        // FILE_LIST_DIRECTORY, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS
+        using var locked = CreateFileW(settings.WorkspaceRoot, 1, FileShare.None, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        Assert.False(locked.IsInvalid);
+        var busy = Assert.Throws<IOException>(() => Visit(default));
+        Assert.Equal(32, Assert.IsType<System.ComponentModel.Win32Exception>(busy.InnerException).NativeErrorCode);
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        Assert.Throws<OperationCanceledException>(() => Visit(stop.Token));
+        var release = Task.Run(async () => {
+            await Task.Delay(75);
+            locked.Dispose();
+        });
+        Assert.Throws<InvalidDataException>(() => Visit(default));
+        await release;
+        Assert.True(Directory.Exists(late.FullName));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AutomaticRemovalRejectsEntriesOutsideTheSealedScan(bool checkout) {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate(new ScratchOwner("codex", Guid.NewGuid()));
+        var tree = new OwnedDirectoryRemoval.TemporaryTree(50);
+        var output = Path.Combine(ticket.Path, "out");
+        File.WriteAllText(output, "old");
+        var written = File.GetLastWriteTimeUtc(output);
+        var modified = Directory.GetLastWriteTimeUtc(ticket.Path);
+        void Visit() => OwnedDirectoryRemoval.Apply(ticket.Path, ticket.Id, ".ix-ledger-scratch", false, default, temporary: tree);
+        Visit();
+        tree.Seal();
+        if (checkout) Directory.CreateDirectory(Path.Combine(ticket.Path, "late", ".git"));
+        else {
+            File.Move(output, Path.Combine(_root, "original"));
+            File.WriteAllText(output, "new");
+            File.SetLastWriteTimeUtc(output, written);
+        }
+        // Even a filesystem with a coarse directory timestamp must reject the new binding.
+        Directory.SetLastWriteTimeUtc(ticket.Path, modified);
+        Assert.Throws<InvalidDataException>(Visit);
+        if (checkout) Assert.True(Directory.Exists(Path.Combine(ticket.Path, "late", ".git")));
+        else Assert.Equal("new", File.ReadAllText(output));
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int OpenDirectory([System.Runtime.InteropServices.MarshalAs(
+        System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [Fact]
+    public void UnixRemovalRequiresProofForTheHeldDirectory() {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) return;
+        var path = CreateDirectory("claim");
+        var moved = path + "-moved";
+        var fd = OpenDirectory(path, 0);
+        Assert.True(fd >= 0);
+        using var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)fd, ownsHandle: true);
+        var error = Assert.Throws<InvalidDataException>(() => OwnedDirectoryRemoval.RemoveVerifiedUnixDirectory(handle, () => {
+            Directory.Move(path, moved);
+            Directory.CreateDirectory(path);
+            Directory.Delete(path);
+        }));
+        Assert.Equal("temporary-removal-unconfirmed", error.Message);
+        Assert.True(Directory.Exists(moved));
+        OwnedDirectoryRemoval.RemoveVerifiedUnixDirectory(handle, () => Directory.Delete(moved));
+        Assert.False(Directory.Exists(moved));
+    }
+
+    [Fact]
+    public void InterruptedFinalClaimNeverCountsAsDeleted() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var ticket = store.Allocate(owner);
+        Assert.Equal("temporary", store.ReleaseTemporary(ticket.Id, owner).State);
+        Directory.Move(ticket.Path, ticket.Path + ".finalizing");
+        store.Sweep(default);
+        Assert.Equal("final-claim-present", store.Apply(ticket.Id, "status", owner).Reason);
+        Assert.Contains(store.Audit(default).Locations, l => l.Disposition == "final-claim-present");
+        Assert.True(Directory.Exists(ticket.Path + ".finalizing"));
+    }
+
+    [Fact]
+    public void AutomaticFinalizationRequiresTheSameRootEvenWithACopiedMarker() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate(new ScratchOwner("codex", Guid.NewGuid()));
+        var tree = new OwnedDirectoryRemoval.TemporaryTree(50);
+        const string marker = ".ix-ledger-scratch";
+        void Visit(bool finalize) => OwnedDirectoryRemoval.Apply(ticket.Path, ticket.Id, marker, finalize, default, temporary: tree);
+        Visit(false);
+        tree.Seal();
+        Visit(false);
+        var original = Path.Combine(_root, "original-root");
+        Directory.Move(ticket.Path, original);
+        Directory.CreateDirectory(ticket.Path);
+        File.Copy(Path.Combine(original, marker), Path.Combine(ticket.Path, marker));
+        Assert.Throws<InvalidDataException>(() => Visit(true));
+        Assert.True(File.Exists(Path.Combine(ticket.Path, marker)));
+    }
+
+    [Fact]
+    public void TemporaryReleaseReportsTheTicketWhenTheLockStaysBusy() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var job = store.Allocate(owner);
+        using var output = new StringWriter();
+        var path = Path.Combine(settings.StateDirectory, "scratch-cleanup", job.Id.ToString("N") + ".json.lock");
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            ScratchCleanupCommand.ReportRelease(store, job.Id, owner, output);
+        Assert.Contains("release unconfirmed", output.ToString());
+        Assert.Contains(job.Id.ToString("D"), output.ToString());
+        Assert.Equal("allocated", store.Apply(job.Id, "status", owner).State);
+        Assert.Equal("temporary", store.ReleaseTemporary(job.Id, owner).State);
+    }
+
+    [Fact]
+    public void ScopedStorageQueuesOnlyOwnedTemporaryOutputAndAuditsPhysicalResidue() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var first = store.Allocate(owner);
+        Directory.CreateDirectory(Path.Combine(first.Path, "build-temp"));
+        File.WriteAllText(Path.Combine(first.Path, "build-temp", "temp"), "generated");
+        Assert.Throws<InvalidDataException>(() => store.ReleaseTemporary(first.Id, owner with { SessionId = Guid.NewGuid() }));
+        Assert.Equal("temporary", store.ReleaseTemporary(first.Id, owner).State);
+        var late = store.Allocate(owner);
+        store.ReleaseTemporary(late.Id, owner);
+        Directory.CreateDirectory(Path.Combine(late.Path, "changed", ".git"));
+        var kept = store.Allocate(owner);
+        Directory.CreateDirectory(Path.Combine(kept.Path, "checkout", ".git"));
+        Assert.Equal("git-checkout-present", store.ReleaseTemporary(kept.Id, owner).Reason);
+        store.Sweep(default);
+        Assert.False(Directory.Exists(first.Path));
+        Assert.Equal("held", store.Apply(late.Id, "status", owner).State);
+        Assert.True(Directory.Exists(Path.Combine(late.Path, "changed", ".git")));
+        Directory.CreateDirectory(first.Path);
+        Directory.CreateDirectory(Path.Combine(first.Path, "tmp"));
+        var path = Directory.CreateDirectory(Path.Combine(settings.WorkspaceRoot, AgentService.WorkspaceName("fixture", 1))).FullName;
+        File.WriteAllText(Path.Combine(path, AgentService.WorkspaceMarker), """{"requestId":"fixture","generation":1,"grantId":"g"}""");
+        new RunRecord { Workspace = path, RequestId = "fixture", Generation = 1, GrantId = "g", Phase = "done" }
+            .Save(settings.StateDirectory);
+        Directory.CreateDirectory(Path.Combine(path, "project", ".git"));
+        var audit = store.Audit(default);
+        Assert.Contains(audit.Locations, l => l.Disposition == "deleted-but-present");
+        Assert.Contains(audit.Locations, l => l.Disposition == "verify-publication" && l.Request == "fixture");
+        Assert.Contains(audit.Locations, l => l.Disposition == "held");
+        Assert.True(Directory.Exists(kept.Path));
+        Assert.True(Directory.Exists(first.Path));
     }
 
     private AgentSettings ScratchSettings() => new() {
@@ -1147,10 +1406,14 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     public void Dispose() {
-        var objects = Path.Combine(_root, "git-primary", ".git", "objects");
-        if (OperatingSystem.IsWindows() && Directory.Exists(objects))
-            foreach (var file in Directory.EnumerateFiles(objects, "*", SearchOption.AllDirectories))
-                File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+        if (OperatingSystem.IsWindows()) {
+            foreach (var repo in new[] { "git-primary", "assessment", Path.Combine("assessment", "nested") }) {
+                var objects = Path.Combine(_root, repo, ".git", "objects");
+                if (!Directory.Exists(objects)) continue;
+                foreach (var file in Directory.EnumerateFiles(objects, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+            }
+        }
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 }

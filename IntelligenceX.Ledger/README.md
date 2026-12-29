@@ -298,6 +298,11 @@ results and questions use `queue --resume --remote` with that same server.
 
 Run `IntelligenceX.Ledger agent-check --config <agent.json>` before restarting the agent.
 Look for `codex.available` and `codex.transport` (`shared-socket` or `private-stdio`).
+The `sharedRoute` field distinguishes required and discovered connections from a missing
+or unreachable listener. `desktopVisibility` reports whether a live check is possible.
+For acceptance, keep Desktop open on the same server, start an isolated helper and
+verify it appears without a restart. Ask and answer a question during a long run.
+Schedule a wake while busy, then check that one turn receives it once the helper is idle.
 For a required socket the check also verifies the CLI queue options and, when there is a
 thread to inspect, reads its queue. It leaves `queueWrite` unverified because adding test
 input would change a real conversation. Verify a queued follow-up on a test thread before

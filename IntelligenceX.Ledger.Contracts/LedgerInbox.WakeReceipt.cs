@@ -133,7 +133,10 @@ public static partial class LedgerInbox {
     private static async Task<List<Attachment>> ObserveBatchesAsync(string session, string path,
         List<Attachment> pending, CancellationToken token) {
         if (pending.Count == 0) return pending;
-        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        FileStream stream;
+        try { stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+        catch (FileNotFoundException) { return pending; } // Stop can precede transcript creation.
+        await using var file = stream;
         var size = file.Length;
         var windows = pending.GroupBy(item => item.Offset)
             .Select(batch => TranscriptWindow.ForCheckpoint(batch.Key, size, batch.ToArray())).ToArray();

@@ -38,6 +38,49 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         return status switch { null => "checkout-status-unavailable", "" => null, _ => "checkout-has-local-changes" };
     }
 
+    internal async Task<string?> ContentHoldAsync(CancellationToken token) {
+        var status = await ReporterWorkspaceCache.GitAsync(Root,
+            ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"],
+            token, GitTimeout).ConfigureAwait(false);
+        if (status is null) return "held:checkout-status-unavailable";
+        if (status.Length > 0) return "held:checkout-has-local-or-ignored-files";
+        var index = await ReporterWorkspaceCache.GitAsync(Root,
+            ["ls-files", "-v", "-z", "--cached"], token, GitTimeout).ConfigureAwait(false);
+        if (index is null) return "held:git-index-unavailable";
+        if (index.Split('\0', StringSplitOptions.RemoveEmptyEntries).Any(entry => entry[0] == 'S' || char.IsAsciiLetterLower(entry[0])))
+            return "held:checkout-has-hidden-index-paths";
+        // The parent status cannot account for ignored content or hidden index entries inside a gitlink.
+        var modes = await ReporterWorkspaceCache.GitAsync(Root,
+            ["ls-files", "--format=%(objectmode)", "--cached"], token, GitTimeout).ConfigureAwait(false);
+        if (modes is null) return "held:git-index-unavailable";
+        if (modes.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains("160000"))
+            return "held:submodule-content-unconfirmed";
+        return null;
+    }
+
+    /// <summary>Operator-selected trusted checkout only. A published head still requires ownership and retention review.</summary>
+    internal async Task<string> AssessAsync(CancellationToken token) {
+        if (await ContentHoldAsync(token).ConfigureAwait(false) is { } content) return content;
+        if (!Linked) {
+            var refs = await ReporterWorkspaceCache.GitAsync(Root,
+                ["for-each-ref", "--format=%(refname)"], token, GitTimeout);
+            var locations = await ReporterWorkspaceCache.GitAsync(Root, ["worktree", "list", "--porcelain", "-z"], token, GitTimeout);
+            if (refs == null || locations == null) return "held:checkout-refs-unavailable";
+            if (locations.Split('\0').Count(s => s.StartsWith("worktree ", StringComparison.Ordinal)) != 1)
+                return "held:other-worktrees";
+            if (refs.Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(r =>
+                !r.StartsWith("refs/heads/", StringComparison.Ordinal) && !r.StartsWith("refs/remotes/origin/", StringComparison.Ordinal)))
+                return "held:local-refs";
+            var others = await ReporterWorkspaceCache.OriginalHistoryAsync(Root,
+                ["for-each-ref", "--no-merged=HEAD", "--format=%(refname)", "refs/heads"], token, GitTimeout);
+            if (others is not "") return "held:other-branch-unconfirmed";
+        }
+        if (await HoldAsync(new(token, () => { }, () => { })).ConfigureAwait(false) is { } hold) return "held:" + hold;
+        if (await CaptureAsync(Root, token).ConfigureAwait(false) != this || await ContentHoldAsync(token).ConfigureAwait(false) != null)
+            return "held:checkout-changed";
+        return "published-head-review-ownership";
+    }
+
     internal Guid SealDeletionIdentity() {
         if (!Linked || ArchiveCleanupStore.PathState(GitDirectory) != "directory-present")
             throw new InvalidDataException("The worktree registration is unavailable.");
@@ -135,16 +178,7 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         if (await CommonDirectoryAsync(Root, token).ConfigureAwait(false) is not { } commonDirectory)
             return "held:git-registration-unconfirmed";
 
-        var status = await ReporterWorkspaceCache.GitAsync(Root,
-            ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"],
-            token, GitTimeout).ConfigureAwait(false);
-        if (status is null) return "held:checkout-status-unavailable";
-        if (status.Length > 0) return "held:checkout-has-local-or-ignored-files";
-        var index = await ReporterWorkspaceCache.GitAsync(Root,
-            ["ls-files", "-v", "-z", "--cached"], token, GitTimeout).ConfigureAwait(false);
-        if (index is null) return "held:git-index-unavailable";
-        if (index.Split('\0', StringSplitOptions.RemoveEmptyEntries).Any(entry => entry[0] == 'S' || char.IsAsciiLetterLower(entry[0])))
-            return "held:checkout-has-hidden-index-paths";
+        if (await ContentHoldAsync(token).ConfigureAwait(false) is { } contentHold) return contentHold;
         attempt.ReportProgress();
         if (ReadDeletionIdentity() != identity || await CaptureAsync(Root, token).ConfigureAwait(false) != this)
             return "held:checkout-changed";
@@ -245,8 +279,17 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
     internal async Task<string?> HoldAsync(DeferredArchiveAttempt attempt) {
         var token = attempt.Token;
         if (await LocalChangesHoldAsync(token).ConfigureAwait(false) is { } hold) return hold;
+        // A linked worktree shares its graft file with the common repository. Git replacement
+        // suppression alone does not disable this older mechanism for changing commit ancestry.
+        var grafts = (await ReporterWorkspaceCache.GitAsync(Root, ["rev-parse", "--path-format=absolute",
+            "--git-path", "info/grafts"], token, GitTimeout).ConfigureAwait(false))?.TrimEnd('\r', '\n');
+        if (Environment.GetEnvironmentVariable("GIT_GRAFT_FILE") != null || string.IsNullOrEmpty(grafts) ||
+            ArchiveCleanupStore.PathState(grafts) != "absent") return "checkout-grafts-unconfirmed";
+        var replacements = await ReporterWorkspaceCache.GitAsync(Root,
+            ["for-each-ref", "--format=%(refname)", "refs/replace"], token, GitTimeout).ConfigureAwait(false);
+        if (replacements is not "") return "checkout-replacement-refs-unconfirmed";
         attempt.ReportProgress();
-        var tracked = await ReporterWorkspaceCache.GitAsync(Root,
+        var tracked = await ReporterWorkspaceCache.OriginalHistoryAsync(Root,
             ["for-each-ref", "--contains", Head, "--format=%(refname)", "refs/remotes/origin/"], token, GitTimeout).ConfigureAwait(false);
         const string prefix = "refs/remotes/origin/";
         var refs = (tracked ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -262,8 +305,8 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         foreach (var line in published.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
             var columns = line.Split('\t');
             if (columns.Length != 2 || !refs.Contains(columns[1], StringComparer.Ordinal) || !Commit(columns[0])) continue;
-            if (await ReporterWorkspaceCache.GitAsync(Root, ["merge-base", "--is-ancestor", Head, columns[0]], token, GitTimeout).ConfigureAwait(false) is not null)
-                return null;
+            if (await ReporterWorkspaceCache.OriginalHistoryAsync(Root, ["merge-base", "--is-ancestor", Head, columns[0]], token, GitTimeout).ConfigureAwait(false) is not null)
+                return ArchiveCleanupStore.PathState(grafts) == "absent" ? null : "checkout-grafts-unconfirmed";
             // Each candidate is checked once and the ref list is bounded.
             attempt.ReportProgress();
         }
