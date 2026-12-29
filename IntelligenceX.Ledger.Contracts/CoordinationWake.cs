@@ -44,7 +44,7 @@ public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string St
 
 /// <summary>Whether this host still has Ledger work for an exact Codex chat.</summary>
 public sealed record CodexArchiveGuard([property: System.Text.Json.Serialization.JsonRequired] bool Pending) {
-    /// <summary>Only present when every pending item is a terminal result with an uncertain send.
+    /// <summary>Only present when every pending item is an uncertain result or informational notice from finished work.
     /// This does not authorize archiving, consuming a result or resending it.</summary>
     public DateTimeOffset? UncertainResultsThroughUtc { get; init; }
 

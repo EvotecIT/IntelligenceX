@@ -47,7 +47,7 @@ public sealed partial class CoordinationEngine {
         }
         Require(AwaitingCodexQuestionPickup(question), "delivery-needs-reconciliation");
         var pickup = new CoordinationQuestionPickup(command.TurnId is null ? "queued" : "turn-observed", observedAt, command.TurnId);
-        // Archive checks read the durable notice without joining the transient pickup projection.
+        // Persist observed turns in the durable notice for readers that omit the pickup projection.
         if (question.Kind == "notice" && command.TurnId is { } turn)
             question = question with { Delivery = question.Delivery! with { Stage = "submitted", EvidenceRef = CodexQuestionTurnPrefix + turn } };
         question = WithPickup(question, pickup);

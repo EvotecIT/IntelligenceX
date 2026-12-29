@@ -289,7 +289,8 @@ public sealed partial class CoordinationEngine {
             w.MatchesSession(session) && ClaudeWakeAwaitingObservation(w)).Select(WakeDeliveryView), newestFirst: true);
     }
 
-    internal static CodexArchiveGuard CodexArchiveGuardFor(CoordinationState state, CoordinationPrincipal caller, Guid threadId) {
+    internal static CodexArchiveGuard CodexArchiveGuardFor(CoordinationState state, CoordinationPrincipal caller, Guid threadId,
+        ILookup<string, CoordinationChange>? noticeHistory = null) {
         Require(caller is { Role: "host", MachineId.Length: > 0 } && threadId != Guid.Empty, "wakes-role-denied");
         bool Target(string machine, string provider, string session) => machine == caller.MachineId && provider == "codex" &&
             Guid.TryParse(session, out var exact) && exact == threadId;
@@ -312,9 +313,6 @@ public sealed partial class CoordinationEngine {
                 entry.Request.NotifyOwnerOnBaseChange && entry.Pending?.Any(notice => notice.Events.Contains("base-changed") &&
                     notice.BaseOwner is { SessionId: not null } owner && Target(owner.Machine, owner.Provider, owner.SessionId)) == true) ||
             state.Work.Values.Any(work => !Terminal.Contains(work.State) && ReturnTo(work.Request.ReturnTo)) ||
-            state.Questions.Values.Any(question => question.Kind == "notice" && question.Pickup?.TurnId is null &&
-                state.Work.TryGetValue(question.RequestId, out var work) && ReturnTo(work.Request.ReturnTo) &&
-                (question.Delivery?.Stage != "submitted" || work.Request.ReturnTo?.Provider == "codex" && AwaitingCodexQuestionPickup(question))) ||
             state.Bindings.Values.Any(binding => Target(binding.MachineId, binding.Provider, binding.SessionId) &&
                 state.Work.TryGetValue(binding.RequestId, out var work) && Occupied.Contains(work.State)) ||
             state.Work.Values.Any(work => Occupied.Contains(work.State) && work.Assignee is { } workerId &&
@@ -322,6 +320,30 @@ public sealed partial class CoordinationEngine {
                 Target(worker.MachineId, worker.Provider, session));
         if (otherInput) return new(true) { LedgerTurns = ledgerTurns };
         DateTimeOffset? latest = null;
+        // Legacy journal rows lack a notice number. Match newest first and never reuse a receipt.
+        var evidence = noticeHistory?.ToDictionary(group => group.Key, group => (
+            Through: group.Max(c => c.AtUtc),
+            Sends: group.Where(c => c.Stage == "question-uncertain")
+                .GroupBy(c => (c.Generation, c.Principal, c.EvidenceRef))
+                .ToDictionary(g => g.Key, g => new Queue<DateTimeOffset>(g.Select(c => c.AtUtc).OrderDescending()))));
+        foreach (var question in state.Questions.Values.Where(q => q.Kind == "notice" && q.Pickup?.TurnId == null)
+                     .OrderByDescending(q => q.AskedAtUtc)) {
+            if (!state.Work.TryGetValue(question.RequestId, out var work) || !ReturnTo(work.Request.ReturnTo) ||
+                question.Delivery?.Stage == "submitted" && !AwaitingCodexQuestionPickup(question)) continue;
+            // A notice is informational. It may have been sent while the task was still queued (generation zero).
+            // Preserve Pending for ordinary archive and require journal proof even if the client supplied a send time.
+            if (!Terminal.Contains(work.State) || question.Generation < 0 || question.Generation > work.Generation ||
+                question.AskedAtUtc == default || question.Pickup != null ||
+                question.Delivery is not { Stage: "uncertain", AttemptId.Length: > 0, Host.Length: > 0, EvidenceRef.Length: > 0 } delivery ||
+                evidence == null || !evidence.TryGetValue(question.RequestId, out var receipts) ||
+                !receipts.Sends.TryGetValue((question.Generation, delivery.Host, delivery.EvidenceRef), out var sends) ||
+                !sends.TryDequeue(out var sentAt) || sentAt < question.AskedAtUtc)
+                return new(true) { LedgerTurns = ledgerTurns };
+            // Use the latest possible instant for this request, including ambiguous extra receipts.
+            var through = receipts.Through;
+            if (delivery.AtUtc > through) through = delivery.AtUtc.Value;
+            if (latest is null || through > latest) latest = through;
+        }
         foreach (var result in state.ResultOutbox.Values) {
             if (result.ConsumedAtUtc is not null || !ReturnTo(result.ReturnTo)) continue;
             state.Work.TryGetValue(result.RequestId, out var owner);

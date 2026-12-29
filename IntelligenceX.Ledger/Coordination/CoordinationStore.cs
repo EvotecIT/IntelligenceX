@@ -469,7 +469,13 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     internal async Task<CodexArchiveGuard> CodexArchiveGuardAsync(CoordinationPrincipal caller, Guid threadId, CancellationToken token) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         await using var db = await _database.OpenSessionAsync(path, token);
-        // A single SQLite statement sees all four projections at the same committed revision.
+        // The separate pickup table can change independently of the legacy JSON projections.
+        return await db.RunInTransactionAsync(SQLiteTransactionMode.Deferred,
+            (tx, ct) => ReadArchiveGuardAsync(tx, caller, threadId, ct), token);
+    }
+
+    private static async Task<CodexArchiveGuard> ReadArchiveGuardAsync(SQLiteAsyncSession db, CoordinationPrincipal caller,
+        Guid threadId, CancellationToken token) {
         var projections = await db.QueryAsListAsync("""
             SELECT json,
                 COALESCE((SELECT json FROM coordination_thread_messages WHERE id=1), '{}'),
@@ -485,7 +491,21 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         state.PrWatches = JsonSerializer.Deserialize<Dictionary<string, PrWatchEntry>>(snapshot.Watches, Json)
             ?? throw new InvalidDataException("PR watch projection is unavailable.");
         state.DiscussionProjection = new(() => ReadDiscussions(snapshot.Discussions));
-        return CoordinationEngine.CodexArchiveGuardFor(state, caller, threadId);
+        // The journal is append-only. Bound the evidence to the same committed projection read above.
+        var requests = state.Questions.Values.Where(q => q.Kind == "notice" && q.Pickup?.TurnId == null &&
+            q.Delivery?.Stage == "uncertain" && state.Work.TryGetValue(q.RequestId, out var work) &&
+            work.Request.ReturnTo is { Provider: "codex" } recipient && recipient.MachineId == caller.MachineId &&
+            Guid.TryParse(recipient.SessionId, out var session) && session == threadId)
+            .Select(q => q.RequestId).Distinct(StringComparer.Ordinal).ToArray();
+        if (requests.Length == 0) return CoordinationEngine.CodexArchiveGuardFor(state, caller, threadId);
+        await LoadQuestionPickupsAsync(db, state, token, requests);
+        var receipts = await db.QueryAsListAsync("""
+            SELECT json FROM coordination_changes
+            WHERE request IN (SELECT value FROM json_each(@requests)) AND stage='question-uncertain' AND sequence<=@sequence
+            """, row => JsonSerializer.Deserialize<CoordinationChange>(row.GetString(0), Json)!,
+            new Dictionary<string, object?> { ["requests"] = JsonSerializer.Serialize(requests, Json), ["sequence"] = state.Sequence },
+            cancellationToken: token);
+        return CoordinationEngine.CodexArchiveGuardFor(state, caller, threadId, receipts.ToLookup(c => c.RequestId));
     }
 
     private async Task<CoordinationState> ReadStateAsync(SQLiteAsyncSession db, CancellationToken token) =>
