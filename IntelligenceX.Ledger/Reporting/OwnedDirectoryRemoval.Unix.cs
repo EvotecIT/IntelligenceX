@@ -50,6 +50,10 @@ internal static partial class OwnedDirectoryRemoval {
                 if (temporary != null) {
                     temporary.VerifyRoot(directory);
                     if (identity < 0) throw new InvalidDataException("scratch-identity-changed");
+                    // Rebind the root as well. A new empty .retiring directory is outside this claim.
+                    name = ClaimUnix(parent, name, expected.ToString("N") + ".finalizing");
+                    using var rebound = UnixHandle(OpenAt(Descriptor(parent), name, DirectoryFlags));
+                    temporary.VerifyRoot(rebound);
                     var claimed = ClaimUnix(directory, marker);
                     using var held = UnixHandle(OpenAt(Descriptor(directory), claimed, NoFollow | (Darwin ? 0x1000004 : 0x80800)));
                     using var stream = new FileStream(held, FileAccess.Read);
@@ -146,8 +150,8 @@ internal static partial class OwnedDirectoryRemoval {
     private static IOException UnixError() => new("Unable to hold or remove the exact cleanup entry.",
         new Win32Exception(Marshal.GetLastPInvokeError()));
 
-    private static string ClaimUnix(SafeFileHandle parent, string name) {
-        var target = ".ix-retiring-" + Guid.NewGuid().ToString("N");
+    private static string ClaimUnix(SafeFileHandle parent, string name, string? target = null) {
+        target ??= ".ix-retiring-" + Guid.NewGuid().ToString("N");
         var fd = Descriptor(parent);
         try {
             // RENAME_EXCL on Darwin and RENAME_NOREPLACE on Linux.

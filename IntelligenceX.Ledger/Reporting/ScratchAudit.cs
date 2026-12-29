@@ -56,7 +56,7 @@ internal sealed partial class ScratchCleanupStore {
     private CleanupLocation AuditScratch(DirectoryInfo directory) {
         var name = directory.Name;
         var suffix = Path.GetExtension(name);
-        if (suffix is not ("" or ".retiring" or ".allocating") ||
+        if (suffix is not ("" or ".retiring" or ".allocating" or ".finalizing") ||
             !Guid.TryParseExact(Path.GetFileNameWithoutExtension(name), "N", out var id))
             return new(name, "scratch", "untracked-directory");
         CheckDirectory(directory.FullName, background: true);
@@ -65,6 +65,7 @@ internal sealed partial class ScratchCleanupStore {
         // A late process can recreate a temp path after the original marker was removed.
         // The name links it to historical evidence, never to the old ticket's delete authorization.
         if (ticket.State == "deleted") return new(name, "scratch", "deleted-but-present");
+        if (suffix == ".finalizing") return new(name, "scratch", "final-claim-present");
         VerifyMarker(directory.FullName, id, background: true);
         var disposition = suffix == ".retiring" && ticket.State is not ("temporary-claim" or "claiming" or "deleting" or "held-claimed" or "finalizing" or "held-finalizing") ||
             suffix == ".allocating" && ticket.State != "allocating" ? "unexpected-staging" : ticket.State;

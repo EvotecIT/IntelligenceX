@@ -560,8 +560,10 @@ for that program. Use a normal scratch ticket for background processes, persiste
 servers, checkouts, or output another task still needs.
 
 The command writes the ticket ID and state to stderr. After exit, even on a failed
-build, the agent can retire temporary files. It checks paths, sizes and modification
-times again before and after claiming the directory. A checkout, link, failed scan or
+build, the agent can retire temporary files. It checks file identities, paths, sizes and modification
+times before and after claiming the directory. On Unix it claims entries under fresh
+names before removal. An interrupted final claim can leave a `.finalizing` directory
+for inspection. Check it before retrying and keep any unverified content. A checkout, link, failed scan or
 change leaves a hold. Verify the ticket with `cleanup status --id <uuid>` after the sweep.
 Inspect a hold and confirm all consumers have finished before requesting explicit deletion.
 A normal delete authorizes disposal of the entire ticket.

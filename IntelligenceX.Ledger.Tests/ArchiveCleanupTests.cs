@@ -945,6 +945,19 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
+    public void InterruptedFinalClaimNeverCountsAsDeleted() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var ticket = store.Allocate(owner);
+        Assert.Equal("temporary", store.ReleaseTemporary(ticket.Id, owner).State);
+        Directory.Move(ticket.Path, ticket.Path + ".finalizing");
+        store.Sweep(default);
+        Assert.Equal("final-claim-present", store.Apply(ticket.Id, "status", owner).Reason);
+        Assert.Contains(store.Audit(default).Locations, l => l.Disposition == "final-claim-present");
+        Assert.True(Directory.Exists(ticket.Path + ".finalizing"));
+    }
+
+    [Fact]
     public void AutomaticFinalizationRequiresTheSameRootEvenWithACopiedMarker() {
         var store = new ScratchCleanupStore(ScratchSettings());
         var ticket = store.Allocate(new ScratchOwner("codex", Guid.NewGuid()));

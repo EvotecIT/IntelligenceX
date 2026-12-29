@@ -152,6 +152,13 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         var id = job.Id;
         var target = Target(id);
         var retiring = Retiring(id);
+        // A crash between the exclusive Unix root claim and rmdir needs inspection. Never resume
+        // unrestricted cleanup or report a missing .retiring path as success in that case.
+        var finalClaim = target + ".finalizing";
+        if (ArchiveCleanupStore.PathState(finalClaim) != "absent") {
+            Save(View(id, "held-claimed", "Inspect the .finalizing directory before retrying.", "final-claim-present"));
+            return;
+        }
         var pathState = ArchiveCleanupStore.PathState(target);
         var retiringState = ArchiveCleanupStore.PathState(retiring);
         var finalizing = job.State == "finalizing";
@@ -198,7 +205,8 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
             }
             if (finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present")
                 OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: true, token);
-            if (ArchiveCleanupStore.PathState(target) != "absent" || ArchiveCleanupStore.PathState(retiring) != "absent")
+            if (ArchiveCleanupStore.PathState(target) != "absent" || ArchiveCleanupStore.PathState(retiring) != "absent" ||
+                ArchiveCleanupStore.PathState(finalClaim) != "absent")
                 throw new InvalidDataException("removal-unconfirmed");
             Save(View(id, "deleted", "No further action."));
         } catch (InvalidDataException error) {
