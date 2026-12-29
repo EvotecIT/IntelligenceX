@@ -921,6 +921,38 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("untouched", File.ReadAllText(Path.Combine(outside, "keep")));
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, FileShare share,
+        IntPtr security, uint creation, uint flags, IntPtr template);
+
+    [Fact]
+    public async Task WindowsCleanupWaitsForTransientAncestorContentionWithoutRelaxingIdentityChecks() {
+        if (!OperatingSystem.IsWindows()) return;
+        var settings = ScratchSettings();
+        var ticket = new ScratchCleanupStore(settings).Allocate(new ScratchOwner("codex", Guid.NewGuid()));
+        var tree = new OwnedDirectoryRemoval.TemporaryTree(50);
+        void Visit(CancellationToken token) => OwnedDirectoryRemoval.Apply(ticket.Path, ticket.Id,
+            ".ix-ledger-scratch", false, token, temporary: tree);
+        Visit(default);
+        tree.Seal();
+        var late = Directory.CreateDirectory(Path.Combine(ticket.Path, "late", ".git"));
+        // FILE_LIST_DIRECTORY, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS
+        using var locked = CreateFileW(settings.WorkspaceRoot, 1, FileShare.None, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        Assert.False(locked.IsInvalid);
+        var busy = Assert.Throws<IOException>(() => Visit(default));
+        Assert.Equal(32, Assert.IsType<System.ComponentModel.Win32Exception>(busy.InnerException).NativeErrorCode);
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        Assert.Throws<OperationCanceledException>(() => Visit(stop.Token));
+        var release = Task.Run(async () => {
+            await Task.Delay(75);
+            locked.Dispose();
+        });
+        Assert.Throws<InvalidDataException>(() => Visit(default));
+        await release;
+        Assert.True(Directory.Exists(late.FullName));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

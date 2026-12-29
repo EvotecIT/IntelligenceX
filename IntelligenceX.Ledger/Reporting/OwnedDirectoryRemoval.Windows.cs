@@ -15,6 +15,9 @@ internal static partial class OwnedDirectoryRemoval {
     private const uint OpenReparsePoint = 0x00200000;
     private const uint DontReparse = 0x1000;
     private const uint SynchronousIo = 0x20;
+    private const int SharingViolation = 32;
+    private const int MaximumAncestorRetries = 5;
+    private const int InitialRetryMilliseconds = 25;
     private const int InvalidFunction = 1;
     private const int NotSupported = 50;
     private const int InvalidParameter = 87;
@@ -32,9 +35,22 @@ internal static partial class OwnedDirectoryRemoval {
         var parents = new Stack<SafeFileHandle>();
         try {
             var parent = rootHandle;
+            var retries = 0;
             foreach (var segment in Path.GetRelativePath(root, Path.GetDirectoryName(path)!).Split(Path.DirectorySeparatorChar)) {
                 if (segment == ".") continue;
-                parent = OpenWindowsEntry(parent, segment, delete: false);
+                // An ancestor shared with other jobs can briefly be open for writing. Keep the same
+                // no-reparse and sharing rules. Spend one retry budget across the whole parent chain,
+                // before opening the target or touching any content.
+                while (true) {
+                    token.ThrowIfCancellationRequested();
+                    try {
+                        parent = OpenWindowsEntry(parent, segment, delete: false);
+                        break;
+                    } catch (IOException error) when (error.InnerException is Win32Exception { NativeErrorCode: SharingViolation } &&
+                        retries < MaximumAncestorRetries) {
+                        if (token.WaitHandle.WaitOne(InitialRetryMilliseconds << retries++)) token.ThrowIfCancellationRequested();
+                    }
+                }
                 parents.Push(parent);
                 CheckWindowsEntry(parent, directory: true);
             }
