@@ -146,9 +146,10 @@ internal sealed partial class AgentService {
             .AppendLine().AppendLine("Task:").AppendLine(r.TaskBrief ?? "(no task text)").AppendLine()
             .Append("The work is in the ").Append(r.Checkpoint.Project).Append(" repository (").Append(Where(r.Checkpoint)).AppendLine(").");
         if (WatchedReviewSource.BaseCommit(r) is null)
-            prompt.Append("Your working directory ").Append(workspace).AppendLine(" holds only the Ledger's marker file. To work on the code, " +
-                "clone the repository into a subfolder of it and check out that branch or commit. Anything you leave there is kept for " +
-                "review, so remove clones and scratch you don't need.");
+            prompt.Append("Your working directory ").Append(workspace).AppendLine(" is temporary. For a question or visual check, " +
+                "use the supplied evidence first. Only create a checkout when source is required. Fetch the requested revision into " +
+                "a dedicated subfolder, limiting history to what the task needs. Keep build outputs and temporary files in owned Ledger scratch. " +
+                "For a foreground-only build whose children all finish before exit, use Ledger cleanup run --foreground to retire its temporary files.");
         else if (watchedSource is not null)
             prompt.Append("The verified read-only Git source is ").AppendLine(watchedSource.Directory)
                 .Append("Use git -C with this bare repository and diff ").Append(watchedSource.MergeBase).Append(' ').Append(r.Checkpoint.Commit)
@@ -215,6 +216,7 @@ internal sealed partial class AgentService {
                 .AppendLine("Set review.verdict to \"approve\" only if nothing should block the merge; otherwise \"needs-attention\" with " +
                     "concrete findings. text is a one-paragraph summary for the requester. For a question, fill review with " +
                     "\"needs-attention\" and empty lists; it is ignored.");
+        prompt.AppendLine().AppendLine(Closeout);
         return prompt.AppendLine().AppendLine("Finish with the JSON final answer the output schema asks for:")
             .AppendLine("- outcome \"result\": text is your answer for the requester (keep it under about 6000 characters).")
             .AppendLine("- outcome \"question\": text is one clear question only the requester can answer. The answer arrives in this conversation and you continue.")
@@ -375,8 +377,13 @@ internal sealed partial class AgentService {
           " minutes. Continue with your best judgement and say in your final answer what you assumed. Finish with the same JSON final answer."
         : "The requester answered your question:\n\n" + question.Answer + "\n\nContinue the task and finish with the same JSON final answer.";
 
+    private const string Closeout = "Before a final result, close your writers, remove only disposable checkouts you created " +
+        "after verifying no unpublished changes, commits, stashes, other worktrees or remaining users. Queue your own finished " +
+        "scratch tickets for deletion and verify removal. Preserve requested outputs, uncertain work and anything still needed. " +
+        "Report retained items and reasons privately to the requester. Keep the workspace root and marker intact.";
+
     private const string ResumePrompt = "Your previous turn ended before you gave a final answer. Continue the task from where you were " +
-        "and finish with the JSON final answer the output schema asks for.";
+        "and finish with the JSON final answer the output schema asks for. " + Closeout;
 
     internal static (string Outcome, string Text) ParseAnswer(string? text) {
         if (string.IsNullOrWhiteSpace(text)) return ("none", "");

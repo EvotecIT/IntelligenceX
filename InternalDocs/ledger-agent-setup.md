@@ -550,6 +550,41 @@ included. A symlink or junction is removed without touching its target. A volume
 the ticket. Push or copy anything worth keeping first. Archive observation of previously registered scratch paths
 continues to report whether those paths remain.
 
+### Prevent abandoned builds and check what remains
+
+Run `IntelligenceX.Ledger cleanup run --foreground dotnet build -c Release` from a
+native session for a foreground build. The child inherits private temporary paths and
+build server reuse is disabled. Normal project outputs still go to their configured paths.
+The program must wait for **all** its children before it exits. The wrapper waits only
+for that program. Use a normal scratch ticket for background processes, persistent
+servers, checkouts, or output another task still needs.
+
+The command writes the ticket ID and state to stderr. After exit, even on a failed
+build, the agent can retire temporary files. It checks paths, sizes and modification
+times again before and after claiming the directory. A checkout, link, failed scan or
+change leaves a hold. Verify the ticket with `cleanup status --id <uuid>` after the sweep.
+Inspect a hold and confirm all consumers have finished before requesting explicit deletion.
+A normal delete authorizes disposal of the entire ticket.
+
+Run `IntelligenceX.Ledger cleanup audit` on the owning host for a bounded, local
+comparison of physical scratch and helper directories against tickets, markers and run
+records. It checks at most 4,096 entries per root and samples 64 top-level workspace
+entries. It never runs Git or follows links to classify checkouts. An incomplete scan
+returns exit code 1. Treat missing, incomplete, unverified and truncated observations as
+holds. A `deleted-but-present` path may have been recreated by a late writer after
+cleanup. Its previous ticket grants no authority over the new directory. Check for
+surviving consumers, including tools that inherit temporary environment settings.
+Keep paths and session details private.
+
+For a trusted checkout identified by the audit, run
+`IntelligenceX.Ledger cleanup assess --trusted-checkout <path>`. This runs Git, including
+a noninteractive check of origin. It checks tracked, untracked, ignored and hidden index
+entries, linked worktrees and local references. A published head still requires checking
+the task's acceptance, owner, other consumers, remaining refs and files outside the
+checkout. Use the existing worktree retirement or requester-approved workspace removal
+route only after checking the exact target again. Never remove the parent of a worktree
+as a substitute for unregistering it. Pending input and unpublished work stay protected.
+
 ### Manage scratch from Codex or Claude
 
 The coordination MCP server uses the local agent on the same machine. The read-only server

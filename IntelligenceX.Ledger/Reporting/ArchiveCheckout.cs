@@ -38,6 +38,42 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         return status switch { null => "checkout-status-unavailable", "" => null, _ => "checkout-has-local-changes" };
     }
 
+    internal async Task<string?> ContentHoldAsync(CancellationToken token) {
+        var status = await ReporterWorkspaceCache.GitAsync(Root,
+            ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"],
+            token, GitTimeout).ConfigureAwait(false);
+        if (status is null) return "held:checkout-status-unavailable";
+        if (status.Length > 0) return "held:checkout-has-local-or-ignored-files";
+        var index = await ReporterWorkspaceCache.GitAsync(Root,
+            ["ls-files", "-v", "-z", "--cached"], token, GitTimeout).ConfigureAwait(false);
+        if (index is null) return "held:git-index-unavailable";
+        if (index.Split('\0', StringSplitOptions.RemoveEmptyEntries).Any(entry => entry[0] == 'S' || char.IsAsciiLetterLower(entry[0])))
+            return "held:checkout-has-hidden-index-paths";
+        return null;
+    }
+
+    /// <summary>Operator-selected trusted checkout only. A published head still requires ownership and retention review.</summary>
+    internal async Task<string> AssessAsync(CancellationToken token) {
+        if (await ContentHoldAsync(token).ConfigureAwait(false) is { } content) return content;
+        if (!Linked) {
+            var refs = await ReporterWorkspaceCache.GitAsync(Root,
+                ["for-each-ref", "--format=%(refname)", "refs/stash", "refs/heads", "refs/notes", "refs/tags"], token, GitTimeout);
+            var locations = await ReporterWorkspaceCache.GitAsync(Root, ["worktree", "list", "--porcelain", "-z"], token, GitTimeout);
+            if (refs == null || locations == null) return "held:checkout-refs-unavailable";
+            if (locations.Split('\0').Count(s => s.StartsWith("worktree ", StringComparison.Ordinal)) != 1)
+                return "held:other-worktrees";
+            if (refs.Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(r => !r.StartsWith("refs/heads/", StringComparison.Ordinal)))
+                return "held:local-refs";
+            var others = await ReporterWorkspaceCache.GitAsync(Root,
+                ["for-each-ref", "--no-merged=HEAD", "--format=%(refname)", "refs/heads"], token, GitTimeout);
+            if (others is not "") return "held:other-branch-unconfirmed";
+        }
+        if (await HoldAsync(new(token, () => { }, () => { })).ConfigureAwait(false) is { } hold) return "held:" + hold;
+        if (await CaptureAsync(Root, token).ConfigureAwait(false) != this || await ContentHoldAsync(token).ConfigureAwait(false) != null)
+            return "held:checkout-changed";
+        return "published-head-review-ownership";
+    }
+
     internal Guid SealDeletionIdentity() {
         if (!Linked || ArchiveCleanupStore.PathState(GitDirectory) != "directory-present")
             throw new InvalidDataException("The worktree registration is unavailable.");
@@ -135,16 +171,7 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         if (await CommonDirectoryAsync(Root, token).ConfigureAwait(false) is not { } commonDirectory)
             return "held:git-registration-unconfirmed";
 
-        var status = await ReporterWorkspaceCache.GitAsync(Root,
-            ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"],
-            token, GitTimeout).ConfigureAwait(false);
-        if (status is null) return "held:checkout-status-unavailable";
-        if (status.Length > 0) return "held:checkout-has-local-or-ignored-files";
-        var index = await ReporterWorkspaceCache.GitAsync(Root,
-            ["ls-files", "-v", "-z", "--cached"], token, GitTimeout).ConfigureAwait(false);
-        if (index is null) return "held:git-index-unavailable";
-        if (index.Split('\0', StringSplitOptions.RemoveEmptyEntries).Any(entry => entry[0] == 'S' || char.IsAsciiLetterLower(entry[0])))
-            return "held:checkout-has-hidden-index-paths";
+        if (await ContentHoldAsync(token).ConfigureAwait(false) is { } contentHold) return contentHold;
         attempt.ReportProgress();
         if (ReadDeletionIdentity() != identity || await CaptureAsync(Root, token).ConfigureAwait(false) != this)
             return "held:checkout-changed";

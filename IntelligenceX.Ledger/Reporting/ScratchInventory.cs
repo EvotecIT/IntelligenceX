@@ -142,12 +142,41 @@ internal sealed partial class ScratchCleanupStore {
         } else if (state != "absent") incomplete++;
         var review = items.Where(t => t.Review).ToArray();
         return new(items.ToArray(), new(now, items.Count(t => t.State == "allocated"),
-            items.Count(t => t.State is "queued" or "claiming" or "deleting" or "finalizing"),
+            items.Count(t => t.State is "temporary" or "temporary-claim" or "queued" or "claiming" or "deleting" or "finalizing"),
             items.Count(t => t.State == "allocating" || t.State.StartsWith("held", StringComparison.Ordinal)), items.Count(t => t.State == "cancelled"),
             review.Length, review.Aggregate(0L, (total, t) => total + Math.Min(long.MaxValue - total, t.Bytes ?? 0)), incomplete));
     }
 
-    private static (long Bytes, DateTimeOffset Latest) Measure(ScratchTicket ticket, ref int remaining, CancellationToken token) {
+    internal ScratchCleanupReceipt ReleaseTemporary(Guid id, ScratchOwner owner) {
+        using var locked = Lock(id);
+        var job = Owned(Read(id), owner);
+        if (job.State != "allocated") return job;
+        try {
+            var stamp = TemporaryStamp(job, job.Path, CancellationToken.None);
+            return Save(job with { State = "temporary", TemporaryStamp = stamp, Next = "Check cleanup status after the next sweep." });
+        } catch (Exception error) when (Unreadable(error) || error is OverflowException) {
+            var reason = error is InvalidDataException ? error.Message : "measurement-unavailable";
+            return Save(job with { State = "held", Reason = reason, Next = Guidance(reason, "Inspect this ticket before cleanup.") });
+        }
+    }
+
+    private static string TemporaryStamp(ScratchCleanupReceipt job, string path, CancellationToken token) {
+        using var scan = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var readToken = scan.Token;
+        try {
+            return MacVolumeScan.Read<string?>(path, () => {
+                var budget = MaximumEntries;
+                var entries = new List<string>();
+                Measure(TicketView(job) with { Path = path }, ref budget, readToken, entries);
+                entries.Sort(StringComparer.Ordinal);
+                return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\0", entries))));
+            }, null, TimeSpan.FromSeconds(15)) ?? throw new InvalidDataException("temporary-scan-unavailable");
+        } catch (Exception e) when (Unreadable(e) && e is not InvalidDataException || e is OverflowException) {
+            throw new InvalidDataException("temporary-scan-unavailable", e);
+        } finally { scan.Cancel(); }
+    }
+
+    private static (long Bytes, DateTimeOffset Latest) Measure(ScratchTicket ticket, ref int remaining, CancellationToken token, List<string>? stamp = null) {
         CheckDirectory(ticket.Path, background: true);
         VerifyMarker(ticket.Path, ticket.Id, background: true);
         long bytes = 0;
@@ -163,6 +192,11 @@ internal sealed partial class ScratchCleanupStore {
                 token.ThrowIfCancellationRequested();
                 if (--remaining < 0) throw new InvalidDataException("measurement-limit");
                 if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("git-checkout-present");
+                if (stamp != null) {
+                    if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException("linked-content");
+                    var size = entry is FileInfo file ? file.Length : -1;
+                    stamp.Add($"{size}:{entry.LastWriteTimeUtc.Ticks}:{Path.GetRelativePath(ticket.Path, entry.FullName)}");
+                }
                 if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) {
                     if (!InternalLink(entry, ticket.Path, background: true)) throw new InvalidDataException("linked-content");
                     if (entry.LastWriteTimeUtc > last) last = entry.LastWriteTimeUtc;

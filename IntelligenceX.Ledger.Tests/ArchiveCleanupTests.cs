@@ -428,6 +428,8 @@ public sealed class ArchiveCleanupTests : IDisposable {
         await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
         brief = JsonSerializer.SerializeToElement(store.Brief(id), LedgerJson.Options);
         Assert.Equal("held:checkout-has-hidden-index-paths", brief.GetProperty("cleanup").GetString());
+        var assessment = await ArchiveCheckout.CaptureAsync(worktree, token);
+        Assert.Equal("held:checkout-has-hidden-index-paths", await assessment!.AssessAsync(token));
         Assert.Contains("# uncommitted", File.ReadAllText(tracked));
         Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--no-assume-unchanged", ".gitignore"], token, LedgerTestLimits.Hang));
         File.WriteAllBytes(tracked, originalTrackedBytes);
@@ -913,6 +915,40 @@ public sealed class ArchiveCleanupTests : IDisposable {
         store.Sweep(default);
         Assert.Equal("deleted", store.Apply(ticket.Id, "status").State);
         Assert.Equal("untouched", File.ReadAllText(Path.Combine(outside, "keep")));
+    }
+
+    [Fact]
+    public void ScopedStorageQueuesOnlyOwnedTemporaryOutputAndAuditsPhysicalResidue() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var first = store.Allocate(owner);
+        File.WriteAllText(Path.Combine(first.Path, "temp"), "generated");
+        Assert.Throws<InvalidDataException>(() => store.ReleaseTemporary(first.Id, owner with { SessionId = Guid.NewGuid() }));
+        Assert.Equal("temporary", store.ReleaseTemporary(first.Id, owner).State);
+        var late = store.Allocate(owner);
+        store.ReleaseTemporary(late.Id, owner);
+        Directory.CreateDirectory(Path.Combine(late.Path, "changed", ".git"));
+        var kept = store.Allocate(owner);
+        Directory.CreateDirectory(Path.Combine(kept.Path, "checkout", ".git"));
+        Assert.Equal("git-checkout-present", store.ReleaseTemporary(kept.Id, owner).Reason);
+        store.Sweep(default);
+        Assert.False(Directory.Exists(first.Path));
+        Assert.Equal("held", store.Apply(late.Id, "status", owner).State);
+        Assert.True(Directory.Exists(Path.Combine(late.Path, "changed", ".git")));
+        Directory.CreateDirectory(first.Path);
+        Directory.CreateDirectory(Path.Combine(first.Path, "tmp"));
+        var path = Directory.CreateDirectory(Path.Combine(settings.WorkspaceRoot, AgentService.WorkspaceName("fixture", 1))).FullName;
+        File.WriteAllText(Path.Combine(path, AgentService.WorkspaceMarker), """{"requestId":"fixture","generation":1,"grantId":"g"}""");
+        new RunRecord { Workspace = path, RequestId = "fixture", Generation = 1, GrantId = "g", Phase = "done" }
+            .Save(settings.StateDirectory);
+        Directory.CreateDirectory(Path.Combine(path, "project", ".git"));
+        var audit = store.Audit(default);
+        Assert.Contains(audit.Locations, l => l.Disposition == "deleted-but-present");
+        Assert.Contains(audit.Locations, l => l.Disposition == "verify-publication" && l.Request == "fixture");
+        Assert.Contains(audit.Locations, l => l.Disposition == "held");
+        Assert.True(Directory.Exists(kept.Path));
+        Assert.True(Directory.Exists(first.Path));
     }
 
     private AgentSettings ScratchSettings() => new() {
