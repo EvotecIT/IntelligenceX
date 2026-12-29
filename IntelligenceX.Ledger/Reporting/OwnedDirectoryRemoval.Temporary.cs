@@ -12,6 +12,11 @@ internal static partial class OwnedDirectoryRemoval {
         private readonly record struct Entry(long Identity, long Length, long Modified);
         private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
         private bool _removing;
+        private long _rootId;
+
+        internal void VerifyRoot(SafeFileHandle root) {
+            if (!_removing || _entries.Count != 0 || Read(root, true).Identity != _rootId) throw Changed();
+        }
         internal int Limit => limit;
 
         internal string Seal() {
@@ -20,6 +25,7 @@ internal static partial class OwnedDirectoryRemoval {
             foreach (var (path, entry) in _entries.OrderBy(e => e.Key, StringComparer.Ordinal))
                 hash.AppendData(Encoding.UTF8.GetBytes(FormattableString.Invariant(
                     $"{entry.Identity}:{entry.Length}:{entry.Modified}:{path}\0")));
+            _rootId = _entries[""].Identity;
             _removing = true;
             return Convert.ToHexString(hash.GetHashAndReset());
         }
@@ -51,18 +57,23 @@ internal static partial class OwnedDirectoryRemoval {
                         throw new InvalidDataException("git-checkout-present");
                     var key = Path.Combine(path, name);
                     using var child = Open(folder, name, _removing, out var directory);
+                    var observed = Read(child, directory);
                     if (directory) {
                         if (!OperatingSystem.IsWindows() && UnixMountIdentity(child) != mount)
                             throw new InvalidDataException("mounted-scratch-content");
                         Walk(child, key, depth + 1);
-                    } else Check(key, Read(child, false));
+                    } else Check(key, observed);
                     if (!_removing) continue;
                     if (OperatingSystem.IsWindows()) DeleteWindowsEntry(child);
                     else {
-                        // unlinkat works by name. Check the binding again while the expected inode is held.
-                        using var current = Open(folder, name, false, out var stillDirectory);
-                        if (stillDirectory != directory || Read(child, directory) != Read(current, directory)) throw Changed();
-                        Unlink(folder, name, directory ? AtRemoveDirectory : 0);
+                        // Claim a fresh name first. A writer recreating the original name keeps its entry.
+                        // Removing children changes a directory's timestamp. Only rmdir may remove it.
+                        var claimed = ClaimUnix(folder, name);
+                        using var current = Open(folder, claimed, false, out var stillDirectory);
+                        if (stillDirectory != directory) throw Changed();
+                        var actual = Read(current, directory);
+                        if (directory ? actual.Identity != observed.Identity : actual != observed) throw Changed();
+                        Unlink(folder, claimed, directory ? AtRemoveDirectory : 0);
                     }
                 }
                 if (!_removing && Read(folder, true) != before) throw Changed();

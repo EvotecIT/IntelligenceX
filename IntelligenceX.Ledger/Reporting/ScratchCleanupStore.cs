@@ -188,8 +188,13 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
                 var tree = CheckTemporary(retiring);
                 if (!automatic) Save(View(id, "deleting", "Ledger is removing the claimed scratch directory."));
                 OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: false, token, temporary: tree);
-                Save(View(id, "finalizing", "Ledger is removing the identity marker and the empty directory."));
-                finalizing = true;
+                if (tree != null) {
+                    // A restart must repeat the automatic checks or hold, never resume unrestricted finalization.
+                    OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: true, token, temporary: tree);
+                } else {
+                    Save(View(id, "finalizing", "Ledger is removing the identity marker and the empty directory."));
+                    finalizing = true;
+                }
             }
             if (finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present")
                 OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: true, token);

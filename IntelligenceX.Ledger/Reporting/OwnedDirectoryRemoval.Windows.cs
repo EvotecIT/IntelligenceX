@@ -52,6 +52,10 @@ internal static partial class OwnedDirectoryRemoval {
                 return;
             }
             var identityPresent = entries.Contains(marker, StringComparer.Ordinal);
+            if (finalizing && temporary != null) {
+                temporary.VerifyRoot(target);
+                if (!identityPresent) throw new InvalidDataException("scratch-identity-changed");
+            }
             if (identityPresent) {
                 using var identity = OpenWindowsEntry(target, marker, delete: finalizing);
                 CheckWindowsEntry(identity, directory: false);

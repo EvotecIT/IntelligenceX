@@ -47,7 +47,15 @@ internal static partial class OwnedDirectoryRemoval {
             if (finalizing) {
                 if (UnixEntries(directory).Any(entry => entry.Name != marker))
                     throw new InvalidDataException("final-cleanup-directory-not-empty");
-                if (identity >= 0) Unlink(directory, marker, 0);
+                if (temporary != null) {
+                    temporary.VerifyRoot(directory);
+                    if (identity < 0) throw new InvalidDataException("scratch-identity-changed");
+                    var claimed = ClaimUnix(directory, marker);
+                    using var held = UnixHandle(OpenAt(Descriptor(directory), claimed, NoFollow | (Darwin ? 0x1000004 : 0x80800)));
+                    using var stream = new FileStream(held, FileAccess.Read);
+                    VerifyMarker(stream, expected);
+                    Unlink(directory, claimed, 0);
+                } else if (identity >= 0) Unlink(directory, marker, 0);
                 Unlink(parent, name, AtRemoveDirectory);
             } else if (temporary != null) {
                 temporary.Visit(directory, marker, token);
@@ -137,6 +145,26 @@ internal static partial class OwnedDirectoryRemoval {
     private static int Descriptor(SafeFileHandle handle) => handle.DangerousGetHandle().ToInt32();
     private static IOException UnixError() => new("Unable to hold or remove the exact cleanup entry.",
         new Win32Exception(Marshal.GetLastPInvokeError()));
+
+    private static string ClaimUnix(SafeFileHandle parent, string name) {
+        var target = ".ix-retiring-" + Guid.NewGuid().ToString("N");
+        var fd = Descriptor(parent);
+        try {
+            // RENAME_EXCL on Darwin and RENAME_NOREPLACE on Linux.
+            if ((Darwin ? RenameExclusive(fd, name, fd, target, 4) : RenameNoReplace(fd, name, fd, target, 1)) != 0)
+                throw UnixError();
+        } catch (EntryPointNotFoundException e) {
+            throw new InvalidDataException("exclusive-claim-unavailable", e);
+        } finally { GC.KeepAlive(parent); }
+        return target;
+    }
+
+    [DllImport("libc", EntryPoint = "renameatx_np", SetLastError = true)]
+    private static extern int RenameExclusive(int parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
+        int destination, [MarshalAs(UnmanagedType.LPUTF8Str)] string target, int flags);
+    [DllImport("libc", EntryPoint = "renameat2", SetLastError = true)]
+    private static extern int RenameNoReplace(int parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
+        int destination, [MarshalAs(UnmanagedType.LPUTF8Str)] string target, int flags);
 
     private static void Unlink(SafeFileHandle parent, string name, int flags) {
         if (UnlinkAt(Descriptor(parent), name, flags) != 0) throw UnixError();

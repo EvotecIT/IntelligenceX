@@ -945,12 +945,31 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
+    public void AutomaticFinalizationRequiresTheSameRootEvenWithACopiedMarker() {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate(new ScratchOwner("codex", Guid.NewGuid()));
+        var tree = new OwnedDirectoryRemoval.TemporaryTree(50);
+        const string marker = ".ix-ledger-scratch";
+        void Visit(bool finalize) => OwnedDirectoryRemoval.Apply(ticket.Path, ticket.Id, marker, finalize, default, temporary: tree);
+        Visit(false);
+        tree.Seal();
+        Visit(false);
+        var original = Path.Combine(_root, "original-root");
+        Directory.Move(ticket.Path, original);
+        Directory.CreateDirectory(ticket.Path);
+        File.Copy(Path.Combine(original, marker), Path.Combine(ticket.Path, marker));
+        Assert.Throws<InvalidDataException>(() => Visit(true));
+        Assert.True(File.Exists(Path.Combine(ticket.Path, marker)));
+    }
+
+    [Fact]
     public void ScopedStorageQueuesOnlyOwnedTemporaryOutputAndAuditsPhysicalResidue() {
         var settings = ScratchSettings();
         var store = new ScratchCleanupStore(settings);
         var owner = new ScratchOwner("codex", Guid.NewGuid());
         var first = store.Allocate(owner);
-        File.WriteAllText(Path.Combine(first.Path, "temp"), "generated");
+        Directory.CreateDirectory(Path.Combine(first.Path, "build-temp"));
+        File.WriteAllText(Path.Combine(first.Path, "build-temp", "temp"), "generated");
         Assert.Throws<InvalidDataException>(() => store.ReleaseTemporary(first.Id, owner with { SessionId = Guid.NewGuid() }));
         Assert.Equal("temporary", store.ReleaseTemporary(first.Id, owner).State);
         var late = store.Allocate(owner);
