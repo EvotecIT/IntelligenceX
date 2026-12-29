@@ -14,7 +14,7 @@ internal static partial class OwnedDirectoryRemoval {
     private const int OwnerAccess = 0x1C0; // 0700
     private const byte DirectoryEntry = 4;
 
-    private static void ApplyUnix(string path, Guid? id, string marker, bool finalizing, Action<Stream>? verify, CancellationToken token) {
+    private static void ApplyUnix(string path, Guid? id, string marker, bool finalizing, Action<Stream>? verify, CancellationToken token, TemporaryTree? temporary) {
         using var root = UnixHandle(OpenAt(Darwin ? -2 : -100, "/", DirectoryFlags));
         var parents = new Stack<SafeFileHandle>();
         try {
@@ -49,6 +49,8 @@ internal static partial class OwnedDirectoryRemoval {
                     throw new InvalidDataException("final-cleanup-directory-not-empty");
                 if (identity >= 0) Unlink(directory, marker, 0);
                 Unlink(parent, name, AtRemoveDirectory);
+            } else if (temporary != null) {
+                temporary.Visit(directory, marker, token);
             } else {
                 RemoveUnixContents(directory, mount, marker, token, 0);
             }
@@ -94,7 +96,7 @@ internal static partial class OwnedDirectoryRemoval {
         } finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    private static List<(string Name, byte Type)> UnixEntries(SafeFileHandle directory) {
+    private static List<(string Name, byte Type)> UnixEntries(SafeFileHandle directory, int limit = int.MaxValue) {
         if (!Environment.Is64BitProcess) throw new InvalidDataException("anchored-cleanup-unavailable");
         var copy = Duplicate(Descriptor(directory));
         if (copy < 0) throw UnixError();
@@ -124,6 +126,7 @@ internal static partial class OwnedDirectoryRemoval {
                 try { name = new UTF8Encoding(false, true).GetString(bytes, 0, end); }
                 catch (DecoderFallbackException) { throw new InvalidDataException("unsupported-scratch-entry"); }
                 if (name is not ("." or "..")) entries.Add((name, Marshal.ReadByte(entry, offset - 1)));
+                if (entries.Count > limit) throw new InvalidDataException("measurement-limit");
             }
         } finally {
             CloseDir(cursor);

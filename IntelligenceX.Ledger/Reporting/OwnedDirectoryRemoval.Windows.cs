@@ -22,7 +22,7 @@ internal static partial class OwnedDirectoryRemoval {
     private const int NoSuchFile = unchecked((int)0xC000000F);
 
     private static void ApplyWindows(string path, Guid? id, string marker, bool finalizing, Action<Stream>? verify,
-        CancellationToken token) {
+        CancellationToken token, TemporaryTree? temporary) {
         var root = Path.GetPathRoot(path) ?? throw new InvalidDataException("unsafe-cleanup-root");
         using var rootHandle = CreateFileW(root, ListDirectory | ReadAttributes, FileShare.Read, IntPtr.Zero,
             OpenExisting, OpenDirectoryOrFile | OpenReparsePoint, IntPtr.Zero);
@@ -40,7 +40,7 @@ internal static partial class OwnedDirectoryRemoval {
             }
             using var target = OpenWindowsEntry(parent, Path.GetFileName(path), delete: finalizing);
             CheckWindowsEntry(target, directory: true);
-            var entries = WindowsEntryNames(target);
+            var entries = WindowsEntryNames(target, temporary?.Limit ?? int.MaxValue);
             if (id is not { } expected) {
                 if (entries.Contains(marker, StringComparer.Ordinal)) {
                     using var held = OpenWindowsEntry(target, marker, delete: false);
@@ -69,6 +69,8 @@ internal static partial class OwnedDirectoryRemoval {
             if (finalizing) {
                 if (!identityPresent && entries.Count != 0) throw new InvalidDataException("final-cleanup-directory-not-empty");
                 DeleteWindowsEntry(target);
+            } else if (temporary != null) {
+                temporary.Visit(target, marker, token);
             } else {
                 RemoveWindowsContents(target, entries, marker, token, 0);
             }
@@ -115,7 +117,7 @@ internal static partial class OwnedDirectoryRemoval {
         return information.Attributes;
     }
 
-    private static List<string> WindowsEntryNames(SafeFileHandle directory) {
+    private static List<string> WindowsEntryNames(SafeFileHandle directory, int limit = int.MaxValue) {
         const int fileNamesInformation = 12;
         const int headerSize = 12;
         const int capacity = 16 * 1024;
@@ -139,6 +141,7 @@ internal static partial class OwnedDirectoryRemoval {
                         throw new InvalidDataException("unsupported-scratch-entry");
                     var name = Marshal.PtrToStringUni(buffer + offset + headerSize, nameBytes / 2)!;
                     if (name is not ("." or "..")) entries.Add(name);
+                    if (entries.Count > limit) throw new InvalidDataException("measurement-limit");
                     if (next == 0) break;
                     if (next < headerSize + nameBytes || offset + (long)next > length - headerSize)
                         throw new InvalidDataException("unsupported-scratch-entry");

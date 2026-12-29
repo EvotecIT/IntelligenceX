@@ -167,9 +167,12 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
 
         try {
             var automatic = job.State is "temporary" or "temporary-claim";
-            void CheckTemporary(string path) {
-                if (automatic && (job.TemporaryStamp == null || job.TemporaryStamp != TemporaryStamp(job, path, token)))
+            OwnedDirectoryRemoval.TemporaryTree? CheckTemporary(string path) {
+                if (!automatic) return null;
+                var tree = new OwnedDirectoryRemoval.TemporaryTree(MaximumEntries);
+                if (job.TemporaryStamp == null || job.TemporaryStamp != TemporaryStamp(job, path, token, tree))
                     throw new InvalidDataException("temporary-content-changed");
+                return tree;
             }
             // The rename claims the exact original path, so a newly
             // created directory at that path is never used for deletion of a partially completed request.
@@ -182,9 +185,9 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
                 claimed = true;
             }
             if (!finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present") {
-                CheckTemporary(retiring);
+                var tree = CheckTemporary(retiring);
                 if (!automatic) Save(View(id, "deleting", "Ledger is removing the claimed scratch directory."));
-                OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: false, token);
+                OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: false, token, temporary: tree);
                 Save(View(id, "finalizing", "Ledger is removing the identity marker and the empty directory."));
                 finalizing = true;
             }

@@ -39,7 +39,7 @@ internal sealed partial class ScratchCleanupStore {
                             items.Add(new(entry.Name, kind, "unverified-entry"));
                             continue;
                         }
-                        items.Add(scratch ? AuditScratch(directory) : AuditHelper(directory));
+                        items.Add(scratch ? AuditScratch(directory) : AuditHelper(directory, token));
                     } catch (Exception e) when (Unreadable(e) && !(e is IOException io && MacVolumeScan.IsTimeout(io))) {
                         incomplete = true;
                         items.Add(new(entry.Name, kind, "identity-unconfirmed"));
@@ -71,7 +71,7 @@ internal sealed partial class ScratchCleanupStore {
         return new(name, "scratch", disposition, Session: ticket.Owner?.SessionId.ToString());
     }
 
-    private CleanupLocation AuditHelper(DirectoryInfo directory) {
+    private CleanupLocation AuditHelper(DirectoryInfo directory, CancellationToken token) {
         var path = directory.FullName;
         CheckDirectory(path, background: true);
         var marker = new FileInfo(Path.Combine(path, AgentService.WorkspaceMarker));
@@ -96,9 +96,12 @@ internal sealed partial class ScratchCleanupStore {
             if (e.Name == ".git") return "git-metadata";
             if (e is not DirectoryInfo) return "file";
             CheckDirectory(e.FullName, background: true);
-            var git = new DirectoryInfo(e.FullName).EnumerateFileSystemInfos(".git").FirstOrDefault();
-            return git == null ? "directory" : git.Attributes.HasFlag(FileAttributes.ReparsePoint) ? "linked-entry"
-                : git is FileInfo ? "worktree-or-submodule" : "clone";
+            token.ThrowIfCancellationRequested();
+            try {
+                var git = File.GetAttributes(Path.Combine(e.FullName, ".git"));
+                return git.HasFlag(FileAttributes.ReparsePoint) ? "linked-entry"
+                    : git.HasFlag(FileAttributes.Directory) ? "clone" : "worktree-or-submodule";
+            } catch (FileNotFoundException) { return "directory"; }
         }).Distinct(StringComparer.Ordinal).ToList();
         if (entries.Length > 64) shapes.Add("truncated");
         var disposition = run.Retired ? "retired-but-present" : run.Phase == "question" ? "pending-input" :

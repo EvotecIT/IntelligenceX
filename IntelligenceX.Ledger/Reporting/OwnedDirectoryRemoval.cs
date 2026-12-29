@@ -13,9 +13,9 @@ internal static partial class OwnedDirectoryRemoval {
         Apply(path, null, marker, finalizing: false, token, verify);
 
     internal static void Apply(string path, Guid? id, string marker, bool finalizing, CancellationToken token,
-        Action<Stream>? verify = null) {
-        if (OperatingSystem.IsWindows()) ApplyWindows(path, id, marker, finalizing, verify, token);
-        else if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) ApplyUnix(path, id, marker, finalizing, verify, token);
+        Action<Stream>? verify = null, TemporaryTree? temporary = null) {
+        if (OperatingSystem.IsWindows()) ApplyWindows(path, id, marker, finalizing, verify, token, temporary);
+        else if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) ApplyUnix(path, id, marker, finalizing, verify, token, temporary);
         else throw new InvalidDataException("anchored-cleanup-unavailable");
     }
 

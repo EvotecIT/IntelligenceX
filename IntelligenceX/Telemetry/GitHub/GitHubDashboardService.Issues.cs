@@ -56,6 +56,7 @@ public sealed partial class GitHubDashboardService {
                     System.Linq.Enumerable.All(commit, System.Uri.IsHexDigit)) return (at, commit);
             }
         } catch (System.Exception e) when (e is HttpRequestException or JsonException or System.InvalidOperationException) { }
+        catch (System.OperationCanceledException) when (!token.IsCancellationRequested) { }
         return (at, null);
     }
 

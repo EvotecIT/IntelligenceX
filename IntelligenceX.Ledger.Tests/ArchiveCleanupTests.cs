@@ -917,6 +917,33 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("untouched", File.ReadAllText(Path.Combine(outside, "keep")));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AutomaticRemovalRejectsEntriesOutsideTheSealedScan(bool checkout) {
+        var store = new ScratchCleanupStore(ScratchSettings());
+        var ticket = store.Allocate(new ScratchOwner("codex", Guid.NewGuid()));
+        var tree = new OwnedDirectoryRemoval.TemporaryTree(50);
+        var output = Path.Combine(ticket.Path, "out");
+        File.WriteAllText(output, "old");
+        var written = File.GetLastWriteTimeUtc(output);
+        var modified = Directory.GetLastWriteTimeUtc(ticket.Path);
+        void Visit() => OwnedDirectoryRemoval.Apply(ticket.Path, ticket.Id, ".ix-ledger-scratch", false, default, temporary: tree);
+        Visit();
+        tree.Seal();
+        if (checkout) Directory.CreateDirectory(Path.Combine(ticket.Path, "late", ".git"));
+        else {
+            File.Move(output, Path.Combine(_root, "original"));
+            File.WriteAllText(output, "new");
+            File.SetLastWriteTimeUtc(output, written);
+        }
+        // Even a filesystem with a coarse directory timestamp must reject the new binding.
+        Directory.SetLastWriteTimeUtc(ticket.Path, modified);
+        Assert.Throws<InvalidDataException>(Visit);
+        if (checkout) Assert.True(Directory.Exists(Path.Combine(ticket.Path, "late", ".git")));
+        else Assert.Equal("new", File.ReadAllText(output));
+    }
+
     [Fact]
     public void ScopedStorageQueuesOnlyOwnedTemporaryOutputAndAuditsPhysicalResidue() {
         var settings = ScratchSettings();
