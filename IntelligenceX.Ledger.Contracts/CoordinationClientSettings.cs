@@ -29,7 +29,9 @@ public sealed record CoordinationGoalCommand(CoordinationGoal Goal, long Expecte
 public sealed record CoordinationPolicyCommand(CoordinationPolicy Policy, long ExpectedRevision);
 public sealed record CoordinationAcceptance(string ResultRef);
 /// <summary>A requester's decision to delete a finished helper's workspace. DiscardContent must be true.</summary>
-public sealed record CoordinationWorkspaceRemoval(bool DiscardContent);
+public sealed record CoordinationWorkspaceRemoval(bool DiscardContent) {
+    public long? ReviewedRevision { get; init; }
+}
 public sealed record CoordinationChanges(long NextCursor, CoordinationChange[] Changes);
 
 /// <summary>Persisted send intent for one exact result generation, before touching the native recipient.</summary>

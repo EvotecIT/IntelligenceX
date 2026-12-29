@@ -34,8 +34,31 @@ internal static partial class OwnedDirectoryRemoval {
                     verify?.Invoke(stream);
                 } else if (Marshal.GetLastPInvokeError() != NoEntry) {
                     throw UnixError();
+                } else if (temporary != null) {
+                    if (!name.EndsWith(WorkspaceClaim, StringComparison.Ordinal) ||
+                        !(temporary.ResumingWorkspace || temporary.ReviewedClaim))
+                        throw new InvalidDataException("workspace-not-owned");
+                    if (!temporary.ReviewedClaim && UnixEntries(directory).Count != 0)
+                        throw new InvalidDataException("workspace-changed-after-approval");
                 }
-                RemoveUnixContents(directory, mount, marker, token, 0);
+                if (temporary != null) {
+                    temporary.Visit(directory, marker, token);
+                    if (finalizing) {
+                        temporary.VerifyRoot(directory);
+                        if (UnixEntries(directory).Any(entry => entry.Name != marker)) throw new InvalidDataException("temporary-content-changed");
+                        if (!name.EndsWith(WorkspaceClaim, StringComparison.Ordinal))
+                            name = ClaimUnix(parent, name, name + WorkspaceClaim);
+                        using var rebound = UnixHandle(OpenAt(Descriptor(parent), name, DirectoryFlags));
+                        temporary.VerifyRoot(rebound);
+                        if (identity >= 0) {
+                            using var held = UnixHandle(OpenAt(Descriptor(directory), marker, NoFollow | (Darwin ? 0x1000004 : 0x80800)));
+                            using var stream = new FileStream(held, FileAccess.Read);
+                            verify!(stream);
+                            Unlink(directory, marker, 0);
+                        }
+                        RemoveVerifiedUnixDirectory(directory, () => Unlink(parent, name, AtRemoveDirectory));
+                    }
+                } else RemoveUnixContents(directory, mount, marker, token, 0);
                 return;
             }
             if (identity >= 0) {
@@ -113,7 +136,8 @@ internal static partial class OwnedDirectoryRemoval {
 
     private static List<(string Name, byte Type)> UnixEntries(SafeFileHandle directory, int limit = int.MaxValue) {
         if (!Environment.Is64BitProcess) throw new InvalidDataException("anchored-cleanup-unavailable");
-        var copy = Duplicate(Descriptor(directory));
+        // A dup shares the original directory cursor and can hide entries on the final pass.
+        var copy = OpenAt(Descriptor(directory), ".", DirectoryFlags);
         if (copy < 0) throw UnixError();
         var cursor = FdOpenDir(copy);
         if (cursor == IntPtr.Zero) {
@@ -183,8 +207,6 @@ internal static partial class OwnedDirectoryRemoval {
     private static extern int UnlinkAt(int parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int flags);
     [DllImport("libc", EntryPoint = "fchmod")]
     private static extern int ChangeMode(int fd, int mode);
-    [DllImport("libc", EntryPoint = "dup", SetLastError = true)]
-    private static extern int Duplicate(int fd);
     [DllImport("libc", EntryPoint = "close")]
     private static extern int Close(int fd);
     [DllImport("libc", EntryPoint = "fdopendir", SetLastError = true)]

@@ -575,7 +575,9 @@ public sealed class CoordinationHttpTests {
             Assert.Equal("protected-primary", (await requester.RequestAsync("help", token)).Retirement!.WaitingOn);
             await Assert.ThrowsAsync<CoordinationCommandRejectedException>(() => other.RemoveWorkspaceAsync("help", token));
             await Assert.ThrowsAsync<ModelContextProtocol.McpException>(() => new CoordinationTools(requester).DeleteWorkspace("help", token: token));
-            await new CoordinationTools(requester).DeleteWorkspace("help", apply: true, token);
+            var removal = await new CoordinationTools(requester).DeleteWorkspace("help", apply: true, token);
+            Assert.NotNull(removal.ApprovedAtUtc);
+            Assert.Equal(removal.ApprovedAtUtc, (await requester.RequestAsync("help", token)).Retirement!.ApprovedAtUtc);
             Assert.True((await target.RetirementsAsync(token)).Items.Single().Evidence.ContainsKey(CoordinationRetirement.RemovalRequested));
             Assert.Equal(0, (await requester.CoordinationStatusAsync("sample", token)).Machines.Single(m => m.Id == "target-host").Used.AgentSlots);
             await target.RetireAsync(new(binding, "resume", "workspace-release-event", WaitingOn: "protected-primary"), token);

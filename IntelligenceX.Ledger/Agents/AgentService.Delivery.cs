@@ -381,9 +381,12 @@ internal sealed partial class AgentService {
         if (RunRecord.Load(_settings.StateDirectory, b.RequestId, b.Generation) is not { ThreadId: { } thread } run ||
             thread != b.SessionId || run.RequestId != b.RequestId || run.Generation != b.Generation || run.GrantId != b.GrantId ||
             b.WorkspaceId != "ledger-workspace-" + LocalFiles.Hash(b.RequestId, b.Generation)[..40]) {
-            Log("retirement-not-owned", b.RequestId);
+            if (job.WaitingOn != OwnershipHold) Log("retirement-not-owned", b.RequestId);
+            await Step("waiting", "ownership-" + key, waitingOn: OwnershipHold).ConfigureAwait(false);
             return;
         }
+        if (job.WaitingOn == OwnershipHold && !job.Evidence.ContainsKey(CoordinationRetirement.RemovalRequested))
+            await Step("resume", "ownership-" + key, waitingOn: OwnershipHold).ConfigureAwait(false);
         var workspace = run.Workspace;
         if (_active.ContainsKey(RunKey(b.RequestId, b.Generation))) return;
         async Task Step(string stage, string evidence, bool clean = false, string? waitingOn = null) =>
@@ -398,8 +401,7 @@ internal sealed partial class AgentService {
         var claude = b.Provider == "claude";
         var checkpoint = CodexRunner.ArchiveTurn(run);
         if (!claude && checkpoint is null) {
-            if (job.WaitingOn != "archive-checkpoint-changed")
-                await Step("waiting", "archive-checkpoint-" + key, waitingOn: "archive-checkpoint-changed").ConfigureAwait(false);
+            await Step("waiting", "archive-checkpoint-" + key, waitingOn: "archive-checkpoint-changed").ConfigureAwait(false);
             return;
         }
         if (!job.Evidence.ContainsKey("processes-released")) {
@@ -407,12 +409,29 @@ internal sealed partial class AgentService {
                 ? run is { ProcessId: { } pid, ProcessStartedUtc: { } started } && !ClaudeRunner.StopLeftover(pid, started)
                 : !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop).ConfigureAwait(false) &&
                   !await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false);
-            if (busy) return;
+            if (busy) {
+                await Step("waiting", "busy-" + key, waitingOn: "helper-process-active").ConfigureAwait(false);
+                return;
+            }
+            if (job.WaitingOn == "helper-process-active")
+                await Step("resume", "idle-" + key, waitingOn: job.WaitingOn).ConfigureAwait(false);
             await Step("processes-released", (claude ? "claude-ended-" : "codex-idle-") + key).ConfigureAwait(false);
         }
         if (!job.Evidence.ContainsKey("descendants-resolved")) {
             try { await Step("descendants-resolved", "descendants-" + key).ConfigureAwait(false); }
-            catch (CoordinationCommandRejectedException error) when (error.ErrorCode == "retirement-descendants-unresolved") { return; }
+            catch (CoordinationCommandRejectedException error) when (error.ErrorCode == "retirement-descendants-unresolved") {
+                await Step("waiting", "descendants-" + key, waitingOn: "retirement-descendants-unresolved").ConfigureAwait(false);
+                return;
+            }
+        }
+        if (job.WaitingOn == "retirement-descendants-unresolved")
+            await Step("resume", "descendants-" + key, waitingOn: job.WaitingOn).ConfigureAwait(false);
+        var approved = job.Evidence.ContainsKey(CoordinationRetirement.RemovalRequested);
+        // An already archived helper needs no new input or archive command. An open one still uses
+        // the ordinary archive policy, including all pending input and user-turn protections.
+        if (approved && !claude && !job.Evidence.ContainsKey("archived") &&
+            await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop).ConfigureAwait(false)) {
+            await Step("archived", "codex-archived-" + key).ConfigureAwait(false);
         }
         if (!job.Evidence.ContainsKey("archived")) {
             // A helper that registered a wake (or has other input coming) is kept until that input is delivered or closed;
@@ -420,7 +439,7 @@ internal sealed partial class AgentService {
             if (!claude && Guid.TryParseExact(b.SessionId, "D", out var helperThread)) {
                 var input = await CodexThreadInputAsync(helperThread, stop).ConfigureAwait(false);
                 var step = HelperInputStep(input.Pending, job.WaitingOn);
-                if (step == "waiting") await Step("waiting", HelperInputPending + "-" + key, waitingOn: HelperInputPending).ConfigureAwait(false);
+                if (step is "waiting" or "hold") await Step("waiting", HelperInputPending + "-" + key, waitingOn: HelperInputPending).ConfigureAwait(false);
                 if (step is "waiting" or "hold") return;
                 // A wake the helper registered, or Codex by itself, ran turns after its result. The last is the one to archive after.
                 if (await _codex.LaterArchiveTurnAsync(b.SessionId, checkpoint!, input.LedgerTurns, stop).ConfigureAwait(false) is { } adopted) {
@@ -431,11 +450,14 @@ internal sealed partial class AgentService {
             }
             // Ledger writes above can wait while the user restores the chat. Probe again before recording the archive.
             if (!claude && !await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, checkpoint).ConfigureAwait(false)) {
-                if (!await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false)) return;
+                if (!await _codex.IdleAsync(b.SessionId, stop).ConfigureAwait(false)) {
+                    await Step("waiting", "active-" + key, waitingOn: "archive-waiting-writer").ConfigureAwait(false);
+                    return;
+                }
                 var hold = await _codex.ArchiveHelperAsync(run,
                     sending => run = (run with { ArchiveSubmitting = sending }).Save(_settings.StateDirectory), stop).ConfigureAwait(false);
                 if (hold is not null) {
-                    if (job.WaitingOn != hold) await Step("waiting", hold + "-" + key, waitingOn: hold).ConfigureAwait(false);
+                    await Step("waiting", hold + "-" + key, waitingOn: hold).ConfigureAwait(false);
                     return;
                 }
             }
@@ -443,10 +465,13 @@ internal sealed partial class AgentService {
                 await Step("resume", "archive-confirmed-" + key, waitingOn: wait).ConfigureAwait(false);
             await Step("archived", (claude ? "claude-session-kept-" : "codex-archived-") + key).ConfigureAwait(false);
         }
+        if (approved) {
+            await RetireApprovedAsync(job, run, checkpoint, stop).ConfigureAwait(false);
+            return;
+        }
         const string unavailable = "workspace-observation-unavailable";
         async Task DeferWorkspaceAsync() {
-            if (job.WaitingOn is null)
-                await Step("waiting", "workspace-unavailable-" + key, waitingOn: unavailable).ConfigureAwait(false);
+            await Step("waiting", "workspace-unavailable-" + key, waitingOn: unavailable).ConfigureAwait(false);
         }
         if (IntelligenceX.Telemetry.Agents.MacVolumeScan.IsDirectory(workspace) is not { } exists) {
             await DeferWorkspaceAsync().ConfigureAwait(false);
@@ -468,42 +493,27 @@ internal sealed partial class AgentService {
         // A user can reopen, resume and rearchive the helper while the workspace is held.
         async Task<bool> ArchiveUnchangedAsync() {
             if (claude || await _codex.ArchivedHelperEndedAsync(b.SessionId, workspace, stop, checkpoint).ConfigureAwait(false)) return true;
-            if (job.WaitingOn != changed) await Step("waiting", "workspace-checkpoint-" + key, waitingOn: changed).ConfigureAwait(false);
-            Log("retirement-checkpoint-unconfirmed", b.RequestId);
+            if (job.WaitingOn != changed) Log("retirement-checkpoint-unconfirmed", b.RequestId);
+            await Step("waiting", "workspace-checkpoint-" + key, waitingOn: changed).ConfigureAwait(false);
             return false;
         }
-        var remove = job.Evidence.ContainsKey(CoordinationRetirement.RemovalRequested);
-        if (content && !remove) {
-            if (job.WaitingOn != review) {
-                await Step("waiting", "workspace-content-" + key, waitingOn: review).ConfigureAwait(false);
-                Log("retirement-held", b.RequestId + " " + workspace);
-            }
+        if (content) {
+            if (job.WaitingOn != review) Log("retirement-held", b.RequestId + " " + workspace);
+            await Step("waiting", "workspace-content-" + key, waitingOn: review).ConfigureAwait(false);
             return;
-        }
-        // The folder can also be read-only with nothing left in it, which emptying puts right before it is removed.
-        if (remove && Directory.Exists(workspace)) {
-            // Someone may have reopened the helper since it was archived, and would be working in these files.
-            if (!await ArchiveUnchangedAsync().ConfigureAwait(false)) return;
-            try {
-                EmptyWorkspace(workspace, b.RequestId, b.Generation, stop);
-            } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) {
-                if (job.WaitingOn != blocked) await Step("waiting", "workspace-blocked-" + key, waitingOn: blocked).ConfigureAwait(false);
-                throw;
-            }
-            if (content) Log("workspace-content-removed", b.RequestId + " " + workspace);
         }
         // Once the source is settled, only removing the folder itself can still be blocked; that wait ends when it is gone.
         if (job.WaitingOn is review or blocked or changed && !job.Evidence.ContainsKey("source-preserved"))
             await Step("resume", "workspace-empty-" + key, waitingOn: job.WaitingOn).ConfigureAwait(false);
         if (!job.Evidence.ContainsKey("source-preserved"))
-            await Step("source-preserved", (remove ? "workspace-discarded-" : "workspace-empty-") + key, clean: true).ConfigureAwait(false);
+            await Step("source-preserved", "workspace-empty-" + key, clean: true).ConfigureAwait(false);
         if (!job.Evidence.ContainsKey("workspace-released")) {
             if (!await ArchiveUnchangedAsync().ConfigureAwait(false)) return;
             try {
                 DeleteEmptyWorkspace(workspace);
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
-                if (job.WaitingOn != blocked) await Step("waiting", "workspace-blocked-" + key, waitingOn: blocked).ConfigureAwait(false);
-                throw;
+                await Step("waiting", "workspace-blocked-" + key, waitingOn: blocked).ConfigureAwait(false);
+                return;
             }
             if (job.WaitingOn is changed or blocked or review)
                 await Step("resume", "workspace-confirmed-" + key, waitingOn: job.WaitingOn).ConfigureAwait(false);

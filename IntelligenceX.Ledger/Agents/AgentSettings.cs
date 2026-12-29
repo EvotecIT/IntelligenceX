@@ -247,6 +247,7 @@ internal sealed record RunRecord {
                     active("run:" + record.RequestId + ":" + record.Generation)) continue;
                 File.Delete(Path.ChangeExtension(file, ".tokens.json"));
                 File.Delete(file + QuarantineSuffix);
+                File.Delete(file + ".disposal");
                 File.Delete(file);
             } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         }

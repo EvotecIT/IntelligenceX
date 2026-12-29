@@ -44,6 +44,13 @@ public sealed record CoordinationWakeDeliveryCommand(string AttemptId, string St
 
 /// <summary>Whether this host still has Ledger work for an exact Codex chat.</summary>
 public sealed record CodexArchiveGuard([property: System.Text.Json.Serialization.JsonRequired] bool Pending) {
+    /// <summary>Only present when every pending item is a terminal result with an uncertain send.
+    /// This does not authorize archiving, consuming a result or resending it.</summary>
+    public DateTimeOffset? UncertainResultsThroughUtc { get; init; }
+
+    public bool BlocksApprovedRemoval(DateTimeOffset approved) =>
+        Pending && !(UncertainResultsThroughUtc < approved);
+
     /// <summary>Turns this host's wake and message deliveries started in the chat, as their receipts name them. A helper's
     /// retirement accepts one of them as the chat's last turn, since the Ledger itself started it. A Ledger that predates
     /// this field leaves it out, and the generated reader then supplies null, so it reads as no turns.</summary>

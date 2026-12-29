@@ -446,13 +446,29 @@ A helper that leaves files in its workspace, such as a checkout, keeps them: its
 `workspace-content-review`. Save anything still needed, then call `workspace_delete` with the request ID and
 `apply: true`. The owning agent deletes the workspace whatever it holds, including unpushed commits, uncommitted
 changes, read-only files and links (never what a link points to). It only deletes the folder the Ledger created for
-that request, and waits if someone reopened the archived Codex chat. A file still open on Windows, or a
-volume mounted inside, shows as `workspace-removal-blocked` and the agent keeps retrying. `request_status` shows `completedAtUtc` once the workspace is gone.
-The writer and the owning machine's agent both need a version with this request; an older agent keeps waiting.
+that request. Upgrade the writer and the owning agent together. The writer recovers earlier approval times
+from the matching request, generation and approver in its journal.
+
+Read `retirement` in `request_status` or the receipt from `workspace_delete`. The host is
+`binding.machineId`. Only `deletionStatus: deleted` with `completedAtUtc` confirms removal.
+`queued` and `approved` indicate pending work. During `reconciling` the agent checks the archive and
+remaining input. `deleting` covers removal and final verification. For `blocked`, inspect `waitingOn`,
+`lastAttemptUtc`, `consecutiveHolds` and `nextRetryUtc`. Release open files or unmount nested volumes.
+Repeating holds back off from 30 seconds through 2, 10 and 30 minutes to hourly.
+
+For `manual-review`, check the cause before taking action. Correct a workspace ownership mismatch on
+its host. For `workspace-changed-after-approval` or `workspace-approval-unconfirmed`, inspect the current
+contents and latest turn, preserve anything needed and obtain fresh disposal approval. Pass the current
+retirement `revision` as `reviewedRevision` with `apply: true`. Repeating a plain request preserves the
+original approval time. A stale revision cannot extend permission.
 
 Codex helpers run without goal tools, because Codex keeps starting turns for a chat with an active goal after the helper
 has answered. Retirement archives after turns Codex continued by itself or the Ledger started. A turn with anyone else's
-message means someone reopened the chat, and the retirement waits as `archive-checkpoint-changed`.
+message holds ordinary retirement as `archive-checkpoint-changed`. For an approved disposal, an already
+archived helper can have a later terminal turn if it ended before approval. The agent checks the native
+archive, exact working directory, other checkout users and turn again before removal. Uncertain sends
+from finished tasks before approval remain recorded independently. They are never accepted or replayed
+by cleanup. Pending work, live messages and newer sends still hold the workspace.
 
 For a Codex helper created outside the Ledger, first verify that the requester received and accepted its
 result, no follow-up remains, and the operator authorized retirement. On the owning machine run

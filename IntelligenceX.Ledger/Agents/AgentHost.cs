@@ -459,6 +459,7 @@ internal sealed partial class AgentService {
         ForgetClaudeSignals(claudeItems.Select(item => item.Id));
         foreach (var job in await PageAsync(after => _ledger.RetirementsAsync(stop, after), page => page.Items, page => page.NextOrder).ConfigureAwait(false)) {
             if (job.Binding.MachineId != _machineId || job.Binding.Provider is not ("codex" or "claude") || job.CompletedAtUtc is not null ||
+                job.NextRetryUtc > DateTimeOffset.UtcNow || job.WaitingOn is "workspace-changed-after-approval" or "workspace-approval-unconfirmed" ||
                 Deferred("retire:" + job.Binding.RequestId)) continue;
             Start("retire:" + job.Binding.RequestId, () => RetireAsync(job, stop));
         }

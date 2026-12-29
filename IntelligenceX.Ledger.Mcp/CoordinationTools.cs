@@ -193,10 +193,10 @@ public sealed class CoordinationTools(LedgerReadClient client, LocalRoute? local
     }
 
     [McpServerTool(Name = "workspace_delete", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
-    [Description("Queue permanent removal of the workspace of a finished helper you asked for, with everything in it: checkouts, unpushed or uncommitted work, build output and links (never their targets). Use it when request_status shows retirement waiting on workspace-content-review, after saving anything needed. apply=true is required and it can't be undone. The owning machine's agent deletes it; request_status shows completedAtUtc when it is gone. workspace-removal-blocked means a program still has files open or a volume is mounted inside; the agent keeps retrying.")]
-    public Task<CoordinationRetirement> DeleteWorkspace(string requestId, bool apply = false, CancellationToken token = default) {
+    [Description("Queue permanent removal of the workspace of a finished helper you asked for, with everything in it: checkouts, unpushed or uncommitted work, build output and links (never their targets). Use it when request_status shows retirement waiting on workspace-content-review, after saving anything needed. apply=true is required and it can't be undone. The owning machine's agent deletes it; inspect retirement.deletionStatus, waitingOn, lastAttemptUtc and nextRetryUtc in request_status. Only deleted confirms removal. If changes require a fresh review, inspect the workspace and get fresh approval before supplying reviewedRevision from that hold.")]
+    public Task<CoordinationRetirement> DeleteWorkspace(string requestId, bool apply = false, CancellationToken token = default, long? reviewedRevision = null) {
         if (!apply) throw new McpException("Confirm permanent removal of the helper's workspace with apply=true.");
-        return CommandAsync(OnAsync(requestId, ledger => ledger.RemoveWorkspaceAsync(requestId, token), token));
+        return CommandAsync(OnAsync(requestId, ledger => ledger.RemoveWorkspaceAsync(requestId, reviewedRevision, token), token));
     }
 
     private async Task<T> OnAsync<T>(string requestId, Func<LedgerReadClient, Task<T>> call, CancellationToken token) =>

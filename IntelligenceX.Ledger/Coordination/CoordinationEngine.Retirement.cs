@@ -15,14 +15,22 @@ public sealed partial class CoordinationEngine {
 
     /// <summary>Records that the requester no longer needs anything in a finished helper's workspace. Its host then deletes
     /// the content instead of holding retirement for review. Repeating the request changes nothing.</summary>
-    public CoordinationRetirement RequestWorkspaceRemoval(string id, CoordinationPrincipal caller) {
+    public CoordinationRetirement RequestWorkspaceRemoval(string id, CoordinationPrincipal caller, long? reviewedRevision = null) {
         Require(state.Work.TryGetValue(id, out var work) && (caller.Role == "operator" ||
             caller.Role == "client" && work.Requester == caller.Id), "removal-owner-conflict");
         Require(Terminal.Contains(work.State) && state.Retirements.TryGetValue(id, out _), "removal-helper-not-finished");
         var job = state.Retirements[id];
         RequireTemporaryWorker(job.Binding);
-        if (job.CompletedAtUtc is not null || job.Evidence.ContainsKey(CoordinationRetirement.RemovalRequested)) return job;
+        if (job.CompletedAtUtc is not null) return job;
+        if (reviewedRevision is not null) {
+            Require(reviewedRevision == job.Revision && job.WaitingOn is "workspace-changed-after-approval" or
+                "workspace-approval-unconfirmed", "removal-review-conflict");
+            var refreshed = new Dictionary<string, string>(job.Evidence);
+            if (refreshed.Remove("deleting", out var previous)) refreshed["previous-disposal"] = previous;
+            job = job with { WaitingOn = null, Evidence = refreshed };
+        } else if (job.Evidence.ContainsKey(CoordinationRetirement.RemovalRequested)) return job;
         job = job with {
+            ApprovedAtUtc = now, LastAttemptUtc = null, NextRetryUtc = null, ConsecutiveHolds = 0,
             Evidence = new(job.Evidence) { [CoordinationRetirement.RemovalRequested] = caller.Id }, Revision = job.Revision + 1
         };
         state.Retirements[id] = job;
@@ -43,23 +51,35 @@ public sealed partial class CoordinationEngine {
             Id(receipt.EvidenceRef), "retirement-owner-conflict");
         RequireTemporaryWorker(binding);
         Require(receipt.Stage is "archived" or "source-preserved" or "descendants-resolved" or "processes-released" or
-            "workspace-released" or "verified" or "waiting" or "resume", "invalid-retirement-stage");
+            "workspace-released" or "verified" or "waiting" or "resume" or "deleting", "invalid-retirement-stage");
         if (receipt.Stage is "source-preserved" or "verified")
             Require(!receipt.Dirty && !receipt.Unpublished, "retirement-source-unsafe");
         if (job.Evidence.TryGetValue(receipt.Stage, out var evidence) && evidence == receipt.EvidenceRef &&
-            receipt.Stage is not ("waiting" or "resume")) return job;
+            receipt.Stage is not ("waiting" or "resume" or "deleting")) return job;
         Require(receipt.ExpectedRevision is null || receipt.ExpectedRevision == job.Revision,
             "retirement-revision-conflict");
         Require(job.CompletedAtUtc is null, "retirement-already-complete");
         var steps = new Dictionary<string, string>(job.Evidence);
         if (receipt.Stage == "waiting") {
             Require(Id(receipt.WaitingOn), "retirement-wait-condition-required");
-            job = job with { WaitingOn = receipt.WaitingOn };
+            var count = receipt.WaitingOn == job.WaitingOn ? Math.Min(job.ConsecutiveHolds, 1000000) + 1 : 1;
+            var delay = TimeSpan.FromSeconds(count switch { 1 => 30, 2 => 120, 3 => 600, 4 => 1800, _ => 3600 });
+            job = job with { WaitingOn = receipt.WaitingOn, ConsecutiveHolds = count,
+                NextRetryUtc = receipt.WaitingOn is "workspace-changed-after-approval" or "workspace-approval-unconfirmed" ? null : now + delay };
         } else if (receipt.Stage == "resume") {
             Require(job.WaitingOn is not null && receipt.WaitingOn == job.WaitingOn, "retirement-resume-condition-conflict");
             job = job with { WaitingOn = null };
         } else {
-            Require(job.WaitingOn is null || receipt.Stage is "archived" or "source-preserved" or "descendants-resolved" or
+            if (receipt.Stage == "deleting") {
+                Require(job.ApprovedAtUtc is not null && steps.ContainsKey(CoordinationRetirement.RemovalRequested) &&
+                    steps.ContainsKey("archived") && steps.ContainsKey("descendants-resolved") &&
+                    steps.ContainsKey("processes-released"), "retirement-release-incomplete");
+                Require(DescendantsResolved(binding), "retirement-descendants-unresolved");
+                Require(receipt.ExpectedRevision == job.Revision &&
+                    (!steps.TryGetValue("deleting", out var manifest) || manifest == receipt.EvidenceRef), "retirement-revision-conflict");
+                job = job with { NextRetryUtc = null };
+            }
+            Require(job.WaitingOn is null || receipt.Stage is "deleting" or "archived" or "source-preserved" or "descendants-resolved" or
                 "processes-released", "retirement-waiting");
             if (receipt.Stage is "descendants-resolved" or "workspace-released" or "verified")
                 Require(DescendantsResolved(binding), "retirement-descendants-unresolved");
@@ -72,7 +92,8 @@ public sealed partial class CoordinationEngine {
             }
         }
         steps[receipt.Stage] = receipt.EvidenceRef;
-        job = job with { Evidence = steps, Revision = job.Revision + 1 };
+        job = job with { Evidence = steps, Revision = job.Revision + 1, LastAttemptUtc = now };
+        if (job.WaitingOn is null) job = job with { NextRetryUtc = null, ConsecutiveHolds = 0 };
         state.Retirements[binding.RequestId] = job;
         Note(binding.RequestId, "retirement-" + receipt.Stage, caller.Id, binding.Generation, receipt.EvidenceRef);
         Schedule();

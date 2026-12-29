@@ -46,7 +46,7 @@ internal sealed record CodexDelivery(string Route, string TurnId, string Model);
 
 /// <summary>Helper threads and deliveries through the Codex app server. Completion comes from turn/completed
 /// notifications; a lost connection is reconnected and the turn read once, never polled.</summary>
-internal sealed class CodexRunner(string executable, string? controlSocket) {
+internal sealed partial class CodexRunner(string executable, string? controlSocket) {
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(30);
 
