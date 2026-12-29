@@ -437,8 +437,8 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-ref", replacement, "HEAD"], token, LedgerTestLimits.Hang));
         Assert.Equal("held:checkout-replacement-refs-unconfirmed", await assessment.AssessAsync(token));
         Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-ref", "-d", replacement], token, LedgerTestLimits.Hang));
-        var grafts = (await ReporterWorkspaceCache.GitAsync(worktree, ["rev-parse", "--path-format=absolute",
-            "--git-path", "info/grafts"], token, LedgerTestLimits.Hang))!.Trim();
+        var grafts = Path.GetFullPath((await ReporterWorkspaceCache.GitAsync(worktree, ["rev-parse", "--path-format=absolute",
+            "--git-path", "info/grafts"], token, LedgerTestLimits.Hang))!.Trim());
         Assert.True(ArchiveCleanupStore.Contains(_root, grafts));
         Directory.CreateDirectory(Path.GetDirectoryName(grafts)!);
         File.WriteAllText(grafts, assessment.Head + "\n");
