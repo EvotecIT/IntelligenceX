@@ -68,13 +68,23 @@ public static class AgentHost {
     public static async Task<int> CheckAsync(AgentSettings settings) {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         object codex;
+        var stage = "configuration";
+        var route = "invalid";
         try {
+            var required = CodexAppServer.RequiredSocket(settings.CodexControlSocket);
+            route = required != null ? "required" : "automatic";
+            stage = "executable";
             var executable = CodexCli.Resolve(settings.CodexExecutable);
+            stage = "connect";
             await using var server = await CodexAppServer.OpenAsync(executable, settings.CodexControlSocket, timeout.Token);
+            stage = "thread-list";
+            if (required == null) route = server.Live ? "discovered" :
+                File.Exists(settings.CodexControlSocket ?? CodexAppServer.DefaultControlSocket()) ? "socket-unreachable" : "no-listener";
             var threads = await server.CallAsync("thread/list", new System.Text.Json.Nodes.JsonObject { ["limit"] = 1 }, TimeSpan.FromSeconds(20), timeout.Token);
             var listed = threads.TryGetProperty("data", out var data) ? data.GetArrayLength() : -1;
             var queueRead = "unchecked";
-            if (CodexAppServer.RequiredSocket(settings.CodexControlSocket) is not null) {
+            if (required != null) {
+                stage = "queue";
                 await AgentService.CheckRemoteQueueCliAsync(executable, timeout.Token).ConfigureAwait(false);
                 // Never enqueue a probe in a real conversation. Only check the read protocol if history exists.
                 if (listed > 0) {
@@ -87,11 +97,9 @@ public static class AgentHost {
             codex = new { available = true, live = server.Live, transport = server.Live ? "shared-socket" : "private-stdio",
                 listed, queueRead, queueWrite = "unverified",
                 desktopVisibility = server.Live ? "verify-in-desktop" : "private-server",
-                sharedRoute = CodexAppServer.RequiredSocket(settings.CodexControlSocket) is not null ? "required" :
-                    server.Live ? "discovered" : File.Exists(settings.CodexControlSocket ?? CodexAppServer.DefaultControlSocket())
-                        ? "socket-unreachable" : "no-listener" };
+                sharedRoute = route };
         } catch (Exception error) {
-            codex = new { available = false, error = error.GetType().Name + ": " + error.Message };
+            codex = new { available = false, sharedRoute = route, failedAt = stage, error = error.GetType().Name + ": " + error.Message };
         }
         string? claude = null;
         try {

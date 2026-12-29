@@ -9,7 +9,7 @@ internal sealed record ProblemHistory(DateTimeOffset FirstSeenUtc, ReportingBuil
         if (problem.LastSeenUtc <= closed) return "historical";
         const string unknown = "recurrence-needs-verification";
         if (revision == null || history == null || history.FirstSeenUtc != problem.FirstSeenUtc ||
-            history.Reports.LastOrDefault() is not { } latest || latest.At != problem.LastSeenUtc ||
+            history.Reports.LastOrDefault() is not { } latest || history.Reports.Max(r => r.At) != problem.LastSeenUtc ||
             latest.Count != problem.Count) return unknown;
         var batch = history.Reports.Where(r => r.Count > problem.CheckedCount && r.At > closed).ToArray();
         if (batch.Any(r => string.Equals(r.Commit, revision, StringComparison.OrdinalIgnoreCase))) return "possible-regression";

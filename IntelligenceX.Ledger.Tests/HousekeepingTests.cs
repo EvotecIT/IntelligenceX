@@ -109,6 +109,11 @@ public sealed class HousekeepingTests : IDisposable {
         var id = Guid.NewGuid();
         Save($"scratch-cleanup/{id:N}.json", new ScratchCleanupReceipt(id, "host", _root, "deleted", "none"));
         Assert.Equal(1, HousekeepingMetrics.Scratch(Agent).States["deleted"]);
+        foreach (var state in new[] { "temporary", "temporary-claim" }) {
+            var pending = Guid.NewGuid();
+            Save($"scratch-cleanup/{pending:N}.json", new ScratchCleanupReceipt(pending, "host", _root, state, "none"));
+        }
+        Assert.Equal(2, HousekeepingMetrics.Scratch(Agent).States["waiting"]);
     }
 
     [Fact]

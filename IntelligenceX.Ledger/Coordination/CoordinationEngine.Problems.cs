@@ -19,7 +19,9 @@ public sealed partial class CoordinationEngine {
         var machine = caller.MachineId ?? caller.Id;
         PruneProblems();
         if (state.Problems.TryGetValue(id, out var known)) {
-            state.Problems[id] = known with { LastSeenUtc = now, Count = known.Count + 1, Detail = known.Detail ?? detail,
+            state.Problems[id] = known with {
+                FirstSeenUtc = now < known.FirstSeenUtc ? now : known.FirstSeenUtc,
+                LastSeenUtc = now > known.LastSeenUtc ? now : known.LastSeenUtc, Count = known.Count + 1, Detail = known.Detail ?? detail,
                 Automatic = known.Automatic && report.Automatic,
                 Machines = known.Machines.Append(machine).Distinct(StringComparer.Ordinal).Take(20).ToArray() };
         } else {
@@ -28,8 +30,8 @@ public sealed partial class CoordinationEngine {
         }
         var revision = ComponentBuild.Read(build, now)?.Commit;
         var first = state.Problems[id].FirstSeenUtc;
-        var prior = state.ProblemHistory.TryGetValue(id, out var history) && history.FirstSeenUtc == first
-            ? history : new ProblemHistory(first, []);
+        var prior = state.ProblemHistory.TryGetValue(id, out var history) && history.FirstSeenUtc == known?.FirstSeenUtc
+            ? history with { FirstSeenUtc = first } : new ProblemHistory(first, []);
         var occurrence = new ReportingBuild(state.Problems[id].Count, now, revision);
         state.ProblemHistory[id] = prior with { Reports = prior.Reports.Append(occurrence).TakeLast(16).ToArray() };
         Note(id, "problem-reported", caller.Id, 0);

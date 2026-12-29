@@ -566,7 +566,8 @@ names before removal. An interrupted final claim can leave a `.finalizing` direc
 for inspection. Check it before retrying and keep any unverified content. A checkout, link, failed scan or
 change leaves a hold. Verify the ticket with `cleanup status --id <uuid>` after the sweep.
 Inspect a hold and confirm all consumers have finished before requesting explicit deletion.
-A normal delete authorizes disposal of the entire ticket.
+A surviving writer can still change an open file during removal. Use foreground mode only
+when the command owns all writers and waits for them. A normal delete authorizes disposal of the entire ticket.
 
 Run `IntelligenceX.Ledger cleanup audit` on the owning host for a bounded, local
 comparison of physical scratch and helper directories against tickets, markers and run

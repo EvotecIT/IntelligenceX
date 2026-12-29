@@ -272,6 +272,9 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
     internal async Task<string?> HoldAsync(DeferredArchiveAttempt attempt) {
         var token = attempt.Token;
         if (await LocalChangesHoldAsync(token).ConfigureAwait(false) is { } hold) return hold;
+        var replacements = await ReporterWorkspaceCache.GitAsync(Root,
+            ["for-each-ref", "--format=%(refname)", "refs/replace"], token, GitTimeout).ConfigureAwait(false);
+        if (replacements is not "") return "checkout-replacement-refs-unconfirmed";
         attempt.ReportProgress();
         var tracked = await ReporterWorkspaceCache.GitAsync(Root,
             ["for-each-ref", "--contains", Head, "--format=%(refname)", "refs/remotes/origin/"], token, GitTimeout).ConfigureAwait(false);
@@ -289,7 +292,7 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         foreach (var line in published.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
             var columns = line.Split('\t');
             if (columns.Length != 2 || !refs.Contains(columns[1], StringComparer.Ordinal) || !Commit(columns[0])) continue;
-            if (await ReporterWorkspaceCache.GitAsync(Root, ["merge-base", "--is-ancestor", Head, columns[0]], token, GitTimeout).ConfigureAwait(false) is not null)
+            if (await ReporterWorkspaceCache.GitAsync(Root, ["--no-replace-objects", "merge-base", "--is-ancestor", Head, columns[0]], token, GitTimeout).ConfigureAwait(false) is not null)
                 return null;
             // Each candidate is checked once and the ref list is bounded.
             attempt.ReportProgress();

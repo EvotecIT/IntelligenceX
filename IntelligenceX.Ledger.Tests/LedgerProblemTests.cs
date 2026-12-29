@@ -18,6 +18,19 @@ public sealed class LedgerProblemTests {
         new("workstation", 1, 1, 4, 4096, ["windows-shell"], AllowedCreateProviders: ["codex"]) ]) };
 
     [Fact]
+    public void DelayedReportPreservesBothBoundsAndPostClosureEvidence() {
+        var state = CreateState();
+        var report = new LedgerProblemReport("wake", "failure", "Late result", Automatic: true);
+        var revision = new string('a', 40);
+        var id = new CoordinationEngine(state, Now.AddMinutes(1)).ReportProblem(report, Pc, "1.0+" + revision + "/10.0/os").Id;
+        new CoordinationEngine(state, Now.AddMinutes(-1)).ReportProblem(report, Mac);
+        var problem = state.Problems[id];
+        Assert.Equal(Now.AddMinutes(-1), problem.FirstSeenUtc);
+        Assert.Equal(Now.AddMinutes(1), problem.LastSeenUtc);
+        Assert.Equal("possible-regression", ProblemHistory.Classify(problem, state.ProblemHistory[id], Now, revision));
+    }
+
+    [Fact]
     public void RepeatsOfOneProblemCountTowardOneEntryAndItsMilestones() {
         var state = CreateState();
         var engine = new CoordinationEngine(state, Now);

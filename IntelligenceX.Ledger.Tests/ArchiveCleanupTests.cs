@@ -433,6 +433,10 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Contains("# uncommitted", File.ReadAllText(tracked));
         Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-index", "--no-assume-unchanged", ".gitignore"], token, LedgerTestLimits.Hang));
         File.WriteAllBytes(tracked, originalTrackedBytes);
+        var replacement = "refs/replace/" + new string('d', assessment.Head.Length);
+        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-ref", replacement, "HEAD"], token, LedgerTestLimits.Hang));
+        Assert.Equal("held:checkout-replacement-refs-unconfirmed", await assessment.AssessAsync(token));
+        Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-ref", "-d", replacement], token, LedgerTestLimits.Hang));
 
         Assert.Equal("queued", store.RequestWorktreeDeletion(id, job.RequestId).WorktreeCleanup);
         await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
