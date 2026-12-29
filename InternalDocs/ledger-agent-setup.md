@@ -573,7 +573,13 @@ The command writes the ticket ID and state to stderr. After exit, even on a fail
 build, the agent can retire temporary files. It checks file identities, paths, sizes and modification
 times before and after claiming the directory. On Unix it claims entries under fresh
 names before removal. An interrupted final claim can leave a `.finalizing` directory
-for inspection. Check it before retrying and keep any unverified content. A checkout, link, failed scan or
+for inspection. Find it by appending `.finalizing` to the exact ticket path returned
+by `cleanup status`. The usual `cleanup inspect` checks `.retiring` for a claimed
+ticket. It cannot inspect this last staging path. Verify the owner and contents on
+the owning machine. Preserve anything unverified and leave the hold in place.
+Once all consumers have stopped and the contents are accounted for, move the
+verified final claim to a separate recovery location or remove the verified empty
+directory. Retry the original ticket only after the staging path is absent. A checkout, link, failed scan or
 change leaves a hold. Verify the ticket with `cleanup status --id <uuid>` after the sweep.
 Inspect a hold and confirm all consumers have finished before requesting explicit deletion.
 A surviving writer can still change an open file during removal. Use foreground mode only

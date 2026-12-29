@@ -437,6 +437,13 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-ref", replacement, "HEAD"], token, LedgerTestLimits.Hang));
         Assert.Equal("held:checkout-replacement-refs-unconfirmed", await assessment.AssessAsync(token));
         Assert.NotNull(await ReporterWorkspaceCache.GitAsync(worktree, ["update-ref", "-d", replacement], token, LedgerTestLimits.Hang));
+        var grafts = (await ReporterWorkspaceCache.GitAsync(worktree, ["rev-parse", "--path-format=absolute",
+            "--git-path", "info/grafts"], token, LedgerTestLimits.Hang))!.Trim();
+        Assert.True(ArchiveCleanupStore.Contains(_root, grafts));
+        Directory.CreateDirectory(Path.GetDirectoryName(grafts)!);
+        File.WriteAllText(grafts, assessment.Head + "\n");
+        Assert.Equal("held:checkout-grafts-unconfirmed", await assessment.AssessAsync(token));
+        File.Delete(grafts);
 
         Assert.Equal("queued", store.RequestWorktreeDeletion(id, job.RequestId).WorktreeCleanup);
         await store.SweepAsync((_, _) => throw new InvalidOperationException("Archive must not replay"), ReadyAt, token, Cleanup);
@@ -1016,6 +1023,29 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Throws<InvalidDataException>(Visit);
         if (checkout) Assert.True(Directory.Exists(Path.Combine(ticket.Path, "late", ".git")));
         else Assert.Equal("new", File.ReadAllText(output));
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int OpenDirectory([System.Runtime.InteropServices.MarshalAs(
+        System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [Fact]
+    public void UnixRemovalRequiresProofForTheHeldDirectory() {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) return;
+        var path = CreateDirectory("claim");
+        var moved = path + "-moved";
+        var fd = OpenDirectory(path, 0);
+        Assert.True(fd >= 0);
+        using var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)fd, ownsHandle: true);
+        var error = Assert.Throws<InvalidDataException>(() => OwnedDirectoryRemoval.RemoveVerifiedUnixDirectory(handle, () => {
+            Directory.Move(path, moved);
+            Directory.CreateDirectory(path);
+            Directory.Delete(path);
+        }));
+        Assert.Equal("temporary-removal-unconfirmed", error.Message);
+        Assert.True(Directory.Exists(moved));
+        OwnedDirectoryRemoval.RemoveVerifiedUnixDirectory(handle, () => Directory.Delete(moved));
+        Assert.False(Directory.Exists(moved));
     }
 
     [Fact]

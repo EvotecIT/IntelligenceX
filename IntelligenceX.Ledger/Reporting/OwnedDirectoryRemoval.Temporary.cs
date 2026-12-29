@@ -113,7 +113,9 @@ internal static partial class OwnedDirectoryRemoval {
             return new(id, directory ? -1 : RandomAccess.GetLength(handle), File.GetLastWriteTimeUtc(handle).Ticks);
         }
 
-        private static long UnixIdentity(SafeFileHandle handle, out int kind) {
+        private static long UnixIdentity(SafeFileHandle handle, out int kind) => UnixIdentity(handle, out kind, out _);
+
+        internal static long UnixIdentity(SafeFileHandle handle, out int kind, out bool unlinked) {
             // 64-bit Darwin and Linux x64/arm64 stat have st_ino at offset 8. st_mode varies by ABI.
             var arch = RuntimeInformation.ProcessArchitecture;
             if (arch is not (Architecture.X64 or Architecture.Arm64)) throw new InvalidDataException("temporary-identity-unavailable");
@@ -122,6 +124,9 @@ internal static partial class OwnedDirectoryRemoval {
                 var status = Darwin && arch == Architecture.X64 ? StatMacX64(Descriptor(handle), buffer) : Stat(Descriptor(handle), buffer);
                 if (status != 0) throw UnixError();
                 kind = Marshal.ReadInt16(buffer, Darwin ? 4 : arch == Architecture.X64 ? 24 : 16) & 0xF000;
+                // Linux st_nlink is unsigned long at offset 16 on x64 and uint at 20 on arm64.
+                // APFS can retain the old link count for an open directory, so Darwin uses NOTE_DELETE.
+                unlinked = !Darwin && (arch == Architecture.X64 ? Marshal.ReadInt64(buffer, 16) : Marshal.ReadInt32(buffer, 20)) == 0;
                 return Marshal.ReadInt64(buffer, 8);
             } finally { Marshal.FreeHGlobal(buffer); }
         }

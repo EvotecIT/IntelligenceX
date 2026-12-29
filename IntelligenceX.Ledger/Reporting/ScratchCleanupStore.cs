@@ -217,7 +217,9 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
                 Directory.Move(target, retiring);
                 claimed = true;
             }
-            if (!finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present") {
+            var retiringPresent = ArchiveCleanupStore.PathState(retiring) == "directory-present";
+            if (automatic && !retiringPresent) throw new InvalidDataException("temporary-removal-unconfirmed");
+            if (!finalizing && retiringPresent) {
                 var tree = CheckTemporary(retiring);
                 if (!automatic) Save(View(id, "deleting", "Ledger is removing the claimed scratch directory."));
                 OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: false, token, temporary: tree);

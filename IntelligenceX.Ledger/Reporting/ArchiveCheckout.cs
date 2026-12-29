@@ -65,7 +65,7 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
             if (refs.Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(r => !r.StartsWith("refs/heads/", StringComparison.Ordinal)))
                 return "held:local-refs";
             var others = await ReporterWorkspaceCache.GitAsync(Root,
-                ["for-each-ref", "--no-merged=HEAD", "--format=%(refname)", "refs/heads"], token, GitTimeout);
+                ["--no-replace-objects", "for-each-ref", "--no-merged=HEAD", "--format=%(refname)", "refs/heads"], token, GitTimeout);
             if (others is not "") return "held:other-branch-unconfirmed";
         }
         if (await HoldAsync(new(token, () => { }, () => { })).ConfigureAwait(false) is { } hold) return "held:" + hold;
@@ -272,12 +272,18 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
     internal async Task<string?> HoldAsync(DeferredArchiveAttempt attempt) {
         var token = attempt.Token;
         if (await LocalChangesHoldAsync(token).ConfigureAwait(false) is { } hold) return hold;
+        // A linked worktree shares its graft file with the common repository. Git replacement
+        // suppression alone does not disable this older mechanism for changing commit ancestry.
+        var grafts = (await ReporterWorkspaceCache.GitAsync(Root, ["rev-parse", "--path-format=absolute",
+            "--git-path", "info/grafts"], token, GitTimeout).ConfigureAwait(false))?.TrimEnd('\r', '\n');
+        if (Environment.GetEnvironmentVariable("GIT_GRAFT_FILE") != null || string.IsNullOrEmpty(grafts) ||
+            ArchiveCleanupStore.PathState(grafts) != "absent") return "checkout-grafts-unconfirmed";
         var replacements = await ReporterWorkspaceCache.GitAsync(Root,
             ["for-each-ref", "--format=%(refname)", "refs/replace"], token, GitTimeout).ConfigureAwait(false);
         if (replacements is not "") return "checkout-replacement-refs-unconfirmed";
         attempt.ReportProgress();
         var tracked = await ReporterWorkspaceCache.GitAsync(Root,
-            ["for-each-ref", "--contains", Head, "--format=%(refname)", "refs/remotes/origin/"], token, GitTimeout).ConfigureAwait(false);
+            ["--no-replace-objects", "for-each-ref", "--contains", Head, "--format=%(refname)", "refs/remotes/origin/"], token, GitTimeout).ConfigureAwait(false);
         const string prefix = "refs/remotes/origin/";
         var refs = (tracked ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(name => name.StartsWith(prefix, StringComparison.Ordinal) && name != prefix + "HEAD")
@@ -293,7 +299,7 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
             var columns = line.Split('\t');
             if (columns.Length != 2 || !refs.Contains(columns[1], StringComparer.Ordinal) || !Commit(columns[0])) continue;
             if (await ReporterWorkspaceCache.GitAsync(Root, ["--no-replace-objects", "merge-base", "--is-ancestor", Head, columns[0]], token, GitTimeout).ConfigureAwait(false) is not null)
-                return null;
+                return ArchiveCleanupStore.PathState(grafts) == "absent" ? null : "checkout-grafts-unconfirmed";
             // Each candidate is checked once and the ref list is bounded.
             attempt.ReportProgress();
         }

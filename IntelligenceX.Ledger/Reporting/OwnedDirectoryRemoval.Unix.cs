@@ -59,8 +59,11 @@ internal static partial class OwnedDirectoryRemoval {
                     using var stream = new FileStream(held, FileAccess.Read);
                     VerifyMarker(stream, expected);
                     Unlink(directory, claimed, 0);
-                } else if (identity >= 0) Unlink(directory, marker, 0);
-                Unlink(parent, name, AtRemoveDirectory);
+                    RemoveVerifiedUnixDirectory(directory, () => Unlink(parent, name, AtRemoveDirectory));
+                } else {
+                    if (identity >= 0) Unlink(directory, marker, 0);
+                    Unlink(parent, name, AtRemoveDirectory);
+                }
             } else if (temporary != null) {
                 temporary.Visit(directory, marker, token);
             } else {
