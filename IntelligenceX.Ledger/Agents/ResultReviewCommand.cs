@@ -53,7 +53,7 @@ internal static class ResultReviewCommand {
         // Historical review must never broaden the automatic receiving agent's feed.
         if (!await OfferedAsync(result, after => client.ResultsAsync(token, after))) return Held();
         if (!Approve(new { action, id, result.Generation, result.ResultRef, attempt, result.DeliveryHost,
-            result.ReturnTo.SessionId, sent, turn }, digest)) return 0;
+            result.ReturnTo.SessionId, sent, turn, warning = "Recording a proven ask result also accepts and consumes it." }, digest)) return 0;
         var recorded = await client.ResultReceiptAsync(id, new(result.Generation, new(attempt, "submitted", "codex-turn-" + turn)), token);
         Console.WriteLine(JsonSerializer.Serialize(new { recorded.State, recorded.ConsumedAtUtc }));
         return recorded.State == "submitted" ? 0 : 1;
@@ -74,9 +74,10 @@ internal static class ResultReviewCommand {
     internal static PickupMatch? Match(CoordinationResultOutbox result, CoordinationArtifact artifact, JsonElement turns) {
         if (result.State != "uncertain" || result.ConsumedAtUtc != null || result.SendingAtUtc is not { } sent ||
             result.ResultRef != artifact.ResultRef || result.AttemptId is not { } attempt ||
-            result.EvidenceRef?.StartsWith("codex-queued-", StringComparison.Ordinal) != true ||
             turns.ValueKind != JsonValueKind.Array) return null;
         var tagged = attempt.StartsWith("pickup-", StringComparison.Ordinal) && Guid.TryParseExact(attempt[7..], "N", out _);
+        if (result.EvidenceRef?.StartsWith("codex-queued-", StringComparison.Ordinal) != true &&
+            !(tagged && CoordinationEngine.UnconfirmedCodexEvidence(result.EvidenceRef))) return null;
         // Legacy untagged notices are ambiguous across generations and retries.
         if (!tagged && (result.Generation != 1 || attempt != "result-" + LocalFiles.Hash(result.RequestId, 1, null)[..32]))
             return null;

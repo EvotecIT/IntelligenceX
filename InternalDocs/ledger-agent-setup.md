@@ -557,6 +557,11 @@ does not offer these operations. Start with `scratch_allocate` and supply a new 
 `operationId`. Retry with the same UUID in the same session if the response is lost. Only
 write to a ticket in state `allocated`. Keep the returned ID until cleanup finishes.
 
+Codex can supply the native thread UUID through tool-call metadata when the MCP server
+starts without a thread environment. A conflicting launcher identity blocks the operation.
+If neither identity is available, use the local cleanup CLI in the original session's shell.
+Claude uses its native session UUID.
+
 Use `scratch_list` to recover this session's outstanding tickets. Pass `next` as `after`
 to continue. Ticket states are current. Sizes, review flags and the machine-wide summary
 come from the latest background scan and may be absent until the next sample. Use `scratch_status` with the exact ID,

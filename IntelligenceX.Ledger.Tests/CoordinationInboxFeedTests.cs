@@ -233,7 +233,8 @@ public sealed class CoordinationInboxFeedTests {
             await File.AppendAllTextAsync(transcript, JsonSerializer.Serialize(new {
                 type = "user", sessionId = session, fixture = new string('b', 530_000)
             }) + "\n", token);
-            Assert.Equal(0, await Invoke("Stop", transcript: transcript));
+            // No Stop after the assistant wrote its turn. Resuming must recover without another delivery.
+            Assert.Equal(0, await Invoke("SessionStart", transcript: transcript));
             var delivered = await client.WakeStatusAsync(wakeId, token);
             Assert.Equal("delivered", delivered.State);
             Assert.Equal(queued.Delivery?.AttemptId, delivered.Delivery?.AttemptId);

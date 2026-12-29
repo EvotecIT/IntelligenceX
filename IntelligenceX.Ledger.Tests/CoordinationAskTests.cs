@@ -740,6 +740,8 @@ public sealed partial class CoordinationAskTests {
                 status = status ?? "completed", items = new[] { new { type = "userMessage", content = new[] { new { type = "text", text } } } } }, count));
         var expected = new ResultReviewCommand.PickupMatch(key, tagged);
         Assert.Equal(expected, ResultReviewCommand.Match(result, artifact, Turns(notice)));
+        Assert.Equal(tagged ? expected : null, ResultReviewCommand.Match(
+            result with { EvidenceRef = "delivery-interrupted" }, artifact, Turns(notice)));
         Assert.Equal(expected, ResultReviewCommand.Match(result, artifact, Turns(notice, status: new { type = "completed" })));
         Assert.Equal(tagged ? expected : null, ResultReviewCommand.Match(result, artifact, Turns(notice, seconds: 0)));
         Assert.Null(ResultReviewCommand.Match(result, artifact, Turns(notice + " ")));

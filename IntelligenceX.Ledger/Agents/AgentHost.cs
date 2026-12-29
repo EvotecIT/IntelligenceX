@@ -85,7 +85,11 @@ public static class AgentHost {
                 } else queueRead = "no-history";
             }
             codex = new { available = true, live = server.Live, transport = server.Live ? "shared-socket" : "private-stdio",
-                listed, queueRead, queueWrite = "unverified" };
+                listed, queueRead, queueWrite = "unverified",
+                desktopVisibility = server.Live ? "verify-in-desktop" : "private-server",
+                sharedRoute = CodexAppServer.RequiredSocket(settings.CodexControlSocket) is not null ? "required" :
+                    server.Live ? "discovered" : File.Exists(settings.CodexControlSocket ?? CodexAppServer.DefaultControlSocket())
+                        ? "socket-unreachable" : "no-listener" };
         } catch (Exception error) {
             codex = new { available = false, error = error.GetType().Name + ": " + error.Message };
         }

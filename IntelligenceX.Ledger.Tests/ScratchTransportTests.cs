@@ -43,6 +43,13 @@ public sealed class ScratchTransportTests {
             var ticket = Assert.Single((await Call("allocate", new { operationId })).Items);
             Assert.Equal("allocated", ticket.State);
             var id = ticket.Id;
+            var retry = await DiscussionTransportTests.InvokeTool(config, null, null, "scratch_allocate",
+                new { operationId }, limit.Token, new { threadId = codex, sessionId = Guid.NewGuid() });
+            Assert.Equal(id, Assert.Single(JsonSerializer.Deserialize(retry, LedgerReadJson.Default.ScratchResult)!.Items).Id);
+            var meta = new System.Text.Json.Nodes.JsonObject { ["threadId"] = codex };
+            Assert.Throws<ModelContextProtocol.McpException>(() => Mcp.ScratchTools.ResolveOwner(meta, claude, null));
+            Assert.Throws<ModelContextProtocol.McpException>(() => Mcp.ScratchTools.ResolveOwner(meta, null, claude));
+            Assert.Throws<ModelContextProtocol.McpException>(() => Mcp.ScratchTools.ResolveOwner(null, null, null));
             Assert.Empty((await Call("list", new { }, true)).Items);
             Assert.Equal(id, Assert.Single((await Call("list", new { })).Items).Id);
             Assert.Equal("queued", Assert.Single((await Call("delete", new { id, apply = true })).Items).State);

@@ -272,7 +272,9 @@ On the receiving host, run
 Use `pickup-local` instead for a request owned by the machine's loopback
 writer. It uses the local host identity and never falls back to central service.
 The command reads the stored artifact and the destination thread's native user
-inputs. Only results with recorded Codex queue evidence qualify. The command
+inputs. Recorded Codex queue evidence qualifies, as do interrupted or unconfirmed
+deliveries with an exact pickup tag. Applying a proven ask receipt accepts and
+consumes the result. The command
 requires a unique exact notice in a completed turn starting in the send second
 or later. A receipt also requires the current attempt tag and a matching entry
 in the receiving agent's delivery feed at preview and apply. A tag identifies
