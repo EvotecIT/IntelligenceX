@@ -78,6 +78,68 @@ public sealed class ApprovedRetirementTests {
         Assert.Equal("deleted", state.Retirements["help"].DeletionStatus);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task JournalDatesAnUncertainNoticeWithoutSettlingIt(int generation) {
+        var root = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("notice-history"));
+        var thread = Guid.NewGuid();
+        try {
+            using var store = new CoordinationStore(Path.Combine(root.FullName, "state.sqlite"), Policy);
+            await store.InitializeAsync();
+            var notice = await store.ExecuteAsync((engine, state) => {
+                Initialize(engine, state);
+                Finish(engine, state);
+                var work = state.Work["help"];
+                state.Work["help"] = work with { Request = work.Request with {
+                    ReturnTo = work.Request.ReturnTo! with { Provider = "codex", SessionId = thread.ToString() } } };
+                state.Questions["help#1"] = new("help", generation, 1, "notice", "status", Now.AddMinutes(-1));
+                engine.RecordQuestionDelivery("help", 1, new("question", "attempt", "sending"), SourceHost);
+                return engine.RecordQuestionDelivery("help", 1, new("question", "attempt", "uncertain", "queued"), SourceHost);
+            }, Now);
+            var guard = await store.CodexArchiveGuardAsync(SourceHost, thread, default);
+            Assert.True(guard.Pending);
+            Assert.True(guard.BlocksApprovedRemoval(Now));
+            Assert.False(guard.BlocksApprovedRemoval(Now.AddSeconds(1)));
+            Assert.Equal(notice, await store.ReadAsync(state => state.Questions["help#1"]));
+            await store.ExecuteAsync((engine, state) => {
+                state.Questions["help#2"] = new("help", 1, 2, "notice", "next", Now.AddMinutes(1));
+                return engine.RecordQuestionDelivery("help", 2, new("question", "new", "sending"), SourceHost);
+            }, Now.AddMinutes(1));
+            Assert.True((await store.CodexArchiveGuardAsync(SourceHost, thread, default)).BlocksApprovedRemoval(Now.AddDays(1)));
+        } finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public void MissingOrMismatchedNoticeEvidenceCannotClearAnInputHold() {
+        var state = CreateState();
+        var engine = new CoordinationEngine(state, Now);
+        var binding = Finish(engine, state);
+        var thread = Guid.NewGuid();
+        var work = state.Work["help"];
+        state.Work["help"] = work with { Request = work.Request with {
+            ReturnTo = work.Request.ReturnTo! with { Provider = "codex", SessionId = thread.ToString() } } };
+        state.Questions["help#1"] = new("help", 1, 1, "notice", "status", Now,
+            Delivery: new("attempt", "uncertain", SourceHost.Id, "queued"));
+        var receipt = new CoordinationChange(1, "help", "question-uncertain", Now, SourceHost.Id, 1, "queued");
+        foreach (var other in new[] { receipt with { Principal = "other" }, receipt with { AtUtc = Now.AddMinutes(-1) },
+            receipt with { Generation = 0 }, receipt with { EvidenceRef = "other" } }) {
+            var guard = CoordinationEngine.CodexArchiveGuardFor(state, SourceHost, thread, new[] { other }.ToLookup(c => c.RequestId));
+            Assert.True(guard.BlocksApprovedRemoval(Now.AddDays(1)));
+        }
+        Assert.True(CoordinationEngine.CodexArchiveGuardFor(state, SourceHost, thread).BlocksApprovedRemoval(Now.AddDays(1)));
+        state.Questions["help#2"] = new("help", 1, 2, "notice", "status", Now,
+            Delivery: new("second", "uncertain", SourceHost.Id, "queued"));
+        var single = new[] { receipt }.ToLookup(c => c.RequestId);
+        Assert.True(CoordinationEngine.CodexArchiveGuardFor(state, SourceHost, thread, single).BlocksApprovedRemoval(Now.AddDays(1)));
+        engine.RequestWorkspaceRemoval("help", Requester);
+        engine.Retire(new(binding, "archived", "archive"), HelperHost);
+        var job = engine.Retire(new(binding, "waiting", "helper-input-pending-old", WaitingOn: AgentService.HelperInputPending), HelperHost);
+        Assert.False(AgentService.RetirementDeferred(job, Now));
+        job = engine.Retire(new(binding, "waiting", "input-including-notices-new", WaitingOn: AgentService.HelperInputPending), HelperHost);
+        Assert.True(AgentService.RetirementDeferred(job, Now));
+    }
+
     [Fact]
     public void OnlyPriorUncertainResultsAreIndependentOfApprovedRemoval() {
         var state = CreateState();

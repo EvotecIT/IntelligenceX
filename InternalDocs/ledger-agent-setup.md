@@ -467,8 +467,10 @@ has answered. Retirement archives after turns Codex continued by itself or the L
 message holds ordinary retirement as `archive-checkpoint-changed`. For an approved disposal, an already
 archived helper can have a later terminal turn if it ended before approval. The agent checks the native
 archive, exact working directory, other checkout users and turn again before removal. Uncertain sends
-from finished tasks before approval remain recorded independently. They are never accepted or replayed
-by cleanup. Pending work, live messages and newer sends still hold the workspace.
+from finished tasks before approval remain recorded independently. This includes informational notices
+when the writer's journal confirms their delivery attempts predate approval, even for notices sent while
+the task was queued. Cleanup never accepts or replays these deliveries. Pending work, live messages,
+missing evidence and newer sends still hold the workspace.
 
 For a Codex helper created outside the Ledger, first verify that the requester received and accepted its
 result, no follow-up remains, and the operator authorized retirement. On the owning machine run

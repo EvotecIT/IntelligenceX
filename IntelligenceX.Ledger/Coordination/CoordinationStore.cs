@@ -485,7 +485,20 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
         state.PrWatches = JsonSerializer.Deserialize<Dictionary<string, PrWatchEntry>>(snapshot.Watches, Json)
             ?? throw new InvalidDataException("PR watch projection is unavailable.");
         state.DiscussionProjection = new(() => ReadDiscussions(snapshot.Discussions));
-        return CoordinationEngine.CodexArchiveGuardFor(state, caller, threadId);
+        // The journal is append-only. Bound the evidence to the same committed projection read above.
+        var requests = state.Questions.Values.Where(q => q.Kind == "notice" && q.Pickup?.TurnId == null &&
+            q.Delivery?.Stage == "uncertain" && state.Work.TryGetValue(q.RequestId, out var work) &&
+            work.Request.ReturnTo is { Provider: "codex" } recipient && recipient.MachineId == caller.MachineId &&
+            Guid.TryParse(recipient.SessionId, out var session) && session == threadId)
+            .Select(q => q.RequestId).Distinct(StringComparer.Ordinal).ToArray();
+        if (requests.Length == 0) return CoordinationEngine.CodexArchiveGuardFor(state, caller, threadId);
+        var receipts = await db.QueryAsListAsync("""
+            SELECT json FROM coordination_changes
+            WHERE request IN (SELECT value FROM json_each(@requests)) AND stage='question-uncertain' AND sequence<=@sequence
+            """, row => JsonSerializer.Deserialize<CoordinationChange>(row.GetString(0), Json)!,
+            new Dictionary<string, object?> { ["requests"] = JsonSerializer.Serialize(requests, Json), ["sequence"] = state.Sequence },
+            cancellationToken: token);
+        return CoordinationEngine.CodexArchiveGuardFor(state, caller, threadId, receipts.ToLookup(c => c.RequestId));
     }
 
     private async Task<CoordinationState> ReadStateAsync(SQLiteAsyncSession db, CancellationToken token) =>

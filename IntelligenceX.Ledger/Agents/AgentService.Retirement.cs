@@ -9,6 +9,15 @@ internal sealed partial class AgentService {
     private const string OwnershipHold = "workspace-ownership-unconfirmed";
     private const string ChangedHold = "workspace-changed-after-approval";
     private const string ArchiveHold = "archive-checkpoint-changed";
+    private const string InputEvidence = "input-including-notices-";
+
+    // Revisit old input holds once when the host learns to distinguish historical notices.
+    // Once checked, use the normal persisted deadline even across restarts.
+    internal static bool RetirementDeferred(CoordinationRetirement job, DateTimeOffset now) =>
+        job.WaitingOn is "workspace-changed-after-approval" or "workspace-approval-unconfirmed" ||
+        job.NextRetryUtc > now && !(job.WaitingOn == HelperInputPending && job.ApprovedAtUtc.HasValue &&
+            job.Evidence.ContainsKey("archived") && job.Evidence.GetValueOrDefault("waiting")?.StartsWith(
+                HelperInputPending + "-", StringComparison.Ordinal) == true);
 
     private async Task RetireApprovedAsync(CoordinationRetirement job, RunRecord run, string? checkpoint, CancellationToken stop) {
         var b = job.Binding;
@@ -19,7 +28,7 @@ internal sealed partial class AgentService {
             job = await _ledger.RetireAsync(new(b, stage, evidence, false, false, reason, job.Revision), stop).ConfigureAwait(false);
         async Task Hold(string reason) {
             var changed = job.WaitingOn != reason;
-            await Record("waiting", reason + "-" + key, reason).ConfigureAwait(false);
+            await Record("waiting", (reason == HelperInputPending ? InputEvidence : reason + "-") + key, reason).ConfigureAwait(false);
             if (changed) Log("retirement-held", b.RequestId + " " + reason);
         }
 
