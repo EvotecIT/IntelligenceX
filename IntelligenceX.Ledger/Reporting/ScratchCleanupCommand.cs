@@ -41,7 +41,7 @@ internal static class ScratchCleanupCommand {
             else return Invalid();
         }
         var action = args[1];
-        if ((action is "allocate" or "list" or "audit") == id.HasValue) return Invalid();
+        if (action != "allocate" && (action is "list" or "audit") == id.HasValue) return Invalid();
 
         try {
             var store = new ScratchCleanupStore(AgentHost.Load(config ?? AgentHost.DefaultConfigPath()));
@@ -60,9 +60,17 @@ internal static class ScratchCleanupCommand {
                     : JsonSerializer.Serialize(store.BuildEnvironment(id!.Value, ScratchCleanupStore.NativeOwner()), LedgerJson.Options));
                 return 0;
             }
-            var receipt = action == "allocate" ? store.Allocate(ScratchCleanupStore.NativeOwner()) : store.Apply(id!.Value, action);
+            var receipt = action switch {
+                "allocate" when id is { } ticket => store.RetryAllocation(ticket, ScratchCleanupStore.NativeOwner()),
+                "allocate" => store.Allocate(ScratchCleanupStore.NativeOwner()),
+                _ => store.Apply(id!.Value, action)
+            };
             Console.WriteLine(JsonSerializer.Serialize(receipt, LedgerJson.Options));
             return 0;
+        } catch (ScratchAllocationInterrupted error) {
+            Console.Error.WriteLine(JsonSerializer.Serialize(new { state = "allocating", id = error.TicketId,
+                reason = error.InnerException!.GetType().Name, next = error.Message }, LedgerJson.Options));
+            return 1;
         } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException) {
             Console.Error.WriteLine(JsonSerializer.Serialize(new { state = "unavailable", reason = error is InvalidDataException ? error.Message : error.GetType().Name,
                 next = "Check the ticket and owning machine's agent configuration." }, LedgerJson.Options));
@@ -94,6 +102,9 @@ internal static class ScratchCleanupCommand {
                     Console.Error.WriteLine($"Ledger temporary storage {job.Id:D} {receipt.State}. {receipt.Next}");
                 }
             }
+        } catch (ScratchAllocationInterrupted error) {
+            Console.Error.WriteLine(error.Message);
+            return 1;
         } catch (Exception e) when (e is IOException or InvalidOperationException or InvalidDataException or
             UnauthorizedAccessException or JsonException or ArgumentException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine($"Scratch command failed ({e.GetType().Name}). Check cleanup list before retrying.");

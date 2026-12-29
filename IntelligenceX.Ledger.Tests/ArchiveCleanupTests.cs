@@ -762,6 +762,44 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.False(File.Exists(Path.Combine(ticket.Path, ".ix-ledger-scratch")));
     }
 
+    [Theory]
+    [InlineData("codex")]
+    [InlineData("claude")]
+    public void CliAllocationRetryOnlyCompletesTheOriginalOwnersExistingTicket(string provider) {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner(provider, Guid.NewGuid());
+        var ticket = store.Allocate(owner);
+        var staging = ticket.Path + ".allocating";
+        var receipt = Path.Combine(settings.StateDirectory, "scratch-cleanup", ticket.Id.ToString("N") + ".json");
+        var intent = JsonSerializer.Serialize(ticket with { State = "allocating" }, LedgerJson.Options);
+        File.WriteAllText(receipt, intent);
+        Directory.Move(ticket.Path, staging);
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, null));
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, owner with { SessionId = Guid.NewGuid() }));
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, owner with { Provider = provider == "codex" ? "claude" : "codex" }));
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(Guid.NewGuid(), owner));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(receipt)!, "*.json"));
+        Assert.True(Directory.Exists(staging));
+        Assert.False(Directory.Exists(ticket.Path));
+        Assert.Equal(ticket, new ScratchCleanupStore(settings).RetryAllocation(ticket.Id, owner));
+        Assert.False(Directory.Exists(staging));
+        Assert.Equal(ticket, store.RetryAllocation(ticket.Id, owner));
+        File.WriteAllText(receipt, intent);
+        var other = Path.Combine(ticket.Path, "unrelated");
+        File.WriteAllText(other, "keep");
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, owner));
+        Assert.Equal("keep", File.ReadAllText(other));
+        Assert.Equal(intent, File.ReadAllText(receipt));
+        File.Delete(other);
+        Assert.Equal(ticket, store.RetryAllocation(ticket.Id, owner));
+        Assert.Equal("queued", store.Apply(ticket.Id, "delete", owner).State);
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, owner));
+        store.Sweep(default);
+        Assert.Throws<InvalidDataException>(() => store.RetryAllocation(ticket.Id, owner));
+        Assert.False(Directory.Exists(ticket.Path));
+    }
+
     [Fact]
     public void EmptyNativeSessionDoesNotMaskTheOtherProvider() {
         var id = Guid.NewGuid();

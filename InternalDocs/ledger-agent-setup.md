@@ -550,6 +550,16 @@ included. A symlink or junction is removed without touching its target. A volume
 the ticket. Push or copy anything worth keeping first. Archive observation of previously registered scratch paths
 continues to report whether those paths remain.
 
+### Resume an interrupted allocation
+
+If the cleanup CLI reports `allocating`, use `cleanup allocate --id <ticket-uuid>`
+with the same agent configuration in the original native session. Recover the ID from
+`cleanup list` if the command was interrupted before printing it. A retry can only
+finish that session's existing ticket. Check unexpected contents or a missing marker
+on the owning machine. Keep them intact until ownership is clear. Only use the
+directory after the command returns `allocated`. For MCP, repeat the original
+`operationId` instead.
+
 ### Prevent abandoned builds and check what remains
 
 Run `IntelligenceX.Ledger cleanup run --foreground dotnet build -c Release` from a

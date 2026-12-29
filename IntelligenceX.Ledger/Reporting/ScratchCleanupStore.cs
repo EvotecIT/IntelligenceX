@@ -7,6 +7,11 @@ namespace IntelligenceX.Ledger.Reporting;
 internal sealed record ScratchCleanupReceipt(Guid Id, string Machine, string Path, string State, string Next, string? Reason = null,
     ScratchOwner? Owner = null, DateTimeOffset? CreatedUtc = null, string? TemporaryStamp = null);
 
+internal sealed class ScratchAllocationInterrupted(Guid id, Exception cause) : IOException(
+    $"Retry cleanup allocate --id {id:D} from the original native session with the same agent configuration.", cause) {
+    internal Guid TicketId => id;
+}
+
 /// <summary>Host-local deletion of directories allocated for disposal by this Ledger agent.</summary>
 internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
     private const string Marker = ".ix-ledger-scratch";
@@ -58,28 +63,46 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         var id = operationId.HasValue && owner != null ? AllocationId(owner, operationId.Value) : Guid.NewGuid();
         using var locked = Lock(id);
         if (File.Exists(Ticket(id))) {
-            var prior = Owned(Read(id), owner);
-            if (prior.State == "allocating") return CompleteAllocation(prior);
-            if (prior.State == "allocated") {
-                CheckDirectory(prior.Path);
-                VerifyMarker(prior.Path, id);
-            }
-            return prior;
+            return ResumeAllocation(Owned(Read(id), owner));
         }
         EnsureDirectory(_data);
         if (ArchiveCleanupStore.PathState(Target(id)) != "absent" || ArchiveCleanupStore.PathState(Retiring(id)) != "absent")
             throw new InvalidDataException("scratch-path-occupied");
-        var intent = Save(View(id, "allocating", "Retry the same allocation to finish creating the directory.") with {
+        var intent = Save(View(id, "allocating", owner == null ? "Inspect the incomplete allocation on its owning machine." :
+            $"Retry cleanup allocate --id {id:D} from the original session, or repeat the original MCP allocation.") with {
             Owner = owner, CreatedUtc = DateTimeOffset.UtcNow
         });
-        return CompleteAllocation(intent);
+        return ResumeAllocation(intent);
+    }
+
+    // Unlike a new allocation, a ticket ID can only select a pre-existing, owned intent.
+    internal ScratchCleanupReceipt RetryAllocation(Guid id, ScratchOwner? owner) {
+        if (owner == null) throw new InvalidDataException("native-scratch-owner-required");
+        if (id == Guid.Empty || !File.Exists(Ticket(id))) throw new InvalidDataException("cleanup-ticket-not-found");
+        using var locked = Lock(id);
+        var prior = Owned(Read(id), owner);
+        if (prior.State is not ("allocating" or "allocated")) throw new InvalidDataException("allocation-not-retryable");
+        return ResumeAllocation(prior);
+    }
+
+    private ScratchCleanupReceipt ResumeAllocation(ScratchCleanupReceipt prior) {
+        if (prior.State == "allocated") {
+            CheckDirectory(prior.Path);
+            VerifyMarker(prior.Path, prior.Id);
+        }
+        if (prior.State != "allocating") return prior;
+        try { return CompleteAllocation(prior); }
+        catch (Exception error) when (prior.Owner != null && error is IOException or UnauthorizedAccessException) {
+            throw new ScratchAllocationInterrupted(prior.Id, error);
+        }
     }
 
     private ScratchCleanupReceipt CompleteAllocation(ScratchCleanupReceipt intent) {
         var id = intent.Id;
         var staging = intent.Path + ".allocating";
         EnsureDirectory(_data);
-        if (ArchiveCleanupStore.PathState(Retiring(id)) != "absent") throw new InvalidDataException("scratch-path-occupied");
+        if (ArchiveCleanupStore.PathState(Retiring(id)) != "absent" ||
+            ArchiveCleanupStore.PathState(intent.Path + ".finalizing") != "absent") throw new InvalidDataException("scratch-path-occupied");
         if (ArchiveCleanupStore.PathState(intent.Path) == "absent") {
             if (ArchiveCleanupStore.PathState(staging) == "absent") {
                 if (OperatingSystem.IsWindows()) Directory.CreateDirectory(staging);
@@ -104,6 +127,9 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
         if (ArchiveCleanupStore.PathState(staging) != "absent") throw new InvalidDataException("scratch-path-occupied");
         CheckDirectory(intent.Path);
         VerifyMarker(intent.Path, id);
+        // The rename may have completed before an interrupted receipt write. Never adopt added files.
+        if (Directory.EnumerateFileSystemEntries(intent.Path).Any(p => Path.GetFileName(p) != Marker))
+            throw new InvalidDataException("scratch-path-occupied");
         return Save(intent with { State = "allocated", Next = "Use this directory. When finished, request cleanup delete with this ID." });
     }
 
