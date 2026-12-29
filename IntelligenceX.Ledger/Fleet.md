@@ -265,6 +265,31 @@ and can accept a late worker acknowledgment. Use a compatible writer for
 recovery. If both records exist, the doctor reports `disposition-conflict`
 and automatic retention keeps the evidence for review. The diagnostic read never invokes this operation.
 
+### Understand the recovery inventory
+
+`ledger_doctor` and the doctor CLI include `projectRecovery` across all pages visible
+to the caller. `recentUncertain` counts attempted sends in the last day. Operators also
+see `operatorRecovery` across their allowed projects. Wake counts cover the calling
+principal across projects. Queued Claude wakes are a subset of unconfirmed wakes.
+A session start can now recover the original hook receipt if a Stop was missed.
+Only the matching transcript and turn can confirm pickup.
+
+On each destination host run `review-result inventory --config <agent.json>`.
+This reads eligible receiving feeds, including the local writer when present.
+It compares local results against visible live and archived shared requests.
+A missing or hidden match does not establish that work was lost. A conflict or
+unavailable writer needs individual review. Paused and otherwise ineligible work
+can remain in retained history outside these feeds. The command never imports
+active requests, delivers a message, or accepts a result. The ordinary exporter
+transfers finished archives and continues through matching timestamps.
+
+When problem filing is enabled, the writer keeps up to 16 reporting revisions per
+problem separately from its issue record. Delayed reports predating closure and
+automatic repeats on a previously observed build with a different known closing
+revision stay on the original issue. Reports on the closing revision indicate a
+possible regression. A closing commit alone cannot establish deployment. Manual
+reports and incomplete evidence remain eligible for follow-up.
+
 ### Review a historical result
 
 On the receiving host, run

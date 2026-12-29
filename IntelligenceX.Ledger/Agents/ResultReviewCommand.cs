@@ -6,7 +6,8 @@ namespace IntelligenceX.Ledger.Agents;
 
 /// <summary>Local, preview-first review. No supplied message or turn can stand in for native evidence.</summary>
 internal static class ResultReviewCommand {
-    internal const string Usage = "IntelligenceX.Ledger review-result pickup|pickup-local --config <agent.json> --request <id> [--apply <digest>]\n" +
+    internal const string Usage = "IntelligenceX.Ledger review-result inventory --config <agent.json>\n" +
+        "       IntelligenceX.Ledger review-result pickup|pickup-local --config <agent.json> --request <id> [--apply <digest>]\n" +
         "       IntelligenceX.Ledger review-result close-paused --config <operator-client.json> --request <id> --review <reference> [--apply <digest>]";
 
     internal static async Task<int> RunAsync(string[] args) {
@@ -15,6 +16,8 @@ internal static class ResultReviewCommand {
         var command = apply ? args[..^2] : args;
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         try {
+            if (!apply && command is [_, "inventory", "--config", var settings])
+                return await ResultInventory.ReadAsync(AgentHost.Load(settings), limit.Token);
             if (command is [_, "pickup" or "pickup-local", "--config", var agent, "--request", var id])
                 return await PickupAsync(AgentHost.Load(agent), command[1], id, digest, limit.Token);
             if (command is [_, "close-paused", "--config", var config, "--request", var request, "--review", var review])

@@ -116,6 +116,7 @@ public sealed partial class LedgerReadClient {
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var message = new HttpRequestMessage(HttpMethod.Post, "api/coordination/v1/" + route) { Content = content };
         if (value is CoordinationHost { DriveNotResponding: true }) message.Headers.Add(CoordinationHost.DriveWarningHeader, "1");
+        if (value is LedgerProblemReport && !buildId.HasValue) message.Headers.Add(ComponentBuild.Header, ComponentBuild.Describe());
         if (buildId.HasValue) {
             message.Headers.Add("X-Ledger-Version", buildId.Value.ToString("N"));
             message.Headers.Add(ComponentBuild.Header, ComponentBuild.Describe());

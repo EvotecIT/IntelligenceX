@@ -521,6 +521,7 @@ public sealed partial class CoordinationAskTests {
             await writer.InitializeAsync();
             await local.ImportAsync(entry, "Local ask", PcHost, () => { }, Now, default);
             var exported = Assert.Single(await local.ArchivedSinceAsync(Now));
+            Assert.Empty(await local.ArchivePageAsync(exported.FinishedAtUtc, exported.RequestId, default));
             Assert.Equal(question.Pickup, Assert.Single(exported.Questions).Pickup);
 
             var accepted = 0;

@@ -9,7 +9,7 @@ public sealed partial class CoordinationEngine {
 
     /// <summary>Records a problem with the Ledger. Reports of the same problem, judged by tool, kind and the summary
     /// with its numbers left out, count toward one entry, so a repeated failure becomes one issue.</summary>
-    public LedgerProblemView ReportProblem(LedgerProblemReport report, CoordinationPrincipal caller) {
+    public LedgerProblemView ReportProblem(LedgerProblemReport report, CoordinationPrincipal caller, string? build = null) {
         Require(caller.Role is "client" or "host" or "operator", "problem-role-denied");
         Require(report is { Kind: "failure" or "wrong-answer" or "missing" } && Id(report.Tool) && report.Tool.Length <= 80 &&
             !string.IsNullOrWhiteSpace(report.Summary) && report.Summary.Length <= 300 && (report.Detail?.Length ?? 0) <= 2000, "invalid-problem");
@@ -26,6 +26,12 @@ public sealed partial class CoordinationEngine {
             Require(state.Problems.Count < MaximumProblems, "problem-limit-reached");
             state.Problems[id] = new(id, report.Tool, report.Kind, summary, detail, report.Automatic, now, now, 1, [machine]);
         }
+        var revision = ComponentBuild.Read(build, now)?.Commit;
+        var first = state.Problems[id].FirstSeenUtc;
+        var prior = state.ProblemHistory.TryGetValue(id, out var history) && history.FirstSeenUtc == first
+            ? history : new ProblemHistory(first, []);
+        var occurrence = new ReportingBuild(state.Problems[id].Count, now, revision);
+        state.ProblemHistory[id] = prior with { Reports = prior.Reports.Append(occurrence).TakeLast(16).ToArray() };
         Note(id, "problem-reported", caller.Id, 0);
         return ProblemView(state.Problems[id]);
     }
@@ -48,9 +54,14 @@ public sealed partial class CoordinationEngine {
     internal static bool CommentDue(LedgerProblem problem) => Milestone(problem.Count) > Milestone(problem.FiledCount);
 
     /// <summary>Records the issue a problem is in, the count its issue reports and the count the filer has looked at.</summary>
-    internal bool ProblemFiled(string id, string repository, int issue, int filedCount, int checkedCount) {
+    internal bool ProblemFiled(string id, string repository, int issue, int filedCount, int checkedCount,
+        int? closedIssue = null, DateTimeOffset? closedAt = null, string? closingCommit = null) {
         if (!state.Problems.TryGetValue(id, out var problem)) return false;
         var same = problem.IssueIn(repository) == issue;
+        if (closedIssue != null && closedAt != null && problem.IssueIn(repository) == closedIssue) {
+            var history = state.ProblemHistory.GetValueOrDefault(id) ?? new(problem.FirstSeenUtc, []);
+            state.ProblemHistory[id] = history with { ClosedIssue = closedIssue, ClosedAt = closedAt, ClosingCommit = closingCommit };
+        }
         state.Problems[id] = problem with { Issue = issue, IssueRepository = repository,
             FiledCount = same ? Math.Max(problem.FiledCount, filedCount) : filedCount,
             CheckedCount = Math.Max(problem.CheckedCount, checkedCount), FilingFailedUtc = null };
@@ -69,6 +80,8 @@ public sealed partial class CoordinationEngine {
     private void PruneProblems() {
         foreach (var old in state.Problems.Values.Where(problem => now - problem.LastSeenUtc > ProblemRetention).ToArray())
             state.Problems.Remove(old.Id);
+        foreach (var id in state.ProblemHistory.Keys.Where(id => !state.Problems.ContainsKey(id)).ToArray())
+            state.ProblemHistory.Remove(id);
     }
 
     private static int Milestone(int count) => count >= 500 ? 4 : count >= 100 ? 3 : count >= 25 ? 2 : count >= 5 ? 1 : 0;

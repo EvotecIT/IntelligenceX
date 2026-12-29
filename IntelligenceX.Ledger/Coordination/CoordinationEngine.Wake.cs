@@ -54,7 +54,7 @@ public sealed partial class CoordinationEngine {
     private static string ClaudeQueued(CoordinationWake wake) => wake.Message is null
         ? "claude-hook-rewake" : CoordinationWakeDeliveryCommand.ClaudeMessageQueued;
 
-    private static bool QueuedClaudeWake(CoordinationWake wake) => wake.Provider == "claude" &&
+    internal static bool QueuedClaudeWake(CoordinationWake wake) => wake.Provider == "claude" &&
         wake.State == "uncertain" && wake.Delivery is { Stage: "uncertain" } queued && queued.EvidenceRef == ClaudeQueued(wake);
 
     private static bool ClaudeWakeAwaitingObservation(CoordinationWake wake) => QueuedClaudeWake(wake) ||

@@ -49,6 +49,10 @@ public sealed class ProjectUpdateTests {
             var diagnostic = (await store.DashboardAsync(reader, "sample", now, _ => "healthy", default, true)).Diagnosis!;
             Assert.Equal(["one", "two", "missing"], diagnostic.Requests.Select(r => r.Id));
             Assert.NotNull(diagnostic.Writer);
+            Assert.Equal(3, diagnostic.ProjectRecovery!.Requests);
+            Assert.Null(diagnostic.OperatorRecovery);
+            var fleet = await store.DashboardAsync(reader with { Role = "operator" }, "sample", now, _ => "healthy", default, true);
+            Assert.Equal(4, fleet.Diagnosis!.OperatorRecovery!.Requests);
             Assert.Empty((await store.DashboardAsync(reader, "sample", now, _ => "healthy", default, true, "other")).Diagnosis!.Requests);
             Assert.Equal((3, 2), (view.Completed, view.MeasuredCompletions));
             Assert.Equal(105M, view.TokensPerCompletion);

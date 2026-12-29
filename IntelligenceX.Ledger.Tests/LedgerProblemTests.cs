@@ -166,13 +166,27 @@ public sealed class LedgerProblemTests {
                 await store.InitializeAsync();
                 await store.ExecuteAsync((engine, _) => engine.ReportProblem(new("pr_ready", "missing", "No way to read a single check"), Pc), Now,
                     CancellationToken.None);
-                var view = await store.ExecuteAsync((engine, _) => engine.ReportProblem(new("pr_ready", "missing", "No way to read a single check"), Mac),
+                var view = await store.ExecuteAsync((engine, _) => engine.ReportProblem(new("pr_ready", "missing", "No way to read a single check"), Mac,
+                    "1.0+" + new string('a', 40) + "/10.0/os"),
                     Now.AddMinutes(1), CancellationToken.None);
                 Assert.Equal((2, 2), (view.Count, view.Machines));
             }
             using var reopened = new CoordinationStore(Path.Combine(directory, "coordination.sqlite"), CreateState().Policy);
             await reopened.InitializeAsync();
-            Assert.Single(await reopened.ExecuteAsync((engine, _) => engine.ProblemsToFile(), Now.AddMinutes(2), CancellationToken.None));
+            var problem = Assert.Single(await reopened.ExecuteAsync((engine, _) => engine.ProblemsToFile(), Now.AddMinutes(2), CancellationToken.None));
+            var history = await reopened.ExecuteAsync((engine, state) => {
+                engine.ProblemFiled(problem.Id, "org/project", 7, 1, 1);
+                engine.ProblemFiled(problem.Id, "org/project", 8, 2, 2, 7, Now, new string('a', 40));
+                return state.ProblemHistory[problem.Id];
+            }, Now.AddMinutes(2), CancellationToken.None);
+            var automatic = problem with { Automatic = true, CheckedCount = 1 };
+            Assert.Equal("possible-regression", ProblemHistory.Classify(automatic, history, Now, history.ClosingCommit));
+            Assert.Equal("historical", ProblemHistory.Classify(problem, history, problem.LastSeenUtc, null));
+            Assert.Equal("recurrence-needs-verification", ProblemHistory.Classify(
+                automatic with { Count = 3 }, history, Now, history.ClosingCommit));
+            var repeat = history with { Reports = [new(1, Now.AddSeconds(-1), new string('a', 40)), history.Reports[^1]] };
+            Assert.Equal("previous-build", ProblemHistory.Classify(automatic, repeat, Now, new string('b', 40)));
+            Assert.Equal("recurrence-needs-verification", ProblemHistory.Classify(problem, repeat, Now, new string('b', 40)));
         } finally {
             Directory.Delete(directory, recursive: true);
         }

@@ -65,7 +65,7 @@ public static partial class LedgerInbox {
             if (eventName is "SessionStart" or "CwdChanged") {
                 await WatchWakesAsync(stateDirectory, session, eventName, output, timeout.Token).ConfigureAwait(false);
                 // A restart can skip Stop. Re-read proof only, without collecting or triggering any work.
-                if (eventName == "SessionStart" && TranscriptPath(hook.RootElement, session) is { } path && TranscriptLength(path) > 0) {
+                if (eventName == "SessionStart" && TranscriptPath(hook.RootElement, session) is { } resumePath && TranscriptLength(resumePath) > 0) {
                     using var recovery = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
                     recovery.CancelAfter(TimeSpan.FromSeconds(2));
                     await ConfirmWakeTurnAsync(machineId, coordinationConfig, stateDirectory, session, hook.RootElement,
