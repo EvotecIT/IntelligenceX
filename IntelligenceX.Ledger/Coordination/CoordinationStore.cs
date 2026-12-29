@@ -245,6 +245,19 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
                         }
                     }
                 }
+                // Earlier versions stored the approver but only the append-only journal dated that decision.
+                foreach (var (id, retirement) in state.Retirements) {
+                    if (retirement.CompletedAtUtc != null || retirement.ApprovedAtUtc != null ||
+                        !retirement.Evidence.TryGetValue(CoordinationRetirement.RemovalRequested, out var owner)) continue;
+                    if (await tx.ExecuteScalarAsync("""
+                        SELECT json FROM coordination_changes WHERE request=@id AND stage='retirement-removal-requested'
+                        ORDER BY sequence DESC LIMIT 1
+                        """, new Dictionary<string, object?> { ["id"] = id }, cancellationToken: ct) is string approval &&
+                        JsonSerializer.Deserialize<CoordinationChange>(approval, Json) is { } change &&
+                        change.RequestId == id && change.Generation == retirement.Binding.Generation &&
+                        change.Principal == owner && change.EvidenceRef == owner)
+                        state.Retirements[id] = retirement with { ApprovedAtUtc = change.AtUtc };
+                }
                 if (state.ResultDeliveryAttempts is null) {
                     // Legacy projections retain only the latest attempt. The journal retains every send identity.
                     var sends = await tx.QueryAsListAsync("SELECT json FROM coordination_changes WHERE stage='result-sending' ORDER BY sequence",

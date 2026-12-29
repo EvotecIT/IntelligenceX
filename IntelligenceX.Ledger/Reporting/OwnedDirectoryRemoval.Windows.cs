@@ -59,12 +59,25 @@ internal static partial class OwnedDirectoryRemoval {
             var entries = WindowsEntryNames(target, temporary?.Limit ?? int.MaxValue);
             if (id is not { } expected) {
                 if (entries.Contains(marker, StringComparer.Ordinal)) {
-                    using var held = OpenWindowsEntry(target, marker, delete: false);
+                    using var held = OpenWindowsEntry(target, marker, delete: finalizing);
                     CheckWindowsEntry(held, directory: false);
                     using var stream = new FileStream(held, FileAccess.Read);
                     verify?.Invoke(stream);
+                    if (temporary != null) {
+                        temporary.Visit(target, marker, token);
+                        if (finalizing) {
+                            temporary.VerifyRoot(target);
+                            if (WindowsEntryNames(target).Any(name => name != marker)) throw new InvalidDataException("temporary-content-changed");
+                            DeleteWindowsEntry(held);
+                        }
+                    }
+                } else if (temporary != null) {
+                    if (!temporary.ResumingWorkspace || entries.Count != 0) throw new InvalidDataException("workspace-not-owned");
+                    temporary.Visit(target, marker, token);
+                    if (finalizing) temporary.VerifyRoot(target);
                 }
-                RemoveWindowsContents(target, entries, marker, token, 0);
+                if (temporary == null) RemoveWindowsContents(target, entries, marker, token, 0);
+                else if (finalizing) DeleteWindowsEntry(target);
                 return;
             }
             var identityPresent = entries.Contains(marker, StringComparer.Ordinal);

@@ -117,7 +117,10 @@ public sealed partial class CoordinationStore {
             delivery, evidence, result?.SendingAtUtc is { } sent ? Seconds((result.ConsumedAtUtc ?? now) - sent) : null,
             cleanup, work.Blocker?.Code, next, cleanup switch {
                 null or "complete" => null,
+                "workspace-content-review" when retirement?.ApprovedAtUtc != null => "await-retirement-host",
                 "workspace-content-review" => "review-workspace-and-preserve-unpublished-content",
+                "workspace-ownership-unconfirmed" => "verify-workspace-marker-and-host-run",
+                "workspace-approval-unconfirmed" or "workspace-changed-after-approval" => "review-current-workspace-before-renewing-approval",
                 "helper-input-pending" => "check-pending-input-before-archive",
                 "archive-checkpoint-changed" => "verify-latest-archived-turn-before-removal",
                 "workspace-observation-unavailable" => "restore-workspace-access-before-review",

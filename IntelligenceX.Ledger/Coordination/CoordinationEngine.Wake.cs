@@ -301,7 +301,7 @@ public sealed partial class CoordinationEngine {
             .Where(wake => wake.Delivery?.Host == caller.Id && Target(wake.MachineId, wake.Provider, wake.SessionId))
             .Select(wake => CodexArchiveGuard.DeliveredTurn(wake.Delivery!.EvidenceRef)).OfType<string>()
             .Distinct(StringComparer.Ordinal).ToArray();
-        return new(state.Discussions.Values.Any(d =>
+        var otherInput = state.Discussions.Values.Any(d =>
                 (d.View.State == "agreed" || d.View.State is "open" or "needs-owner" && d.View.ExpiresAtUtc > checkedAt) &&
                 (ParticipantPending(d.View.Initiator) || ParticipantPending(d.View.Peer))) ||
             state.Wakes.Values.Concat(state.ThreadMessages.Values).Any(wake =>
@@ -315,14 +315,26 @@ public sealed partial class CoordinationEngine {
             state.Questions.Values.Any(question => question.Kind == "notice" && question.Pickup?.TurnId is null &&
                 state.Work.TryGetValue(question.RequestId, out var work) && ReturnTo(work.Request.ReturnTo) &&
                 (question.Delivery?.Stage != "submitted" || work.Request.ReturnTo?.Provider == "codex" && AwaitingCodexQuestionPickup(question))) ||
-            state.ResultOutbox.Values.Any(result => result.ConsumedAtUtc is null && ReturnTo(result.ReturnTo) &&
-                (result.State != Unverified || !state.Work.TryGetValue(result.RequestId, out var owner) ||
-                    !state.Goals.TryGetValue(owner.Request.GoalId, out var goal) || goal.Paused || goal.Stopped)) ||
             state.Bindings.Values.Any(binding => Target(binding.MachineId, binding.Provider, binding.SessionId) &&
                 state.Work.TryGetValue(binding.RequestId, out var work) && Occupied.Contains(work.State)) ||
             state.Work.Values.Any(work => Occupied.Contains(work.State) && work.Assignee is { } workerId &&
                 state.Workers.TryGetValue(workerId, out var worker) && worker.SessionId is { } session &&
-                Target(worker.MachineId, worker.Provider, session))) { LedgerTurns = ledgerTurns };
+                Target(worker.MachineId, worker.Provider, session));
+        if (otherInput) return new(true) { LedgerTurns = ledgerTurns };
+        DateTimeOffset? latest = null;
+        foreach (var result in state.ResultOutbox.Values) {
+            if (result.ConsumedAtUtc is not null || !ReturnTo(result.ReturnTo)) continue;
+            state.Work.TryGetValue(result.RequestId, out var owner);
+            if (result.State == Unverified && owner is not null &&
+                state.Goals.TryGetValue(owner.Request.GoalId, out var goal) && !goal.Paused && !goal.Stopped) continue;
+            if (result.State != "uncertain" || owner is null || !Terminal.Contains(owner.State) ||
+                result.Generation != owner.Generation || result.ResultRef != owner.ResultRef ||
+                result.HeldOn != null || string.IsNullOrEmpty(result.AttemptId) ||
+                result.SendingAtUtc is not { } sent || sent == default)
+                return new(true) { LedgerTurns = ledgerTurns };
+            if (latest is null || sent > latest) latest = sent;
+        }
+        return new(latest.HasValue) { LedgerTurns = ledgerTurns, UncertainResultsThroughUtc = latest };
     }
 
     private static CoordinationWakePage WakePage(IEnumerable<CoordinationWake> wakes, bool newestFirst = false) {

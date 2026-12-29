@@ -34,8 +34,28 @@ internal static partial class OwnedDirectoryRemoval {
                     verify?.Invoke(stream);
                 } else if (Marshal.GetLastPInvokeError() != NoEntry) {
                     throw UnixError();
+                } else if (temporary != null && !(temporary.ResumingWorkspace && name.EndsWith(WorkspaceClaim, StringComparison.Ordinal) &&
+                    UnixEntries(directory).Count == 0)) {
+                    throw new InvalidDataException("workspace-not-owned");
                 }
-                RemoveUnixContents(directory, mount, marker, token, 0);
+                if (temporary != null) {
+                    temporary.Visit(directory, marker, token);
+                    if (finalizing) {
+                        temporary.VerifyRoot(directory);
+                        if (UnixEntries(directory).Any(entry => entry.Name != marker)) throw new InvalidDataException("temporary-content-changed");
+                        if (!name.EndsWith(WorkspaceClaim, StringComparison.Ordinal))
+                            name = ClaimUnix(parent, name, name + WorkspaceClaim);
+                        using var rebound = UnixHandle(OpenAt(Descriptor(parent), name, DirectoryFlags));
+                        temporary.VerifyRoot(rebound);
+                        if (identity >= 0) {
+                            using var held = UnixHandle(OpenAt(Descriptor(directory), marker, NoFollow | (Darwin ? 0x1000004 : 0x80800)));
+                            using var stream = new FileStream(held, FileAccess.Read);
+                            verify!(stream);
+                            Unlink(directory, marker, 0);
+                        }
+                        RemoveVerifiedUnixDirectory(directory, () => Unlink(parent, name, AtRemoveDirectory));
+                    }
+                } else RemoveUnixContents(directory, mount, marker, token, 0);
                 return;
             }
             if (identity >= 0) {

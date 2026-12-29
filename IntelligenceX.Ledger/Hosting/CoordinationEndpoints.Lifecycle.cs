@@ -120,7 +120,7 @@ internal static partial class CoordinationEndpoints {
         app.MapPost(Prefix + "/requests/{id}/workspace/remove", async (string id, CoordinationWorkspaceRemoval removal,
             HttpContext http, CancellationToken ct) => {
             CoordinationValidation.Require(removal.DiscardContent, "removal-not-confirmed");
-            return Results.Ok(await store.ExecuteAsync((engine, _) => engine.RequestWorkspaceRemoval(id, Caller(http)), DateTimeOffset.UtcNow, ct));
+            return Results.Ok(await store.ExecuteAsync((engine, _) => engine.RequestWorkspaceRemoval(id, Caller(http), removal.ReviewedRevision), DateTimeOffset.UtcNow, ct));
         });
     }
 }

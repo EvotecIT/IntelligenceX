@@ -40,9 +40,15 @@ internal sealed partial class AgentService {
 
     /// <summary>Both stores' guards as one: input pending in either, and the turns deliveries from either started.</summary>
     internal static CodexArchiveGuard Combine(CodexArchiveGuard first, CodexArchiveGuard second) =>
-        new(first.Pending || second.Pending) { LedgerTurns = [.. first.LedgerTurns.Union(second.LedgerTurns, StringComparer.Ordinal)] };
+        new(first.Pending || second.Pending) {
+            LedgerTurns = [.. first.LedgerTurns.Union(second.LedgerTurns, StringComparer.Ordinal)],
+            UncertainResultsThroughUtc = first.Pending && first.UncertainResultsThroughUtc is null ||
+                second.Pending && second.UncertainResultsThroughUtc is null ? null :
+                first.UncertainResultsThroughUtc > second.UncertainResultsThroughUtc ? first.UncertainResultsThroughUtc :
+                    second.UncertainResultsThroughUtc ?? first.UncertainResultsThroughUtc
+        };
 
-    private static bool WorkspaceHeld(string stateDirectory, string workspace, CancellationToken token) {
+    private static bool WorkspaceHeld(string stateDirectory, string workspace, CancellationToken token, RunRecord? except = null) {
         var folder = Path.Combine(stateDirectory, "runs");
         if (!Directory.Exists(folder)) return false;
         foreach (var file in Directory.EnumerateFiles(folder, "*.json")) {
@@ -50,6 +56,8 @@ internal sealed partial class AgentService {
             if (file.EndsWith(".tokens.json", StringComparison.Ordinal)) continue;
             if (LocalFiles.ReadShared(file) is not { } json) continue;
             var run = JsonSerializer.Deserialize<RunRecord>(json) ?? throw new InvalidDataException("A Ledger workspace receipt is unavailable.");
+            if (except != null && run.RequestId == except.RequestId && run.Generation == except.Generation &&
+                run.GrantId == except.GrantId && run.ThreadId == except.ThreadId && run.Workspace == except.Workspace) continue;
             if (!run.Retired && (ArchiveCleanupStore.Contains(workspace, run.Workspace) ||
                 ArchiveCleanupStore.Contains(run.Workspace, workspace))) return true;
         }
@@ -228,10 +236,17 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         return await checkout.RecycleLinkedAsync(identity, attempt, WorkspaceInUse).ConfigureAwait(false);
     }
 
-    private static bool ClaudeUsesCheckout(string checkout, CancellationToken token) {
+    private static readonly InMemoryRawArtifactStore ClaudeObservations = new();
+
+    internal static bool ClaudeUsesCheckout(string checkout, CancellationToken token) {
+        // Several retirements can arrive together. Share parsed observations, always checking for changed logs.
+        lock (ClaudeObservations) return ReadClaudeUsers(checkout, token);
+    }
+
+    private static bool ReadClaudeUsers(string checkout, CancellationToken token) {
         var roots = LocalAgentWorkStateService.DiscoverRoots().Where(root => root.ProviderId == "claude" && root.SourceKind == UsageSourceKind.LocalLogs);
         var snapshot = LocalAgentWorkStateService.ReadLocal(roots, cancellationToken: token,
-            options: new AgentWorkOptions { ActiveWithin = null, LocalSourcesOnly = true });
+            options: new AgentWorkOptions { ActiveWithin = null, LocalSourcesOnly = true, Cache = ClaudeObservations });
         if (snapshot.Diagnostics.Any(diagnostic => diagnostic.Code == "unreadable-source"))
             throw new InvalidDataException("Local Claude workspace coverage is unavailable.");
         return snapshot.Sessions.Any(session => !session.IsArchived && session.WorkingDirectory is { } path &&
@@ -329,7 +344,7 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         JsonObject filter, Func<JsonElement, bool> matches, CancellationToken token, Action? historyProgress = null) =>
         FindThreadAsync(request, filter, thread => Task.FromResult(matches(thread)), token, historyProgress);
 
-    private static async Task<bool> FindThreadAsync(
+    internal static async Task<bool> FindThreadAsync(
         Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,
         JsonObject filter, Func<JsonElement, Task<bool>> matches, CancellationToken token, Action? historyProgress = null) {
         filter["limit"] = 100;

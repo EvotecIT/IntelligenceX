@@ -8,7 +8,7 @@ namespace IntelligenceX.Ledger.Reporting;
 internal static partial class OwnedDirectoryRemoval {
     // Automatic cleanup has narrower authority than an explicit owner delete. The last scan supplies
     // the allowlist. Never feed an independently enumerated tree to the unrestricted removal path.
-    internal sealed class TemporaryTree(int limit) {
+    internal sealed class TemporaryTree(int limit, DateTimeOffset? workspaceApproval = null, HashSet<string>? remaining = null) {
         private readonly record struct Entry(long Identity, long Length, long Modified);
         private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
         private bool _removing;
@@ -18,6 +18,30 @@ internal static partial class OwnedDirectoryRemoval {
             if (!_removing || _entries.Count != 0 || Read(root, true).Identity != _rootId) throw Changed();
         }
         internal int Limit => limit;
+        internal bool ResumingWorkspace => workspaceApproval != null && remaining != null;
+
+        // A partial removal changes directory mtimes. Bind the retry to the same directory identities
+        // and a subset of the originally inspected files, including their sizes and write times.
+        private const string ClaimPrefix = ".ix-retiring-";
+        internal static string WorkspaceEntryClaim(string name) =>
+            ClaimPrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)));
+
+        private static string Fingerprint(string path, Entry entry, bool claimed = false) {
+            var name = Path.GetFileName(path);
+            // Bind a Unix claim to the original parent, entry identity and metadata. After a crash
+            // the name alone never authorizes removal of a replacement file.
+            var key = claimed ? path : Path.Combine(Path.GetDirectoryName(path) ?? "", WorkspaceEntryClaim(name));
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(FormattableString.Invariant(
+                $"{entry.Identity}:{entry.Length}:{(entry.Length < 0 ? 0 : entry.Modified)}:{key}"))));
+        }
+
+        private bool PriorClaim(string path, Entry entry) => !OperatingSystem.IsWindows() && remaining != null &&
+            Path.GetFileName(path).StartsWith(ClaimPrefix, StringComparison.Ordinal) &&
+            remaining.Contains(Fingerprint(path, entry, claimed: true));
+
+        internal string RootFingerprint => Fingerprint("", _entries[""])[..32];
+
+        internal string Manifest() => string.Join("\n", _entries.Select(pair => Fingerprint(pair.Key, pair.Value)).Order(StringComparer.Ordinal));
 
         internal string Seal() {
             if (_removing || !_entries.ContainsKey("")) throw new InvalidDataException("temporary-scan-unavailable");
@@ -36,6 +60,9 @@ internal static partial class OwnedDirectoryRemoval {
             if (_removing && _entries.Count != 0) throw Changed();
 
             void Check(string path, Entry entry) {
+                if (!_removing && workspaceApproval is { } approved &&
+                    (remaining == null ? entry.Modified > approved.UtcTicks : !remaining.Contains(Fingerprint(path, entry)) && !PriorClaim(path, entry)))
+                    throw new InvalidDataException("workspace-changed-after-approval");
                 if (_removing) {
                     if (!_entries.Remove(path, out var expected) || expected != entry) throw Changed();
                 } else if (!_entries.TryAdd(path, entry)) throw Changed();
@@ -50,10 +77,12 @@ internal static partial class OwnedDirectoryRemoval {
                 var names = OperatingSystem.IsWindows() ? WindowsEntryNames(folder, limit) :
                     UnixEntries(folder, limit).Select(e => e.Name).ToList();
                 if (Read(folder, true) != before) throw Changed();
+                if (_removing && workspaceApproval != null && !OperatingSystem.IsWindows())
+                    _ = ChangeMode(Descriptor(folder), OwnerAccess);
                 foreach (var name in names) {
                     token.ThrowIfCancellationRequested();
                     if (depth == 0 && name == marker) continue;
-                    if (name.Equals(".git", StringComparison.OrdinalIgnoreCase))
+                    if (workspaceApproval is null && name.Equals(".git", StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("git-checkout-present");
                     var key = Path.Combine(path, name);
                     using var child = Open(folder, name, _removing, out var directory);
@@ -68,7 +97,8 @@ internal static partial class OwnedDirectoryRemoval {
                     else {
                         // Claim a fresh name first. A writer recreating the original name keeps its entry.
                         // Removing children changes a directory's timestamp. Only rmdir may remove it.
-                        var claimed = ClaimUnix(folder, name);
+                        var claimed = workspaceApproval == null ? ClaimUnix(folder, name) :
+                            PriorClaim(key, observed) ? name : ClaimUnix(folder, name, WorkspaceEntryClaim(name));
                         using var current = Open(folder, claimed, false, out var stillDirectory);
                         if (stillDirectory != directory) throw Changed();
                         var actual = Read(current, directory);
@@ -82,24 +112,33 @@ internal static partial class OwnedDirectoryRemoval {
 
         private static InvalidDataException Changed() => new("temporary-content-changed");
 
-        private static SafeFileHandle Open(SafeFileHandle parent, string name, bool delete, out bool directory) {
+        private SafeFileHandle Open(SafeFileHandle parent, string name, bool delete, out bool directory) {
             var handle = OperatingSystem.IsWindows() ? OpenWindowsEntry(parent, name, delete) :
-                UnixHandle(OpenAt(Descriptor(parent), name, NoFollow | (Darwin ? 0x1000004 : 0x80800)));
+                OpenUnix(parent, name);
             try {
                 if (OperatingSystem.IsWindows()) {
                     var attributes = WindowsAttributes(handle);
-                    if (attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException("linked-content");
-                    directory = attributes.HasFlag(FileAttributes.Directory);
+                    var link = attributes.HasFlag(FileAttributes.ReparsePoint);
+                    if (link && workspaceApproval is null) throw new InvalidDataException("linked-content");
+                    directory = !link && attributes.HasFlag(FileAttributes.Directory);
                 } else {
                     _ = UnixIdentity(handle, out var kind);
                     directory = kind == 0x4000;
-                    if (!directory && kind != 0x8000) throw new InvalidDataException("unsupported-scratch-entry");
+                    if (!directory && kind != 0x8000 && !(kind == 0xA000 && workspaceApproval != null)) throw new InvalidDataException("unsupported-scratch-entry");
                 }
                 return handle;
             } catch {
                 handle.Dispose();
                 throw;
             }
+        }
+
+        private SafeFileHandle OpenUnix(SafeFileHandle parent, string name) {
+            var fd = OpenAt(Descriptor(parent), name, NoFollow | (Darwin ? 0x1000004 : 0x80800));
+            // An explicit workspace disposal includes links. Open only the link itself (O_SYMLINK or O_PATH).
+            if (fd < 0 && workspaceApproval != null && Marshal.GetLastPInvokeError() == (Darwin ? 62 : 40))
+                fd = OpenAt(Descriptor(parent), name, Darwin ? 0x1200000 : 0x2a0000);
+            return UnixHandle(fd);
         }
 
         private static Entry Read(SafeFileHandle handle, bool directory) {

@@ -4,6 +4,7 @@ namespace IntelligenceX.Ledger.Reporting;
 /// operation. What the directory holds doesn't matter: checkouts, read-only files and pipes go too. Links are removed
 /// without touching their targets, and another mounted volume is never entered.</summary>
 internal static partial class OwnedDirectoryRemoval {
+    internal const string WorkspaceClaim = ".ix-disposing";
     private const int MaximumDepth = 256;
 
     /// <summary>Empties a directory whose name already proves who created it. The directory and its marker stay, so a

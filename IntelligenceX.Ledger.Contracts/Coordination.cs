@@ -206,6 +206,22 @@ public sealed record CoordinationRetirement(CoordinationSessionBinding Binding, 
     /// <summary>The evidence key recorded when the requester asked for the workspace to be deleted with everything in it.
     /// It is evidence rather than a new member, so hosts from before this request existed keep reading the job.</summary>
     public const string RemovalRequested = "removal-requested";
+    public DateTimeOffset? ApprovedAtUtc { get; init; }
+    public DateTimeOffset? LastAttemptUtc { get; init; }
+    public DateTimeOffset? NextRetryUtc { get; init; }
+    public int ConsecutiveHolds { get; init; }
+
+    /// <summary>Derived from the host receipts. Acceptance alone never reports deletion.</summary>
+    public string DeletionStatus => CompletedAtUtc is not null && Evidence.ContainsKey("workspace-released") &&
+        Evidence.ContainsKey("verified") ? "deleted" :
+        WaitingOn is "workspace-changed-after-approval" or "workspace-ownership-unconfirmed" or "workspace-approval-unconfirmed" ||
+        WaitingOn == "workspace-content-review" && !Evidence.ContainsKey(RemovalRequested) ? "manual-review" :
+        Evidence.ContainsKey(RemovalRequested) && LastAttemptUtc is null ? "approved" :
+        Evidence.ContainsKey("deleting") && NextRetryUtc is null ? "deleting" :
+        WaitingOn is "archive-checkpoint-changed" or "helper-input-pending" ? "reconciling" :
+        WaitingOn is not null ? "blocked" :
+        Evidence.ContainsKey("deleting") || Evidence.ContainsKey("source-preserved") ? "deleting" : "queued";
+    public bool RequiresReview => DeletionStatus == "manual-review";
 }
 
 /// <summary>Qualified host evidence for one retirement step. Source and final verification fail closed unless
