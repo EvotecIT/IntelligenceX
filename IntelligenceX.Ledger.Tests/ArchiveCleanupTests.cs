@@ -384,6 +384,44 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
+    public async Task CheckoutAssessmentHoldsBackupRefsAndNestedSubmoduleContentAndIgnoresFalseParents() {
+        var token = CancellationToken.None;
+        var repo = CreateDirectory("assessment");
+        async Task<string> Git(params string[] args) =>
+            (await ReporterWorkspaceCache.GitAsync(repo, args, token, LedgerTestLimits.Hang) ??
+                throw new InvalidOperationException(args[0])).Trim();
+        async Task Commit() => await Git("-c", "user.name=Ledger Test", "-c", "user.email=ledger@example.invalid",
+            "commit", "--allow-empty", "-m", "Fixture");
+        await Git("init", "--initial-branch=main");
+        File.WriteAllText(Path.Combine(repo, ".gitignore"), "private.txt\n");
+        await Git("add", ".gitignore");
+        await Commit();
+        var parent = await Git("rev-parse", "HEAD");
+        await Commit();
+        var checkout = await ArchiveCheckout.CaptureAsync(repo, token);
+        Assert.NotNull(checkout);
+        await Git("update-ref", "refs/original/refs/heads/backup", parent);
+        Assert.Equal("held:local-refs", await checkout.AssessAsync(token));
+        await Git("update-ref", "-d", "refs/original/refs/heads/backup");
+
+        // A graft hides the real parent. Even a graft present while Git is running cannot change this check.
+        var grafts = Path.Combine(repo, ".git", "info", "grafts");
+        Directory.CreateDirectory(Path.GetDirectoryName(grafts)!);
+        File.WriteAllText(grafts, checkout.Head + "\n");
+        Assert.Equal("", await ReporterWorkspaceCache.OriginalHistoryAsync(repo,
+            ["merge-base", "--is-ancestor", parent, checkout.Head], token, LedgerTestLimits.Hang));
+        File.Delete(grafts);
+
+        var nested = Path.Combine(repo, "nested");
+        await Git("clone", "--no-local", repo, nested);
+        await Git("update-index", "--add", "--cacheinfo", "160000," + checkout.Head + ",nested");
+        await Commit();
+        File.WriteAllText(Path.Combine(nested, "private.txt"), "preserve");
+        var containing = await ArchiveCheckout.CaptureAsync(repo, token);
+        Assert.Equal("held:submodule-content-unconfirmed", await containing!.AssessAsync(token));
+    }
+
+    [Fact]
     public async Task WorktreeCleanupPreservesIgnoredFilesAndCanRestoreTheRecycledCheckout() {
         var token = CancellationToken.None;
         var repository = CreateDirectory("git-primary");
@@ -650,6 +688,12 @@ public sealed class ArchiveCleanupTests : IDisposable {
         Assert.Equal("finalizing", store.Apply(finalizing.Id, "delete").State);
         store.Sweep(CancellationToken.None);
         Assert.Equal("deleted", store.Apply(finalizing.Id, "status").State);
+
+        var missing = store.Allocate();
+        Directory.Move(missing.Path, Path.Combine(_root, "moved-during-finalization"));
+        SetState(missing, "finalizing");
+        store.Sweep(CancellationToken.None);
+        Assert.Equal("held-finalizing", store.Apply(missing.Id, "status").State);
     }
 
     [Fact]
@@ -1080,6 +1124,22 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     [Fact]
+    public void TemporaryReleaseReportsTheTicketWhenTheLockStaysBusy() {
+        var settings = ScratchSettings();
+        var store = new ScratchCleanupStore(settings);
+        var owner = new ScratchOwner("codex", Guid.NewGuid());
+        var job = store.Allocate(owner);
+        using var output = new StringWriter();
+        var path = Path.Combine(settings.StateDirectory, "scratch-cleanup", job.Id.ToString("N") + ".json.lock");
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            ScratchCleanupCommand.ReportRelease(store, job.Id, owner, output);
+        Assert.Contains("release unconfirmed", output.ToString());
+        Assert.Contains(job.Id.ToString("D"), output.ToString());
+        Assert.Equal("allocated", store.Apply(job.Id, "status", owner).State);
+        Assert.Equal("temporary", store.ReleaseTemporary(job.Id, owner).State);
+    }
+
+    [Fact]
     public void ScopedStorageQueuesOnlyOwnedTemporaryOutputAndAuditsPhysicalResidue() {
         var settings = ScratchSettings();
         var store = new ScratchCleanupStore(settings);
@@ -1346,10 +1406,14 @@ public sealed class ArchiveCleanupTests : IDisposable {
     }
 
     public void Dispose() {
-        var objects = Path.Combine(_root, "git-primary", ".git", "objects");
-        if (OperatingSystem.IsWindows() && Directory.Exists(objects))
-            foreach (var file in Directory.EnumerateFiles(objects, "*", SearchOption.AllDirectories))
-                File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+        if (OperatingSystem.IsWindows()) {
+            foreach (var repo in new[] { "git-primary", "assessment", Path.Combine("assessment", "nested") }) {
+                var objects = Path.Combine(_root, repo, ".git", "objects");
+                if (!Directory.Exists(objects)) continue;
+                foreach (var file in Directory.EnumerateFiles(objects, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+            }
+        }
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 }

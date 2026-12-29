@@ -231,8 +231,12 @@ internal sealed partial class ScratchCleanupStore(AgentSettings settings) {
                     finalizing = true;
                 }
             }
-            if (finalizing && ArchiveCleanupStore.PathState(retiring) == "directory-present")
+            if (finalizing) {
+                // A restart after a missing removal receipt cannot prove which directory disappeared.
+                if (ArchiveCleanupStore.PathState(retiring) != "directory-present")
+                    throw new InvalidDataException("removal-unconfirmed");
                 OwnedDirectoryRemoval.Apply(retiring, id, Marker, finalizing: true, token);
+            }
             if (ArchiveCleanupStore.PathState(target) != "absent" || ArchiveCleanupStore.PathState(retiring) != "absent" ||
                 ArchiveCleanupStore.PathState(finalClaim) != "absent")
                 throw new InvalidDataException("removal-unconfirmed");

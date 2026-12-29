@@ -49,6 +49,12 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         if (index is null) return "held:git-index-unavailable";
         if (index.Split('\0', StringSplitOptions.RemoveEmptyEntries).Any(entry => entry[0] == 'S' || char.IsAsciiLetterLower(entry[0])))
             return "held:checkout-has-hidden-index-paths";
+        // The parent status cannot account for ignored content or hidden index entries inside a gitlink.
+        var modes = await ReporterWorkspaceCache.GitAsync(Root,
+            ["ls-files", "--format=%(objectmode)", "--cached"], token, GitTimeout).ConfigureAwait(false);
+        if (modes is null) return "held:git-index-unavailable";
+        if (modes.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains("160000"))
+            return "held:submodule-content-unconfirmed";
         return null;
     }
 
@@ -57,15 +63,16 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         if (await ContentHoldAsync(token).ConfigureAwait(false) is { } content) return content;
         if (!Linked) {
             var refs = await ReporterWorkspaceCache.GitAsync(Root,
-                ["for-each-ref", "--format=%(refname)", "refs/stash", "refs/heads", "refs/notes", "refs/tags"], token, GitTimeout);
+                ["for-each-ref", "--format=%(refname)"], token, GitTimeout);
             var locations = await ReporterWorkspaceCache.GitAsync(Root, ["worktree", "list", "--porcelain", "-z"], token, GitTimeout);
             if (refs == null || locations == null) return "held:checkout-refs-unavailable";
             if (locations.Split('\0').Count(s => s.StartsWith("worktree ", StringComparison.Ordinal)) != 1)
                 return "held:other-worktrees";
-            if (refs.Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(r => !r.StartsWith("refs/heads/", StringComparison.Ordinal)))
+            if (refs.Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(r =>
+                !r.StartsWith("refs/heads/", StringComparison.Ordinal) && !r.StartsWith("refs/remotes/origin/", StringComparison.Ordinal)))
                 return "held:local-refs";
-            var others = await ReporterWorkspaceCache.GitAsync(Root,
-                ["--no-replace-objects", "for-each-ref", "--no-merged=HEAD", "--format=%(refname)", "refs/heads"], token, GitTimeout);
+            var others = await ReporterWorkspaceCache.OriginalHistoryAsync(Root,
+                ["for-each-ref", "--no-merged=HEAD", "--format=%(refname)", "refs/heads"], token, GitTimeout);
             if (others is not "") return "held:other-branch-unconfirmed";
         }
         if (await HoldAsync(new(token, () => { }, () => { })).ConfigureAwait(false) is { } hold) return "held:" + hold;
@@ -282,8 +289,8 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
             ["for-each-ref", "--format=%(refname)", "refs/replace"], token, GitTimeout).ConfigureAwait(false);
         if (replacements is not "") return "checkout-replacement-refs-unconfirmed";
         attempt.ReportProgress();
-        var tracked = await ReporterWorkspaceCache.GitAsync(Root,
-            ["--no-replace-objects", "for-each-ref", "--contains", Head, "--format=%(refname)", "refs/remotes/origin/"], token, GitTimeout).ConfigureAwait(false);
+        var tracked = await ReporterWorkspaceCache.OriginalHistoryAsync(Root,
+            ["for-each-ref", "--contains", Head, "--format=%(refname)", "refs/remotes/origin/"], token, GitTimeout).ConfigureAwait(false);
         const string prefix = "refs/remotes/origin/";
         var refs = (tracked ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(name => name.StartsWith(prefix, StringComparison.Ordinal) && name != prefix + "HEAD")
@@ -298,7 +305,7 @@ internal sealed record ArchiveCheckout(string Root, string Head, string GitDirec
         foreach (var line in published.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
             var columns = line.Split('\t');
             if (columns.Length != 2 || !refs.Contains(columns[1], StringComparer.Ordinal) || !Commit(columns[0])) continue;
-            if (await ReporterWorkspaceCache.GitAsync(Root, ["--no-replace-objects", "merge-base", "--is-ancestor", Head, columns[0]], token, GitTimeout).ConfigureAwait(false) is not null)
+            if (await ReporterWorkspaceCache.OriginalHistoryAsync(Root, ["merge-base", "--is-ancestor", Head, columns[0]], token, GitTimeout).ConfigureAwait(false) is not null)
                 return ArchiveCleanupStore.PathState(grafts) == "absent" ? null : "checkout-grafts-unconfirmed";
             // Each candidate is checked once and the ref list is bounded.
             attempt.ReportProgress();

@@ -147,8 +147,18 @@ internal sealed partial class ScratchCleanupStore {
             review.Length, review.Aggregate(0L, (total, t) => total + Math.Min(long.MaxValue - total, t.Bytes ?? 0)), incomplete));
     }
 
+    // A concurrent sweep opens even allocated tickets briefly. Retry only lock acquisition,
+    // never a partially completed scan or state transition.
+    private FileStream LockForRelease(Guid id) {
+        const int retries = 4;
+        for (var attempt = 0; ; attempt++) {
+            try { return Lock(id); }
+            catch (IOException) when (attempt < retries) { Thread.Sleep(20 << attempt); }
+        }
+    }
+
     internal ScratchCleanupReceipt ReleaseTemporary(Guid id, ScratchOwner owner) {
-        using var locked = Lock(id);
+        using var locked = LockForRelease(id);
         var job = Owned(Read(id), owner);
         if (job.State != "allocated") return job;
         try {

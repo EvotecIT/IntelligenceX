@@ -569,7 +569,8 @@ The program must wait for **all** its children before it exits. The wrapper wait
 for that program. Use a normal scratch ticket for background processes, persistent
 servers, checkouts, or output another task still needs.
 
-The command writes the ticket ID and state to stderr. After exit, even on a failed
+The command writes the ticket ID and state to stderr. If release fails, it reports the
+ticket for inspection and preserves the exit code of the completed program. After exit, even on a failed
 build, the agent can retire temporary files. It checks file identities, paths, sizes and modification
 times before and after claiming the directory. On Unix it claims entries under fresh
 names before removal. An interrupted final claim can leave a `.finalizing` directory
@@ -598,7 +599,8 @@ Keep paths and session details private.
 For a trusted checkout identified by the audit, run
 `IntelligenceX.Ledger cleanup assess --trusted-checkout <path>`. This runs Git, including
 a noninteractive check of origin. It checks tracked, untracked, ignored and hidden index
-entries, linked worktrees and local references. A published head still requires checking
+entries, linked worktrees and local references, including backup refs. A submodule
+requires separate review even if the parent checkout is clean. A published head still requires checking
 the task's acceptance, owner, other consumers, remaining refs and files outside the
 checkout. Use the existing worktree retirement or requester-approved workspace removal
 route only after checking the exact target again. Never remove the parent of a worktree

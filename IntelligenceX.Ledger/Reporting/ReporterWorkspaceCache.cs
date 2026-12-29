@@ -104,9 +104,15 @@ internal sealed class ReporterWorkspaceCache {
         RunBoundedAsync("git", directory, GitArguments(directory, arguments),
             token, timeout, nonInteractive);
 
+    // Keep publication checks independent of replacement refs, graft files and cached ancestry.
+    internal static Task<string?> OriginalHistoryAsync(string directory, string[] arguments, CancellationToken token, TimeSpan timeout) =>
+        RunBoundedAsync("git", directory, GitArguments(directory, ["--no-replace-objects", "-c", "core.commitGraph=false", .. arguments]),
+            token, timeout, nonInteractive: true, originalHistory: true);
+
     internal static async Task<string?> RunBoundedAsync(string executable, string directory, string[] arguments,
         CancellationToken token, TimeSpan? timeout, bool nonInteractive,
-        Func<Process, CancellationToken, Task>? exchange = null, string? workingDirectory = null, bool backgroundScan = false) {
+        Func<Process, CancellationToken, Task>? exchange = null, string? workingDirectory = null, bool backgroundScan = false,
+        bool originalHistory = false) {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout ?? DefaultGitTimeout);
         using var process = new Process { StartInfo = new(executable) { WorkingDirectory = workingDirectory ?? (executable == "gh" ? directory : ""), UseShellExecute = false, CreateNoWindow = true,
@@ -117,6 +123,7 @@ internal sealed class ReporterWorkspaceCache {
             "GIT_SHALLOW_FILE", "GIT_COMMON_DIR", "GIT_NAMESPACE" })
             process.StartInfo.Environment.Remove(key);
         process.StartInfo.Environment["GIT_OPTIONAL_LOCKS"] = "0";
+        if (originalHistory) process.StartInfo.Environment["GIT_GRAFT_FILE"] = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
         if (nonInteractive) process.StartInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
         if (executable == "gh") {
             process.StartInfo.Environment["GH_PROMPT_DISABLED"] = "1";

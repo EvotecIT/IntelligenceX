@@ -62,7 +62,7 @@ internal static partial class OwnedDirectoryRemoval {
                     RemoveVerifiedUnixDirectory(directory, () => Unlink(parent, name, AtRemoveDirectory));
                 } else {
                     if (identity >= 0) Unlink(directory, marker, 0);
-                    Unlink(parent, name, AtRemoveDirectory);
+                    RemoveVerifiedUnixDirectory(directory, () => Unlink(parent, name, AtRemoveDirectory));
                 }
             } else if (temporary != null) {
                 temporary.Visit(directory, marker, token);

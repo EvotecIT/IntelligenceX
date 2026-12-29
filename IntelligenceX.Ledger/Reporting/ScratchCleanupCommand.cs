@@ -98,8 +98,7 @@ internal static class ScratchCleanupCommand {
                 return process.ExitCode;
             } finally {
                 if (!started || ended) {
-                    var receipt = store.ReleaseTemporary(job.Id, owner);
-                    Console.Error.WriteLine($"Ledger temporary storage {job.Id:D} {receipt.State}. {receipt.Next}");
+                    ReportRelease(store, job.Id, owner, Console.Error);
                 }
             }
         } catch (ScratchAllocationInterrupted error) {
@@ -109,6 +108,23 @@ internal static class ScratchCleanupCommand {
             UnauthorizedAccessException or JsonException or ArgumentException or System.ComponentModel.Win32Exception) {
             Console.Error.WriteLine($"Scratch command failed ({e.GetType().Name}). Check cleanup list before retrying.");
             return 1;
+        }
+    }
+
+    // A sweep can briefly own the ticket lock. Never let a cleanup error replace the foreground exit code.
+    internal static void ReportRelease(ScratchCleanupStore store, Guid id, ScratchOwner owner, TextWriter output) {
+        try {
+            string message;
+            try {
+                var receipt = store.ReleaseTemporary(id, owner);
+                message = $"{receipt.State}. {receipt.Next}";
+            } catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+                InvalidOperationException or ArgumentException or JsonException or FormatException or KeyNotFoundException) {
+                message = $"release unconfirmed ({error.GetType().Name}). Check cleanup status --id {id:D} before retrying cleanup.";
+            }
+            output.WriteLine($"Ledger temporary storage {id:D} {message}");
+        } catch (Exception error) when (error is IOException or ObjectDisposedException) {
+            // The caller closed stderr. The ticket remains visible to its owner through cleanup list.
         }
     }
 

@@ -10,8 +10,12 @@ internal static partial class OwnedDirectoryRemoval {
         const string unconfirmed = "temporary-removal-unconfirmed";
         if (!Darwin) {
             remove();
-            _ = TemporaryTree.UnixIdentity(directory, out _, out var unlinked);
-            if (!unlinked) throw new InvalidDataException(unconfirmed);
+            try {
+                _ = TemporaryTree.UnixIdentity(directory, out _, out var unlinked);
+                if (!unlinked) throw new InvalidDataException(unconfirmed);
+            } catch (IOException failure) {
+                throw new InvalidDataException(unconfirmed, failure);
+            }
             return;
         }
 
@@ -29,7 +33,7 @@ internal static partial class OwnedDirectoryRemoval {
             if (Kevent(Descriptor(queue), ref watch, 1, out _, 0, in timeout) != 0) throw UnixError();
             remove();
             var count = Kevent(Descriptor(queue), ref watch, 0, out var observed, 1, in timeout);
-            if (count < 0) throw UnixError();
+            if (count < 0) throw new InvalidDataException(unconfirmed, UnixError());
             if (count != 1 || observed.Descriptor != watch.Descriptor || observed.Filter != vnode ||
                 (observed.Flags & error) != 0 || (observed.Events & deleted) == 0)
                 throw new InvalidDataException(unconfirmed);
