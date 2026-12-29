@@ -79,9 +79,10 @@ public sealed class ApprovedRetirementTests {
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task JournalDatesAnUncertainNoticeWithoutSettlingIt(int generation) {
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    public async Task JournalDatesAnUncertainNoticeWithoutSettlingIt(int generation, bool queued) {
         var root = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("notice-history"));
         var thread = Guid.NewGuid();
         try {
@@ -97,6 +98,15 @@ public sealed class ApprovedRetirementTests {
                 engine.RecordQuestionDelivery("help", 1, new("question", "attempt", "sending"), SourceHost);
                 return engine.RecordQuestionDelivery("help", 1, new("question", "attempt", "uncertain", "queued"), SourceHost);
             }, Now);
+            if (queued) {
+                await store.ExecuteAsync((engine, _) => engine.RecordQuestionPickup("help", 1, new("attempt"), SourceHost),
+                    Now.AddMinutes(2));
+                var held = await store.CodexArchiveGuardAsync(SourceHost, thread, default);
+                Assert.True(held.Pending);
+                Assert.True(held.BlocksApprovedRemoval(Now.AddSeconds(1)));
+                Assert.True(held.BlocksApprovedRemoval(Now.AddDays(1)));
+                return;
+            }
             var guard = await store.CodexArchiveGuardAsync(SourceHost, thread, default);
             Assert.True(guard.Pending);
             Assert.True(guard.BlocksApprovedRemoval(Now));

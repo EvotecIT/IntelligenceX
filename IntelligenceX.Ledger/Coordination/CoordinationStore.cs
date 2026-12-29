@@ -469,7 +469,13 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
     internal async Task<CodexArchiveGuard> CodexArchiveGuardAsync(CoordinationPrincipal caller, Guid threadId, CancellationToken token) {
         if (_writerLease is null) throw new InvalidOperationException("Coordination store has not initialized.");
         await using var db = await _database.OpenSessionAsync(path, token);
-        // A single SQLite statement sees all four projections at the same committed revision.
+        // The separate pickup table can change independently of the legacy JSON projections.
+        return await db.RunInTransactionAsync(SQLiteTransactionMode.Deferred,
+            (tx, ct) => ReadArchiveGuardAsync(tx, caller, threadId, ct), token);
+    }
+
+    private static async Task<CodexArchiveGuard> ReadArchiveGuardAsync(SQLiteAsyncSession db, CoordinationPrincipal caller,
+        Guid threadId, CancellationToken token) {
         var projections = await db.QueryAsListAsync("""
             SELECT json,
                 COALESCE((SELECT json FROM coordination_thread_messages WHERE id=1), '{}'),
@@ -492,6 +498,7 @@ public sealed partial class CoordinationStore(string path, CoordinationPolicy in
             Guid.TryParse(recipient.SessionId, out var session) && session == threadId)
             .Select(q => q.RequestId).Distinct(StringComparer.Ordinal).ToArray();
         if (requests.Length == 0) return CoordinationEngine.CodexArchiveGuardFor(state, caller, threadId);
+        await LoadQuestionPickupsAsync(db, state, token, requests);
         var receipts = await db.QueryAsListAsync("""
             SELECT json FROM coordination_changes
             WHERE request IN (SELECT value FROM json_each(@requests)) AND stage='question-uncertain' AND sequence<=@sequence

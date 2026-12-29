@@ -31,10 +31,11 @@ public sealed partial class CoordinationStore {
         pickups.TryGetValue((question.RequestId, question.Number), out var evidence) &&
         question.Delivery?.AttemptId == evidence.Attempt ? question with { Pickup = evidence.Pickup } : question;
 
-    private static async Task LoadQuestionPickupsAsync(SQLiteAsyncSession db, CoordinationState state, CancellationToken token) {
+    private static async Task LoadQuestionPickupsAsync(SQLiteAsyncSession db, CoordinationState state, CancellationToken token,
+        IEnumerable<string>? requests = null) {
         if (state.Questions.Count == 0) return;
         var pickups = await ReadQuestionPickupsAsync(db,
-            state.Questions.Values.Select(question => question.RequestId).Distinct(StringComparer.Ordinal), token);
+            requests ?? state.Questions.Values.Select(question => question.RequestId).Distinct(StringComparer.Ordinal), token);
         if (pickups.Count == 0) return;
         foreach (var key in state.Questions.Keys.ToArray())
             state.Questions[key] = WithQuestionPickup(state.Questions[key], pickups);
