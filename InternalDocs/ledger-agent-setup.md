@@ -599,10 +599,11 @@ Keep paths and session details private.
 For a trusted checkout identified by the audit, run
 `IntelligenceX.Ledger cleanup assess --trusted-checkout <path>`. This runs Git, including
 a noninteractive check of origin. It checks tracked, untracked, ignored and hidden index
-entries, linked worktrees and local references, including backup refs. A submodule
-requires separate review even if the parent checkout is clean. A published head still requires checking
-the task's acceptance, owner, other consumers, remaining refs and files outside the
-checkout. Use the existing worktree retirement or requester-approved workspace removal
+entries. For a standalone checkout it also checks for linked worktrees and local
+references, including backup refs. When assessing a linked worktree, review shared
+references in the parent repository separately. A submodule requires separate review
+even if the parent checkout is clean. A published head still requires checking the
+task's acceptance, owner, other consumers, remaining refs and files outside the checkout. Use the existing worktree retirement or requester-approved workspace removal
 route only after checking the exact target again. Never remove the parent of a worktree
 as a substitute for unregistering it. Pending input and unpublished work stay protected.
 
