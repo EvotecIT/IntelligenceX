@@ -15,7 +15,7 @@
     <OfficeImoMarkdownRendererIntelligenceXNuGetVersion Condition="'$(OfficeImoMarkdownRendererIntelligenceXNuGetVersion)' == ''">4.1.0</OfficeImoMarkdownRendererIntelligenceXNuGetVersion>
     <OfficeImoExcelNuGetVersion Condition="'$(OfficeImoExcelNuGetVersion)' == ''">4.1.0</OfficeImoExcelNuGetVersion>
     <OfficeImoWordMarkdownNuGetVersion Condition="'$(OfficeImoWordMarkdownNuGetVersion)' == ''">4.1.0</OfficeImoWordMarkdownNuGetVersion>
-    <AngleSharpNuGetVersion Condition="'$(AngleSharpNuGetVersion)' == ''">1.11.1</AngleSharpNuGetVersion>
+    <AngleSharpNuGetVersion Condition="'$(AngleSharpNuGetVersion)' == ''">1.11.4</AngleSharpNuGetVersion>
   </PropertyGroup>
 
   <ItemGroup>
