@@ -4,6 +4,7 @@ using IntelligenceX.Ledger.Agents;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Reporting;
+using IntelligenceX.Telemetry.Agents;
 using Xunit;
 using static IntelligenceX.Ledger.Tests.CoordinationLifecycleTests;
 
@@ -12,7 +13,7 @@ namespace IntelligenceX.Ledger.Tests;
 public sealed class ApprovedRetirementTests {
     [Fact]
     public async Task LegacyApprovalUsesOriginalJournalTimeAndPreservesRetryProgress() {
-        var root = Directory.CreateTempSubdirectory();
+        var root = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("approved-retirement"));
         try {
             var database = Path.Combine(root.FullName, "state.sqlite");
             using (var store = new CoordinationStore(database, Policy)) {
@@ -152,7 +153,7 @@ public sealed class ApprovedRetirementTests {
     [InlineData(true)]
     [InlineData(false)]
     public void ApprovedTreeIncludesDirtyCheckoutsAndMarkerOnlyWorkspaces(bool content) {
-        var root = Directory.CreateTempSubdirectory();
+        var root = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("approved-retirement"));
         try {
             var (path, binding) = Create(root);
             var outside = Path.Combine(root.FullName, "outside");
@@ -173,8 +174,49 @@ public sealed class ApprovedRetirementTests {
     }
 
     [Fact]
+    public void OnlyTheStoppedClaudeOwnersOldOpenTurnCanBeIgnored() {
+        var path = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
+        var owner = new RunRecord { Workspace = path, RequestId = "task", Generation = 1, GrantId = "grant",
+            ThreadId = "owner", Phase = "done", Bound = true };
+        var session = new AgentSessionState { Id = "owner", WorkingDirectory = path,
+            LastActivityAtUtc = Now.AddMinutes(-1), LastTurnOutcome = AgentTurnOutcome.Incomplete };
+        Assert.False(DeferredCodexArchive.ClaudeSessionHolds(session, path, owner, Now));
+        Assert.True(DeferredCodexArchive.ClaudeSessionHolds(session with { Id = "other" }, path, owner, Now));
+        Assert.True(DeferredCodexArchive.ClaudeSessionHolds(session with { LastActivityAtUtc = Now }, path, owner, Now));
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        Assert.True(DeferredCodexArchive.ClaudeSessionHolds(session, path, owner with {
+            ProcessId = process.Id, ProcessStartedUtc = process.StartTime.ToUniversalTime() }, Now));
+    }
+
+    [Fact]
+    public async Task ApprovedUnixEntriesIncludeNamedPipesSocketsAndExistingClaims() {
+        if (OperatingSystem.IsWindows()) return;
+        var root = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("approved-retirement"));
+        try {
+            var (path, binding) = Create(root);
+            File.WriteAllText(Path.Combine(path, "again"), "recreated");
+            var claim = OwnedDirectoryRemoval.TemporaryTree.WorkspaceEntryClaim("again");
+            File.WriteAllText(Path.Combine(path, claim), "prior");
+            File.WriteAllText(Path.Combine(path, OwnedDirectoryRemoval.TemporaryTree.WorkspaceEntryClaim(claim)), "earlier");
+            using var pipe = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mkfifo", "pipe") { WorkingDirectory = path })!;
+            await pipe.WaitForExitAsync();
+            Assert.Equal(0, pipe.ExitCode);
+            if (File.Exists("/usr/bin/python3")) {
+                using var socket = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/usr/bin/python3") {
+                    WorkingDirectory = path, ArgumentList = { "-I", "-c", "import socket; socket.socket(socket.AF_UNIX).bind('endpoint')" }
+                })!;
+                await socket.WaitForExitAsync();
+                Assert.Equal(0, socket.ExitCode);
+            }
+            var tree = AgentService.InspectApprovedWorkspace(path, binding, DateTimeOffset.UtcNow.AddMinutes(1), default);
+            AgentService.RemoveApprovedWorkspace(path, binding, tree, default);
+            Assert.False(AgentService.WorkspacePresent(path));
+        } finally { root.Delete(true); }
+    }
+
+    [Fact]
     public void InterruptedRemovalAcceptsOnlyTheOriginalRemainingEntries() {
-        var root = Directory.CreateTempSubdirectory();
+        var root = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("approved-retirement"));
         try {
             var (path, binding) = Create(root);
             var first = Path.Combine(path, "first");
@@ -195,10 +237,12 @@ public sealed class ApprovedRetirementTests {
         } finally { root.Delete(true); }
     }
 
-    [Fact]
-    public void ResumeUnixRootAfterFinalMarkerRemovalOnlyWithOriginalIdentity() {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ResumeUnixRootAfterFinalMarkerRemovalOnlyWithOriginalIdentity(bool lateFile) {
         if (OperatingSystem.IsWindows()) return;
-        var root = Directory.CreateTempSubdirectory();
+        var root = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("approved-retirement"));
         try {
             var (path, binding) = Create(root);
             var approval = DateTimeOffset.UtcNow.AddMinutes(1);
@@ -208,7 +252,18 @@ public sealed class ApprovedRetirementTests {
             Directory.Move(path, claimed);
             File.Delete(Path.Combine(claimed, AgentService.WorkspaceMarker));
             Assert.Throws<InvalidDataException>(() => AgentService.InspectApprovedWorkspace(claimed, binding, approval, default));
-            var retry = AgentService.InspectApprovedWorkspace(claimed, binding, approval, default, original);
+            if (lateFile) {
+                var added = Path.Combine(claimed, "new");
+                File.WriteAllText(added, "preserve");
+                Assert.Equal("workspace-changed-after-approval", Assert.Throws<InvalidDataException>(() =>
+                    AgentService.InspectApprovedWorkspace(claimed, binding, approval, default, original)).Message);
+                Assert.Throws<InvalidDataException>(() =>
+                    AgentService.InspectApprovedWorkspace(claimed, binding, approval, default, reviewedRoot: "other"));
+                Assert.True(File.Exists(added));
+            }
+            var retry = lateFile ?
+                AgentService.InspectApprovedWorkspace(claimed, binding, approval.AddMinutes(1), default, reviewedRoot: initial.RootFingerprint) :
+                AgentService.InspectApprovedWorkspace(claimed, binding, approval, default, original);
             Assert.Equal(initial.RootFingerprint, retry.RootFingerprint);
             AgentService.RemoveApprovedWorkspace(claimed, binding, retry, default);
             Assert.False(AgentService.WorkspacePresent(claimed));
@@ -217,7 +272,7 @@ public sealed class ApprovedRetirementTests {
 
     [Fact]
     public void RefuseChangedFilesAndMissingOrForeignMarkers() {
-        var root = Directory.CreateTempSubdirectory();
+        var root = Directory.CreateDirectory(LedgerTestPaths.NewDirectory("approved-retirement"));
         try {
             var (path, binding) = Create(root);
             var file = Path.Combine(path, "work");

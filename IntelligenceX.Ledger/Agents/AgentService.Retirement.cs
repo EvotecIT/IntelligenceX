@@ -40,7 +40,7 @@ internal sealed partial class AgentService {
 
         async Task<bool> SafeAsync() {
             if (_active.ContainsKey(RunKey(b.RequestId, b.Generation)) ||
-                DeferredCodexArchive.ClaudeUsesCheckout(workspace, stop) ||
+                DeferredCodexArchive.ClaudeUsesCheckout(workspace, stop, codex ? null : run, approval) ||
                 RunRecord.Load(_settings.StateDirectory, b.RequestId, b.Generation) != run ||
                 WorkspaceHeld(_settings.HookState, workspace, stop, run) ||
                 WorkspaceHeld(Path.Combine(LocalCoordination.Folder(_settings with { StateDirectory = _settings.HookState }), "agent"),
@@ -82,12 +82,13 @@ internal sealed partial class AgentService {
                     throw new InvalidDataException(ChangedHold);
                 remaining = new(previous.Split('\n'), StringComparer.Ordinal);
             }
-            var tree = exists || claimed ? InspectApprovedWorkspace(target, b, approval, stop, remaining) : null;
+            var reviewedRoot = claimed && proof == null &&
+                job.Evidence.GetValueOrDefault("previous-disposal")?.Split('-') is ["disposal", { Length: 32 } priorRoot, _]
+                ? priorRoot : null;
+            var tree = exists || claimed ? InspectApprovedWorkspace(target, b, approval, stop, remaining, reviewedRoot) : null;
             if (proof == null) {
                 var rootId = tree?.RootFingerprint ?? new string('0', 32);
-                if (claimed && !(job.Evidence.TryGetValue("previous-disposal", out var prior) &&
-                    prior.StartsWith("disposal-" + rootId + "-", StringComparison.Ordinal)))
-                    throw new InvalidDataException("workspace-not-owned");
+                if (claimed && reviewedRoot != rootId) throw new InvalidDataException("workspace-not-owned");
                 var manifest = tree?.Manifest() ?? "";
                 LocalFiles.WriteAtomic(manifestFile, manifest);
                 proof = Proof(rootId, manifest);
@@ -148,8 +149,8 @@ internal sealed partial class AgentService {
     }
 
     internal static OwnedDirectoryRemoval.TemporaryTree InspectApprovedWorkspace(string workspace, CoordinationSessionBinding binding,
-        DateTimeOffset approval, CancellationToken stop, HashSet<string>? remaining = null) {
-        var tree = new OwnedDirectoryRemoval.TemporaryTree(1_000_000, approval, remaining);
+        DateTimeOffset approval, CancellationToken stop, HashSet<string>? remaining = null, string? reviewedRoot = null) {
+        var tree = new OwnedDirectoryRemoval.TemporaryTree(1_000_000, approval, remaining, reviewedRoot);
         ApplyWorkspace(workspace, binding, tree, false, stop);
         tree.Seal();
         return tree;

@@ -238,20 +238,36 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
 
     private static readonly InMemoryRawArtifactStore ClaudeObservations = new();
 
-    internal static bool ClaudeUsesCheckout(string checkout, CancellationToken token) {
+    internal static bool ClaudeUsesCheckout(string checkout, CancellationToken token, RunRecord? owner = null, DateTimeOffset? approved = null) {
         // Several retirements can arrive together. Share parsed observations, always checking for changed logs.
-        lock (ClaudeObservations) return ReadClaudeUsers(checkout, token);
+        lock (ClaudeObservations) return ReadClaudeUsers(checkout, token, owner, approved);
     }
 
-    private static bool ReadClaudeUsers(string checkout, CancellationToken token) {
+    private static bool ReadClaudeUsers(string checkout, CancellationToken token, RunRecord? owner, DateTimeOffset? approved) {
         var roots = LocalAgentWorkStateService.DiscoverRoots().Where(root => root.ProviderId == "claude" && root.SourceKind == UsageSourceKind.LocalLogs);
         var snapshot = LocalAgentWorkStateService.ReadLocal(roots, cancellationToken: token,
             options: new AgentWorkOptions { ActiveWithin = null, LocalSourcesOnly = true, Cache = ClaudeObservations });
         if (snapshot.Diagnostics.Any(diagnostic => diagnostic.Code == "unreadable-source"))
             throw new InvalidDataException("Local Claude workspace coverage is unavailable.");
-        return snapshot.Sessions.Any(session => !session.IsArchived && session.WorkingDirectory is { } path &&
+        return snapshot.Sessions.Any(session => ClaudeSessionHolds(session, checkout, owner, approved));
+    }
+
+    internal static bool ClaudeSessionHolds(AgentSessionState session, string checkout, RunRecord? owner, DateTimeOffset? approved) {
+        if (owner is { Phase: "done", Bound: true, ThreadId.Length: > 0 } && session.Id == owner.ThreadId) {
+            // A stopped helper can leave a transcript with an open turn. New activity, a surviving
+            // process, or an incomplete process identity all keep the workspace protected.
+            if (session.LastActivityAtUtc is not { } last || !(last < approved)) return true;
+            if (owner.ProcessId is null && owner.ProcessStartedUtc is null) return false;
+            if (owner.ProcessId is not { } pid || owner.ProcessStartedUtc is not { } started) return true;
+            try {
+                using var process = System.Diagnostics.Process.GetProcessById(pid);
+                return !process.HasExited && Math.Abs((process.StartTime.ToUniversalTime() - started.UtcDateTime).TotalSeconds) <= 2;
+            } catch (ArgumentException) { return false; }
+            catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { return true; }
+        }
+        return !session.IsArchived && session.WorkingDirectory is { } path &&
             ArchiveCleanupStore.TryNormalize(path, out var normalized, allowRootOrUnc: true) && ArchiveCleanupStore.Contains(checkout, normalized) &&
-            (session.State is AgentWorkState.Running or AgentWorkState.WaitingOnPerson || session.LastTurnOutcome == AgentTurnOutcome.Incomplete));
+            (session.State is AgentWorkState.Running or AgentWorkState.WaitingOnPerson || session.LastTurnOutcome == AgentTurnOutcome.Incomplete);
     }
 
     internal static async Task<bool> HasNativeWorktreeAsync(Func<string, JsonObject?, TimeSpan, CancellationToken, Task<JsonElement>> request,

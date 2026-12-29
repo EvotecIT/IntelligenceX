@@ -34,9 +34,12 @@ internal static partial class OwnedDirectoryRemoval {
                     verify?.Invoke(stream);
                 } else if (Marshal.GetLastPInvokeError() != NoEntry) {
                     throw UnixError();
-                } else if (temporary != null && !(temporary.ResumingWorkspace && name.EndsWith(WorkspaceClaim, StringComparison.Ordinal) &&
-                    UnixEntries(directory).Count == 0)) {
-                    throw new InvalidDataException("workspace-not-owned");
+                } else if (temporary != null) {
+                    if (!name.EndsWith(WorkspaceClaim, StringComparison.Ordinal) ||
+                        !(temporary.ResumingWorkspace || temporary.ReviewedClaim))
+                        throw new InvalidDataException("workspace-not-owned");
+                    if (!temporary.ReviewedClaim && UnixEntries(directory).Count != 0)
+                        throw new InvalidDataException("workspace-changed-after-approval");
                 }
                 if (temporary != null) {
                     temporary.Visit(directory, marker, token);
@@ -133,7 +136,8 @@ internal static partial class OwnedDirectoryRemoval {
 
     private static List<(string Name, byte Type)> UnixEntries(SafeFileHandle directory, int limit = int.MaxValue) {
         if (!Environment.Is64BitProcess) throw new InvalidDataException("anchored-cleanup-unavailable");
-        var copy = Duplicate(Descriptor(directory));
+        // A dup shares the original directory cursor and can hide entries on the final pass.
+        var copy = OpenAt(Descriptor(directory), ".", DirectoryFlags);
         if (copy < 0) throw UnixError();
         var cursor = FdOpenDir(copy);
         if (cursor == IntPtr.Zero) {
@@ -203,8 +207,6 @@ internal static partial class OwnedDirectoryRemoval {
     private static extern int UnlinkAt(int parent, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int flags);
     [DllImport("libc", EntryPoint = "fchmod")]
     private static extern int ChangeMode(int fd, int mode);
-    [DllImport("libc", EntryPoint = "dup", SetLastError = true)]
-    private static extern int Duplicate(int fd);
     [DllImport("libc", EntryPoint = "close")]
     private static extern int Close(int fd);
     [DllImport("libc", EntryPoint = "fdopendir", SetLastError = true)]

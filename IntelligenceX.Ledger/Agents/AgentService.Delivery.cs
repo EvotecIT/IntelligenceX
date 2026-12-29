@@ -423,9 +423,9 @@ internal sealed partial class AgentService {
                 await Step("waiting", "descendants-" + key, waitingOn: "retirement-descendants-unresolved").ConfigureAwait(false);
                 return;
             }
-            if (job.WaitingOn == "retirement-descendants-unresolved")
-                await Step("resume", "descendants-" + key, waitingOn: job.WaitingOn).ConfigureAwait(false);
         }
+        if (job.WaitingOn == "retirement-descendants-unresolved")
+            await Step("resume", "descendants-" + key, waitingOn: job.WaitingOn).ConfigureAwait(false);
         var approved = job.Evidence.ContainsKey(CoordinationRetirement.RemovalRequested);
         // An already archived helper needs no new input or archive command. An open one still uses
         // the ordinary archive policy, including all pending input and user-turn protections.
@@ -498,10 +498,8 @@ internal sealed partial class AgentService {
             return false;
         }
         if (content) {
-            if (job.WaitingOn != review) {
-                await Step("waiting", "workspace-content-" + key, waitingOn: review).ConfigureAwait(false);
-                Log("retirement-held", b.RequestId + " " + workspace);
-            }
+            if (job.WaitingOn != review) Log("retirement-held", b.RequestId + " " + workspace);
+            await Step("waiting", "workspace-content-" + key, waitingOn: review).ConfigureAwait(false);
             return;
         }
         // Once the source is settled, only removing the folder itself can still be blocked; that wait ends when it is gone.
