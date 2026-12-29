@@ -44,9 +44,7 @@ internal static class ResultInventory {
                     result.State == "held" ? "inspect-destination-hold" :
                     result.State == "intent" ? "await-destination" :
                     result.State == "submitted" ? "verify-consumption" :
-                    result.EvidenceRef == "codex-thread-archived" ? "check-superseding-work" :
-                    result.ReturnTo.Provider == "claude" ? "verify-hook-turn" :
-                    compare is null ? "preview-pickup" : "preview-pickup-local";
+                    NextReview(result, compare != null);
                 findings.Add(new(result.RequestId, result.Generation, result.Candidate.Project, result.State,
                     result.EvidenceRef, result.ReturnTo.MachineId, comparison, next));
             }
@@ -54,6 +52,20 @@ internal static class ResultInventory {
             if (nextOrder <= cursor) throw new InvalidDataException("result-cursor-stalled");
             cursor = nextOrder;
         }
+    }
+
+    internal static string NextReview(CoordinationResultOutbox result, bool local) {
+        if (result.EvidenceRef is "recipient-archived" or "codex-thread-archived") return "check-superseding-work";
+        if (result.State != "uncertain") return "check-delivery-state";
+        if (result.ReturnTo.Provider == "claude") return "verify-hook-turn";
+        if (result.ReturnTo.Provider == "codex" && Guid.TryParseExact(result.ReturnTo.SessionId, "D", out var session) &&
+            session != Guid.Empty) {
+            switch (ResultReviewCommand.Evidence(result)) {
+                case ResultReviewCommand.PickupEvidence.Tagged: return local ? "preview-pickup-local" : "preview-pickup";
+                case ResultReviewCommand.PickupEvidence.Legacy: return local ? "manual-preview-local" : "manual-preview";
+            }
+        }
+        return "review-original-attempt-without-resend";
     }
 
     private static async Task<string> Compare(LedgerReadClient shared, CoordinationResultOutbox result, CancellationToken token) {

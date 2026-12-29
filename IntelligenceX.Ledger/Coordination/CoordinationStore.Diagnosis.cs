@@ -52,11 +52,30 @@ public sealed partial class CoordinationStore {
         var holds = work.Select(w => state.Retirements.GetValueOrDefault(w.Request.Id))
             .OfType<CoordinationRetirement>().Where(r => r.CompletedAtUtc == null).ToArray();
         var questions = state.Questions.Values.Where(q => q.Kind == "question" && q.State == "asked").Select(q => (q.RequestId, q.Generation)).ToHashSet();
+        var reviews = 0;
+        var inputs = 0;
+        var changed = 0;
+        var unavailable = 0;
+        var blocked = 0;
+        var other = 0;
+        foreach (var job in holds) {
+            switch (job.WaitingOn) {
+                case null: break;
+                case "workspace-content-review": reviews++; break;
+                case "helper-input-pending": inputs++; break;
+                case "archive-checkpoint-changed": changed++; break;
+                case "workspace-observation-unavailable": unavailable++; break;
+                case "workspace-removal-blocked": blocked++; break;
+                default: other++; break;
+            }
+        }
         return new(work.Length, pending.Count(r => r.State == "uncertain"),
             pending.Count(r => r.State == "uncertain" && r.SendingAtUtc >= now.AddDays(-1)),
             pending.Count(r => r.State == "held"), pending.Count(r => r.State == "intent"),
-            holds.Count(r => r.WaitingOn == "workspace-content-review"), holds.Count(r => r.WaitingOn == "helper-input-pending"),
-            work.Count(w => w.State == "question" && questions.Contains((w.Request.Id, w.Generation))));
+            reviews, inputs, work.Count(w => w.State == "question" && questions.Contains((w.Request.Id, w.Generation)))) {
+                Retirements = new(holds.Length, reviews + inputs + changed + unavailable + blocked + other,
+                    changed, unavailable, blocked, other)
+            };
     }
 
     internal static RequestDiagnosis Classify(CoordinationState state, CoordinationWork work, DateTimeOffset now) {
@@ -99,6 +118,10 @@ public sealed partial class CoordinationStore {
             cleanup, work.Blocker?.Code, next, cleanup switch {
                 null or "complete" => null,
                 "workspace-content-review" => "review-workspace-and-preserve-unpublished-content",
+                "helper-input-pending" => "check-pending-input-before-archive",
+                "archive-checkpoint-changed" => "verify-latest-archived-turn-before-removal",
+                "workspace-observation-unavailable" => "restore-workspace-access-before-review",
+                "workspace-removal-blocked" => "check-open-files-and-mounts",
                 "pending" => "await-retirement-host",
                 _ => "resolve-retirement-hold-before-removal"
             });

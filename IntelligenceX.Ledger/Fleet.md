@@ -271,6 +271,12 @@ and automatic retention keeps the evidence for review. The diagnostic read never
 to the caller. `recentUncertain` counts attempted sends in the last day. Operators also
 see `operatorRecovery` across their allowed projects. Wake counts cover the calling
 principal across projects. Queued Claude wakes are a subset of unconfirmed wakes.
+The `retirements` breakdown counts every open obligation. `waiting` includes the
+workspace reviews and pending helper inputs already counted in the parent summary,
+plus checkpoint changes, unavailable workspaces, blocked removals and other holds.
+The difference between open and waiting counts is work without a recorded hold.
+A missing breakdown means the writer does not report it.
+
 A session start can now recover the original hook receipt if a Stop was missed.
 Only the matching transcript and turn can confirm pickup.
 
@@ -280,7 +286,11 @@ It compares local results against visible live and archived shared requests.
 A missing or hidden match does not establish that work was lost. A conflict or
 unavailable writer needs individual review. Paused and otherwise ineligible work
 can remain in retained history outside these feeds. The command never imports
-active requests, delivers a message, or accepts a result. The ordinary exporter
+active requests, delivers a message, or accepts a result. A `manual-preview` or
+`manual-preview-local` finding can use the corresponding pickup command without
+`--apply`. The original requester must check the answer because a legacy notice
+cannot prove the delivery attempt. Keep unconfirmed attempts without matching
+evidence for review without resending them. The ordinary exporter
 transfers finished archives and continues through matching timestamps.
 
 When problem filing is enabled, the writer keeps up to 16 reporting revisions per

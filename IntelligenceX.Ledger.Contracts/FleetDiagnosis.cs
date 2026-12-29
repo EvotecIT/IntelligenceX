@@ -24,7 +24,14 @@ public sealed record RequestDiagnosis(string Id, long Generation, string State, 
 
 /// <summary>Retained work across all pages in the indicated scope. Recent means an attempt in the last day.</summary>
 public sealed record RecoverySummary(int Requests, int Uncertain, int RecentUncertain, int Held, int AwaitingDelivery,
-    int WorkspaceReviews, int PendingHelperInputs, int PendingQuestions);
+    int WorkspaceReviews, int PendingHelperInputs, int PendingQuestions) {
+    /// <summary>Null when the writer predates the full breakdown. Waiting work excludes retirements still progressing.</summary>
+    public RetirementSummary? Retirements { get; init; }
+}
+
+/// <summary>Open retirements split by their current hold. Unknown reasons remain counted without exposing host text.</summary>
+public sealed record RetirementSummary(int Open, int Waiting, int ChangedCheckpoints, int UnavailableWorkspaces,
+    int BlockedRemovals, int OtherHolds);
 
 public sealed record FleetDiagnosis(ComponentBuild? Writer, int Protocol, string? CatalogRevision, string[] Coverage,
     RequestDiagnosis[] Requests, long? NextOrder) {

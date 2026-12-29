@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IntelligenceX.Ledger.Agents;
 using IntelligenceX.Ledger.Contracts;
 using IntelligenceX.Ledger.Coordination;
 using IntelligenceX.Ledger.Mcp;
@@ -21,6 +22,55 @@ public sealed class ProjectUpdateTests {
         Assert.Equal(action, diagnosis.NextAction);
         Assert.Null(state.ResultOutbox[request.Id].ConsumedAtUtc);
         Assert.DoesNotContain("private-session", JsonSerializer.Serialize(diagnosis));
+    }
+
+    [Fact]
+    public void RecoveryIncludesEachOpenRetirementOnceAndKeepsUnknownHoldTextPrivate() {
+        var state = new CoordinationState { Policy = new(1, []) };
+        var now = DateTimeOffset.UtcNow;
+        void Add(string id, string? hold, bool complete = false) {
+            var request = CoordinationLifecycleTests.Help(id);
+            state.Work[id] = new(request, "client", state.Work.Count + 1, "succeeded", now);
+            state.Retirements[id] = new(new(id, 1, "grant", "worker", "machine", "codex", "session", "workspace",
+                request.Checkpoint), "ref", [], hold, complete ? now : null);
+        }
+        Add("review", "workspace-content-review");
+        Add("input", "helper-input-pending");
+        Add("changed", "archive-checkpoint-changed");
+        Add("offline", "workspace-observation-unavailable");
+        Add("blocked", "workspace-removal-blocked");
+        Add("unknown", "private-host-detail");
+        Add("progressing", null);
+        Add("done", "workspace-content-review", true);
+        var summary = CoordinationStore.Recovery(state, state.Work.Values.ToArray(), now);
+        Assert.Equal(new RetirementSummary(7, 6, 1, 1, 1, 1), summary.Retirements);
+        Assert.Equal((1, 1), (summary.WorkspaceReviews, summary.PendingHelperInputs));
+        Assert.DoesNotContain("private-host-detail", JsonSerializer.Serialize(summary));
+        Assert.Equal("verify-latest-archived-turn-before-removal",
+            CoordinationStore.Classify(state, state.Work["changed"], now).CleanupAction);
+        Assert.Equal(new RetirementSummary(1, 0, 0, 0, 0, 0),
+            CoordinationStore.Recovery(state, [state.Work["progressing"], state.Work["done"]], now).Retirements);
+    }
+
+    [Fact]
+    public void InventoryOnlyOffersPickupWhenTheAttemptSupportsIt() {
+        var request = CoordinationLifecycleTests.Help("evidence");
+        var legacy = "result-" + LocalFiles.Hash(request.Id, 1, null)[..32];
+        var result = new CoordinationResultOutbox(request.Id, 1, "ref", request.Checkpoint,
+            new("worker", "machine", "codex", Guid.NewGuid().ToString("D"), request.Checkpoint),
+            "uncertain", legacy, EvidenceRef: "codex-queued-not-resumed", SendingAtUtc: DateTimeOffset.UtcNow);
+        const string review = "review-original-attempt-without-resend";
+        Assert.Equal("manual-preview", ResultInventory.NextReview(result, false));
+        Assert.Equal("manual-preview-local", ResultInventory.NextReview(result, true));
+        Assert.Equal(review, ResultInventory.NextReview(result with { Generation = 2 }, false));
+        var interrupted = result with { EvidenceRef = "delivery-interrupted" };
+        Assert.Equal(review, ResultInventory.NextReview(interrupted, true));
+        Assert.Equal(review, ResultInventory.NextReview(interrupted with { AttemptId = "pickup-" + Guid.Empty.ToString("N") }, false));
+        var tagged = interrupted with { AttemptId = "pickup-" + Guid.NewGuid().ToString("N") };
+        Assert.Equal("preview-pickup", ResultInventory.NextReview(tagged, false));
+        Assert.Equal("preview-pickup-local", ResultInventory.NextReview(tagged, true));
+        Assert.Equal(review, ResultInventory.NextReview(tagged with { SendingAtUtc = null }, false));
+        Assert.Equal("check-superseding-work", ResultInventory.NextReview(result with { EvidenceRef = "recipient-archived" }, true));
     }
 
     [Fact]
