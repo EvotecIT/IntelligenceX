@@ -181,6 +181,12 @@ public sealed class ApprovedRetirementTests {
         var session = new AgentSessionState { Id = "owner", WorkingDirectory = path,
             LastActivityAtUtc = Now.AddMinutes(-1), LastTurnOutcome = AgentTurnOutcome.Incomplete };
         Assert.False(DeferredCodexArchive.ClaudeSessionHolds(session, path, owner, Now));
+        foreach (var active in new[] { AgentWorkState.Running, AgentWorkState.WaitingOnPerson }) {
+            var resumed = session with { State = active };
+            Assert.True(DeferredCodexArchive.ClaudeSessionHolds(resumed, path, owner, Now));
+            Assert.True(DeferredCodexArchive.ClaudeSessionHolds(resumed, path, owner with {
+                ProcessId = Environment.ProcessId, ProcessStartedUtc = DateTimeOffset.UnixEpoch }, Now));
+        }
         Assert.True(DeferredCodexArchive.ClaudeSessionHolds(session with { Id = "other" }, path, owner, Now));
         Assert.True(DeferredCodexArchive.ClaudeSessionHolds(session with { LastActivityAtUtc = Now }, path, owner, Now));
         using var process = System.Diagnostics.Process.GetCurrentProcess();

@@ -256,7 +256,9 @@ internal sealed class DeferredCodexArchive(string executable, Func<Guid, Cancell
         if (owner is { Phase: "done", Bound: true, ThreadId.Length: > 0 } && session.Id == owner.ThreadId) {
             // A stopped helper can leave a transcript with an open turn. New activity, a surviving
             // process, or an incomplete process identity all keep the workspace protected.
-            if (session.LastActivityAtUtc is not { } last || !(last < approved)) return true;
+            // A user can resume the same session outside Ledger, independently of the original PID.
+            if (session.State is AgentWorkState.Running or AgentWorkState.WaitingOnPerson ||
+                session.LastActivityAtUtc is not { } last || !(last < approved)) return true;
             if (owner.ProcessId is null && owner.ProcessStartedUtc is null) return false;
             if (owner.ProcessId is not { } pid || owner.ProcessStartedUtc is not { } started) return true;
             try {
