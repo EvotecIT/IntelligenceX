@@ -120,7 +120,7 @@ Current staged notes:
 - `Build-Release.ps1` no longer re-implements skip/fallback orchestration in PowerShell; unsupported cases like `Frontend host` now fail fast and point callers at the advanced helpers directly.
 - `Build\Advanced\Package-Portable.ps1` remains a valid fallback/manual entrypoint, but it now reuses the same bundle-finishing helper as the PowerForge path instead of owning that logic outright.
 - `Build\Internal\Complete-PortableBundle.ps1` is now thin: it exports plugin folders, generates IntelligenceX-specific launcher/README files, and delegates archive/delete/metadata mechanics to `powerforge dotnet bundle-postprocess`.
-- `Build\Advanced\Build-Installer.ps1` remains a valid fallback/manual entrypoint, but the default MSI path is now `Build-Product.ps1` -> PowerForge DotNetPublish.
+- `Build\Advanced\Build-Installer.ps1` builds only the MSI, through `Build-Product.ps1` and PowerForge.
 - `Build\powerforge.dotnetpublish.json` is now the active unified CLI/desktop/chat-host/chat-service publish config.
 - `Build\release.json` now also owns the normal workspace-preflight hook through `WorkspaceValidation`, so `Build-Product.ps1` stays thin.
 - `Build\project.build.json` owns the focused package lane, so `Build-Project.ps1` builds and publishes `IntelligenceX` before `IntelligenceX.Storage.SQLite` without requiring desktop-app Winget assets. `Build\release.packages.json` remains available to the wider release graph when release staging arguments are supplied.
@@ -157,15 +157,13 @@ Current release intent:
 - the unified app lane stages the IX Desktop portable assets into `GitHub`
 - PowerForge also emits the IX Desktop Winget manifest from those same staged files under `Winget`
 
-Installer-only (build from an existing portable payload or package one on demand):
+Installer only:
 
 ```powershell
 pwsh ./Build/Advanced/Build-Installer.ps1 -Runtime win-x64 -Configuration Release -TestimoXRoot C:\Support\GitHub\TestimoX
 ```
 
-Installer project files:
-- `Installer/IntelligenceX.Chat/IntelligenceX.Chat.Installer.wixproj`
-- `Installer/IntelligenceX.Chat/IntelligenceX.Chat.wxs`
+The installer is described in the `Installers` section of `Build/powerforge.dotnetpublish.json`.
 
 CLI:
 
@@ -284,7 +282,7 @@ Plugin discovery defaults:
 Portable bundle output defaults:
 - folder: `Artifacts\Portable\<runtime>\IntelligenceX.Chat-Portable-<runtime>`
 - zip: `Artifacts\Portable\<runtime>\IntelligenceX.Chat-Portable-<runtime>.zip`
-- MSI: `Installer\IntelligenceX.Chat\bin\x64\Release\IntelligenceX.Chat.Installer.msi`
+- MSI: `Artifacts\Installer\IntelligenceX.Desktop\<runtime>\Output`
 
 ## 5. Public vs Private Tool Placement
 

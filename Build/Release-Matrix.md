@@ -55,7 +55,6 @@ These are still valid, but they are no longer the default path:
 - `Build/Advanced/Publish-Plugins.ps1`
 - `Build/Advanced/Build-Reviewer.ps1`
 - `Build/Advanced/Package-Portable.ps1`
-- `Build/Advanced/Build-Installer.ps1`
 
 Keep them for manual recovery, special-case signing, and edge-case release work.
 

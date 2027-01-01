@@ -31,18 +31,6 @@ public sealed class PowerForgePackagingContractTests
         Assert.Contains("createdump.exe", excludes);
     }
 
-    [Fact]
-    public void InstallerWrapper_PreservesLegacyHostFallback()
-    {
-        var script = File.ReadAllText(Path.Combine(ResolveRepositoryRoot(), "Build", "Advanced", "Build-Installer.ps1"));
-
-        Assert.Contains("Use-LegacyInstallerFlow", script, StringComparison.Ordinal);
-        Assert.Contains("Build-Installer.Legacy.ps1", script, StringComparison.Ordinal);
-        Assert.Contains("Build-Product.ps1", script, StringComparison.Ordinal);
-        Assert.True(File.Exists(Path.Combine(ResolveRepositoryRoot(), "Build", "Internal", "Build-Installer.Legacy.ps1")));
-        Assert.True(File.Exists(Path.Combine(ResolveRepositoryRoot(), "Installer", "IntelligenceX.Chat", "IntelligenceX.Chat.wxs")));
-    }
-
     [Theory]
     [InlineData("Build-Product.ps1")]
     [InlineData("Build-Release.ps1")]
