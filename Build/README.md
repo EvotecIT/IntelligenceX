@@ -121,7 +121,7 @@ Keep these specialist helpers:
   - direct packaged-bundle smoke runner
   - accepts explicit `-ScenarioFile` values or the same named presets for quick validation
 - `Advanced\Build-Installer.ps1`
-  - fallback/manual MSI helper
+  - builds only the MSI, through `Build-Product.ps1`
 - `Chat\Run-Chat*.ps1`
   - chat runtime and validation harness scripts
 - `Chat\Compare-ChatScenarioReports.ps1`, `Chat\Get-ChatScenarioCoverage.ps1`

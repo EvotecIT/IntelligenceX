@@ -7,15 +7,7 @@
     [ValidateSet('Debug','Release')]
     [string] $Configuration = 'Release',
 
-    [ValidateSet('host','app')]
-    [string] $Frontend = 'app',
-
-    [string] $Framework = 'net10.0-windows',
     [string] $AppFramework = 'net10.0',
-    [string] $PayloadDir,
-    [string] $PortableOutDir,
-    [string] $BundleName,
-    [switch] $IncludeService,
     [switch] $IncludeSymbols,
     [string] $TestimoXRoot,
 
@@ -43,42 +35,7 @@ $ErrorActionPreference = 'Stop'
 $script:RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 . (Join-Path $script:RepoRoot 'Build\Internal\Build.ScriptSupport.ps1')
 
-$legacyScript = Join-Path $script:RepoRoot 'Build\Internal\Build-Installer.Legacy.ps1'
 $buildProductScript = Join-Path $script:RepoRoot 'Build\Build-Product.ps1'
-
-function Use-LegacyInstallerFlow {
-    if ($Frontend.ToLowerInvariant() -ne 'app') {
-        return $true
-    }
-    if (-not [string]::IsNullOrWhiteSpace($PayloadDir)) {
-        return $true
-    }
-    if (-not [string]::IsNullOrWhiteSpace($PortableOutDir)) {
-        return $true
-    }
-    if (-not [string]::IsNullOrWhiteSpace($BundleName)) {
-        return $true
-    }
-    return $false
-}
-
-if (Use-LegacyInstallerFlow) {
-    Write-Warn 'Falling back to the legacy installer path because custom payload, bundle-layout, or host-mode options were requested.'
-    $legacyParameters = @{}
-    foreach ($name in $PSBoundParameters.Keys) {
-        $legacyParameters[$name] = $PSBoundParameters[$name]
-    }
-
-    Invoke-ScriptFile -ScriptPath $legacyScript -Parameters $legacyParameters -FailureContext 'Legacy installer build failed.' -FailureHint 'Use the default app path without custom payload, bundle-layout, or host-mode options to stay on the thin PowerForge flow.'
-    return
-}
-
-if (-not [string]::IsNullOrWhiteSpace($Framework) -and $Framework -ne 'net10.0-windows') {
-    Write-Warn "Ignoring -Framework '$Framework'. The unified app installer uses the frameworks declared in Build\\powerforge.dotnetpublish.json."
-}
-if ($IncludeService) {
-    Write-Step 'Unified app installer already includes the required service payload; -IncludeService is now a no-op.'
-}
 
 $stageRoot = if ([string]::IsNullOrWhiteSpace($OutDir)) {
     Join-Path $script:RepoRoot ("Artifacts\Installer\IntelligenceX.Desktop\{0}\PowerForgeStage" -f $Runtime)
@@ -157,12 +114,11 @@ if (-not [string]::IsNullOrWhiteSpace($TestimoXRoot)) {
 }
 
 Write-Header 'Build Installer'
-Write-Step 'Flow: thin PowerForge installer path'
 Write-Step "Runtime: $Runtime"
 Write-Step "App framework: $AppFramework"
 Write-Step "Stage root: $stageRoot"
 
-Invoke-ScriptFile -ScriptPath $buildProductScript -Parameters $parameters -FailureContext 'Unified installer build failed.' -FailureHint 'Use the legacy path only for custom payload, bundle-layout, or host-mode flows.'
+Invoke-ScriptFile -ScriptPath $buildProductScript -Parameters $parameters -FailureContext 'Installer build failed.'
 
 $resolvedOutDir = if ([string]::IsNullOrWhiteSpace($OutDir)) {
     Join-Path $script:RepoRoot ("Artifacts\Installer\IntelligenceX.Desktop\{0}\Output" -f $Runtime)
@@ -176,7 +132,7 @@ $stageMsi = Get-ChildItem -Path $stageRoot -Recurse -Filter '*.msi' -File -Error
     Select-Object -First 1
 
 if ($null -eq $stageMsi) {
-    throw "Unified installer flow completed but no MSI was found under stage root: $stageRoot"
+    throw "The build finished, but no MSI was found under: $stageRoot"
 }
 
 $finalMsiPath = Join-Path $resolvedOutDir $stageMsi.Name

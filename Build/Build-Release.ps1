@@ -79,7 +79,7 @@ $buildProductScript = Join-Path $script:RepoRoot 'Build\Build-Product.ps1'
 $frontendNormalized = $Frontend.ToLowerInvariant()
 
 if ($frontendNormalized -ne 'app') {
-    throw "Build-Release.ps1 only supports -Frontend app on the unified PowerForge path. Use Build\\Advanced\\Build-Installer.ps1 for host/custom installer fallback until Build\\powerforge.dotnetpublish.json models that release flow."
+    throw "Build-Release.ps1 only supports -Frontend app on the unified PowerForge path. Use Build\Advanced\Package-Portable.ps1 -Frontend host for a portable chat host."
 }
 
 if ($IncludeService -and $frontendNormalized -eq 'app') {
